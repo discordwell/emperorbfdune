@@ -53,6 +53,16 @@ describe('enemy buildings out of sight', () => {
     expect(remembered.count).toBe(0);
   });
 
+  it('forgets one when the player is told that it fell, though nobody looked', () => {
+    const factory = build(0, 1, 20, 20);
+    look('9,9');
+    look();
+    Health.current[factory] = 0;
+    remembered.forget(factory);
+    look();
+    expect(remembered.count).toBe(0);
+  });
+
   it('has no place for the player\'s own', () => {
     build(0, 1, 20, 20);
     build(1, 0, 40, 40);

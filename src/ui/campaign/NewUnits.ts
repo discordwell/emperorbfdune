@@ -61,6 +61,24 @@ const UNITS: Record<number, Record<House | 'all', NewUnit[]>> = {
   },
 };
 
+const all = (...names: string[]): Record<House, string[]> => ({ AT: names, HK: names, OR: names });
+const UPGRADES = ['Factory upgrade', 'Construction yard upgrade'];
+/** rules.txt: the buildings each level brings, and those that can be upgraded from it on */
+const BUILDINGS: Record<number, Record<House, string[]>> = {
+  2: { AT: ['Factory', 'Pillbox'], HK: ['Factory', 'Flame turret'], OR: ['Factory', 'Gas turret'] },
+  3: all('Barracks upgrade', 'Refinery pad'),
+  4: { AT: ['Rocket turret', ...UPGRADES], HK: ['Gun turret', ...UPGRADES], OR: ['Pop-up turret', ...UPGRADES] },
+  5: all('Hangar'),
+  7: all('Starport'),
+  8: all('Palace'),
+};
+
+/** Everything that can be built at one level and could not at the one before, by name. */
+export function newNames(house: House, above: number, upTo: number): string[] {
+  const buildings = Object.entries(BUILDINGS).filter(([level]) => Number(level) > above && Number(level) <= upTo).flatMap(([, names]) => names[house]);
+  return [...newUnits(house, above, upTo).map(({ name }) => name), ...buildings];
+}
+
 /** What a friend lets the player build: first the building, then its units */
 const ALLY_UNITS: Record<SideHouse, NewUnit[]> = {
   FR: [unit(null, 'FR_Camp', 'Fremen camp'), unit('FRFremen', 'FR_Fremen', 'Fremen warrior'), unit('FRADVFremen', 'FR_ADVFremen', 'Fedaykin')],
@@ -75,8 +93,9 @@ export function newUnits(house: House, above: number, upTo: number, friends: rea
   return [...friends.flatMap(friend => ALLY_UNITS[friend]), ...levels];
 }
 
-/** "New to build": pictures; a click tells what the unit does. Null when there is nothing new. */
-export function newToBuild(units: readonly NewUnit[], sounds: Sounds): HTMLElement | null {
+/** "New to build": pictures; a click tells what the unit does. What the player has commanded is no news. Null when nothing is left. */
+export function newToBuild(found: readonly NewUnit[], commanded: readonly string[], sounds: Sounds): HTMLElement | null {
+  const units = found.filter(({ key }) => key === null || !commanded.includes(key));
   if (!units.length) return null;
   const text = el('p', 'story');
   const cards = units.map(({ key, icon, name }) => {

@@ -5,6 +5,8 @@ import type { Army, BattlePlan } from './CampaignGame';
 import { copyOf, land, neighboursOf, type CampaignState, type Defence } from './CampaignState';
 import { missionScript, storyMission, type StoryMission } from './MissionDeck';
 import { storyText, type StoryText } from './StoryTexts';
+import { SKILLS, firstForces, usualTroops } from '../ai/Skill';
+import { GameConstants } from '../utils/Constants';
 
 const SIDE_HOUSES: readonly SideHouse[] = ['IX', 'TL', 'FR', 'SA', 'GU'];
 /** The number the texts about each side house carry. The Guild has none. */
@@ -52,18 +54,23 @@ export function battleTech(state: CampaignState, side: 'player' | 'enemy'): numb
   return Math.min(MAX_TECH, behind ? state.tech : state.tech + 1);
 }
 
-/** The balance of neighbours and armies from -6 to 10, in the original's words "Difficulty: n%". Nothing depends on it. */
-const BALANCE = [-25, -10, 10, 20, 30, 40, 45, 60, 75, 90, 100, 110, 120, 125, 130, 135, 140];
-const PHASE_PERCENT: Record<number, number> = { 0: 5, 1: 2, 2: -2 };
+/** Value of one column from a neighbouring territory, of a turret and of a yard that stands already, as rules.txt counts units */
+const COLUMN = 10, TURRET = 5, BASE = 10;
 
-function percent(state: CampaignState, plan: Pick<BattlePlan, 'territory' | 'attacker' | 'defender' | 'armies'>): number {
-  let balance = 0;
-  if (plan.territory !== null && plan.defender) {
-    balance = neighboursOf(state, plan.territory, plan.attacker).length - neighboursOf(state, plan.territory, plan.defender).length
-      + plan.armies.filter(a => a.committed).length;
-  }
-  const value = BALANCE[Math.min(BALANCE.length - 1, Math.max(0, balance + 6))] + (PHASE_PERCENT[state.phase] ?? -5);
-  return Math.min(100, Math.max(0, value));
+/**
+ * The attacker's share of what both sides bring: first troops, armies, turrets and the
+ * columns on their way. The original's number counted neighbours only, and nothing in
+ * the battle followed it.
+ */
+function percent(state: CampaignState, { territory, attacker, defender, armies }: Pick<BattlePlan, 'territory' | 'attacker' | 'defender' | 'armies'>, temper: Temper): number {
+  if (territory === null || !attacker || !defender) return 50; // a mission of the story: its script alone brings the forces
+  const level = SKILLS[state.difficulty].campaign, attacks = attacker === state.house;
+  const committed = armies.filter(a => a.committed).length, enemy = attacks ? defender : attacker;
+  const columns = (house: House) => neighboursOf(state, territory, house).length * COLUMN;
+  const { troops, turrets } = firstForces(level, temper, { attacks: !attacks, armies: committed, phase: state.phase });
+  const theirs = troops + turrets * TURRET + columns(enemy) * level.reinforcements.computer / 100 + (attacks ? BASE : 0);
+  const ours = usualTroops(attacks) + level.playerTroops + committed * GameConstants.UNIT_VALUE_RESERVES + columns(state.house) * level.reinforcements.player / 100 + (attacks ? 0 : BASE);
+  return Math.round(100 * (attacks ? ours : theirs) / (ours + theirs));
 }
 
 /** Armies on the battlefield and next to it. One that stands where the fighting starts cannot stay out of it. */
@@ -143,7 +150,7 @@ export function attackPlan(state: CampaignState, territory: number, from: number
     script, temper,
     briefing: briefing(state, script, true),
     reports: reports(state, territory, temper),
-    percent: percent(state, sides),
+    percent: percent(state, sides, temper),
     money: ATTACK_MONEY,
     tech: battleTech(state, 'player'),
     newFriends: newFriends(state, script),
@@ -160,7 +167,7 @@ export function defencePlan(state: CampaignState, defence: Defence): TerritoryPl
     script, temper,
     briefing: briefing(state, script, false),
     reports: reports(state, territory, temper),
-    percent: percent(state, sides),
+    percent: percent(state, sides, temper),
     money: DEFENCE_MONEY,
     tech: battleTech(state, 'player'),
     newFriends: newFriends(state, script),
@@ -200,7 +207,7 @@ export function storyPlan(state: CampaignState): BattlePlan {
     attacker, defender, script,
     briefing: briefing(state, script, playerAttacks),
     temper: enemy ? STORY_TEMPER : null,
-    percent: percent(state, { territory: null, attacker, defender, armies: [] }),
+    percent: 50,
     money: playerAttacks ? ATTACK_MONEY : DEFENCE_MONEY,
     tech: battleTech(state, 'player'),
     newFriends: newFriends(state, script),
@@ -209,7 +216,7 @@ export function storyPlan(state: CampaignState): BattlePlan {
 
 export function changeCommitment(state: CampaignState, plan: BattlePlan, armyId: number, committed: boolean): BattlePlan {
   const armies = plan.armies.map(a => (a.id === armyId && !a.bound ? { ...a, committed } : a));
-  return { ...plan, armies, percent: percent(state, { ...plan, armies }) };
+  return { ...plan, armies, percent: 'temper' in plan && plan.temper ? percent(state, { ...plan, armies }, plan.temper) : plan.percent };
 }
 
 /** The side houses that fight for the player here: a new friend already does, a lost one no longer. */
@@ -227,7 +234,7 @@ export function storyBattle(state: CampaignState): CampaignBattle {
     mapId: map, territory: null, script, special: true, phase: state.phase, playerAttacks, from: null, attackerGetsMcv, untouched: true,
     player: {
       ...side(state.house, playerAttacks, battleTech(state, 'player')),
-      armies: 0, sideHouses: sideHouses(state, script), canRetreat: false,
+      armies: 0, sideHouses: sideHouses(state, script), allies: [...state.friends], canRetreat: false,
     },
     enemy: enemy && { ...side(enemy, !playerAttacks, battleTech(state, 'enemy')), temper: STORY_TEMPER },
   };
@@ -250,7 +257,7 @@ export function territoryBattle(state: CampaignState, plan: TerritoryPlan): Camp
     player: {
       ...player,
       armies: plan.armies.filter(a => a.committed).length,
-      sideHouses: sideHouses(state, script),
+      sideHouses: sideHouses(state, script), allies: [...state.friends],
       canRetreat: player.adjacent.length > 0,
     },
     enemy: { ...side(playerAttacks ? defender : attacker, battleTech(state, 'enemy')), temper: plan.temper },

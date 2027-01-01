@@ -15,7 +15,7 @@ const LOOKS: Record<AbilityId, Look> = {
   project: { label: 'Copy', icon: 'copy', hint: 'A harmless image of any unit' },
   fold: { label: 'Teleport', icon: 'teleport', hint: 'To any place, then recharges' },
   dismount: { label: 'Let worm go', icon: 'worm', hint: 'It dives, the rider walks' },
-  dropBombs: { label: 'Bombs', icon: 'skull', hint: 'On what is below' },
+  dropBombs: { label: 'Drop bombs', icon: 'skull', hint: 'On what is below. The Eye is gone, its Saboteur comes down' },
   selfDestruct: { label: 'Blow up', icon: 'skull', hint: 'Goes off in a moment, and is gone' },
 };
 const ORDER = Object.keys(LOOKS) as AbilityId[];
@@ -29,7 +29,7 @@ export interface ActState extends Look {
   problem: string;
 }
 
-export const isFatal = (id: AbilityId): boolean => id === 'selfDestruct';
+export const isFatal = (id: AbilityId): boolean => id === 'selfDestruct' || id === 'dropBombs';
 
 /** The acts of these units, the one that the key does first. */
 export function actsOf(ctx: GameContext, eids: readonly number[]): ActState[] {

@@ -134,7 +134,7 @@ export class TouchControls {
     angle = Math.atan2(Math.sin(angle), Math.cos(angle));
     this.turned += angle;
     this.isTurning ||= Math.abs(this.turned) > Math.min(TURN_ZOOMING, TURN_FROM + Math.abs(this.spread));
-    if (this.isTurning) this.camera.turn(-angle);
+    if (this.isTurning) this.camera.turn(angle); // the map goes with the fingers
   }
 
   private onUp = (e: PointerEvent): void => {

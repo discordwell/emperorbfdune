@@ -56,9 +56,12 @@ export type DialogEvent = keyof typeof ANNOUNCEMENTS;
 
 const FIRST_LINES: DialogEvent[] = ['buildingStarted', 'training', 'constructionComplete', 'unitReady', 'insufficientFunds', 'cannotBuild', 'upgrading'];
 const WAIT_AT_MOST = 6;
+/** So long a line lets a unit finish. Then both speak, as in the original. */
+const PATIENCE = 1.5;
 const BREATH = 0.35;
 /** From here on a line cuts off a unit that is speaking. */
 const URGENT = 6;
+const VOLUME = 0.8;
 
 export class Announcer {
   private house: 'AT' | 'HK' | 'OR' = 'AT';
@@ -69,8 +72,8 @@ export class Announcer {
   private starting = false;
   private waiting: ReturnType<typeof setTimeout> | null = null;
 
-  /** `unitTalks` tells for how many seconds a unit still speaks, and silences it when asked to. */
-  constructor(private mixer: Mixer, private messages: Map<string, string>, private isMuted: () => boolean, private unitTalks: (silence: boolean) => number) {}
+  /** They tell for how many seconds somebody else still speaks; a unit is silenced when asked to. */
+  constructor(private mixer: Mixer, private messages: Map<string, string>, private isMuted: () => boolean, private others: { story: () => number; unit: (silence: boolean) => number }) {}
 
   setPlayerFaction(prefix: string): void {
     if (prefix === 'AT' || prefix === 'HK' || prefix === 'OR') this.house = prefix;
@@ -106,23 +109,23 @@ export class Announcer {
   private async next(): Promise<void> {
     if (this.speaking || this.starting) return;
     if (this.queue.length === 0) return;
-    const wait = this.unitTalks(ANNOUNCEMENTS[this.queue[0].event].priority >= URGENT);
+    const now = performance.now() / 1000;
+    const { event, asked } = this.queue[0];
+    const wait = Math.max(this.others.story(), Math.min(asked + PATIENCE - now, this.others.unit(ANNOUNCEMENTS[event].priority >= URGENT)));
     if (wait > 0) {
       this.waiting ??= setTimeout(() => { this.waiting = null; void this.next(); }, wait * 1000);
       return;
     }
-    const now = performance.now() / 1000;
     const item = this.queue.shift()!;
     const line = ANNOUNCEMENTS[item.event] as Announcement;
     const path = this.pathOf(item.event);
     const name = `say:${item.event}`;
     if (now - item.asked > WAIT_AT_MOST && line.priority < 8) { this.mixer.note(name, 'late'); return this.next(); }
     this.starting = true;
-    const spoken = path ? await this.mixer.speak(path, 0.95) : null;
+    const spoken = path ? await this.mixer.speak(path, VOLUME, 'announcer') : null;
     this.starting = false;
     if (!spoken) { this.mixer.note(name, this.mixer.ctx.state === 'running' ? 'missing' : 'locked', path ?? ''); return this.next(); }
-    this.mixer.note(name, 'played', path ?? '', 0.95);
-    this.mixer.duck(spoken.seconds);
+    this.mixer.note(name, 'played', path ?? '', VOLUME);
     this.lastSaid.set(item.event, now);
     const done = (): void => {
       if (this.timer) clearTimeout(this.timer);
@@ -133,9 +136,6 @@ export class Announcer {
     this.speaking = { priority: line.priority, stop: () => { spoken.stop(); this.timer && clearTimeout(this.timer); this.timer = setTimeout(done, 120); } };
     this.timer = setTimeout(done, (spoken.seconds + BREATH) * 1000);
   }
-
-  /** Speaks, or is about to: units keep quiet, or a player who clicks on and on would never hear it. */
-  get busy(): boolean { return this.speaking !== null || this.starting || this.queue.length > 0; }
 
   reset(): void {
     this.queue = [];

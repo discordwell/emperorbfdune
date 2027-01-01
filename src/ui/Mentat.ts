@@ -1,9 +1,10 @@
 import type { BuildingDef } from '../config/BuildingDefs';
 import { getDisplayName, getFactionName, getShortName } from '../config/DisplayNames';
 import { opens, purposeOfBuilding, purposeOfUnit } from '../config/Purpose';
-import { primaryTurretName, type GameRules } from '../config/RulesParser';
+import type { GameRules } from '../config/RulesParser';
 import type { GameContext } from '../core/GameContext';
 import type { UnitDef } from '../config/UnitDefs';
+import { mainWeapon } from '../simulation/combat/Arsenal';
 import { SIDE_IDS, HOUSE_IDS, type HouseId, type SideId } from '../config/skirmish';
 import { el } from './dom';
 import { emblem } from './emblem';
@@ -48,7 +49,7 @@ export function showMentat({ gameRules: rules, pictures, house, productionSystem
     const title = el('h3');
     title.textContent = getDisplayName(name);
     const facts: Fact[] = [
-      ['Cost', productionSystem.getAdjustedCost(0, name, building !== undefined)], ['Health', def.health], ['Armour', def.armour], ['Build time', `${Math.round(def.buildTime / 25)} s`],
+      ['Cost', productionSystem.getAdjustedCost(0, name, building !== undefined)], ['Health', def.health], ['Armour', def.armour], ['Build time', `${Math.round(productionSystem.getBuildTime(0, def) / 25)} s`],
       ...(unit ? [['Speed', unit.speed.toFixed(1)] as Fact] : []), ['Sight', `${def.viewRange} tiles`],
       ...(building && building.powerGenerated > 0 ? [['Power', `+${building.powerGenerated}`] as Fact] : []),
       ...(building && building.powerUsed > 0 ? [['Power', `−${building.powerUsed}`] as Fact] : []),
@@ -56,7 +57,7 @@ export function showMentat({ gameRules: rules, pictures, house, productionSystem
     const does = unit ? [purposeOfUnit(rules, unit), skills(unit)] : building ? [weaponOfPalace(rules, name) || purposeOfBuilding(rules, building), ...linesOf(building)] : [];
     sheet.replaceChildren(
       el('header', '', [picture, el('div', '', [title, ...does.filter(Boolean).map((line, i) => el('p', i ? 'label' : '', line))])]),
-      table(facts), ...weapon(rules, def.turretAttach),
+      table(facts), ...weapon(rules, def),
     );
   };
 
@@ -85,10 +86,10 @@ function table(facts: Fact[]): HTMLElement {
 }
 
 /** What it shoots with, and how well that goes through each armour. */
-function weapon(rules: GameRules, turretAttach: string): HTMLElement[] {
-  const turret = turretAttach ? rules.turrets.get(primaryTurretName(turretAttach)) : undefined;
-  const bullet = turret && rules.bullets.get(turret.bullet);
-  if (!turret || !bullet) return [];
+function weapon(rules: GameRules, def: UnitDef | BuildingDef): HTMLElement[] {
+  const gun = mainWeapon(rules, def);
+  if (!gun) return [];
+  const { turret, bullet } = gun;
   const facts: Fact[] = [
     ['Damage', bullet.damage], ['Range', `${bullet.maxRange} tiles`],
     ...(turret.reloadCount > 0 ? [['Shots', `${(25 / turret.reloadCount).toFixed(1)} a second`] as Fact] : []),

@@ -8,8 +8,10 @@ import { TerrainType } from '../rendering/TerrainRenderer';
 import type { SeenBuilding } from '../rendering/Remembered';
 import { sellPrice } from '../simulation/Deaths';
 import { NEUTRAL } from '../simulation/Diplomacy';
+import { poolRadius } from '../simulation/Hazards';
 import { tileToWorld, worldToTile } from '../utils/MathUtils';
 import { actsOf } from './acts';
+import { weaponOfPalace } from './PalaceWeapon';
 import { relationOf, sideLabel, sideName } from './Sides';
 import { tooltip } from './Tooltip';
 
@@ -26,6 +28,7 @@ const GROUND: Partial<Record<TerrainType, string>> = {
   [TerrainType.Dunes]: 'Dust bowl',
   [TerrainType.Ramp]: 'Ramp',
 };
+const POISON = { inkvine: 'Ink vine: poisons men', burning: 'Burning ink vine: burns men', fallout: 'Fallout: poisons all who stand in it' };
 const BUILDING_GROUND = [TerrainType.Rock, TerrainType.ConcreteSlab, TerrainType.NBRock];
 /** World units round a crate in which the pointer finds it */
 const CRATE = 2.5;
@@ -72,7 +75,7 @@ export class Hover {
     if (!def) return '';
     const owner = Owner.playerId[eid], share = Health.max[eid] > 0 ? Health.current[eid] / Health.max[eid] : 1;
     const rank = hasComponent(game.getWorld(), Veterancy, eid) ? RANKS[Veterancy.rank[eid]] ?? '' : '';
-    const use = unit ? purposeOfUnit(gameRules, unit) : building ? purposeOfBuilding(gameRules, building) : '';
+    const use = unit ? purposeOfUnit(gameRules, unit) : building ? weaponOfPalace(gameRules, building.name) || purposeOfBuilding(gameRules, building) : '';
     return `<b>${getShortName(def.name)}</b>`
       + (owner === 0 ? '' : this.side(owner))
       + row([share < 0.995 ? `${percent(share)} health` : '', rank].filter(Boolean).join(', '))
@@ -115,6 +118,8 @@ export class Hover {
     if (fogOfWar.isEnabled() && !fogOfWar.isTileVisible(tx, tz)) return '';
     const { x, z } = tileToWorld(tx, tz), type = terrain.getTerrainType(tx, tz);
     if ([...crates.lying()].some(crate => Math.hypot(crate.x - x, crate.z - z) < CRATE)) return '<b>Crate</b><div class="row"><span>Send a unit there to open it</span></div>';
+    const pool = this.ctx.groundSplats.find(one => Math.hypot(one.x - x, one.z - z) < poolRadius(this.ctx, one.type));
+    if (pool) return POISON[pool.type];
     if (terrain.getSpice(tx, tz) > 0) return 'Spice';
     // Where one can build matters while a building waits for its place
     return BUILDING_GROUND.includes(type) && !finishedBuildings[0]?.length ? '' : GROUND[type] ?? '';

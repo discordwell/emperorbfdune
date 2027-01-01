@@ -3,26 +3,32 @@ import { isForSale, type UnitDef } from '../config/UnitDefs';
 import type { BuildingDef } from '../config/BuildingDefs';
 import { getShortName } from '../config/DisplayNames';
 import { opens, purposeOfBuilding, purposeOfUnit } from '../config/Purpose';
-import { primaryTurretName } from '../config/RulesParser';
 import { hurtsOwn } from '../config/WeaponDefs';
 import { EventBus } from '../core/EventBus';
 import { hasBase, orderBuild, orderFromGuild, orderUpgrade, whatIsMissing } from '../input/BaseControls';
 import { sideHousePrefixes } from '../core/CampaignSpawn';
+import { mainWeapon } from '../simulation/combat/Arsenal';
 import type { Line } from '../simulation/ProductionSystem';
 import { TILE_SIZE } from '../utils/MathUtils';
 import { GameConstants } from '../utils/Constants';
 import { button, el, setText } from './dom';
 import { glyph, type GlyphName } from './glyphs';
-import { weaponOfPalace } from './PalaceWeapon';
 import { byFinger } from './hand';
-import { keyLine, tooltip, whenHeld } from './Tooltip';
+import { isCompact } from './layout';
+import { weaponOfPalace } from './PalaceWeapon';
+import { explain, keyLine, tooltip, whenHeld } from './Tooltip';
 
-export type Tab = 'Buildings' | 'Infantry' | 'Units' | 'Starport';
-const TABS: Tab[] = ['Buildings', 'Infantry', 'Units', 'Starport'];
-const TAB_LABEL: Record<Tab, string> = { Buildings: 'Buildings', Infantry: 'Infantry', Units: 'Vehicles and aircraft', Starport: 'Starport' };
+/** The five of the original, in its order; they are always there and never change their places. */
+const TABS = ['Infantry', 'Units', 'Buildings', 'Upgrades', 'Starport'] as const;
+export type Tab = typeof TABS[number];
+const TAB_LABEL: Record<Tab, string> = { Infantry: 'Infantry', Units: 'Vehicles and aircraft', Buildings: 'Buildings', Upgrades: 'Upgrades', Starport: 'Starport' };
+/** Why a tab cannot be opened while it has nothing to show */
+const TAB_EMPTY: Partial<Record<Tab, string>> = { Upgrades: 'Nothing to upgrade now', Starport: 'Needs a Starport' }, NO_BASE = 'Needs a base';
 /** The first buttons of a tab. Other letters are orders, see input/Keys.ts. */
 const LETTERS = ['q', 'w', 'e', 'r', 'y', 'u'];
 const PLAYER = 0;
+/** Pixels between two buttons */
+const GAP = 5;
 
 type Kind = Line | 'offer' | 'upgrade';
 interface Entry { key: string; kind: Kind; type: string; label: string }
@@ -35,9 +41,11 @@ interface TileView {
   price: string;
   progress: number;
   queued: number;
-  repeat: boolean;
+  /** The sign at the top left: again and again, or an upgrade */
+  marked: boolean;
 }
-interface Tile { entry: Entry; root: HTMLButtonElement; note: HTMLElement; price: HTMLElement; bar: HTMLElement; pct: HTMLElement; count: HTMLElement; again: HTMLElement; signature: string; view: TileView | null }
+interface Tile { entry: Entry; root: HTMLButtonElement; note: HTMLElement; price: HTMLElement; clock: HTMLElement; count: HTMLElement; again: HTMLElement; signature: string; view: TileView | null }
+interface TabView { root: HTMLButtonElement; count: HTMLElement; clock: HTMLElement }
 
 const isLine = (kind: Kind): kind is Line => kind === 'building' || kind === 'infantry' || kind === 'vehicle';
 const click = (): void => EventBus.emit('ui:sound', { cue: 'click' });
@@ -45,14 +53,16 @@ const click = (): void => EventBus.emit('ui:sound', { cue: 'click' });
 /** What can be built, in tabs. It looks at the rules and changes nothing: what is pressed becomes an order. */
 export class Sidebar {
   private tab: Tab = 'Buildings';
-  private tabButtons = new Map<Tab, { root: HTMLButtonElement; count: HTMLElement }>();
+  /** On a phone the list goes away with a tap on its own tab. */
+  private isOpen = true;
+  private tabs = new Map<Tab, TabView>();
   private grid = el('div');
   private more: HTMLElement;
   private tiles: Tile[] = [];
   private entriesKey = '';
   /** Marked because it leads on: for the line for beginners, or for a moment because a message led here */
   private suggested: string | null = null;
-  private pointed = { type: '', until: 0 };
+  private pointed = { key: '', until: 0 };
   /** Under the mouse, or held by a finger: then its tip stays until the next touch */
   private hovered: Tile | null = null;
   private pointer = { x: 0, y: 0 };
@@ -64,21 +74,23 @@ export class Sidebar {
     const { house, setup: { battle } } = ctx;
     this.houses = [house.prefix, ...(battle ? sideHousePrefixes(battle) : house.subhouse ? [house.subhouse.prefix] : [])];
     const container = document.getElementById('sidebar')!;
-    const tabs = el('div');
-    tabs.id = 'tabs';
+    const row = el('div');
+    row.id = 'tabs';
     for (const tab of TABS) {
-      const count = el('span', 'count');
-      const root = button('tab', [el('span', '', glyph(tab.toLowerCase() as GlyphName, 26)), count], () => { click(); this.openTab(tab); });
+      const count = el('span', 'count'), clock = el('i', 'clock');
+      const root = button('tab', [clock, el('span', '', glyph(tab.toLowerCase() as GlyphName, 28)), count], () => this.pressTab(tab));
+      root.dataset.tab = tab;
       root.setAttribute('aria-label', TAB_LABEL[tab]);
-      root.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') tooltip.get().show(`<b>${TAB_LABEL[tab]}</b>${keyLine('Z')}`, e.clientX, e.clientY, 'left'); });
-      root.addEventListener('pointerleave', () => tooltip.get().hide());
-      this.tabButtons.set(tab, { root, count });
-      tabs.appendChild(root);
+      const tip = (): string => `<b>${TAB_LABEL[tab]}</b>${this.isEmpty(tab) ? `<div class="no">${this.whyEmpty(tab)}</div>` : keyLine('Z')}`;
+      explain(root, tip, 'column');
+      this.tabs.set(tab, { root, count, clock });
+      row.appendChild(root);
     }
     this.grid.id = 'grid';
     this.more = button('more', '', () => this.grid.scrollBy({ top: this.grid.clientHeight, behavior: 'smooth' }));
     this.grid.addEventListener('scroll', () => this.fit(), { passive: true });
-    container.replaceChildren(tabs, el('div', 'stack', [this.grid, this.more]));
+    window.addEventListener('resize', () => this.fit());
+    container.replaceChildren(row, el('div', 'stack', [this.grid, this.more]));
     window.addEventListener('pointerdown', this.onPress, true);
   }
 
@@ -89,6 +101,19 @@ export class Sidebar {
     if ((e.target as HTMLElement).id === 'game-canvas') e.stopPropagation();
   };
 
+
+  private pressTab(tab: Tab): void {
+    if (this.isEmpty(tab)) {
+      EventBus.emit('ui:sound', { cue: 'denied' });
+      this.ctx.selectionPanel.addMessage(this.whyEmpty(tab));
+      return;
+    }
+    click();
+    this.isOpen = !isCompact() || this.tab !== tab || !this.isOpen;
+    this.openTab(tab);
+    this.refresh();
+  }
+
   openTab(tab: Tab): void {
     if (this.tab === tab) return;
     this.tab = tab;
@@ -96,57 +121,61 @@ export class Sidebar {
     this.refresh();
   }
 
-  /** Opens the tab with this button and marks it for a while. */
-  point(type: string): void {
-    this.pointed = { type, until: performance.now() + 4000 };
-    this.openTab(this.tabOf(type));
+  /** Opens the tab with this button and marks it for a while. Its key is the name of what it makes, or that of a building behind `up:`. */
+  point(key: string): void {
+    this.pointed = { key, until: performance.now() + 4000 };
+    this.isOpen = true;
+    this.openTab(this.tabOf(key));
     this.refresh();
-    this.tiles.find(({ entry }) => entry.type === type)?.root.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+    this.tiles.find(({ entry }) => entry.key === key)?.root.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
   }
 
   /** Does what pressing its button does, and shows which one that is. */
   start(type: string, count = 1): void {
     this.point(type);
-    const tile = this.tiles.find(({ entry }) => entry.type === type && entry.kind !== 'upgrade');
+    const tile = this.tiles.find(({ entry }) => entry.key === type);
     if (tile) this.press(tile, count);
   }
 
+  /** The same for the upgrade of a building. */
+  upgrade(type: string): void {
+    this.point(`up:${type}`);
+    const tile = this.tiles.find(({ entry }) => entry.key === `up:${type}`);
+    if (tile) this.press(tile, 1);
+  }
+
   /** Marks the button that leads on, or the way to it, without opening anything. */
-  suggest(type: string | null): void { this.suggested = type; }
+  suggest(key: string | null): void { this.suggested = key; }
 
-  private tabOf(type: string): Tab { return this.ctx.gameRules.buildings.has(type) ? 'Buildings' : this.ctx.pictures.tabOf(type) as Tab; }
+  private tabOf(key: string): Tab { return key.startsWith('up:') ? 'Upgrades' : this.ctx.gameRules.buildings.has(key) ? 'Buildings' : this.ctx.pictures.tabOf(key) as Tab; }
 
-  private isMarked({ type, kind }: Entry): boolean {
-    return kind !== 'upgrade' && (type === this.suggested || (type === this.pointed.type && performance.now() < this.pointed.until));
+  private isMarked({ key }: Entry): boolean {
+    return key === this.suggested || (key === this.pointed.key && performance.now() < this.pointed.until);
   }
 
   nextTab(): void {
-    const open = TABS.filter((tab) => this.tabButtons.get(tab)!.root.style.display !== 'none');
-    this.openTab(open[(open.indexOf(this.tab) + 1) % open.length]);
+    const open = TABS.filter((tab) => !this.isEmpty(tab));
+    if (open.length > 0) this.openTab(open[(open.indexOf(this.tab) + 1) % open.length]);
   }
+
+  private whyEmpty(tab: Tab): string { return hasBase(this.ctx) && TAB_EMPTY[tab] || NO_BASE; }
+
+  /** Without a base there is nothing, the guild has a list only for who has a starport, and upgrades come to an end. */
+  private isEmpty(tab: Tab): boolean {
+    return !hasBase(this.ctx) || (tab === 'Starport' ? this.offers().length === 0 : tab === 'Upgrades' && this.upgradable().length === 0);
+  }
+
+  private offers(): Offer[] { return this.ctx.productionSystem.getStarportOffers(this.ctx.house.prefix, PLAYER); }
 
   /** Bring tabs and buttons in line with the game. Cheap: nothing is rebuilt unless the list changed. */
   refresh(): void {
-    const { productionSystem, house, buildingPlacement } = this.ctx;
-    document.body.classList.toggle('no-base', !!this.ctx.setup.battle && !hasBase(this.ctx));
-    const offers = productionSystem.getStarportOffers(house.prefix, PLAYER), waiting = buildingPlacement.waiting().length, hand = buildingPlacement.describe();
-    if (this.tab === 'Starport' && offers.length === 0) this.tab = 'Buildings';
-    const counts: Record<Tab, number> = {
-      Buildings: productionSystem.getQueue(PLAYER, true).length + waiting + (hand ? 1 : 0),
-      Infantry: productionSystem.getQueue(PLAYER, false, 'infantry').length,
-      Units: productionSystem.getQueue(PLAYER, false, 'vehicle').length,
-      Starport: productionSystem.getShips(PLAYER).reduce((sum, ship) => sum + ship.goods.length, 0),
-    };
-    for (const [tab, view] of this.tabButtons) {
-      view.root.classList.toggle('on', tab === this.tab);
-      view.root.classList.toggle('here', tab !== this.tab && this.suggested !== null && this.tabOf(this.suggested) === tab);
-      view.root.classList.toggle('call', tab === 'Buildings' && tab !== this.tab && waiting > 0);
-      view.root.style.display = tab === 'Starport' && offers.length === 0 ? 'none' : '';
-      view.count.style.display = counts[tab] > 0 ? '' : 'none';
-      setText(view.count, String(counts[tab]));
-    }
+    const offers = this.offers();
+    if (this.isEmpty(this.tab)) this.tab = 'Buildings';
+    document.body.classList.toggle('list-open', this.isOpen);
+    document.body.classList.toggle('no-base', !hasBase(this.ctx));
+    for (const [tab, view] of this.tabs) this.paintTab(tab, view);
 
-    const entries = this.entries(offers);
+    const entries = this.entries(this.tab);
     const key = this.tab + entries.map((e) => e.key).join('|');
     if (key !== this.entriesKey) {
       this.entriesKey = key;
@@ -161,46 +190,65 @@ export class Sidebar {
     if (this.hovered) this.showTooltip(this.hovered);
   }
 
-  /** Whole rows only, and a line that says how many buttons are further down. */
-  private fit(): void {
-    const first = this.tiles[0]?.root;
-    const row = (first?.offsetHeight ?? 0) + 4;
-    if (this.isRow() || row <= 4) { this.grid.style.maxHeight = ''; this.more.style.display = 'none'; return; }
-    const rows = Math.ceil(this.tiles.length / 3);
-    const room = this.grid.parentElement!.clientHeight;
-    const fits = rows * row - 4 <= room ? rows : Math.max(1, Math.floor((room - 20 + 4) / row));
-    this.grid.style.maxHeight = `${fits * row - 4}px`;
-    const below = this.tiles.length - 3 * (fits + Math.round(this.grid.scrollTop / row));
-    this.more.style.display = rows > fits ? '' : 'none';
-    this.more.style.visibility = below > 0 ? '' : 'hidden';
-    setText(this.more, `${below} more below`);
+  /** Lit when there is something to have, with the clock of what is in work, and calling while a finished building waits. */
+  private paintTab(tab: Tab, { root, count, clock }: TabView): void {
+    const { productionSystem, buildingPlacement } = this.ctx;
+    const line = tab === 'Buildings' ? 'building' : tab === 'Infantry' ? 'infantry' : tab === 'Units' ? 'vehicle' : null;
+    const queue = line ? productionSystem.getQueue(PLAYER, line === 'building', line === 'building' ? undefined : line) : [];
+    const waiting = tab === 'Buildings' ? buildingPlacement.waiting().length : 0, inHand = tab === 'Buildings' && buildingPlacement.describe() ? 1 : 0;
+    const ships = tab === 'Starport' ? productionSystem.getShips(PLAYER).reduce((sum, ship) => sum + ship.goods.length, 0) : 0;
+    const upgrades = tab === 'Upgrades' ? this.upgradable().map((name) => productionSystem.getUpgradeProgress(PLAYER, name)?.progress ?? 0).filter((progress) => progress > 0) : [];
+    const isShown = tab === this.tab && (this.isOpen || !isCompact()), number = queue.length + waiting + inHand + ships;
+    root.classList.toggle('on', isShown);
+    root.classList.toggle('off', line ? !this.entries(tab).some(({ type }) => !whatIsMissing(this.ctx, type, line === 'building')) : this.isEmpty(tab));
+    root.classList.toggle('call', !isShown && waiting > 0);
+    root.classList.toggle('here', !isShown && this.suggested !== null && this.tabOf(this.suggested) === tab);
+    clock.style.setProperty('--done', `${Math.round((queue[0]?.progress ?? Math.max(0, ...upgrades)) * 100)}%`);
+    count.style.display = number > 0 ? '' : 'none';
+    setText(count, String(number));
   }
 
-  /** On an upright phone the buttons stand in one row, which scrolls sideways. */
-  private isRow(): boolean { return getComputedStyle(this.grid).display !== 'grid'; }
+  /** Whole rows only, and a button that says how many are further down. On a phone the next row looks out from below instead. */
+  private fit(): void {
+    const { grid, more } = this, first = this.tiles[0]?.root;
+    const row = (first?.offsetHeight ?? 0) + GAP;
+    grid.classList.toggle('goes-on', grid.scrollTop + grid.clientHeight < grid.scrollHeight - 8 || grid.scrollLeft + grid.clientWidth < grid.scrollWidth - 8);
+    if (isCompact() || row <= GAP) { grid.style.maxHeight = ''; more.style.display = 'none'; return; }
+    const rows = Math.ceil(this.tiles.length / 3);
+    const room = grid.parentElement!.clientHeight;
+    const fits = rows * row + GAP <= room ? rows : Math.max(1, Math.floor((room - 26 - GAP) / row));
+    grid.style.maxHeight = `${fits * row + GAP}px`;
+    const below = this.tiles.length - 3 * (fits + Math.round(grid.scrollTop / row));
+    more.style.display = rows > fits ? '' : 'none';
+    more.style.visibility = below > 0 ? '' : 'hidden';
+    setText(more, `${below} more below`);
+  }
 
   // --- What is on offer --------------------------------------------------------
 
-  private entries(offers: Offer[]): Entry[] {
-    const { gameRules, pictures, productionSystem } = this.ctx;
-    if (this.tab === 'Starport') return offers.map(({ name }) => ({ key: `offer:${name}`, kind: 'offer', type: name, label: getShortName(name) }));
-    if (this.tab !== 'Buildings') {
-      const kind = this.tab === 'Infantry' ? 'infantry' : 'vehicle';
-      return this.sorted([...gameRules.units].filter(([name, def]) =>
-        this.madeByUs(def) && def.offered && isForSale(def) && pictures.tabOf(name) === this.tab && !this.outOfReach(def)))
-        .map(([name]) => ({ key: name, kind, type: name, label: getShortName(name) }));
+  private entries(tab: Tab): Entry[] {
+    const { gameRules, pictures } = this.ctx;
+    if (!hasBase(this.ctx)) return [];
+    if (tab === 'Starport') return this.offers().map(({ name }) => ({ key: `offer:${name}`, kind: 'offer', type: name, label: getShortName(name) }));
+    if (tab === 'Upgrades') return this.upgradable().map((name) => ({ key: `up:${name}`, kind: 'upgrade', type: name, label: getShortName(name) }));
+    if (tab === 'Buildings') {
+      return this.sorted([...gameRules.buildings].filter(([name, def]) => this.ours(name) && def.offered && def.cost > 0 && !this.outOfReach(def)),
+        (name, def) => name.endsWith('ConYard') ? 2 : def.wall || def.aiDefence || def.turretAttach ? 1 : 0)
+        .map(([name]) => ({ key: name, kind: 'building', type: name, label: getShortName(name) }));
     }
-    const list: Entry[] = this.sorted([...gameRules.buildings].filter(([name, def]) => this.ours(name) && def.offered && def.cost > 0 && !this.outOfReach(def)),
-      (name, def) => name.endsWith('ConYard') ? 2 : def.wall || def.aiDefence || def.turretAttach ? 1 : 0)
-      .map(([name]) => ({ key: name, kind: 'building', type: name, label: getShortName(name) }));
-    // Upgrades come and go: they stand at the end, so that the others keep their places
-    for (const [name, count] of productionSystem.getPlayerBuildings(PLAYER) ?? []) {
+    const kind = tab === 'Infantry' ? 'infantry' : 'vehicle';
+    return this.sorted([...gameRules.units].filter(([name, def]) =>
+      this.madeByUs(def) && def.offered && isForSale(def) && pictures.tabOf(name) === tab && !this.outOfReach(def)))
+      .map(([name]) => ({ key: name, kind, type: name, label: getShortName(name) }));
+  }
+
+  /** The player's buildings that can become better. */
+  private upgradable(): string[] {
+    const { gameRules, productionSystem } = this.ctx;
+    return [...productionSystem.getPlayerBuildings(PLAYER) ?? []].filter(([name, count]) => {
       const def = gameRules.buildings.get(name);
-      if (count > 0 && def?.upgradable && !def.dockable && def.upgradeTechLevel <= productionSystem.getPlayerTechLevel(PLAYER) && !productionSystem.isUpgraded(PLAYER, name)) {
-        list.push({ key: `up:${name}`, kind: 'upgrade', type: name, label: getShortName(name) });
-      }
-    }
-    return list;
+      return count > 0 && def?.upgradable && !def.dockable && def.upgradeTechLevel <= productionSystem.getPlayerTechLevel(PLAYER) && !productionSystem.isUpgraded(PLAYER, name);
+    }).map(([name]) => name);
   }
 
   private sorted<T extends UnitDef | BuildingDef>(list: [string, T][], group: (name: string, def: T) => number = () => 0): [string, T][] {
@@ -224,13 +272,13 @@ export class Sidebar {
   // --- State of one button --------------------------------------------------------
 
   private view(entry: Entry, offers: Offer[]): TileView {
-    const view: TileView = { state: 'ok', note: '', price: '', progress: 0, queued: 0, repeat: false };
+    const view: TileView = { state: 'ok', note: '', price: '', progress: 0, queued: 0, marked: false };
     const { productionSystem, buildingPlacement, harvestSystem } = this.ctx, { type, kind } = entry;
     const money = Math.floor(harvestSystem.getSolaris(PLAYER));
     if (kind === 'upgrade') {
       const running = productionSystem.getUpgradeProgress(PLAYER, type), cost = productionSystem.getUpgradeCost(type);
       view.price = String(cost);
-      view.note = 'Upgrade';
+      view.marked = true;
       if (running) { view.state = 'busy'; view.progress = running.progress; } else if (cost > money) view.state = 'poor';
     } else if (kind === 'offer') {
       const offer = offers.find((o) => o.name === type);
@@ -245,10 +293,10 @@ export class Sidebar {
       const missing = whatIsMissing(this.ctx, type, kind === 'building'), cost = productionSystem.getAdjustedCost(PLAYER, type, kind === 'building');
       view.price = String(cost);
       view.queued = line.filter((item) => item.typeName === type).length;
-      view.repeat = kind !== 'building' && productionSystem.isOnRepeat(PLAYER, type);
+      view.marked = kind !== 'building' && productionSystem.isOnRepeat(PLAYER, type);
       if (this.isInHand(entry)) { view.state = 'held'; view.price = 'PLACING'; }
       else if (waiting > 0) { view.state = 'ready'; view.price = waiting > 1 ? `PLACE ${waiting}` : 'PLACE'; }
-      else if (line[0]?.typeName === type && line[0].waitsForMoney) { view.state = 'waits'; view.note = line[0].keptFor ? 'Waits its turn' : cost > money ? `${(cost - money).toLocaleString('en')} short` : 'Waits for money'; }
+      else if (line[0]?.typeName === type && line[0].waitsForMoney) { view.state = 'waits'; view.progress = line[0].progress; view.note = line[0].keptFor ? 'Waits its turn' : cost > money ? `${(cost - money).toLocaleString('en')} short` : 'Waits for money'; }
       else if (line[0]?.typeName === type) { view.state = 'busy'; view.progress = line[0].progress; }
       else if (missing) { view.state = 'locked'; view.note = missing; }
       // It can be ordered all the same, and waits for the money
@@ -265,17 +313,17 @@ export class Sidebar {
 
   private createTile(entry: Entry): Tile {
     const pic = el('div', 'pic');
+    // The same picture in colour: while it is in work it comes back like the hand of a clock goes round
+    const clock = el('div', 'pic done');
     const note = el('small');
     const name = el('div', 'name', [el('span', '', entry.label), note]);
     const price = el('div', 'price');
-    const bar = el('div', 'bar');
-    const pct = el('div', 'pct lift');
     const count = el('span', 'count');
-    const again = el('span', 'again', glyph('repeat', 16));
-    const root = button('tile', [pic, price, pct, el('div', 'bolt lift', glyph('lock', 22)), again, name, bar, count], (e) => this.press(tile, e.shiftKey ? 5 : 1, e.ctrlKey || e.metaKey, e.detail > 1));
-    const tile: Tile = { entry, root, note, price, bar, pct, count, again, signature: '', view: null };
+    const again = el('span', 'again', glyph(entry.kind === 'upgrade' ? 'upgrade' : 'repeat', 18));
+    const root = button('tile', [pic, clock, price, again, name, count], (e) => this.press(tile, e.shiftKey ? 5 : 1, e.ctrlKey || e.metaKey, e.detail > 1));
+    const tile: Tile = { entry, root, note, price, clock, count, again, signature: '', view: null };
     this.ctx.pictures.apply(entry.type, pic);
-    if (entry.kind === 'upgrade') root.appendChild(el('span', 'up', glyph('upgrade', 34)));
+    this.ctx.pictures.apply(entry.type, clock);
     root.dataset.type = entry.key;
     // Some phones send this for a finger that rests: that one gets the tip
     root.addEventListener('contextmenu', () => { if (!byFinger()) this.takeBack(tile); });
@@ -293,22 +341,18 @@ export class Sidebar {
 
   private paint(tile: Tile, view: TileView): void {
     tile.view = view;
-    const here = this.isMarked(tile.entry) ? ' here' : '', signature = `${view.state}|${view.note}|${view.price}|${view.queued}|${view.repeat}${here}`;
+    const here = this.isMarked(tile.entry) ? ' here' : '', signature = `${view.state}|${view.note}|${view.price}|${view.queued}|${view.marked}${here}`;
     if (signature !== tile.signature) {
       tile.signature = signature;
       tile.root.className = `tile ${view.state} ${tile.entry.kind}${here}`;
       setText(tile.note, view.note);
       setText(tile.price, view.price);
       setText(tile.count, tile.entry.kind === 'offer' ? `x${view.queued}` : String(view.queued));
-      // One that is being built shows its percentage; the number is for those that wait behind it
-      tile.count.style.display = view.queued > (view.state === 'busy' || view.state === 'waits' ? 1 : 0) ? '' : 'none';
-      tile.again.style.display = view.repeat ? '' : 'none';
+      tile.count.style.display = view.queued > 0 ? '' : 'none';
+      tile.again.style.display = view.marked ? '' : 'none';
       tile.root.setAttribute('aria-label', [tile.entry.label, view.price, view.note, view.state].filter(Boolean).join(', '));
     }
-    if (view.state === 'busy') {
-      tile.bar.style.transform = `scaleX(${view.progress.toFixed(3)})`;
-      setText(tile.pct, `${Math.floor(view.progress * 100)}%`);
-    }
+    if (view.state === 'busy' || view.state === 'waits') tile.clock.style.setProperty('--done', `${(view.progress * 100).toFixed(1)}%`);
   }
 
   // --- Pressing ------------------------------------------------------------------------
@@ -371,12 +415,10 @@ export class Sidebar {
 
   private showTooltip(tile: Tile): void {
     // Beside the panel, so that it never lies on the buttons
-    const left = document.getElementById('sidebar')!.getBoundingClientRect().right - this.grid.offsetWidth - 46;
-    const isHeld = tooltip.get().isHeld, { top, left: from } = tile.root.getBoundingClientRect();
-    if (!isHeld) tooltip.get().show(this.describe(tile), left, this.pointer.y - 30, 'left');
-    // Along the lower edge of a phone there is room only above all buttons
-    else if (this.isRow()) tooltip.get().show(this.describe(tile), from, document.getElementById('commands')!.getBoundingClientRect().top, 'above', this.footOf(tile));
-    else tooltip.get().show(this.describe(tile), left, top - 14, 'left', this.footOf(tile));
+    const { left } = document.getElementById(isCompact() ? 'grid' : 'hud')!.getBoundingClientRect(), box = tile.root.getBoundingClientRect(), isHeld = tooltip.get().isHeld;
+    if (left > 200) tooltip.get().show(this.describe(tile), left + 8, isHeld ? box.top - 14 : this.pointer.y - 30, 'left', isHeld ? this.footOf(tile) : null);
+    // Along the lower edge of a phone there is room only above
+    else tooltip.get().show(this.describe(tile), box.left, box.top, 'above', isHeld ? this.footOf(tile) : null);
   }
 
   private footOf(tile: Tile): HTMLElement | null {
@@ -406,7 +448,7 @@ export class Sidebar {
     const use = building ? weaponOfPalace(gameRules, type) || purposeOfBuilding(gameRules, building) : unit ? purposeOfUnit(gameRules, unit) : '';
     if (use) rows.push(`<div class="use">${use}</div>`);
     if (building) pair(this.openedBy(type, false));
-    const bullet = gameRules.bullets.get(gameRules.turrets.get(primaryTurretName(def.turretAttach))?.bullet ?? '');
+    const bullet = mainWeapon(gameRules, def)?.bullet;
     if (bullet && bullet.damage > 0) pair(`Range ${Math.round(bullet.maxRange * 2 / TILE_SIZE)}`, hurtsOwn(bullet) ? 'Hurts your own, too' : '');
     if ('powerGenerated' in def) {
       if (def.powerGenerated > 0) rows.push(`<div class="yes">Power +${def.powerGenerated}</div>`);

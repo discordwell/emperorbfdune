@@ -13,18 +13,18 @@ import { TILE_SIZE } from '../utils/MathUtils';
 
 type Rgb = [number, number, number];
 
-/** For a ground that was laid by hand, which has no colours of its own. Of these a map takes only the spice. */
+/** The violet map of the original's dial, with a little more between sand and rock. */
 const GROUND: Record<TerrainType, Rgb> = {
-  [TerrainType.Sand]: [184, 146, 92],
-  [TerrainType.Dunes]: [170, 130, 78],
-  [TerrainType.Rock]: [104, 82, 68],
-  [TerrainType.NBRock]: [118, 94, 76],
-  [TerrainType.InfantryRock]: [86, 72, 66],
-  [TerrainType.Ramp]: [140, 112, 84],
-  [TerrainType.Cliff]: [46, 36, 32],
-  [TerrainType.ConcreteSlab]: [150, 146, 138],
-  [TerrainType.SpiceLow]: [226, 124, 40],
-  [TerrainType.SpiceHigh]: [255, 104, 20],
+  [TerrainType.Sand]: [136, 82, 190],
+  [TerrainType.Dunes]: [108, 62, 152],
+  [TerrainType.Rock]: [78, 76, 130],
+  [TerrainType.NBRock]: [90, 84, 146],
+  [TerrainType.InfantryRock]: [62, 58, 104],
+  [TerrainType.Ramp]: [108, 86, 168],
+  [TerrainType.Cliff]: [36, 20, 66],
+  [TerrainType.ConcreteSlab]: [110, 110, 140],
+  [TerrainType.SpiceLow]: [226, 104, 60],
+  [TerrainType.SpiceHigh]: [255, 104, 30],
 };
 
 /** Sides of a script are red until it says otherwise, and red on the radar means an enemy. */
@@ -45,27 +45,31 @@ function dotColor(player: number): string {
   return lit;
 }
 
-/** Of the ground on the dial, on average, 0 to 255. */
-const BRIGHTNESS = 105;
-
 interface Point { x: number; z: number }
 interface Ping { x: number; z: number; color: string; born: number }
 
+/** Radius inside the ring of the frame, and what the corners of the map leave free to it; the whole dial is 1. See powerRing in ui/GameUI.ts. */
+const INSIDE = 0.825, REACH = 0.97;
+/** ms in which the beam goes round, in which an alarm closes in on its place, and for which it marks it */
+const BEAM = 1100, CLOSE_IN = 900, PING_STAYS = 3200;
+/** World units within which one alarm is enough while it lasts */
+const NEAR = 24;
+
 /**
  * The round radar. The map turns with the camera, so that up on the radar is always up on the
- * screen; the outline shows the ground that is really in view.
+ * screen; the pale patch is the ground that is really in view. The battlefield shines through the dial.
  */
 export class MinimapRenderer {
   private canvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
   private ctx = this.canvas.getContext('2d')!;
   private ground = document.createElement('canvas'); // One pixel for each tile
-  /** The colours of the map, as bright as the dial needs them; read once, by daylight. */
-  private overview: Float32Array | null | undefined;
   private fog = document.createElement('canvas');
   private pings: Ping[] = [];
   /** What a mission points at now, see ui/PlaceMarks.ts */
   places: readonly Point[] = [];
   private radarActive = false;
+  /** When the radar came on: then its beam goes round once and uncovers the map */
+  private wokeAt = -Infinity;
   private updates = 0;
   /** Of the fog that is painted now */
   private fogVersion = -1;
@@ -95,17 +99,10 @@ export class MinimapRenderer {
   isRadarActive(): boolean { return this.radarActive; }
 
   flashPing(x: number, z: number, color: string): void {
-    this.pings.push({ x, z, color, born: performance.now() });
+    const now = performance.now();
+    if (this.pings.some((ping) => ping.color === color && now - ping.born < PING_STAYS && Math.hypot(ping.x - x, ping.z - z) < NEAR)) return;
+    this.pings.push({ x, z, color, born: now });
     if (this.pings.length > 12) this.pings.shift();
-  }
-
-  private readGround(): Float32Array | null {
-    const colors = this.terrain.overview();
-    if (!colors) return null;
-    let sum = 0;
-    for (let i = 0; i < colors.length; i += 4) sum += colors[i] * 0.3 + colors[i + 1] * 0.59 + colors[i + 2] * 0.11;
-    const lift = Math.min(3, BRIGHTNESS / Math.max(1, sum / (colors.length / 4)));
-    return colors.map(value => value * lift);
   }
 
   private renderTerrain(): void {
@@ -114,16 +111,14 @@ export class MinimapRenderer {
     if (w <= 0 || h <= 0) return;
     this.ground.width = w;
     this.ground.height = h;
-    const overview = this.overview ??= this.readGround(), image = new ImageData(w, h);
+    const image = new ImageData(w, h);
     for (let tz = 0, i = 0; tz < h; tz++) {
       for (let tx = 0; tx < w; tx++, i += 4) {
         const spice = Math.min(1, this.terrain.getSpice(tx, tz));
-        const type = this.terrain.getTerrainType(tx, tz);
-        const base = overview && type !== TerrainType.ConcreteSlab ? overview.subarray(i, i + 3) : GROUND[type] ?? [0, 0, 0];
-        const dark = overview && type === TerrainType.Cliff ? 0.6 : 1;
+        const base = GROUND[this.terrain.getTerrainType(tx, tz)] ?? [0, 0, 0];
         const rich = GROUND[TerrainType.SpiceHigh];
         const k = spice > 0 ? 0.55 + 0.45 * spice : 0;
-        for (let c = 0; c < 3; c++) image.data[i + c] = dark * (base[c] + (rich[c] - base[c]) * k);
+        for (let c = 0; c < 3; c++) image.data[i + c] = base[c] + (rich[c] - base[c]) * k;
         image.data[i + 3] = 255;
       }
     }
@@ -149,7 +144,7 @@ export class MinimapRenderer {
     const h = this.terrain.getMapHeight() * TILE_SIZE;
     const size = this.canvas.width;
     const turn = this.sceneManager.getCameraRotation();
-    return { size, scale: size * 0.97 / Math.hypot(w, h), cos: Math.cos(turn), sin: Math.sin(turn), w, h };
+    return { size, scale: size * INSIDE * REACH / Math.hypot(w, h), cos: Math.cos(turn), sin: Math.sin(turn), w, h };
   }
 
   /** The place under a point of the window. */
@@ -166,14 +161,27 @@ export class MinimapRenderer {
 
   update(world: World): void {
     if (this.updates++ % 125 === 0) this.renderTerrain();
-    if (this.updates % 25 === 1) this.radarActive = this.hasRadar(world);
+    if (this.updates % 25 === 1) {
+      const isOn = this.hasRadar(world);
+      // Not for one that is there from the beginning
+      if (isOn && !this.radarActive && this.updates > 25) this.wokeAt = performance.now();
+      this.radarActive = isOn;
+    }
     if (this.updates % 5 === 1) this.renderFog();
     const size = Math.round(this.canvas.clientWidth * Math.min(window.devicePixelRatio || 1, 2));
     if (size > 0 && this.canvas.width !== size) this.canvas.width = this.canvas.height = size;
     const { ctx } = this;
     const f = this.frame();
+    const middle = f.size / 2;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = '#14100d';
+    ctx.clearRect(0, 0, f.size, f.size);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(middle, middle, middle * INSIDE, 0, Math.PI * 2);
+    ctx.clip();
+    const glass = ctx.createRadialGradient(middle, middle, 0, middle, middle, middle * INSIDE);
+    for (const [at, strength] of this.radarActive ? [[0, 0.86], [1, 0.74]] : [[0, 0.62], [0.6, 0.5], [1, 0.3]]) glass.addColorStop(at, `rgba(7, 6, 16, ${strength})`);
+    ctx.fillStyle = glass;
     ctx.fillRect(0, 0, f.size, f.size);
     const dot = f.size / 176;
     const at = (x: number, z: number): [number, number] => {
@@ -181,8 +189,32 @@ export class MinimapRenderer {
       const dz = (z - f.h / 2) * f.scale;
       return [f.size / 2 + dx * f.cos - dz * f.sin, f.size / 2 + dx * f.sin + dz * f.cos];
     };
-    if (!this.radarActive) { this.drawOffline(f.size); this.drawPlaces(at, dot); return; }
+    // Without an Outpost the dial is empty, as in the original, but for what a mission points at
+    if (this.radarActive) {
+      const turn = (performance.now() - this.wokeAt) / BEAM;
+      if (turn < 1) this.drawBeam(middle, turn * Math.PI * 2 - Math.PI / 2);
+      this.drawMap(world, f, at, dot);
+    } else this.drawPlaces(at, dot);
+    ctx.restore();
+  }
 
+  /** What is drawn after it shows only where the beam has been. */
+  private drawBeam(middle: number, angle: number): void {
+    const { ctx } = this;
+    const light = ctx.createConicGradient(angle - 0.7, middle, middle);
+    light.addColorStop(0, 'rgba(60, 235, 150, 0)');
+    light.addColorStop(0.11, 'rgba(60, 235, 150, .75)');
+    light.addColorStop(0.112, 'rgba(60, 235, 150, 0)');
+    ctx.fillStyle = light;
+    ctx.fillRect(0, 0, middle * 2, middle * 2);
+    ctx.beginPath();
+    ctx.moveTo(middle, middle);
+    ctx.arc(middle, middle, middle, -Math.PI / 2, angle - 0.25);
+    ctx.clip();
+  }
+
+  private drawMap(world: World, f: ReturnType<MinimapRenderer['frame']>, at: (x: number, z: number) => [number, number], dot: number): void {
+    const { ctx } = this;
     ctx.setTransform(f.cos, f.sin, -f.sin, f.cos, f.size / 2, f.size / 2);
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(this.ground, -f.w * f.scale / 2, -f.h * f.scale / 2, f.w * f.scale, f.h * f.scale);
@@ -251,14 +283,25 @@ export class MinimapRenderer {
       ctx.lineTo(x + dot, y - 3.5 * dot);
       ctx.fill();
     }
-    const now = performance.now();
-    this.pings = this.pings.filter((ping) => now - ping.born < 2400);
+    this.drawPings(at, dot);
+  }
+
+  /** A square that turns and closes in on the place, as the original draws an alarm. */
+  private drawPings(at: (x: number, z: number) => [number, number], dot: number): void {
+    const { ctx } = this, now = performance.now();
+    this.pings = this.pings.filter((ping) => now - ping.born < PING_STAYS);
     for (const ping of this.pings) {
-      const t = ((now - ping.born) % 800) / 800;
-      ctx.globalAlpha = 1 - t;
-      ring(ping.x, ping.z, (3 + t * 15) * dot, ping.color, 2.4);
+      const age = now - ping.born, far = Math.max(0, 1 - age / CLOSE_IN) ** 2, half = (5 + far * 60) * dot;
+      const [x, y] = at(ping.x, ping.z);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(far * 2.4);
+      ctx.globalAlpha = age < CLOSE_IN ? 1 : Math.min(1, (PING_STAYS - age) / 600) * (Math.floor(age / 250) % 2 ? 0.45 : 1);
+      ctx.strokeStyle = ping.color;
+      ctx.lineWidth = 1.8 * dot;
+      ctx.strokeRect(-half, -half, half * 2, half * 2);
+      ctx.restore();
     }
-    ctx.globalAlpha = 1;
   }
 
   /** A whirl of pale sand where the storm is, two arms that turn round it. */
@@ -303,7 +346,6 @@ export class MinimapRenderer {
       ctx.arc(x, y, radius * dot, 0, Math.PI * 2);
       ctx.stroke();
     }
-    ctx.globalAlpha = 1;
   }
 
   /** The four corners of the screen, projected on the ground. */
@@ -312,29 +354,13 @@ export class MinimapRenderer {
     const corners = [[0, 0], [w, 0], [w, h], [0, h]].map(([x, y]) => this.sceneManager.screenToWorld(x, y) ?? (y === 0 ? this.sceneManager.screenToWorld(x, h * 0.2) : null));
     if (corners.some((c) => c === null)) return;
     const { ctx } = this;
-    ctx.strokeStyle = '#fff6df';
-    ctx.lineWidth = 1.4 * dot;
     ctx.beginPath();
     for (const corner of corners) ctx.lineTo(...at(corner!.x, corner!.z));
     ctx.closePath();
+    ctx.fillStyle = 'rgba(255, 226, 205, .3)';
+    ctx.fill();
+    ctx.strokeStyle = '#fff1d8';
+    ctx.lineWidth = 1.1 * dot;
     ctx.stroke();
-  }
-
-  private drawOffline(size: number): void {
-    const { ctx } = this;
-    const middle = size / 2;
-    ctx.strokeStyle = '#f7eedb26';
-    ctx.lineWidth = size / 176;
-    for (const r of [0.17, 0.32]) {
-      ctx.beginPath();
-      ctx.arc(middle, middle, size * r, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    ctx.fillStyle = '#c3b69e';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = `600 ${Math.round(size * 0.085)}px ${getComputedStyle(document.body).fontFamily}`;
-    ctx.fillText('Radar needs', middle, middle - size * 0.05);
-    ctx.fillText('an Outpost', middle, middle + size * 0.05);
   }
 }

@@ -16,6 +16,20 @@ export const NOBODY: Culprit = { eid: -1, owner: 255 };
  * walk of ten seconds costs a whole building, so guards must be able to stop them.
  */
 export const PACE = { intruders: 1, units: 0.4, turrets: 0.2, buildings: 0.055 };
+
+/** What the guns of a unit or turret do, as shares of rules.txt; what is not named stays as it is there. */
+export interface Correction {
+  damage?: number;
+  /** Radius of the blast. */
+  blast?: number;
+  reach?: number;
+  /** Time from one salvo to the next. */
+  pause?: number;
+}
+/** Deliberate departures from rules.txt, so that no one unit decides every battle: as few as can be, each with its reason in a line. */
+export const CORRECTIONS: Record<string, Correction> = {};
+/** Share of a rank's bonus on damage and armour that counts, and whether an improved Atreides barracks sends its men out with the first rank. */
+export const RANKS = { damage: 1, armour: 1, trained: true };
 /** So long after a hit something is under fire. */
 const UNDER_FIRE = 75;
 

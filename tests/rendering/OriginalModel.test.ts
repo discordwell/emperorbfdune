@@ -3,8 +3,9 @@ import { join } from 'path';
 import { describe, expect, it } from 'vitest';
 import { readTga } from '../../src/import/formats/tga';
 import { readXbf } from '../../src/import/formats/xbf';
-import { readFxData } from '../../src/rendering/original/FxData';
+import { ONCE, readFxData } from '../../src/rendering/original/FxData';
 import { OriginalModel } from '../../src/rendering/original/OriginalModel';
+import { isLamp } from '../../src/rendering/Particles';
 
 const FILES = 'extracted/3DDATA0001';
 
@@ -79,6 +80,31 @@ describe.skipIf(!existsSync(FILES))('The original models', () => {
     const flamer = model('Units', 'HK_Flamer_H0.xbf');
     for (const clip of ['Stationary', 'Idle 0', 'Move', 'Fire 0']) expect(isShown(flamer, 'flamer', clip), clip).toBe(true);
     expect(isShown(model('Units', 'AT_Minotaurus_H0.xbf'), 'at_min_gun01', 'Move Stop')).toBe(true);
+  });
+
+  it('burst as often as their makers meant: a shell hits once, a chimney has one flame at a time, a lamp burns steadily', () => {
+    const emitters = (folder: string, name: string) => readFxData(readXbf(find(folder, name)).extra).emitters;
+    expect(emitters('Explosion', 'shellhit.xbf').find(({ size }) => size === 32)).toMatchObject({ count: 2, wait: ONCE, life: 21, brake: 0 });
+    const flame = emitters('Buildings', 'HK_Factory_H0.xbf').find(({ texture }) => texture === '!sess')!;
+    expect(flame.wait + 1).toBe(flame.life);
+    expect(emitters('Explosion', 'BigExplosion.xbf').find(({ texture }) => texture === '!%Bru')).toMatchObject({ mode: 'flat', speed: 15, colorAfter: 1, growAfter: 1 });
+    expect(emitters('Buildings', 'hk_palace_h3.xbf').some(isLamp)).toBe(true);
+  });
+
+  it('fly apart when they blow up, each loose part by itself, and then are gone', () => {
+    for (const [folder, name] of [['Buildings', 'at_conyard_H3.xbf'], ['Buildings', 'OR_refinery_M3.xbf'], ['Units', 'AT_APC_H0.xbf']]) {
+      const ruin = model(folder, name), movement = ruin.movement.image.data as unknown as Float32Array, { start, end } = ruin.clip('Explode')!;
+      const at = (part: number, frame: number): number => (frame * ruin.partCount + part) * ruin.texels * 4;
+      const loose = ruin.nodes.filter(node => node.part >= 0 && node.name.includes('%'));
+      expect(loose.length, name).toBeGreaterThan(2);
+      // By chance a slow piece may turn back to where it was
+      const ways = loose.map(({ part }) => [3, 7, 11].map(i => movement[at(part, start + 4) + i] - movement[at(part, start) + i]));
+      expect(ways.filter(way => Math.hypot(...way) > 5).length, name).toBeGreaterThan(loose.length * 0.7);
+      expect(new Set(ways.map(way => way.map(Math.round).join())).size, name).toBeGreaterThan(loose.length * 0.7);
+      expect(loose.every(({ part }) => movement[at(part, end) + 15] === 0), name).toBe(true);
+    }
+    const carrier = model('Units', 'AT_APC_H0.xbf'), { part } = carrier.nodes.find(node => node.part >= 0 && node.name.includes('%'))!;
+    expect((carrier.movement.image.data as unknown as Float32Array)[(carrier.clip('Move')!.start * carrier.partCount + part) * carrier.texels * 4 + 15]).toBeGreaterThan(0);
   });
 
   it('wear their pictures the right way up: the teeth of the saw lie where the picture has holes', () => {

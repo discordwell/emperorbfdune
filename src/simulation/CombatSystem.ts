@@ -1,4 +1,4 @@
-import { DESERT, type Diplomacy } from './Diplomacy';
+import { DESERT, HOSTILE, type Diplomacy } from './Diplomacy';
 import type { GameSystem } from '../core/Game';
 import type { World } from '../core/ECS';
 import {
@@ -45,6 +45,9 @@ const COVER_FROM = 12 * TILE_SIZE, COVER_GAP = 2;
 const COMPANY = 20 * TILE_SIZE, LONGER = 3 * TILE_SIZE, LEAD = 2 * TILE_SIZE;
 /** Steps between two calls for help by the same building. */
 const AID_AGAIN = 25;
+
+/** Incidental buildings of rules.txt that are no buildings */
+const SCENERY = /^(INBarrel|INCrash|GPSFX|GPIN|CNIN|BeaconFlare)|Wreck$/;
 
 /** Who shoots at whom, and what a unit does to get there. */
 export class CombatSystem implements GameSystem {
@@ -118,7 +121,8 @@ export class CombatSystem implements GameSystem {
     this.damage.onHurt = (eid, attacker) => {
       this.sight.betray(attacker, Owner.playerId[eid], this.step);
       const { unit } = this.fighters.of(eid);
-      if (!unit || unit.harvester) this.callForAid(eid, attacker);
+      // A guard of the map would give up whoever shoots from farther than he may leave his post, and let himself be shot dead
+      if (!unit || unit.harvester || this.garrison.has(eid)) this.callForAid(eid, attacker);
     };
   }
 
@@ -295,10 +299,10 @@ export class CombatSystem implements GameSystem {
     return this.pursues[eid] === 1 && MoveTarget.active[eid] === 1 && !this.onOurWay(eid);
   }
 
-  /** Could it hit that from where it stands? */
-  inReach(eid: number, target: number): boolean {
+  /** Could it hit that from where it stands? `setUp`: if its big gun were set up. */
+  inReach(eid: number, target: number, setUp = false): boolean {
     const lo = this.fighters.of(eid);
-    return this.fighters.gapTo(Position.x[eid], Position.z[eid], target) <= this.rangeTo(eid, lo, target, false);
+    return this.fighters.gapTo(Position.x[eid], Position.z[eid], target) <= this.rangeTo(eid, lo, target, setUp);
   }
 
   /** Neither drives nor makes room: a gun set up, a tank asleep. */
@@ -561,7 +565,7 @@ export class CombatSystem implements GameSystem {
     else this.turnBack(eid, lo);
     if (isBuilding) return;
     if (goal) {
-      if ((eid + this.step) % SEARCH === 0) this.waits[eid] = this.isAheadOfTheFight(eid, goal) ? 1 : 0;
+      if ((eid + this.step) % LOOK_AGAIN === 0) this.waits[eid] = this.isAheadOfTheFight(eid, goal) ? 1 : 0;
       if (this.waits[eid]) { this.halt(eid); return; }
       if (MoveTarget.active[eid] === 1 && !this.pursues[eid]) return;
       if (this.away(eid, goal.x, goal.z) <= 3) {
@@ -599,7 +603,7 @@ export class CombatSystem implements GameSystem {
 
   private aids(eid: number): boolean { return this.step < this.aidsUntil[eid]; }
 
-  /** Idle fighters nearby go for whoever shoots at a building or harvester, as many as it takes, and return afterwards. */
+  /** Idle fighters nearby go for whoever shoots at a building, a harvester or a guard of the map, as many as it takes, and return afterwards. */
   private callForAid(eid: number, attacker: number): void {
     const f = this.fighters;
     if (this.step - this.calledAt[eid] < AID_AGAIN || Owner.playerId[attacker] === DESERT || !f.lives(attacker)) return;
@@ -613,7 +617,8 @@ export class CombatSystem implements GameSystem {
       if (this.aids(helper)) { this.aidsUntil[helper] = this.step + AID_FOR; continue; }
       if (f.claimed[attacker] > Health.current[attacker] || !this.isIdle(helper) || !this.canTarget(helper, attacker)) continue;
       const lo = f.of(helper);
-      if (lo.power[f.flies[attacker]][Armour.type[attacker]] < 0.12 * lo.bestPower[0]) continue;
+      // A guard of the map has nobody else who could do it better
+      if (!this.garrison.has(helper) && lo.power[f.flies[attacker]][Armour.type[attacker]] < 0.12 * lo.bestPower[0]) continue;
       if (!this.hasPost[helper]) this.setGuardPosition(helper, Position.x[helper], Position.z[helper]);
       this.aidsUntil[helper] = this.step + AID_FOR;
       this.engage(helper, attacker);
@@ -658,7 +663,7 @@ export class CombatSystem implements GameSystem {
       if (gap > reach && !grudge && guns && f.gapTo(guns.x, guns.z, target) > reach + LEAD) return;
       if (!grudge && !this.sight.sees(me, Position.x[target], Position.z[target], f.onRock[target] === 1)) return;
       const its = f.of(target), said = this.threats.get(f.loadout[target]);
-      if (its.building?.house === 'Incidental' && said === undefined) return; // barrels and wrecks
+      if (said === undefined && this.isPassedBy(target, way)) return;
       if (onlyArmed && its.guns.length === 0) return;
       let danger = said !== undefined ? 10 + said : its.unit ? 10 + its.unit.aiThreat : its.guns.length > 0 ? 80 : its.building?.wall ? 0.2 : 4;
       if (grudge) danger += 50;
@@ -673,6 +678,7 @@ export class CombatSystem implements GameSystem {
         / ((1 + Math.max(0, gap - reach) / 6) * (1 + gap / 40));
       if (score > top) { top = score; chosen = target; }
     };
+    const way = marching ? this.attackMoves.get(eid) : undefined;
     const guns = marching && radius > reach ? this.comradesInFight(eid, reach + LONGER) : null;
     const count = this.nearby.units(x, z, radius, this.found);
     for (let i = 0; i < count; i++) weigh(this.found[i]);
@@ -685,6 +691,20 @@ export class CombatSystem implements GameSystem {
   }
 
   /**
+   * Nobody fights barrels, wrecks and scenery by himself. Empty houses and walls of the map's own villages, and a mission's tents and
+   * windtraps, are fought only where an attack-move leads: a whole army stood for a minute and a half before a deserted village on its way,
+   * and another left the four windtraps standing that the script wanted down.
+   */
+  private isPassedBy(target: number, way: { x: number; z: number } | undefined): boolean {
+    const { building, guns } = this.fighters.of(target), owner = Owner.playerId[target], isOfTheMap = owner >= HOSTILE;
+    if (!building || guns.length > 0) return false;
+    const isScenery = building.house === 'Incidental';
+    if (isScenery && (isOfTheMap || SCENERY.test(building.name))) return true;
+    if (!isScenery && !isOfTheMap) return false;
+    return way ? this.away(target, way.x, way.z) > COMPANY : isOfTheMap;
+  }
+
+  /**
    * The middle of those around him on the same attack-move who fight now and shoot at least so far. The side of a mission script is no
    * group: its squads come from different places, and in the home world of the Ordos all of them stayed at the first building that one attacked.
    */
@@ -694,9 +714,10 @@ export class CombatSystem implements GameSystem {
     let n = 0, x = 0, z = 0;
     const count = this.nearby.units(Position.x[eid], Position.z[eid], COMPANY, this.found);
     for (let i = 0; i < count; i++) {
-      const other = this.found[i], to = this.attackMoves.get(other);
-      if (!to || other === eid || Owner.playerId[other] !== Owner.playerId[eid] || !f.lives(other) || this.targetOf(other) < 0) continue;
-      if (Combat.attackRange[other] < reach || Math.hypot(to.x - goal.x, to.z - goal.z) > COMPANY) continue;
+      const other = this.found[i];
+      if (Owner.playerId[other] !== Owner.playerId[eid] || this.targetOf(other) < 0 || other === eid || Combat.attackRange[other] < reach || !f.lives(other)) continue;
+      const to = this.attackMoves.get(other);
+      if (!to || Math.hypot(to.x - goal.x, to.z - goal.z) > COMPANY) continue;
       n++; x += Position.x[other]; z += Position.z[other];
     }
     return n > 0 ? { x: x / n, z: z / n } : null;

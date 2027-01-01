@@ -26,11 +26,11 @@ import { TILE_SIZE, tileToWorld, worldToTile } from '../../../utils/MathUtils';
 import { simRng } from '../../../utils/DeterministicRNG';
 import { getMissionMessage } from '../../CampaignData';
 import { destroyAll, isBeaten } from '../../BattleEnd';
-import { isLesson } from '../../Lesson';
 import { transportLine } from '../../LessonLines';
 import { isCapital } from '../../Planning';
 import { termsOf } from '../../../ai/Skill';
 import { vanish } from '../SideOrders';
+import { isOldNews } from '../../MissionHelp';
 import { pointAt } from '../../PointedPlaces';
 
 export type ScriptValue = number | TokPos;
@@ -40,6 +40,8 @@ export interface Call {
   script: TokInterpreter;
   tick: number;
   args: ScriptValue[];
+  /** Why the script has come to this line, in words for the player */
+  why(): string | null;
   /** Writes into the variable that stands as argument `index` */
   give(index: number, value: ScriptValue): void;
 }
@@ -91,6 +93,7 @@ function make(call: Call, side: number, name: string, at: TokPos, turns = 0): nu
   if (share !== 1) Health.current[eid] = Health.max[eid] = Math.round(Health.max[eid] * share);
   // The first thing the player is given is where his view begins
   if (first) call.ctx.scene.snapTo(Position.x[eid], Position.z[eid]);
+  if (side === PLAYER && call.tick > 0) call.ctx.mission?.first?.welcome(call.ctx, eid);
   if (name === BEACON) reveal(call.ctx, placeOf(eid), BEACON_LIGHT * TILE_SIZE);
   return call.script.objects.handleOf(eid);
 }
@@ -343,7 +346,7 @@ export const SCRIPT_FUNCTIONS: Partial<Record<number, ScriptFunction>> = {
 
   // orders to a side
   [FUNC.SideAIControl]: call => call.ctx.sideOrders.control(call.ctx, int(call, 0)),
-  [FUNC.SideAIAggressive]: call => call.ctx.sideOrders.give(call.ctx, int(call, 0), { kind: 'hunt', side: null }),
+  [FUNC.SideAIAggressive]: call => { if (!call.ctx.mission?.first?.staysHome(int(call, 0))) call.ctx.sideOrders.give(call.ctx, int(call, 0), { kind: 'hunt', side: null }); },
   [FUNC.SideAIAggressiveTowards]: call => call.ctx.sideOrders.give(call.ctx, int(call, 0), { kind: 'hunt', side: int(call, 1) }),
   [FUNC.SideAIMove]: call => call.ctx.sideOrders.give(call.ctx, int(call, 0), { kind: 'move', to: pos(call, 1) }),
   [FUNC.SideAIStop]: call => call.ctx.sideOrders.stop(call.ctx, int(call, 0)),
@@ -355,9 +358,7 @@ export const SCRIPT_FUNCTIONS: Partial<Record<number, ScriptFunction>> = {
   [FUNC.SideAIShuffle]: call => call.ctx.sideOrders.loiter(call.ctx, int(call, 0)),
   [FUNC.SideAIEncounterAttack]: call => call.ctx.sideOrders.setFights(int(call, 0), true),
   [FUNC.SideAIEncounterIgnore]: call => call.ctx.sideOrders.setFights(int(call, 0), false),
-  // The lesson waits for a squad that the player may have beaten on its way. Other scripts take "done" for a success
-  [FUNC.SideAIDone]: call => yes(call.ctx.sideOrders.takeFinished(int(call, 0))
-    || (isLesson(call.ctx.mission?.battle) && unitsOf(call.ctx, int(call, 0)).length === 0)),
+  [FUNC.SideAIDone]: call => yes(call.ctx.sideOrders.takeFinished(int(call, 0))),
   [FUNC.SideAIBehaviourNormal]: call => computerPlayer(call)?.setBehaviour('normal'),
   [FUNC.SideAIBehaviourAggressive]: call => computerPlayer(call)?.setBehaviour('aggressive'),
   [FUNC.SideAIBehaviourDefensive]: call => computerPlayer(call)?.setBehaviour('defensive'),
@@ -412,13 +413,15 @@ export const SCRIPT_FUNCTIONS: Partial<Record<number, ScriptFunction>> = {
   // the end
   [FUNC.MissionOutcome]: call => { if (call.ctx.mission) call.ctx.mission.end.objectiveMet = int(call, 0) !== 0; },
   [FUNC.EndGameWin]: call => call.ctx.mission?.end.win(call.ctx),
-  [FUNC.EndGameLose]: call => call.ctx.mission?.end.lose(call.ctx),
+  [FUNC.EndGameLose]: call => call.ctx.mission?.end.lose(call.ctx, call.why()),
   [FUNC.NormalConditionLose]: call => yes(isBeaten(call.ctx, int(call, 0))),
 
   // words and signs
-  [FUNC.Message]: call => call.ctx.report.say(getMissionMessage(int(call, 0))),
+  [FUNC.Message]: call => {
+    const line = getMissionMessage(int(call, 0));
+    if (!call.ctx.mission?.first?.isTooEarly(call.ctx, line.key) && !isOldNews(call.ctx, line.key)) call.ctx.report.say(line);
+  },
   [FUNC.GiftingMessage]: () => {},
-  [FUNC.TimerMessage]: call => call.ctx.report.setClock(clock(int(call, 0))),
   [FUNC.TimerMessageRemove]: call => call.ctx.report.setClock(null),
   [FUNC.RadarAlert]: call => pointAt(call.ctx, pos(call, 0)),
   [FUNC.RadarEnabled]: call => { call.ctx.radarGiven = true; },

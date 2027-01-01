@@ -10,6 +10,7 @@ import { BuildingPlacement } from '../input/BuildingPlacement';
 import { setupGameUI } from './GameUI';
 import { SelectionPanel } from './SelectionPanel';
 import { Sidebar } from './Sidebar';
+import { watchLesson } from './LessonHint';
 import { MissionReport } from './MissionReport';
 import { watchMissionFilms } from './MissionFilm';
 import { watchPlaces } from './PlaceMarks';
@@ -64,6 +65,7 @@ export function createControls(ctx: GameContext): Controls {
     watchMissionFilms(ctx);
     watchRetreat(ctx);
     watchPlaces(ctx);
+    watchLesson(ctx);
   }
   return controls;
 }

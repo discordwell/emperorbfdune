@@ -126,7 +126,7 @@ body:has(.houses.plain) .sky-planet { display: none; }
 .parties .remove { margin-left: auto; background: none; box-shadow: none; }
 .adding { display: flex; align-items: center; gap: 10px; margin-left: 66px; color: #a9c4e2; }
 .adding .add { flex: none; color: var(--bone); }
-.watching .choice, .watching .party-name, .watching .side-text, .watching .adding p, .watching .party-row + .party-row { display: none; }
+.watching .choice, .watching .party-name, .watching .side-text, .watching .adding p, .watching .party-row ~ .party-row { display: none; }
 .map-list { overflow: auto; display: flex; flex-direction: column; gap: 1px; margin: -4px 0; }
 .map-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 34px; padding: 4px 9px; text-align: left; flex: none; }
 .map-row i { white-space: nowrap; font-style: normal; color: #a9c4e2; }

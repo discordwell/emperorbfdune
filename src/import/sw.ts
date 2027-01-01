@@ -4,6 +4,7 @@
 
 import { OwnAssets, type Answer } from './assets';
 import { OWN_COPY, SIGN } from './ownCopy';
+import { cut, PACK, packHead } from './pack';
 import { canPlay } from './recognise';
 import { look } from './storage';
 import { STILLS } from './stills';
@@ -13,6 +14,8 @@ declare const self: ServiceWorkerGlobalScope;
 const PAGE = 'page-1';
 /** Tells the page that the answer is not the server's. */
 const OWN = { [OWN_COPY]: '1' };
+/** So many files are read at the same time for one answer. */
+const AT_ONCE = 8;
 const IS_OF_THE_GAME = /^\/(extracted|assets\/(models|textures|audio|maps\/terrain))\//;
 
 /** Undefined until somebody has looked. Null where the files do not come from here. */
@@ -49,7 +52,9 @@ self.addEventListener('message', event => {
 self.addEventListener('fetch', event => {
   const { request } = event;
   const { origin, pathname } = new URL(request.url);
-  if (request.method !== 'GET' || origin !== self.location.origin) return;
+  if (origin !== self.location.origin) return;
+  if (request.method === 'POST' && pathname === PACK) event.respondWith(packFromOwn(request));
+  if (request.method !== 'GET') return;
   event.respondWith(IS_OF_THE_GAME.test(pathname) ? fromOwn(request, decodeURIComponent(pathname)) : fromServer(event));
 });
 
@@ -65,6 +70,32 @@ async function fromOwn(request: Request, path: string): Promise<Response> {
     console.error(`${path} cannot be converted:`, error);
     return new Response(String(error), { status: 500 });
   }
+}
+
+async function packFromOwn(request: Request): Promise<Response> {
+  const assets = await (own ??= openOwn());
+  if (!assets) return fetch(request);
+  const addresses = await request.json() as string[];
+  let next = 0, open = Math.min(AT_ONCE, addresses.length);
+  const body = new ReadableStream<Uint8Array>({
+    start(stream) {
+      const work = async (): Promise<void> => {
+        while (next < addresses.length) {
+          const place = next++;
+          const [address, parts] = addresses[place].split('?');
+          const answer = await assets.answer(address).catch(error => { console.error(`${address} cannot be converted:`, error); return null; });
+          const whole = answer && (answer.body instanceof Blob ? new Uint8Array(await answer.body.arrayBuffer()) : answer.body);
+          const file = whole && parts ? cut(whole, parts) : whole;
+          stream.enqueue(packHead(place, file ? file.length : null));
+          if (file?.length) stream.enqueue(file);
+        }
+        if (--open === 0) stream.close();
+      };
+      if (open === 0) stream.close();
+      for (let i = open; i > 0; i--) void work().catch(error => stream.error(error));
+    },
+  });
+  return new Response(body, { headers: OWN });
 }
 
 function respond({ type, body }: Answer, range: string | null): Response {

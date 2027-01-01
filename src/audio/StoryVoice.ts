@@ -10,7 +10,7 @@ import type { Recordings } from './SoundTables';
 export type SpokenSection = StorySection | 'CampaignMap';
 
 const FOLDER = '/assets/audio/dialog/';
-const VOLUME = 0.95;
+const VOLUME = 0.8;
 
 interface Line {
   files: readonly string[];
@@ -67,7 +67,6 @@ export class StoryVoice {
     this.stopPart?.();
     this.stopPart = null;
     this.until = 0;
-    this.mixer().duck(0);
   }
 
   private async begin(): Promise<void> {
@@ -86,10 +85,9 @@ export class StoryVoice {
     const left = sum(parts);
     this.until = performance.now() / 1000 + left;
     // Before the first click a browser may allow no sound: then the line passes unheard, and the text on the screen keeps its time
-    const spoken = await this.mixer().speak(parts[0].path, VOLUME);
+    const spoken = await this.mixer().speak(parts[0].path, VOLUME, 'story');
     if (this.lines[0] !== line) return spoken?.stop();
     this.stopPart = spoken?.stop ?? null;
-    this.mixer().duck(left);
     this.timer = setTimeout(() => void this.say(line, parts.slice(1)), parts[0].seconds * 1000);
   }
 }

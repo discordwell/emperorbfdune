@@ -70,6 +70,12 @@ export function extraOf(file: Uint8Array): Uint8Array {
   return file.subarray(8, 8 + viewOf(file).getInt32(4, true));
 }
 
+/** The names of its pictures, which come next. */
+export function textureDataOf(file: Uint8Array): Uint8Array {
+  const start = 8 + extraOf(file).length;
+  return file.subarray(start + 4, start + 4 + viewOf(file).getInt32(start, true));
+}
+
 export function readXbf(file: Uint8Array): Xbf {
   const view = viewOf(file);
   let at = 0;

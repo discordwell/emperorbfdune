@@ -23,6 +23,9 @@ export type Mode =
   | Aim
   | Tool;
 
+/** What the line of the next click says, wherever the order was chosen */
+export const ATTACK_ON_THE_WAY = 'Attack on the way: choose where to', ROUTE = 'Route: choose one place after the other';
+
 /** Something done to one's own buildings, one after the other, until it is put away. */
 export interface Tool {
   kind: 'tool';
@@ -82,7 +85,7 @@ export function intentOf(field: Field, selected: number[], look: Look, mode: Mod
   if (under !== null && isFoe && !look.goThere) return against(commands, units, under, queue);
   if (under !== null && !isOwn && !mode && !look.goThere) {
     const menders = units.filter(eid => commands.canEnter(eid, under));
-    if (menders.length > 0) return { cursor: 'repair', orders: [{ type: 'enter', eids: menders, target: under, queue }] };
+    if (menders.length > 0) return { cursor: commands.relationOf(player, under) === 'friend' ? 'repair' : 'capture', orders: [{ type: 'enter', eids: menders, target: under, queue }] };
     const lent = commands.relationOf(player, under) === 'friend' ? unloadAt(field, units, under, queue) : null;
     if (lent) return lent;
     // Friends and bystanders are followed. Only Ctrl shoots at them

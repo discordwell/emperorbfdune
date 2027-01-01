@@ -19,6 +19,9 @@ export class Sight {
   private explored = new Uint16Array(0);
   /** Whoever hit something of a player (eid * SIDES + player), and until which step that player sees him wherever he goes. */
   private betrayed = new Map<number, number>();
+  /** Places that a player sees with nobody there. */
+  private revealed: { player: number; x: number; z: number; range: number; until: number }[] = [];
+  private step = 0;
 
   /** For a map of so many tiles. */
   fit(mapWidth: number, mapHeight: number): void {
@@ -70,11 +73,23 @@ export class Sight {
     this.betrayed.set(key, step + BETRAYED_FOR);
   }
 
+  /** The player sees this place for so many steps, with nobody there. */
+  reveal(player: number, x: number, z: number, range: number, steps: number): void {
+    if (player >= SIDES || this.w === 0) return;
+    this.revealed.push({ player, x, z, range, until: this.step + steps });
+    this.markPlace(player, x, z, range);
+  }
+
+  private markPlace(player: number, x: number, z: number, range: number): void {
+    for (const cells of [this.seen, this.seenOnRock]) this.mark(cells, player, x, z, range);
+  }
+
   private markShooter(player: number, eid: number): void {
-    for (const cells of [this.seen, this.seenOnRock]) this.mark(cells, player, Position.x[eid], Position.z[eid], SHOOTER_ROOM);
+    this.markPlace(player, Position.x[eid], Position.z[eid], SHOOTER_ROOM);
   }
 
   update(world: World, step: number, rangeIntoRock: Float32Array): void {
+    this.step = step;
     const first = step % EVERY, second = first + EVERY, keep = ~(1 << first | 1 << second);
     for (let i = 0; i < this.seen.length; i++) { this.seen[i] &= keep; this.seenOnRock[i] &= keep; }
     for (const query of [unitQuery, buildingQuery]) {
@@ -92,6 +107,8 @@ export class Sight {
       if (until <= step || Health.current[eid] <= 0) this.betrayed.delete(key);
       else if (player === first || player === second) this.markShooter(player, eid);
     }
+    this.revealed = this.revealed.filter(({ until }) => until > step);
+    for (const { player, x, z, range } of this.revealed) if (player === first || player === second) this.markPlace(player, x, z, range);
   }
 
   private mark(cells: Uint16Array, player: number, x: number, z: number, range: number): void {

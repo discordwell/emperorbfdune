@@ -1,4 +1,5 @@
 import { Ground } from './Ground';
+import { openFile } from '../import/files';
 import { TILE_SIZE } from '../utils/MathUtils';
 import type { SceneManager } from './SceneManager';
 import type { MapData } from '../config/MapLoader';
@@ -231,20 +232,16 @@ export class TerrainRenderer {
   }
 
   private async loadHeights(mapId: string): Promise<void> {
-    const answer = await fetch(`/assets/maps/terrain/${mapId}.terrain.heights`);
-    if (!answer.ok) throw new Error(`No heights for map ${mapId} (HTTP ${answer.status})`);
-    const file = await answer.arrayBuffer();
-    const view = new DataView(file);
+    const file = await openFile(`/assets/maps/terrain/${mapId}.terrain.heights`);
+    if (!file) throw new Error(`No heights for map ${mapId}`);
+    const view = new DataView(file.buffer);
     this.heightGridW = view.getUint16(0, true);
     this.heightGridH = view.getUint16(2, true);
-    this.float32Heights = new Float32Array(file, 8, (this.heightGridW + 1) * (this.heightGridH + 1));
+    this.float32Heights = new Float32Array(file.buffer, 8, (this.heightGridW + 1) * (this.heightGridH + 1));
   }
 
   /** After the browser has lost the graphics card and got it back. */
   refill(): Promise<void> { return this.ground.refill(); }
-
-  /** The colours of the ground as they are on this map, for the radar. */
-  overview(): Float32Array | null { return this.ground.overview(); }
 
   dispose(): void {
     this.ground.dispose();

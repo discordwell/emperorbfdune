@@ -95,8 +95,9 @@ export class SideOrders {
   }
 
   update(ctx: GameContext, tick: number): void {
+    const isQuiet = ctx.mission?.first?.isQuiet(ctx, tick);
     for (const [side, group] of this.groups) {
-      if (tick < group.next) continue;
+      if (tick < group.next || (isQuiet && group.order.kind === 'hunt')) continue;
       group.next = tick + LOOK_EVERY;
       const units = this.units(ctx, side);
       if (units.length > 0) this.lead(ctx, side, group, units, tick);

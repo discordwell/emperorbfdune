@@ -1,5 +1,4 @@
 import type { GameContext } from './GameContext';
-import { buildingQuery, Owner, unitQuery } from './ECS';
 import { createSeededRng, getSpawnPositions } from '../utils/GameHelpers';
 import { simRng } from '../utils/DeterministicRNG';
 import { TILE_SIZE } from '../utils/MathUtils';
@@ -8,14 +7,6 @@ import type { MapPoint } from '../config/MapLoader';
 import { freeSpot, spawnCarryall } from '../simulation/Doors';
 
 export function spawnFreshGame(ctx: GameContext): void {
-  placeEverybody(ctx);
-  // The result compares who came with who fell
-  const world = ctx.game.getWorld(), { gameStats, commands } = ctx;
-  for (const eid of unitQuery(world)) if (commands.unitDef(eid)?.countsForStats !== false) gameStats.recordUnitBuilt(Owner.playerId[eid]);
-  for (const eid of buildingQuery(world)) if (commands.buildingDef(eid)?.countsForStats !== false) gameStats.recordBuildingBuilt(Owner.playerId[eid]);
-}
-
-function placeEverybody(ctx: GameContext): void {
   const {
     terrain, aiPlayers, opponents, house,
     totalPlayers, activeMapId, scene, mapMetadata,

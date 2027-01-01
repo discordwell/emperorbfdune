@@ -12,10 +12,10 @@ import { own } from './Shapes';
 
 interface Step { x: number; z: number; markX: number; markZ: number; owed: number; seen: number }
 
-const SAND: Emitter = own({ mode: 'up', count: 1, life: 26, lifeMore: 18, speed: 0.45, speedMore: 0.5, gravity: -0.004, size: 19, alpha: 175, texture: '!@sdust', pictures: 11, colorStep: [0, 0, 0, -4], colorEvery: 1, grow: 1.045, growEvery: 1 });
+const SAND: Emitter = own({ mode: 'up', count: 1, life: 26, lifeMore: 18, speed: 0.45, speedMore: 0.5, gravity: -0.004, size: 19, alpha: 175, texture: '!@sdust', pictures: 11, colorStep: [0, 0, 0, -4], colorAfter: 0, grow: 1.045, growAfter: 0 });
 const ROCK: Emitter = own({ ...SAND, life: 14, lifeMore: 8, size: 11, alpha: 85 });
-const DOWNWASH: Emitter = own({ mode: 'node', count: 1, life: 20, lifeMore: 10, speed: 3.6, speedMore: 1.5, gravity: -0.02, size: 20, alpha: 160, texture: '!@sdust', pictures: 11, colorStep: [0, 0, 0, -4], colorEvery: 1, grow: 1.05, growEvery: 1 });
-const SPICE: Emitter = own({ mode: 'cone', cone: 35, count: 1, life: 24, lifeMore: 12, speed: 1.6, speedMore: 1.4, gravity: 0.03, size: 16, color: [200, 140, 90], texture: '!sp', pictures: 11, colorStep: [-6, -5, -4, 0], colorEvery: 1, grow: 1.05, growEvery: 1 });
+const DOWNWASH: Emitter = own({ mode: 'node', count: 1, life: 20, lifeMore: 10, speed: 3.6, speedMore: 1.5, gravity: -0.02, size: 20, alpha: 160, texture: '!@sdust', pictures: 11, colorStep: [0, 0, 0, -4], colorAfter: 0, grow: 1.05, growAfter: 0 });
+const SPICE: Emitter = own({ mode: 'cone', cone: 35, count: 1, life: 24, lifeMore: 12, speed: 1.6, speedMore: 1.4, gravity: 0.03, size: 16, color: [200, 140, 90], texture: '!sp', pictures: 11, colorStep: [-6, -5, -4, 0], colorAfter: 0, grow: 1.05, growAfter: 0 });
 const BUILDING: Emitter = own({ ...SAND, mode: 'cone', cone: 60, life: 34, speed: 0.9, speedMore: 1, size: 34, colorStep: [0, 0, 0, -3] });
 /** Beyond this from the middle of the picture nobody sees it. */
 const NEAR = 75;

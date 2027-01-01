@@ -11,6 +11,7 @@ import type { AudioManager } from '../audio/AudioManager';
 import type { House } from '../campaign/Arrakis';
 import { INTRO_FILMS } from '../campaign/Films';
 import '../import/BinkFilmElement';
+import { openText } from '../import/files';
 import { filmId, readFilmTexts, type FilmText } from '../import/formats/filmtexts';
 import { hasOwnCopy, onArrived } from '../import/ownCopy';
 import { stateOf } from '../import/recognise';
@@ -43,14 +44,9 @@ export function loadFilms(): Promise<Record<string, Film>> {
 }
 
 async function readLibrary(): Promise<Record<string, Film>> {
-  const answer = await fetch('/assets/models/films.json');
-  if (!answer.ok) return {};
-  const addresses = await answer.json() as string[];
+  const addresses = JSON.parse(await openText('/assets/models/films.json') ?? '[]') as string[];
   if (addresses.length === 0) return {};
-  const [titles, subtitles] = await Promise.all(['E_Output_Extra_Text_Pickups.txt', 'Subtitles/SubTitle.ini'].map(async (name) => {
-    const file = await fetch(TEXTS + name);
-    return file.ok ? new TextDecoder('utf-16le').decode(await file.arrayBuffer()) : '';
-  }));
+  const [titles, subtitles] = await Promise.all(['E_Output_Extra_Text_Pickups.txt', 'Subtitles/SubTitle.ini'].map(async name => await openText(TEXTS + name, 'utf-16le') ?? ''));
   const texts = readFilmTexts(titles, subtitles);
   return Object.fromEntries(addresses.map((address) => {
     const id = filmId(address.slice(address.lastIndexOf('/') + 1));

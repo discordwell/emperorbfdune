@@ -1,12 +1,13 @@
 /** One battle without a picture, started as the page starts it (src/core/Session.ts). */
 import { readFileSync } from 'node:fs';
-import { parseRules } from '../../src/config/RulesParser';
+import { parseRules, type GameRules } from '../../src/config/RulesParser';
 import { markOffered, parseArtIni } from '../../src/config/ArtIniParser';
 import { HOUSES, type HouseId } from '../../src/config/skirmish';
 import { loadConstants, loadSpiceMoundConfig } from '../../src/utils/Constants';
 import { buildTypeRegistries } from '../../src/core/TypeRegistry';
 import { startSession, type BattleSetup, type SessionResources, type SessionSetup } from '../../src/core/Session';
 import { EventBus } from '../../src/core/EventBus';
+import { CORRECTIONS, RANKS, type Correction } from '../../src/simulation/combat/Damage';
 import type { GameContext } from '../../src/core/GameContext';
 import type { OpponentConfig } from '../../src/ui/HouseSelect';
 import { AudioManager } from './view-stubs';
@@ -56,6 +57,7 @@ function readResources(root: string): SessionResources {
   const read = (file: string) => readFileSync(`${root}/extracted/MODEL0001/${file}`, 'latin1');
   const gameRules = parseRules(read('rules.txt')), artMap = parseArtIni(read('ArtIni.txt'));
   markOffered(gameRules, artMap);
+  tryCorrections(gameRules);
   loadConstants(gameRules.general);
   loadSpiceMoundConfig(gameRules.spiceMound);
   return { gameRules, artMap, typeRegistry: buildTypeRegistries(gameRules), audioManager: new AudioManager(), renderer: null! };
@@ -69,6 +71,24 @@ export async function startBattle(root: string, setup: SessionSetup): Promise<Ga
 
 export function createBattle(root: string, { start, ...skirmish }: Skirmish): Promise<GameContext> {
   return startBattle(root, { ...setupOf(skirmish), savedGame: null, start });
+}
+
+/** Other numbers than those in Damage.ts, for one battle: what is named takes the place of the entry there. */
+export interface Setting { units?: Record<string, Correction>; ranks?: Partial<typeof RANKS> }
+
+const PARTS = { damage: 0, blast: 0, reach: 0, pause: 0 } satisfies Required<Correction>;
+
+/** Takes the `Setting` in the environment variable BATTLE_CORRECTIONS and refuses names that nothing answers to, there and in Damage.ts. */
+function tryCorrections(rules: GameRules): void {
+  const { units = {}, ranks = {}, ...rest }: Setting = JSON.parse(process.env.BATTLE_CORRECTIONS || '{}');
+  Object.assign(CORRECTIONS, units);
+  const unknown = [
+    ...Object.keys(rest), ...Object.keys(ranks).filter(key => !(key in RANKS)),
+    ...Object.keys(CORRECTIONS).filter(name => !(rules.units.get(name) ?? rules.buildings.get(name))?.turretAttach),
+    ...Object.values(CORRECTIONS).flatMap(entry => Object.keys(entry).filter(key => !(key in PARTS))),
+  ];
+  if (unknown.length > 0) throw new Error(`Corrections: nothing armed and no number is called ${unknown.join(', ')}`);
+  Object.assign(RANKS, ranks);
 }
 
 /** Advance one simulation step (40 ms of game time). */

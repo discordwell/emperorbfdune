@@ -1,5 +1,6 @@
 /** The campaign as a player meets it, played through its public steps. Nothing here needs the game's files. */
 import { armyNews } from '../../src/campaign/armyNews';
+import { newNames } from '../../src/ui/campaign/NewUnits';
 import { describe, expect, it } from 'vitest';
 import { firstOwner, HOUSES, JUMP_POINT, LAST_LINE, neighbours, TERRITORIES, type House } from '../../src/campaign/Arrakis';
 import type { BattleResult, CampaignBattle } from '../../src/campaign/Battle';
@@ -59,6 +60,36 @@ function toChapter(phase: number, house: House, difficulty: CampaignDifficulty, 
   }
   return game;
 }
+
+describe('what is new to build', () => {
+  // After seven Mongooses in the first battle the Mongoose was announced as new, and the map said "something new" and not what
+  it('is not what the player has commanded, and the map knows what the next conquest brings', () => {
+    let game = CampaignGame.start('AT', 'normal', 1);
+    playUntil(game, ['mission']);
+    const step = game.step();
+    if (step.kind !== 'mission') throw new Error('No first mission');
+    fight(game, step.plan, result(true, { commanded: ['ATMongoose', 'ATSniper'] }));
+    game = CampaignGame.load(JSON.parse(JSON.stringify(game.save())));
+    playUntil(game, ['player-turn']);
+    const { commanded, tech, techAfterCapture } = game.view();
+    expect(commanded).toEqual(['ATMongoose', 'ATSniper']);
+    expect(newNames('AT', tech, techAfterCapture)).toContain('APC');
+  });
+});
+
+describe('the people of a territory', () => {
+  // "With you: Sardaukar" stood at the top, and beside it "The Sardaukar here are neither friends nor enemies yet"
+  it('are known to belong to an ally of the player', () => {
+    const game = CampaignGame.start('OR', 'normal', 3);
+    playUntil(game, ['player-turn']);
+    const state = game.save();
+    state.territories.forEach(territory => { if (territory.script) territory.script = 'ORP1M3SA'; });
+    const people = (friends: typeof state.friends) => CampaignGame.load({ ...state, friends }).view().territories.flatMap(territory => territory.people).filter(({ house }) => house === 'SA');
+    expect(people([]).length).toBeGreaterThan(0);
+    expect(people([]).some(({ isAlly }) => isAlly)).toBe(false);
+    expect(people(['SA']).every(({ isAlly }) => isAlly)).toBe(true);
+  });
+});
 
 describe('a campaign', () => {
   it.each(HOUSES)('begins for %s with the first mission, then six territories in reach, one storm for each enemy and one army', house => {

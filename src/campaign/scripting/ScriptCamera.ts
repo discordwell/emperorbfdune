@@ -1,5 +1,6 @@
 /** Camera moves of mission scripts, for the main view and for the small picture beside it. */
 import type { GameContext } from '../../core/GameContext';
+import { USUAL_DISTANCE } from '../../utils/MathUtils';
 import { placeOf } from './tok/ScriptPlaces';
 
 interface Rig {
@@ -9,14 +10,12 @@ interface Rig {
   getZoom(): number;
   setRotation(angle: number): void;
   getCameraRotation(): number;
+  /** Of the large picture: the opening of a battle gives way to the script. */
+  endSwoop?(): void;
 }
 
 interface View { x: number; z: number; zoom: number; angle: number }
 interface Glide { from: View; to: View; ticks: number; done: number }
-
-
-/** The camera's usual distance (rendering/SceneManager.ts): the original's zoom factor 1.0 */
-const USUAL_DISTANCE = 66;
 
 export class ScriptCamera {
   private glide: Glide | null = null;
@@ -26,6 +25,7 @@ export class ScriptCamera {
   private stored: View | null = null;
 
   private view(rig: Rig): View {
+    rig.endSwoop?.();
     const { x, z } = rig.getCameraTarget();
     return { x, z, zoom: rig.getZoom(), angle: rig.getCameraRotation() };
   }
@@ -34,6 +34,7 @@ export class ScriptCamera {
     this.glide = null;
     this.spin = 0;
     this.tracked = -1;
+    rig.endSwoop?.();
     rig.snapTo(x, z);
     rig.setZoom(USUAL_DISTANCE);
   }
@@ -47,7 +48,7 @@ export class ScriptCamera {
   /** `percent`: 0 is farthest away, 100 closest. */
   zoomTo(rig: Rig, percent: number, ticks: number): void {
     const from = this.view(rig);
-    const zoom = USUAL_DISTANCE * (1.25 - 0.75 * percent / 100);
+    const zoom = USUAL_DISTANCE / (0.5 + 0.75 * percent / 100);
     this.glide = { from, to: { ...(this.glide?.to ?? from), zoom }, ticks: Math.max(1, ticks), done: 0 };
   }
 

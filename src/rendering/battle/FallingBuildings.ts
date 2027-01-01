@@ -5,7 +5,7 @@ import type { EffectsManager } from '../EffectsManager';
 import type { UnitRenderer } from '../UnitRenderer';
 
 /** Ticks: first it shudders and small charges go off, then it falls. When the rules clear the place the fire and smoke burn on by themselves. */
-const FALLS: Record<RuinSize, number> = { small: 1, medium: 16, large: 21 };
+const FALLS: Record<RuinSize, number> = { small: 1, medium: 6, large: 10 };
 const GOES_ON = 20;
 const SHAKES: Record<RuinSize, number> = { small: 0.12, medium: 0.35, large: 0.7 };
 

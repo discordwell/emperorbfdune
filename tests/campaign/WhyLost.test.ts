@@ -1,0 +1,86 @@
+/** A battle that is lost says what lost it, and time that runs out is seen running out. */
+import { beforeAll, describe, expect, it } from 'vitest';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { loadBattleCode, root } from '../../tools/battle/bundle.mjs';
+import type { BattleResult } from '../../src/campaign/Battle';
+
+let code: typeof import('../../tools/missions/code/testing');
+beforeAll(async () => { code = await loadBattleCode(resolve(root, 'tools/missions/code/testing.ts')); }, 60_000);
+
+async function play(mission: string) {
+  const { ctx, step } = await code.startBattle(code.setupOf(code.battleOf(mission))), { ecs } = code;
+  const clocks: (string | null)[] = [], said: string[] = [], results: BattleResult[] = [];
+  ctx.report.setClock = text => { clocks.push(text); };
+  ctx.report.say = ({ key, text }) => { said.push(`${key}: ${text}`); };
+  const hear = (result: BattleResult) => results.push(result);
+  code.EventBus.on('campaign:battle-over', hear);
+  step(5);
+  const fall = (query: number[], pick: (name: string) => boolean = () => true) => {
+    const { unitTypeNames } = ctx.typeRegistry;
+    for (const eid of [...query]) {
+      if (ecs.Owner.playerId[eid] !== 0 || ecs.Health.current[eid] <= 0 || !pick(unitTypeNames[ecs.UnitType.id[eid]] ?? '')) continue;
+      ecs.Health.current[eid] = 0;
+      code.EventBus.emit('unit:died', { entityId: eid, killerEntity: -1 });
+    }
+  };
+  return {
+    ctx, step, clocks, said, results,
+    buildingsFall: () => fall(ecs.buildingQuery(ctx.game.getWorld())),
+    unitsFall: (pick?: (name: string) => boolean) => fall(ecs.unitQuery(ctx.game.getWorld()), pick),
+  };
+}
+
+describe.skipIf(!existsSync(resolve(root, 'extracted/MISSIONS0001')))('a lost battle', () => {
+  // "Defeat, objective missed" came while twenty-eight men were on their way to the enemy, and nobody knew why
+  it('says that the last building fell', async () => {
+    const { step, said, results, buildingsFall } = await play('ATP1D7FR');
+    buildingsFall();
+    step(130);
+    expect(results).toHaveLength(1);
+    expect(results[0].why).toContain('last building');
+    expect(said.some(line => line.startsWith('WhyLost') && line.includes('last building'))).toBe(true);
+  }, 60_000);
+
+  it('says what its script ended it for', async () => {
+    const { step, results, unitsFall } = await play('Atreides Heighliner Mission');
+    unitsFall();
+    step(130);
+    expect(results[0].why).toBe('Your last unit has fallen.');
+  }, 60_000);
+
+  // The script marks the line as said before it ends the battle, and after that its condition did not hold any more
+  it('says it also when the script has changed its own marks since', async () => {
+    const { step, results, unitsFall } = await play('Ordos Heighliner Mission');
+    step(1100);
+    unitsFall(name => name === 'OREngineer');
+    step(130);
+    expect(results[0].why).toMatch(/Engineer: lost/);
+  }, 60_000);
+
+  // The last battle ends after sixty-seven minutes, which only its script knew
+  it('shows the time that its script gives it', async () => {
+    const { ctx, step, clocks } = await play('ATENDMission');
+    expect(clocks.filter(Boolean)).toEqual([]);
+    Object.assign(ctx.game, { tickCount: 92_500 }); // the next step is 92,501, and the script sees one less
+    step(1);
+    expect(clocks.at(-1)).toBe('Defeat in 5:00');
+  }, 60_000);
+
+  // A bare "17:53" stood at the top. It was cut to five minutes, came to nothing, and the battle was lost in one blow
+  it('has said what its clock counts down to, and says it again when the clock is set anew', async () => {
+    const { ctx, step, clocks, said } = await play('Ordos Homeworld Defense'), { ecs } = code;
+    step(900);
+    expect(clocks.at(-1)).toMatch(/^Attack on the Great Hall in 1[78]:\d\d$/);
+    const told = () => said.filter(line => line.includes('Attack on the Great Hall'));
+    expect(told()).toHaveLength(1);
+    expect(said.some(line => line.includes('Construction Yard'))).toBe(true);
+    step(500);
+    expect(told()).toHaveLength(1);
+    const hall = ecs.buildingQuery(ctx.game.getWorld()).find(eid => ctx.typeRegistry.buildingTypeNames[ecs.BuildingType.id[eid]] === 'ORINhall')!;
+    code.place(ctx, 0, 'ORChemical', { x: ecs.Position.x[hall], z: ecs.Position.z[hall] });
+    step(60);
+    expect(told()).toHaveLength(2);
+    expect(told()[1]).toContain('5:00');
+  }, 60_000);
+});

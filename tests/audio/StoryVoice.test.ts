@@ -14,7 +14,6 @@ const mixer = {
     heard.push(entry);
     return { seconds: 0, stop: () => { entry.stopped = true; } };
   },
-  duck: () => {},
 } as unknown as Mixer;
 const names = () => heard.map(({ name }) => name);
 const pass = (seconds: number) => vi.advanceTimersByTimeAsync(seconds * 1000);

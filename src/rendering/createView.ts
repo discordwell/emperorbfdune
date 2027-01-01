@@ -1,4 +1,5 @@
 /** The picture of a battle: it reads the rules and never changes them. */
+import { worldToTile } from '../utils/MathUtils';
 import type { GameContext } from '../core/GameContext';
 import { Pictures } from '../ui/Pictures';
 import { Effects } from './Effects';
@@ -44,6 +45,7 @@ export function createView(ctx: GameContext): View {
   const effectsManager = new EffectsManager(ctx, effects, unitRenderer, fogOfWar);
   const minimapRenderer = new MinimapRenderer(ctx, unitRenderer, fogOfWar, remembered);
   const pipRenderer = new PIPRenderer();
+  pipRenderer.setShroud((x, z) => { const { tx, tz } = worldToTile(x, z); return fogOfWar.isTileExplored(tx, tz); });
   scene.setPIPRenderer(pipRenderer);
 
   return { effects, effectsManager, unitRenderer, minimapRenderer, fogOfWar, remembered, pipRenderer, pictures: new Pictures(artMap) };

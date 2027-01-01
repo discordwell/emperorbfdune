@@ -14,7 +14,10 @@ export function setUp(ctx: GameContext, eid: number, up: boolean): void {
   if (ctx.specials.settingUp.has(eid) || ctx.combatSystem.isDeployed(eid) === up) return;
   ctx.specials.settingUp.set(eid, { until: ctx.game.getTickCount() + SET_UP, to: up ? 1 : 0 });
   ctx.combatSystem.rest(eid, Rest.SettingUp, true);
-  if (up) MoveTarget.active[eid] = 0;
+  if (up) { // it stays here: nothing that it was on the way to may take it along again
+    ctx.combatSystem.clearAttackMove([eid]);
+    MoveTarget.active[eid] = 0;
+  }
   tell(up ? 'setUp' : 'packUp', eid);
 }
 

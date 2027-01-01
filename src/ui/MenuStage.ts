@@ -37,11 +37,10 @@ export class MenuStage {
     this.layout();
   }
 
-  /** Change to another scene of the original, behind a short dark moment. Null when there is none. */
+  /** Change to another scene of the original, behind a short dark moment; one that stands already stays as it is. Null when there is none. */
   async show(file: string, framing: Framing, prepare: (scene: FrontEndScene) => void): Promise<FrontEndScene | null> {
     this.framing = framing;
     if (this.file === file && this.scene) {
-      prepare(this.scene);
       this.layout();
       return this.scene;
     }

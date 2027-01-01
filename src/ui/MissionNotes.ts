@@ -33,7 +33,7 @@ export function showMissionNotes(ctx: GameContext, battle: CampaignBattle): void
 /** When a battle for a territory is won and lost. In a mission of the story only its script knows. */
 function taskOf(ctx: GameContext, battle: CampaignBattle): string[] {
   const { special, enemy, playerAttacks } = battle;
-  if (isLesson(battle)) return ctx.report.task ? [ctx.report.task] : [];
+  if (isLesson(battle)) return ctx.report.task ? [ctx.report.task.text] : [];
   if (special || !enemy) return [];
   return [
     `${playerAttacks ? 'Attack' : 'Defend: this land is yours'}. To win, destroy all structures and the MCV of House ${HOUSE_NAMES[enemy.house]}.`,

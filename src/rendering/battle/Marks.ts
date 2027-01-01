@@ -42,7 +42,9 @@ const fragmentShader = /* glsl */ `
   void main() {
     vec4 color = texture(pictures, vPicture) * vTint;
     if (color.a < 0.01) discard;
-    vec3 light = groundAmbient + groundSun * 0.8 * sunlit(vWorld, vec3(0.0, 1.0, 0.0)) + glows(vWorld, vec3(0.0, 1.0, 0.0));
+    vec3 light = lightUp(groundAmbient + groundSun * 0.8 * sunlit(vWorld, vec3(0.0, 1.0, 0.0)), vWorld, vec3(0.0, 1.0, 0.0));
+    // Fallout shines by itself: on the dark worlds too one sees where it lies
+    if (abs(vPicture.z - ${Stain.Fallout}.0) < 0.5) light = max(light, vec3(1.0)) * 1.35;
     gl_FragColor = vec4(color.rgb * light * seen(vWorld), color.a);
   }
 `;
@@ -77,8 +79,9 @@ async function paint(texture: THREE.DataArrayTexture): Promise<void> {
   put(Stain.Burnt, (u, v) => {
     const x = u * 2 - 1, y = v * 2 - 1, far = Math.hypot(x, y);
     const rough = cloud(u * 7, v * 7) * 0.5 + cloud(u * 17, v * 17) * 0.3 + cloud(u * 41, v * 41) * 0.2;
-    const a = Math.max(0, Math.min(1, (1 - far * (0.85 + 0.55 * rough)) * 1.7)) * (0.72 + 0.28 * rough);
-    return [26 + rough * 16, 20 + rough * 12, 15 + rough * 9, a * 225];
+    // Brown and torn at the edge, darkest in the middle: a black disc would look like a hole in the map
+    const a = Math.max(0, Math.min(1, (1 - far * (0.8 + 0.7 * rough)) * 1.5)) ** 1.3 * (0.35 + 0.65 * rough);
+    return [46 + rough * 26, 32 + rough * 18, 23 + rough * 12, a * 235];
   });
   await pause();
   put(Stain.Tracks, (u, v) => {
@@ -178,10 +181,24 @@ export class Marks {
     this.geometry.setDrawRange(0, this.used * INDICES);
     return () => {
       for (const patch of taken) {
+        this.owners[patch] = null;
         for (let i = 0; i < VERTICES; i++) this.arrays.span[(patch * VERTICES + i) * 3 + 1] = Math.min(this.arrays.span[(patch * VERTICES + i) * 3 + 1], this.now + 0.5);
         this.touch(patch);
       }
     };
+  }
+
+  /** Somebody builds here: what lay on the ground is gone. */
+  wipe(x: number, z: number, width: number, depth: number): void {
+    const { position, span } = this.arrays, MIDDLE = VERTICES >> 1;
+    for (let patch = 0; patch < this.used; patch++) {
+      const at = (patch * VERTICES + MIDDLE) * 3;
+      if (span[at + 1] <= this.now || Math.abs(position[at] - x) > width / 2 || Math.abs(position[at + 2] - z) > depth / 2) continue;
+      for (let i = 0; i < VERTICES; i++) span[(patch * VERTICES + i) * 3 + 1] = this.now;
+      this.touch(patch);
+      this.owners[patch]?.();
+      this.owners[patch] = null;
+    }
   }
 
   private touch(patch: number): void {

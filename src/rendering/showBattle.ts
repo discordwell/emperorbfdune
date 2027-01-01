@@ -58,7 +58,9 @@ function showBase({ game, scene, house }: GameContext): void {
     if (!area.isEmpty() && area.distanceToPoint(at) > FAR_OFF) continue;
     area.union(new THREE.Box3().setFromCenterAndSize(at, room.set(Body.halfX[eid] * 2, 4, Body.halfZ[eid] * 2)));
   }
-  if (!area.isEmpty()) scene.showArea(area);
+  if (area.isEmpty()) return;
+  scene.showArea(area);
+  scene.swoopDown();
 }
 const FAR_OFF = 30;
 
@@ -115,6 +117,7 @@ function showFights(ctx: GameContext): void {
       if (Owner.playerId[eid] === owner && Health.current[eid] > 0 && typeRegistry.buildingTypeNames[BuildingType.id[eid]] === name) effectsManager.sparkle(eid, 8);
     }
   });
+  EventBus.on('building:placed', ({ entityId }) => effectsManager.clearGround(entityId));
   EventBus.on('building:completed', ({ entityId, typeName }) => {
     if (!gameRules.buildings.get(typeName ?? '')?.wall && unitRenderer.isShown(entityId)) effectsManager.touchDown(Position.x[entityId], Position.z[entityId], Body.halfX[entityId] * 2);
   });

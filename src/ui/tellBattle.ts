@@ -1,6 +1,6 @@
 /** What the player reads of the battle: messages, the alarm, the list of events. What he hears is in audio/BattleSounds.ts. */
 import type { GameContext } from '../core/GameContext';
-import { BuildingType, Harvester, Health, MoveTarget, Owner, Position, hasComponent, unitQuery } from '../core/ECS';
+import { BuildingType, Harvester, Health, MoveTarget, Owner, Position, buildingQuery, hasComponent, unitQuery } from '../core/ECS';
 import { EventBus, type SpecialEvent } from '../core/EventBus';
 import { getShortName } from '../config/DisplayNames';
 import { hasBase } from '../input/BaseControls';
@@ -11,6 +11,7 @@ import { worldToTile } from '../utils/MathUtils';
 import { byFinger } from './hand';
 import { Alarm } from './Alarm';
 import { watchIntruders } from './Intruders';
+import { LossReport } from './LossReport';
 import type { Message } from './MessageFeed';
 import { SUPERWEAPONS } from './PalaceWeapon';
 import { placesOf, type Place } from './Places';
@@ -26,6 +27,7 @@ const RANKS = ['', 'Veteran', 'Elite', 'Heroic'];
 const LAST_LOOK = 3000;
 const SECOND = 25;
 const LINES = ['building', 'infantry', 'vehicle'] as const;
+const MAKER_GONE = { building: 'No yard', infantry: 'No barracks', vehicle: 'No factory' };
 
 /** For the player when it is his unit, and when it is done to him. `{name}` is what it is done to. */
 const SPECIALS: Partial<Record<SpecialEvent, { mine?: string; against?: string }>> = {
@@ -44,8 +46,19 @@ const SPECIALS: Partial<Record<SpecialEvent, { mine?: string; against?: string }
   fled: { mine: 'A unit fled from the battle' },
 };
 
+/** For somebody who only watches: the rules end a battle only for who fights in it. */
+function tellWinner(ctx: GameContext): void {
+  const { game, opponents, victorySystem, selectionPanel } = ctx;
+  if (opponents.length < 2) return;
+  EventBus.on('game:tick', ({ tick, steps }) => {
+    if (tick % 50 >= steps) return;
+    const left = opponents.map((_, i) => i + 1).filter(side => { const { buildings, units } = victorySystem.remainsOf(game.getWorld(), side); return buildings.length + units.length > 0; });
+    selectionPanel.feed.hold('winner', left.length === 1 ? { text: `${sideName(ctx, left[0])} has won`, weight: 'news' } : null);
+  });
+}
+
 export function tellBattle(ctx: GameContext): void {
-  if (ctx.house.gameMode === 'observer') return;
+  if (ctx.house.gameMode === 'observer') return tellWinner(ctx);
   const { gameRules, game, minimapRenderer, selectionPanel, productionSystem, commands, audioManager } = ctx;
   const say = (text: string, color?: string): void => selectionPanel.addMessage(text, color);
   const { where, lookAt } = placesOf(ctx);
@@ -60,7 +73,8 @@ export function tellBattle(ctx: GameContext): void {
 
   // --- Losses and alarms ---
 
-  EventBus.on('unit:died', ({ entityId, silent, consumed, deathType }) => {
+  const losses = new LossReport(ctx);
+  EventBus.on('unit:died', ({ entityId, killerEntity, silent, consumed, deathType }) => {
     if (silent) return;
     const x = Position.x[entityId], z = Position.z[entityId];
     if (!isMine(entityId)) {
@@ -70,8 +84,9 @@ export function tellBattle(ctx: GameContext): void {
     if (consumed) return;
     ctx.pushGameEvent(x, z, 'death');
     minimapRenderer.flashPing(x, z, '#ff6600');
-    const fate = commands.buildingDef(entityId) ? 'destroyed' : deathType === 'swallowed' ? 'eaten by a worm' : deathType === 'storm' ? 'lost in the sandstorm' : 'lost', what = `${nameOf(entityId)} ${fate}`;
-    sayWhere(what, { x, z }, { weight: 'loss', key: what, isSame: false });
+    const unit = commands.unitDef(entityId), what = `${nameOf(entityId)} destroyed`;
+    if (unit) losses.fell(unit.name, killerEntity, { x, z }, deathType);
+    else sayWhere(what, { x, z }, { weight: 'loss', key: what, isSame: false });
   });
 
   const alarms = { base: new Alarm(), harvesters: new Alarm(), units: new Alarm() };
@@ -96,6 +111,15 @@ export function tellBattle(ctx: GameContext): void {
     if (unitType.endsWith(' Upgrade')) { say(`${getShortName(unitType.replace(' Upgrade', ''))} upgraded`, GOOD); return; }
     say(`${getShortName(unitType)} ready`, GOOD);
     EventBus.emit('ui:sound', { cue: isBuilding && gameRules.buildings.has(unitType) ? 'buildingReady' : 'click' });
+  });
+  /** A yard that folds up is gone for a moment too: whether an MCV stands there is known a step later. */
+  let isYardGone = false;
+  EventBus.on('production:stopped', ({ owner, line, orders, refund }) => {
+    if (owner !== PLAYER) return;
+    isYardGone ||= line === 'building';
+    if (orders.length === 0) return;
+    const struck = orders.length === 1 ? getShortName(orders[0]) : `${orders.length} orders`;
+    say(`${MAKER_GONE[line]}: ${struck} cancelled${refund > 0 ? `, $${refund} came back` : ''}`, WARN);
   });
   EventBus.on('money:short', ({ owner }) => { if (owner === PLAYER) say('Not enough money', BAD); });
   EventBus.on('building:repair', ({ entityId, owner, what }) => {
@@ -158,13 +182,20 @@ export function tellBattle(ctx: GameContext): void {
     }, isForced ? 0 : LAST_LOOK);
   });
 
+  EventBus.on('sound:muted', ({ isMuted }) => say(isMuted ? 'Sound off. M turns it on again' : 'Sound on'));
+
   // --- The palaces ---
 
   EventBus.on('superweapon:ready', ({ owner, type }) => { if (owner === PLAYER) say(`${SUPERWEAPONS[type as Superweapon].name} ready`, WARN); });
   EventBus.on('superweapon:fired', ({ owner, type, x, z }) => {
     const { name } = SUPERWEAPONS[type as Superweapon];
-    say(owner === PLAYER ? `${name} launched` : `${sideName(ctx, owner)}: ${name}`, owner === PLAYER ? WARN : BAD);
-    if (owner === PLAYER) return;
+    if (owner === PLAYER) { say(`${name} launched`, WARN); return; }
+    // With several enemies most of them are not meant for the player
+    const world = game.getWorld(), far = (eid: number): number => Math.hypot(Position.x[eid] - x, Position.z[eid] - z);
+    const [nearest] = [...buildingQuery(world), ...unitQuery(world)].filter(eid => Health.current[eid] > 0 && Owner.playerId[eid] !== owner).sort((a, b) => far(a) - far(b));
+    const victim = nearest === undefined ? PLAYER : Owner.playerId[nearest];
+    if (victim !== PLAYER) { say(`${sideName(ctx, owner)}: ${name} at ${sideName(ctx, victim)}`, WARN); return; }
+    sayWhere(`${sideName(ctx, owner)}: ${name} at you`, { x, z }, { weight: 'loss', key: 'strike' });
     minimapRenderer.flashPing(x, z, '#ff2222');
     ctx.pushGameEvent(x, z, 'strike');
   });
@@ -182,7 +213,7 @@ export function tellBattle(ctx: GameContext): void {
   // --- The desert ---
 
   watchWorms(ctx, sayWhere);
-  EventBus.on('worm:flight', ({ owner, count }) => { if (owner === PLAYER) say(`${count} ${count > 1 ? 'units run' : 'unit runs'} from a worm`, WARN); });
+  EventBus.on('worm:flight', ({ owner, count }) => { if (owner === PLAYER) say(`${count} ${count > 1 ? 'units take' : 'unit takes'} cover from a worm`, WARN); });
   EventBus.on('storm:began', ({ x, z }) => {
     sayWhere('Sandstorm', { x, z }, { weight: 'warning', key: 'storm' });
     minimapRenderer.flashPing(x, z, '#ffc65a');
@@ -207,6 +238,10 @@ export function tellBattle(ctx: GameContext): void {
     if (outcome && !isOver) {
       isOver = true;
       tellEnd(ctx, outcome === 'won');
+    }
+    if (isYardGone) {
+      isYardGone = false;
+      if (!unitQuery(game.getWorld()).some(eid => isMine(eid) && Health.current[eid] > 0 && commands.unitDef(eid)?.mcv)) say('Without a yard you build nothing: an MCV sets one up', WARN);
     }
     const every = (ticks: number): boolean => Math.floor(tick / ticks) > Math.floor((tick - steps) / ticks);
     if (every(SECOND)) {

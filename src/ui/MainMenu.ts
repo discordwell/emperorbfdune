@@ -88,17 +88,22 @@ export class MainMenu {
     }
   }
 
+  /** The planet with the game's name. */
+  private showTitle(): Promise<FrontEndScene | null> {
+    return this.stage.show('MAIN.XBF', 'side', scene => {
+      scene.pose(2017);
+      for (const node of scene.matching(/^(single|mplayer|exit|options|tutorial|skirmish|internet|lan|back|load|campaign|easy|normal|hard|#legal)\d*$/)) node.visible = false;
+      scene.loop('^planet', 0, 2000);
+      scene.loop('small planet 05', 0, 2000);
+      asReleased(scene);
+    });
+  }
+
   private async title(): Promise<Way | 'saved'> {
     setHouseTint('');
     let [files] = await Promise.all([
       lookAtFiles(),
-      this.stage.show('MAIN.XBF', 'side', scene => {
-        scene.pose(2017);
-        for (const node of scene.matching(/^(single|mplayer|exit|options|tutorial|skirmish|internet|lan|back|load|campaign|easy|normal|hard|#legal)\d*$/)) node.visible = false;
-        scene.loop('^planet', 0, 2000);
-        scene.loop('small planet 05', 0, 2000);
-        asReleased(scene);
-      }),
+      this.showTitle(),
     ]);
     const running = campaignNote(), battle = lastOpenBattle();
     return new Promise(resolve => {
@@ -122,7 +127,8 @@ export class MainMenu {
         const percent = copying();
         left.replaceChildren(...[
           hasFilms ? entry({ label: 'Films', note: hasNewIntro ? 'Opening film ready' : undefined, run: () => void showFilmMenu().then(() => lookAgain()) }) : null,
-          entry({ label: 'Map editor', run: () => { window.location.href = '/?mode=editor'; } }),
+          // It is made for a mouse and a large screen
+          matchMedia('(pointer: coarse) and ((max-width: 700px) or (max-height: 500px))').matches ? null : entry({ label: 'Map editor', run: () => { window.location.href = '/?mode=editor'; } }),
           hasOwnCopy() ? entry({ label: 'Game files', note: percent === null ? missing ?? undefined : `Copying, ${percent} %`, run: showFiles }) : null,
         ].filter(one => one !== null));
       };
@@ -174,7 +180,9 @@ export class MainMenu {
   }
 
   /** The original asked for the strength in the main menu, in place of its first buttons. */
-  private strength(): Promise<Difficulty | null> {
+  private async strength(): Promise<Difficulty | null> {
+    // Who comes back from the houses has their planets behind him
+    await this.showTitle();
     return new Promise(resolve => {
       const done = (value: Difficulty | null): void => { page.close(); resolve(value); };
       const buttons = STRENGTHS.map(({ id, name }) => menuButton('fe-btn', [el('span', '', `${name} campaign`), el('small', '', CAMPAIGN_RULES[id])], () => done(id)));

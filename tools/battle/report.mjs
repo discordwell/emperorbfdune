@@ -1,7 +1,8 @@
-/** Reads the lines of tournament.mjs and says who wins, how long battles last and how they are fought. */
+/** Reads the lines of tournament.mjs or settings.mjs (there SETTING=name for one of them) and says who wins, how long battles last and how they are fought. */
 import { readFileSync } from 'node:fs';
 
-const games = process.argv.slice(2).flatMap(file => readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line)));
+const games = process.argv.slice(2).flatMap(file => readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line)))
+  .filter(game => !process.env.SETTING || game.setting === process.env.SETTING);
 const played = games.filter(g => g.players.length > 0);
 const sides = played.flatMap(g => g.players.map((p, i) => ({ ...p, game: g, place: i, points: g.ahead === i ? 1 : 0, won: g.winner === i })));
 const mean = list => list.length ? list.reduce((a, b) => a + b, 0) / list.length : 0;

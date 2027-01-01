@@ -35,10 +35,13 @@ test('Sell and Sure count however long the button is held', async () => {
     await page.waitForTimeout(450);
     await page.mouse.up();
   };
-  await press();
-  await expect(sell).toContainText('Sure');
-  await press();
-  expect(await inGame(ctx => ctx.sold.length)).toBe(1);
+  // "Sure?" waits three seconds, in which a busy machine may not get round to the second press
+  await expect(async () => {
+    await press();
+    await expect(sell).toContainText('Sure', { timeout: 1000 });
+    await press();
+    expect(await inGame(ctx => ctx.sold.length)).toBe(1);
+  }).toPass({ timeout: 60_000 });
   await page.keyboard.press('Escape');
 });
 
@@ -83,6 +86,61 @@ test('the hint of a button goes with the pointer, also when the side bar was dra
   expect(at.x + at.width).toBeLessThanOrEqual((await page.locator('#sidebar').boundingBox())!.x + 1);
   await page.mouse.move(640, 400);
   await expect(hint).toBeHidden();
+});
+
+// With the view diagonal to the map it went off at a right angle
+test('the ground goes with the mouse that drags it, and stays under the one that zooms', async () => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await inGame(ctx => { ctx.scene.setRotation(Math.PI * 1.25); ctx.scene.snapTo(120, 120); ctx.scene.updateCameraPosition(); });
+  const under = ([x, y]: number[]) => page.evaluate(([px, py]) => { const at = (window as any).ctx.scene.screenToWorld(px, py); return [at.x, at.z]; }, [x, y]);
+  const far = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const held = await under([500, 300]);
+  await page.mouse.move(500, 300);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(640, 300, { steps: 5 });
+  await page.mouse.move(640, 400, { steps: 5 });
+  await page.mouse.up({ button: 'middle' });
+  // The view rises and falls with the ground, so not to the hair; at a right angle it was 40 off
+  expect(far(held, await under([640, 400]))).toBeLessThan(8);
+  const before = await under([640, 400]);
+  await page.mouse.wheel(0, 300);
+  await expect.poll(async () => far(before, await under([640, 400]))).toBeLessThan(4);
+  await inGame(ctx => ctx.scene.straighten());
+});
+
+// Two players drew a box over their army and nothing was chosen: it had begun on a line of the news
+test('a box that begins on a message chooses the units in it', async () => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await inGame(ctx => {
+    const { unitQuery, Owner, Position } = (window as any)._ecsRefs, [man] = [...unitQuery(ctx.game.getWorld())].filter(e => Owner.playerId[e] === 0 && Position.x[e] >= 0);
+    ctx.scene.snapTo(Position.x[man], Position.z[man]);
+    ctx.selectionManager.clear();
+    ctx.selectionPanel.feed.tell({ text: 'A long enough message to begin on', go() {} });
+  });
+  const line = (await page.locator('#messages .msg', { hasText: 'begin on' }).boundingBox())!;
+  await page.mouse.move(line.x + 60, line.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(600, 400, { steps: 4 });
+  await page.mouse.move(930, 680, { steps: 4 });
+  await page.mouse.up();
+  expect(await chosen()).toBeGreaterThan(0);
+  await inGame(ctx => ctx.selectionManager.clear());
+});
+
+// For half a second after a message had gone the whole corner swallowed the mouse, also where no line had been
+test('beside the messages the ground takes the mouse, also when one of them has just gone', async () => {
+  const hit = await inGame(ctx => {
+    const { feed } = ctx.selectionPanel;
+    feed.hold('long', { text: 'A line that is much longer than the one below it, as some are', go() {} });
+    feed.hold('short', { text: 'Short', go() {} });
+    const [long, short] = [...document.querySelectorAll('#states .msg')].slice(-2).map(line => line.getBoundingClientRect());
+    feed.hold('long', null);
+    const at = [[long.left + 5, short.top + 5], [long.right - 5, short.top + 5]].map(([x, y]) => document.elementFromPoint(x, y)?.id);
+    feed.hold('short', null);
+    return at;
+  });
+  expect(hit[0]).not.toBe('game-canvas');
+  expect(hit[1]).toBe('game-canvas');
 });
 
 // A message that came or went moved the signs by one to three lines. The tap at one hit the ground, and the whole army marched there

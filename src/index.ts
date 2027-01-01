@@ -10,6 +10,7 @@ import { wireBattleSounds } from './audio/BattleSounds';
 import { campaignControls, endCampaignBattle, nextCampaignBattle } from './campaign/CampaignStart';
 import { loadGameTexts } from './campaign/GameTexts';
 import { askedMission } from './campaign/SingleMission';
+import { openText } from './import/files';
 import { EventBus } from './core/EventBus';
 import { Harvester, Health, MoveTarget, AttackTarget, Owner, Position, Rotation, BuildingType, UnitType, buildingQuery, hasComponent, unitQuery } from './core/ECS';
 import type { GameContext } from './core/GameContext';
@@ -36,7 +37,7 @@ async function main(): Promise<void> {
 
   watchHand();
   updateLoading(40, 'Loading game data');
-  const text = (file: string) => fetch(`/extracted/MODEL0001/${file}`).then(response => response.text());
+  const text = async (file: string) => await openText(`/extracted/MODEL0001/${file}`) ?? '';
   const [rulesText, artText] = await Promise.all([text('rules.txt'), text('ArtIni.txt'), loadGameTexts()]);
   updateLoading(80, 'Reading the rules');
   const gameRules = parseRules(rulesText);
@@ -63,7 +64,6 @@ async function main(): Promise<void> {
   if (!battle) history.replaceState(history.state, '', skirmishAddress(skirmishOf(setup)));
   showBattleLoading(setup, picture);
   audioManager.setPlayerFaction(house.prefix);
-  audioManager.playMusic('battle', battle?.phase);
 
   let ctx: GameContext;
   try {
@@ -83,6 +83,8 @@ async function main(): Promise<void> {
   // and everything else when it appears.
   updateLoading(60, 'Models');
   await ctx.unitRenderer.enterAll(ctx.game.getWorld(), (done, total) => updateLoading(60 + (done / total) * 35, `Models ${done} of ${total}`));
+  // The piece is as large as half of all that is loaded so far
+  audioManager.playMusic('battle', battle?.phase);
   await audioManager.loadFirst(house.prefix);
   const typeNames = soonNeeded(ctx);
   ctx.effectsManager.loadLater(typeNames);

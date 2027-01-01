@@ -18,17 +18,19 @@ type StainKind = 'inkvine' | 'burning' | 'fallout';
 interface Spill { away: () => void; fire: Playing | null; type: StainKind; x: number; z: number; radius: number }
 interface Bloom { figure: Figure | null; x: number; z: number; age: number; swell: number; shakes: number }
 
-const PUFF: Emitter = own({ mode: 'cone', cone: 40, count: 1, life: 30, lifeMore: 16, speed: 3, speedMore: 3, gravity: 0.07, size: 22, color: [225, 150, 90], texture: '!sp', pictures: 11, colorStep: [-6, -5, -4, 0], colorEvery: 1, grow: 1.05, growEvery: 1 });
+const PUFF: Emitter = own({ mode: 'cone', cone: 40, count: 1, life: 30, lifeMore: 16, speed: 3, speedMore: 3, gravity: 0.07, size: 22, color: [225, 150, 90], texture: '!sp', pictures: 11, colorStep: [-6, -5, -4, 0], colorAfter: 0, grow: 1.05, growAfter: 0 });
 const BURST: Emitter = own({ ...PUFF, count: 2, life: 40, lifeMore: 30, speed: 9, speedMore: 9, gravity: 0.26, size: 38, color: [190, 118, 66], colorStep: [-4, -3, -2, 0] });
-const FALLOUT: Emitter = own({ mode: 'up', count: 1, life: 60, lifeMore: 40, speed: 0.5, speedMore: 0.5, size: 40, color: [90, 200, 70], alpha: 60, texture: '!@Gas', pictures: 1, colorStep: [0, 0, 0, -1], colorEvery: 1, grow: 1.01, growEvery: 1 });
-const VINE_FIRE: Emitter = own({ mode: 'up', count: 1, life: 18, lifeMore: 12, speed: 0.8, speedMore: 0.8, gravity: -0.03, size: 26, texture: '!%01fire', pictures: 12, grow: 0.99, growEvery: 1 });
-/** They say that the vine is poison before one walks into it. */
-const VINE_FUMES: Emitter = own({ mode: 'up', count: 1, life: 40, lifeMore: 30, speed: 0.5, speedMore: 0.4, size: 30, color: [110, 150, 40], alpha: 170, texture: '!@HKsm', pictures: 11, colorStep: [0, 0, 0, -2], colorEvery: 1, grow: 1.015, growEvery: 1 });
-const FOLD: Emitter = own({ mode: 'up', count: 1, life: 14, lifeMore: 10, size: 62, texture: '!pl', pictures: 10, colorStep: [-6, -12, -8, 0], colorEvery: 1, grow: 0.97, growEvery: 1 });
+/** Low clouds that the wind drives over ground that is poisoned. They shine a little, so that one sees them at night. */
+const FALLOUT: Emitter = own({ mode: 'node', count: 1, life: 90, lifeMore: 50, rise: 24, shines: true, speed: 0.5, speedMore: 0.5, size: 92, color: [215, 420, 130], alpha: 390, texture: '!@sm', pictures: 11, colorStep: [0, 0, 0, -6], colorAfter: 40, grow: 1.004, growAfter: 0 });
+const FUMES: Emitter = own({ ...FALLOUT, life: 50, lifeMore: 30, rise: 14, size: 46, color: [420, 330, 90], alpha: 420, colorAfter: 14 });
+/** Of a world unit squared, in each tick */
+const CLOUDS = 0.00042, MANY_FUMES = 0.0022;
+const VINE_FIRE: Emitter = own({ mode: 'up', count: 1, life: 18, lifeMore: 12, speed: 0.8, speedMore: 0.8, gravity: -0.03, size: 26, texture: '!%01fire', pictures: 12, grow: 0.99, growAfter: 0 });
+const FOLD: Emitter = own({ mode: 'up', count: 1, life: 14, lifeMore: 10, size: 62, texture: '!pl', pictures: 10, colorStep: [-6, -12, -8, 0], colorAfter: 0, grow: 0.97, growAfter: 0 });
 const SPARKS: Emitter = own({ mode: 'cone', cone: 55, count: 2, life: 12, lifeMore: 8, speed: 2.4, speedMore: 2, gravity: 0.25, size: 3.5, color: [255, 235, 190], texture: '!%FFlash', pictures: 1 });
 const FALLS = 26;
 const GROWS = 1000;
-const matrix = new THREE.Matrix4(), at = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+const matrix = new THREE.Matrix4(), at = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), WIND = new THREE.Vector3(0.8, 0, 0.6);
 const placeOf = (x: number, z: number): string => `${x.toFixed(1)},${z.toFixed(1)}`;
 
 export class Finds {
@@ -122,7 +124,7 @@ export class Finds {
   addStain(x: number, z: number, type: StainKind, radius: number, left: number): void {
     this.removeStain(x, z);
     const isFallout = type === 'fallout', width = radius * (isFallout ? 2.1 : 1.65);
-    const away = this.marks.lay(isFallout ? Stain.Fallout : Stain.Inkvine, x, z, width, { turn: Math.random() * Math.PI * 2, seconds: left + 2, fadesFrom: 0.12 });
+    const away = this.marks.lay(isFallout ? Stain.Fallout : Stain.Inkvine, x, z, width, { turn: Math.random() * Math.PI * 2, seconds: left + 2, fadesFrom: 0.12, alpha: isFallout ? 0.9 : 0.85 });
     this.stains.set(placeOf(x, z), { away, fire: isFallout ? null : this.vine(x, z, type === 'burning'), type, x, z, radius });
   }
 
@@ -187,10 +189,12 @@ export class Finds {
       if (Math.random() < 0.05 + grown * grown * 0.3) this.effects.particles.burst({ ...PUFF, size: 12 + grown * 14, speed: 1.5 + grown * 2.5 }, matrix.makeRotationX(Math.PI / 2).setPosition(bloom.x, this.ground(bloom.x, bloom.z) + 0.6 + grown, bloom.z));
     }
     for (const { type, x, z, radius } of this.stains.values()) {
-      if (Math.random() > (type === 'burning' ? 0.8 : type === 'fallout' ? 0.35 : 0.3)) continue;
-      const angle = Math.random() * Math.PI * 2, out = Math.sqrt(Math.random()) * radius * 0.9, px = x + Math.cos(angle) * out, pz = z + Math.sin(angle) * out;
-      this.effects.particles.burst(type === 'burning' ? VINE_FIRE : type === 'fallout' ? FALLOUT : VINE_FUMES, matrix.makeTranslation(px, this.ground(px, pz) + 0.5, pz));
-      if (type === 'burning' && Math.random() < 0.1) this.effects.flash(px, this.ground(px, pz) + 1, pz, '#ff7028', 6, 9);
+      const isBurning = type === 'burning';
+      if (Math.random() > (isBurning ? 0.8 : radius * radius * Math.PI * (type === 'fallout' ? CLOUDS : MANY_FUMES))) continue;
+      const angle = Math.random() * Math.PI * 2, out = Math.sqrt(Math.random()) * radius * 0.88, px = x + Math.cos(angle) * out, pz = z + Math.sin(angle) * out;
+      if (isBurning) this.effects.particles.burst(VINE_FIRE, matrix.makeTranslation(px, this.ground(px, pz) + 0.5, pz));
+      else this.effects.particles.burst(type === 'fallout' ? FALLOUT : FUMES, aimed(at.set(px, this.ground(px, pz) + (type === 'fallout' ? 1.1 : 0.7), pz), WIND, matrix));
+      if (isBurning && Math.random() < 0.1) this.effects.flash(px, this.ground(px, pz) + 1, pz, '#ff7028', 12, 9);
     }
   }
 }

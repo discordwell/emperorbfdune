@@ -6,8 +6,8 @@ import type { Sprites } from '../../src/rendering/Sprites';
 
 /** The smoke of a lava vent, by the numbers of its makers */
 const VENT: Emitter = {
-  mode: 'node', count: 1, life: 200, lifeMore: 0, speed: 0.5, speedMore: 0, gravity: -0.01, size: 64, color: [255, 255, 255], alpha: 255,
-  interval: 4, intervalMore: 10, attached: false, cone: 0, texture: '!sm', pictures: 11, colorStep: [-1, -2, -3, 0], colorEvery: 50, grow: 1.01, growEvery: 1,
+  mode: 'any', count: 1, life: 200, lifeMore: 0, speed: 0.5, speedMore: 0, brake: 0, gravity: -0.01, size: 64, color: [255, 255, 255], alpha: 255,
+  wait: 10, cone: 0, texture: '!sm', pictures: 11, pictureTime: 5, colorStep: [-1, -2, -3, 0], colorAfter: 50, grow: 1.01, growAfter: 1,
 };
 
 describe('smoke that adds its light', () => {

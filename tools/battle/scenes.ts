@@ -320,6 +320,16 @@ export const scenes: Record<string, Scene> = {
     s.run(20);
     check('and the hidden scout is seen', !s.ctx.combatSystem.isStealthed(scout));
   },
+  gunSetUpOnTheWay(s, check) {
+    const gun = s.spawn('ORKobra', 3, 0, 0), target = s.spawn('HKAssault', 2, 13, 0);
+    s.ctx.commands.execute({ type: 'attackMove', eids: [gun], x: s.sand.x + 50, z: s.sand.z });
+    s.run(5);
+    primaryAction(s.ctx, gun);
+    s.run(60);
+    let packed = 0;
+    s.run(300, () => { if (!s.ctx.combatSystem.isDeployed(gun)) packed++; return false; });
+    check('a gun that sets up during an attack-move stays set up and fires', packed === 0 && s.hp(target) < 2400, [packed, s.hp(target)]);
+  },
   kobra(s, check) {
     const kobra = s.spawn('ORKobra', 3, 0, 0), target = s.spawn('HKAssault', 2, 13, 0);
     s.ctx.combatSystem.setSuppressed(target, true);
@@ -636,10 +646,15 @@ export const scenes: Record<string, Scene> = {
   },
   chaosLightning(s, check) {
     const tanks = [0, 1, 2].map(i => s.spawn('HKAssault', 2, i * 3 - 3, 0)), full = 3 * 2400;
+    const sees = () => s.ctx.combatSystem.sight.sees(3, s.sand.x, s.sand.z), before = sees();
     s.ctx.superweaponSystem.launch('ChaosLightning', 3, s.sand.x, s.sand.z);
-    s.run(200);
+    s.run(100);
+    const after = sees();
+    s.run(100);
     const left = tanks.reduce((sum, eid) => sum + Math.max(0, s.hp(eid)), 0);
     check('they fire at each other', left < full - 1500, left);
+    s.run(50);
+    check('who fires sees for a while what it does, though he has nobody there', !before && after && !sees(), [before, after, sees()]);
   },
   buildingsRange(s, check) {
     const refinery = s.spawn('HKRefinery', 2, 0, 0, 'sand'), tank = s.spawn('ATMongoose', 1, 22, 0);
@@ -647,6 +662,18 @@ export const scenes: Record<string, Scene> = {
     s.run(300);
     check('a rocket launcher stops 10 tiles from the wall', near(Position.x[tank] - s.sand.x - ecs.Body.halfX[refinery], 20, 2), Position.x[tank] - s.sand.x);
     check('and hits it', s.hp(refinery) < Health.max[refinery]);
+  },
+  // An army that had arrived ran in all directions, one tank into the enemy's base, and nobody came back
+  coverFromAWorm(s, check) {
+    const men = Array.from({ length: 8 }, (_, i) => s.spawn(i % 2 ? 'HKTrooper' : 'HKAssault', 2, (i % 4) * 3 - 5, (i >> 2) * 3)), stood = men.map(eid => at(s, eid));
+    const away = (eid: number, i: number) => Math.hypot(Position.x[eid] - stood[i].x, Position.z[eid] - stood[i].z);
+    s.ctx.sandwormSystem.sendCrawler(s.ctx, s.sand);
+    let farthest = 0;
+    s.run(2500, () => { farthest = Math.max(farthest, ...men.filter(s.alive).map(away)); return s.ctx.sandwormSystem.getWorms().length === 0; });
+    s.run(1000);
+    check('idle men take cover from a worm', farthest > 10, farthest);
+    const left = men.filter(s.alive);
+    check('and come back to where they stood', left.length > 4 && left.every(eid => away(eid, men.indexOf(eid)) < 8), left.map(eid => Math.round(away(eid, men.indexOf(eid)))));
   },
 };
 

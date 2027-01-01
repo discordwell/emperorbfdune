@@ -12,8 +12,10 @@ const HIGHEST_TECH_LEVEL = 8;
 
 /** So many may stand in one line. */
 const QUEUE_LENGTH = 30;
-/** On Easy the person gets units and the first buildings cheaper. Buildings from this tech level on, and upgrades, cost him what they cost everybody. */
-const FULL_PRICE_FROM = 5;
+/** Hangar, landing pad, starport and palace. On Easy the person gets units and the first buildings cheaper, but these and upgrades cost him what they cost everybody. */
+const LATE_FROM = 5;
+/** They take so many times their BuildTime. Every battle begins with a whole base and money for all of them, so the palace would stand after two minutes. */
+const LATE_TAKES = 2.5;
 /** What costs less may be paid before something dear that waits for its money, all of it together for so much of the dear one's price. */
 const MAY_GO_BEFORE = 0.5;
 /** So many factories or barracks work at full speed each; more than these add nothing. */
@@ -115,12 +117,18 @@ export class ProductionSystem {
 
   /** Steps that one factory, barracks or yard takes for it with full power. */
   getBuildTime(playerId: number, def: UnitDef | BuildingDef): number {
-    return Math.round(def.buildTime * this.easing(this.timeMultipliers, playerId, def));
+    return Math.round(def.buildTime * (this.isLate(def) ? LATE_TAKES : 1) * this.easing(this.timeMultipliers, playerId, def));
   }
 
+  private isLate(def: UnitDef | BuildingDef): boolean { return def.techLevel >= LATE_FROM && this.rules.buildings.get(def.name) === def; }
+
   private easing(multipliers: Map<number, number>, playerId: number, def: UnitDef | BuildingDef): number {
-    const isLate = def.techLevel >= FULL_PRICE_FROM && this.rules.buildings.get(def.name) === def;
-    return isLate ? 1 : multipliers.get(playerId) ?? 1;
+    return this.isLate(def) ? 1 : multipliers.get(playerId) ?? 1;
+  }
+
+  /** As long as the building itself took. A yard comes out of an MCV. */
+  private getUpgradeTime(def: BuildingDef): number {
+    return def.buildTime || ([...this.rules.units.values()].find(unit => unit.mcv)?.buildTime ?? 0);
   }
 
   getUpgradeCost(buildingType: string): number { return this.rules.buildings.get(buildingType)?.upgradeCost ?? 0; }
@@ -161,6 +169,7 @@ export class ProductionSystem {
   }
 
   setBarren(barren: boolean): void { this.barren = barren; }
+  get isBarren(): boolean { return this.barren; }
 
   setMaxUnits(max: number): void {
     this.maxUnits = max;
@@ -254,7 +263,16 @@ export class ProductionSystem {
       } else {
         counts.set(buildingType, current - 1);
       }
+      for (const line of LINES) if (buildingType.endsWith(MAKERS[line]) && this.speedOf(playerId, line) === 0) this.stopLine(playerId, line);
     }
+  }
+
+  /** The last yard, barracks or factory is gone: nothing in its line can go on, so what was paid for it comes back. */
+  private stopLine(playerId: number, line: Line): void {
+    const queue = this.queues[line].get(playerId) ?? [], refund = queue.reduce((sum, { paid, cost }) => sum + (paid ? cost : 0), 0);
+    this.queues[line].delete(playerId);
+    this.harvestSystem.addSolaris(playerId, refund);
+    EventBus.emit('production:stopped', { owner: playerId, line, orders: queue.map(item => item.typeName), refund });
   }
 
   /** Could it be upgraded now, if money were no question? */
@@ -281,7 +299,7 @@ export class ProductionSystem {
     const queue = this.upgradeQueues.get(playerId) ?? [];
     queue.push({
       typeName: buildingType,
-      totalTime: Math.round(def.buildTime * 0.5),
+      totalTime: this.getUpgradeTime(def),
       elapsed: 0,
       cost,
     });

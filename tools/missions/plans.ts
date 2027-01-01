@@ -32,6 +32,8 @@ export const PLANS: Record<string, Step[]> = {
     { decoy: 'INTLWalker' }, { capture: 'ORConYard' }, { capture: 'ORFactory' }, { hold: 'ORFactory', until: 'ORGenTLAttackUs' }, { hold: 'ORINhall', until: 'ORHomeDefence1' },
     { destroy: 'TLTurret' }, { destroy: 'TLFleshVat' }, { destroy: 'INTLWindtrap' },
   ],
+  // The smugglers get three Devastators in the seventh minute and come with them when somebody comes near
+  ORP2M5SM: [{ prepare: 16000, minute: 14, turrets: 4 }],
   // The capitals on Arrakis: their garrison is large and comes early
   ATJump_reb: [{ prepare: 16000, minute: 11, turrets: 4 }],
   ATJump_reb2: [{ prepare: 16000, minute: 11, turrets: 4 }],

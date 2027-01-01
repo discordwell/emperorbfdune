@@ -1,5 +1,6 @@
 /** Loads the mission scripts (.tok) of the original game. */
 
+import { openFile } from '../../import/files';
 import { TOK_SCRIPT_NAMES } from './tok/TokNames';
 
 const cache = new Map<string, ArrayBuffer>();
@@ -15,9 +16,8 @@ export async function loadTokScript(scriptId: string): Promise<ArrayBuffer | nul
   if (!name) return null;
   const cached = cache.get(name);
   if (cached) return cached;
-  const response = await fetch(`/extracted/MISSIONS0001/${encodeURIComponent(name)}.tok`);
-  if (!response.ok) return null;
-  const script = await response.arrayBuffer();
-  cache.set(name, script);
-  return script;
+  const script = await openFile(`/extracted/MISSIONS0001/${name}.tok`);
+  if (!script) return null;
+  cache.set(name, script.buffer);
+  return script.buffer;
 }

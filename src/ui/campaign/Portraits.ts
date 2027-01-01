@@ -21,11 +21,19 @@ const BROTHER: Record<'gunseng' | 'copec', InFilm> = {
 export const mentat = (house: House): HTMLElement => frame(MENTAT[house], house);
 export const brother = (name: 'gunseng' | 'copec'): HTMLElement => frame(BROTHER[name], 'HK');
 
-/** The sign of the house stands in the frame until the face is there, and stays when the player does not have the film. */
+/**
+ * The sign of the house stands in the frame until the face is there, and stays when the player does not have the film.
+ * A face costs megabytes of its film, so it is looked for when somebody sees the frame.
+ */
 function frame(face: InFilm, house: House): HTMLElement {
   const sign = picture(crest(house));
   const frame = el('span', 'face', [sign]);
-  find(face).then(address => { if (address) sign.replaceWith(picture(address, 'found')); }, error => console.warn(`No face from ${face.film}:`, error));
+  const observer = new IntersectionObserver(entries => {
+    if (!entries.some(entry => entry.isIntersecting)) return;
+    observer.disconnect();
+    find(face).then(address => { if (address) sign.replaceWith(picture(address, 'found')); }, error => console.warn(`No face from ${face.film}:`, error));
+  });
+  observer.observe(frame);
   return frame;
 }
 

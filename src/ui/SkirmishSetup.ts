@@ -1,6 +1,6 @@
 import {
   HOUSES, HOUSE_IDS, MONEY, MONEY_WITHOUT_SPICE, SIDES, SIDE_IDS, STRENGTHS, UNIT_LIMITS,
-  pricesAgainst, rememberSkirmish, rememberedSkirmish, skirmishMaps, type Skirmish, type SkirmishMap,
+  mostComputers, pricesAgainst, rememberSkirmish, rememberedSkirmish, skirmishMaps, whatIsMissingFor, type Skirmish, type SkirmishMap,
 } from '../config/skirmish';
 import { loadMap, loadMapManifest } from '../config/MapLoader';
 import type { MenuStage } from './MenuStage';
@@ -28,9 +28,9 @@ export async function setUpSkirmish(stage: MenuStage): Promise<Skirmish | null> 
     const canvas = el('canvas');
     const about = el('div', 'map-about');
     const list = el('div', 'map-list');
-    const add = menuButton('btn add', '+ Enemy', () => {
+    const add = menuButton('btn add', '', () => {
       const used = battle.enemies.map(enemy => enemy.house);
-      const house = HOUSE_IDS.find(id => id !== battle.house && !used.includes(id)) ?? HOUSE_IDS[battle.enemies.length % 3];
+      const house = HOUSE_IDS.find(id => (battle.watch || id !== battle.house) && !used.includes(id)) ?? HOUSE_IDS[battle.enemies.length % 3];
       battle.enemies.push({ house, strength: battle.enemies[battle.enemies.length - 1].strength });
       drawEnemies();
     });
@@ -53,7 +53,7 @@ export async function setUpSkirmish(stage: MenuStage): Promise<Skirmish | null> 
         battle.side, id => { battle.side = id; tellSide(); }, 'btn pick',
       );
       tellSide();
-      const watch = menuButton('btn watch', '', () => { battle.watch = !battle.watch; tellWatch(); });
+      const watch = menuButton('btn watch', '', () => { battle.watch = !battle.watch; tellWatch(); drawEnemies(); drawPlaces(); });
       const tellWatch = (): void => {
         watch.textContent = battle.watch ? 'Fight' : 'Only watch';
         you.classList.toggle('watching', battle.watch);
@@ -66,22 +66,26 @@ export async function setUpSkirmish(stage: MenuStage): Promise<Skirmish | null> 
     };
 
     const prices = el('p');
-    const tellPrices = (): void => { prices.textContent = pricesAgainst(battle.enemies.map(enemy => enemy.strength)); };
+    const tellPrices = (): void => { prices.textContent = battle.watch ? '' : pricesAgainst(battle.enemies.map(enemy => enemy.strength)); };
     const drawEnemies = (): void => {
-      battle.enemies.length = Math.min(battle.enemies.length, map.players - 1);
+      battle.enemies.length = Math.min(battle.enemies.length, mostComputers(battle, map.players));
+      const who = battle.watch ? 'Player' : 'Enemy', missing = whatIsMissingFor(battle);
       tellPrices();
+      add.textContent = `+ ${who}`;
+      start.textContent = missing || 'Start';
+      start.disabled = missing !== '';
       enemies.replaceChildren(...battle.enemies.map((enemy, i) => {
         const remove = menuButton('btn pick remove', glyph('close', 18), () => { battle.enemies.splice(i, 1); drawEnemies(); });
-        remove.setAttribute('aria-label', `Remove enemy ${i + 1}`);
+        remove.setAttribute('aria-label', `Remove ${who.toLowerCase()} ${i + 1}`);
         remove.disabled = battle.enemies.length === 1;
         return el('div', 'party-row', [
-          el('span', 'party-who', battle.enemies.length > 1 ? `Enemy ${i + 1}` : 'Enemy'),
+          el('span', 'party-who', battle.enemies.length > 1 ? `${who} ${i + 1}` : who),
           choice(HOUSE_IDS.map(id => ({ value: id, label: [emblem(id)], title: HOUSES[id].name })), enemy.house, id => { enemy.house = id; }, 'btn pick'),
           choice(STRENGTHS.map(one => ({ value: one.id, label: one.name })), enemy.strength, id => { enemy.strength = id; tellPrices(); }),
           remove,
         ]);
       }));
-      add.disabled = battle.enemies.length >= map.players - 1;
+      add.disabled = battle.enemies.length >= mostComputers(battle, map.players);
     };
 
     const drawPlaces = (): void => {
@@ -98,7 +102,7 @@ export async function setUpSkirmish(stage: MenuStage): Promise<Skirmish | null> 
       about.replaceChildren(
         el('b', '', map.name), el('span', '', `${map.width} × ${map.height}`),
         el('span', '', map.players > 2 ? `2 to ${map.players} players` : '2 players'),
-        el('span', '', battle.place ? `You start at ${battle.place}` : 'Any starting place'), noSpice,
+        el('span', '', battle.watch ? 'You only watch' : battle.place ? `You start at ${battle.place}` : 'Any starting place'), noSpice,
       );
     };
 

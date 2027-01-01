@@ -2,6 +2,7 @@ import type { BuildingDef } from './BuildingDefs';
 import { getDisplayName } from './DisplayNames';
 import { primaryTurretName, type GameRules } from './RulesParser';
 import type { UnitDef } from './UnitDefs';
+import { mainWeapon } from '../simulation/combat/Arsenal';
 
 /** In a few words what a thing is for, read from the rules that the battle itself uses. */
 
@@ -60,7 +61,7 @@ export function purposeOfUnit(rules: GameRules, unit: UnitDef): string {
   const skill = skillOf(unit), target = goodAgainst(rules, unit.turretAttach);
   if (!target || skill?.isAll) return skill?.says ?? (unit.infantry && unit.stealth ? 'Sees far, hides when it stands still. Unarmed' : '');
   const bigGun = unit.infantry ? harmOf(rules, secondGun(unit.turretAttach)) : null;
-  const isFar = (bulletOf(rules, primaryTurretName(unit.turretAttach))?.maxRange ?? 0) >= FAR;
+  const isFar = (mainWeapon(rules, unit)?.bullet.maxRange ?? 0) >= FAR;
   const extra = skill ? skill.says : unit.kobra ? 'Shoots very far when its gun is set up' : bigGun ? `Its gun, once set up, against ${list(bigGun.good)}`
     : isFar ? 'Shoots from afar' : unit.stealth ? 'Hides when it stands still' : '';
   return extra ? `${target}. ${extra}` : target;

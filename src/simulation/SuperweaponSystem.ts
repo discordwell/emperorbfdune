@@ -25,6 +25,8 @@ interface Strike { weapon: Superweapon; owner: number; x: number; z: number; tic
 
 /** Steps from the order until the Hawk or the lightning comes down, and that the Death Hand needs to rise and fall. */
 const WARNING = 40, MISSILE_RISES = 60;
+/** Who fires sees the place from so many steps before the strike until so many after it, and so far around it in world units. */
+const SEEN_BEFORE = 40, SEEN_AFTER = 175, SEEN_AROUND = 4 * TILE_SIZE;
 const FLEE_TO_EDGE = 3;
 
 export interface Palace {
@@ -92,7 +94,9 @@ export class SuperweaponSystem {
     const from = this.palacePlace(owner);
     const kind = [...this.kinds.values()].find(k => k.weapon === weapon)!;
     const ticks = weapon === 'DeathHand' ? MISSILE_RISES + Math.round(Math.hypot(x - from.x, z - from.z) / kind.speed) : WARNING;
-    this.strikes.push({ weapon, owner, x, z, ticksLeft: ticks });
+    const strike = { weapon, owner, x, z, ticksLeft: ticks };
+    this.strikes.push(strike);
+    if (ticks <= SEEN_BEFORE) this.show(strike);
     EventBus.emit('superweapon:fired', { owner, type: weapon, x, z, fromX: from.x, fromZ: from.z, ticks });
   }
 
@@ -103,7 +107,10 @@ export class SuperweaponSystem {
   }
 
   update(tick: number): void {
-    for (const strike of this.strikes) if (--strike.ticksLeft === 0) this.comeDown(strike);
+    for (const strike of this.strikes) {
+      if (--strike.ticksLeft === 0) this.comeDown(strike);
+      else if (strike.ticksLeft === SEEN_BEFORE) this.show(strike);
+    }
     this.strikes = this.strikes.filter(strike => strike.ticksLeft > 0);
     this.updateFleeing(tick);
     if (tick % 25 !== 0) return;
@@ -128,6 +135,11 @@ export class SuperweaponSystem {
       charge.ready = true;
       EventBus.emit('superweapon:ready', { owner: player, type: weapon });
     }
+  }
+
+  private show({ weapon, owner, x, z, ticksLeft }: Strike): void {
+    const { radius } = [...this.kinds.values()].find(kind => kind.weapon === weapon)!;
+    this.ctx.combatSystem.sight.reveal(owner, x, z, radius + SEEN_AROUND, ticksLeft + SEEN_AFTER);
   }
 
   private comeDown({ weapon, owner, x, z }: Strike): void {

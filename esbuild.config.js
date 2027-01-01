@@ -1,4 +1,5 @@
 import esbuild from 'esbuild';
+import { serve } from './server/serve.js';
 
 // Without anything: builds after each change and serves. --production: small files. --build: builds once and ends.
 const isProduction = process.argv.includes('--production');
@@ -37,9 +38,8 @@ if (process.argv.includes('--build')) {
 } else {
   await esbuild.build(workerOptions);
   await (await esbuild.context(workerOptions)).watch();
-  const { port } = await (await esbuild.context(pageOptions)).serve({
-    servedir: '.',
-    port: Number(process.env.PORT ?? 8080),
-  });
+  const { port: inner } = await (await esbuild.context(pageOptions)).serve({ servedir: '.', host: '127.0.0.1', port: 0 });
+  const port = Number(process.env.PORT ?? 8080);
+  await serve(import.meta.dirname, port, `http://127.0.0.1:${inner}`);
   console.log(`Open http://localhost:${port}`);
 }

@@ -10,7 +10,7 @@ import type { Wounds } from './Wounds';
 /** The frame of its timeline at which the eagle has come down. */
 const EAGLE_STRIKES = 80;
 const UP = new THREE.Vector3(0, 1, 0);
-const EXHAUST = own({ mode: 'cone', cone: -3, life: 34, lifeMore: 20, speed: 0.4, speedMore: 0.5, size: 17, color: [255, 235, 215], alpha: 210, texture: '!@%Bru', pictures: 21, grow: 1.025, growEvery: 1 });
+const EXHAUST = own({ mode: 'any', life: 34, lifeMore: 20, speed: 0.4, speedMore: 0.5, size: 17, color: [255, 235, 215], alpha: 210, texture: '!@%Bru', pictures: 21, grow: 1.025, growAfter: 0 });
 const exhaust = new THREE.Matrix4();
 const turn = new THREE.Quaternion(), way = new THREE.Vector3(), here = new THREE.Vector3();
 

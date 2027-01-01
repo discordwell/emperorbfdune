@@ -11,7 +11,7 @@ npm ci
 npm start
 ```
 
-Open http://localhost:8080 and choose your files. `PORT=8000 npm start` takes another port.
+Open http://localhost:8080 and choose your files. `PORT=8000 npm start` takes another port. Only this computer reaches it; `HOST=0.0.0.0 npm start` lets a phone in the same network play too.
 
 The menu has the campaign of each house, the lesson, skirmish against one or more computer players, saved games and the films. `?` in a battle lists the keys.
 
@@ -53,6 +53,8 @@ With the same files on the server no start page appears, and the tools below run
 ```sh
 bash tools/setup-assets.sh ~/game /folder/with/the/images
 ```
+
+`server/serve.js`, which `npm start` and `npm run dev` use, sends many files in one packed answer; from any other web server they come one by one. The browser keeps them for the next battle. After a change of `extracted/` or `assets/` run `npm run manifest`, and every browser asks for them anew.
 
 Any battle has an address, and loading the page again fights it again:
 

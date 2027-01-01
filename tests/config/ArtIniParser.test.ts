@@ -19,6 +19,13 @@ SideBarType=Infantry
     expect(entry.sideBarType).toBe('Infantry');
   });
 
+  // The Emperor Worm of the last battle was not drawn: rules.txt calls it GUWormhead
+  it('finds a name whatever its capitals', () => {
+    const art = parseArtIni('[GUWormHead]\nXaf = "GU_WormHead"');
+    expect(art.get('GUWormhead')?.xaf).toBe('GU_WormHead');
+    expect(art.has('guwormhead')).toBe(true);
+  });
+
   it('strips quotes from values', () => {
     const result = parseArtIni(`
 [TestUnit]

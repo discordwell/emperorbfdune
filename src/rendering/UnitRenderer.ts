@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { DeathType } from '../core/EventBus';
 import type { GameContext, Ground, Rules } from '../core/GameContext';
 import {
-  BuildingType, Combat, Harvester, Health, MoveTarget, Owner, Position, Rotation, Selectable, Shield, TurretRotation, UnitType, Veterancy, ViewRange,
+  Body, BuildingType, Combat, Harvester, Health, MoveTarget, Owner, Position, Rotation, Selectable, Shield, TurretRotation, UnitType, Veterancy, ViewRange,
   buildingQuery, hasComponent, renderEnter, renderExit, renderQuery, unitQuery, type World,
 } from '../core/ECS';
 import { worldOf } from '../config/Worlds';
@@ -14,7 +14,7 @@ import type { Effects } from './Effects';
 import type { FogOfWar } from './FogOfWar';
 import { RememberedFigures, shapesOf, type Remembered, type SeenBuilding } from './Remembered';
 import { openPicture } from './original/OriginalFiles';
-import { loadModel, MODEL_SCALE, type OriginalModel } from './original/OriginalModel';
+import { expectModels, loadModel, MODEL_SCALE, type OriginalModel } from './original/OriginalModel';
 import { pictureArray } from './original/Shelf';
 import { Performer } from './Performer';
 import type { SceneManager } from './SceneManager';
@@ -73,6 +73,13 @@ const DEATHS: Record<DeathKind, string[]> = {
 /** Ticks that a body lies before it sinks into the sand. */
 const LIES = 150;
 const SINKS = 50;
+
+/** Half the width of the rings' pictures: of a soldier, and of the others as a share of how broad they are. */
+const RING_OF_MEN = 0.8, RING = 0.58, WIDEST_RING = 2, MOST_OF_A_SIGN = 1;
+/** Radians a step, as the original has it */
+const HALO_TURNS = -0.005;
+/** World units */
+const AT_POST = 2;
 
 /** World units in one tick that no unit can drive or fly. */
 const LEAP = 3;
@@ -214,7 +221,9 @@ export class UnitRenderer {
       const cells = Array.from({ length: 8 }, (_, i) => `hackedstealth${i}`);
       setCloak(pictureArray(cells, await Promise.all(cells.map(openPicture))));
     });
-    for (const xaf of new Set(typeNames.map(name => this.files.get(name)?.xaf))) if (xaf) later(async () => {
+    const wanted = [...new Set(typeNames.map(name => this.files.get(name)?.xaf))].filter((xaf): xaf is string => !!xaf);
+    void expectModels(wanted.map(xaf => filesOf(xaf, 'h0')));
+    for (const xaf of wanted) later(async () => {
       const model = await this.model(xaf, 'h0');
       if (model) await this.scene.prepareModel(model);
     });
@@ -224,9 +233,8 @@ export class UnitRenderer {
   getMissingModels(): string[] { return [...this.missing]; }
 
   private async model(xaf: string, variant: string): Promise<OriginalModel | null> {
-    const base = xaf.replace(/\.x[ab]f$/i, '');
-    const files = variant === 'h0' ? ['_h0', '_m0', '_l0', '_h1', ''].map(end => `${base}${end}.xbf`) : [`${base}_${variant}.xbf`];
-    const model = await loadModel(...files).catch(error => { console.error(`${base}_${variant}:`, error); return null; });
+    const base = baseOf(xaf);
+    const model = await loadModel(...filesOf(xaf, variant)).catch(error => { console.error(`${base}_${variant}:`, error); return null; });
     if (!model && variant === 'h0' && !this.missing.has(base)) { this.missing.add(base); console.warn(`No original model for ${base}`); }
     return model;
   }
@@ -675,38 +683,56 @@ export class UnitRenderer {
     figure.place.compose(tmp.p, tmp.q, tmp.s.set(1, 1, 1));
   }
 
-  /** The original's own rings: health, then load or shield, and the signs of rank. */
+  /**
+   * The original's own rings, which float over the heads of the chosen (3DDATA0001/Health/Script.txt): health, round it
+   * the halo that turns and a shield, in it the load and the number of the group. Above stands the sign of who holds his
+   * post, and in it his rank. All of them are the same square, and their pictures fit into each other.
+   */
   private drawMarks(sprites: Sprites): void {
-    const world = this.ctx.game.getWorld();
+    const world = this.ctx.game.getWorld(), ticks = this.ctx.game.getTickCount();
     for (const actor of this.actors.values()) {
       const { eid, figure } = actor;
       if (!figure?.visible || actor.dead >= 0) continue;
-      const isSelected = hasComponent(world, Selectable, eid) && Selectable.selected[eid] === 1;
-      const { box } = figure.model;
-      const e = figure.place.elements;
+      const isSelected = hasComponent(world, Selectable, eid) && Selectable.selected[eid] === 1 && Health.max[eid] > 0;
       const rank = hasComponent(world, Veterancy, eid) ? Veterancy.rank[eid] : 0;
+      if (!isSelected && rank <= 0) continue;
+      const e = figure.place.elements, { box } = figure.model, x = e[12], z = e[14];
+      const size = actor.kind === 'infantry' ? RING_OF_MEN
+        : actor.kind === 'building' ? RING * 2 * Math.min(Body.halfX[eid], Body.halfZ[eid])
+        : THREE.MathUtils.clamp(RING * Math.min(box.max.x - box.min.x, box.max.z - box.min.z) * MODEL_SCALE, 1.3, WIDEST_RING);
+      const y = e[13] + Math.min(box.max.y * MODEL_SCALE, actor.kind === 'building' ? size * 1.6 : Infinity);
+      const above = y + size * 1.3, sign = Math.min(MOST_OF_A_SIGN, size * 0.5), upright = { aboveShroud: true };
+      if (isSelected && this.holdsPost(eid)) {
+        const guard = sprites.picture('!Guard');
+        if (guard) sprites.add(x, above, z, sign, 1, 1, 1, 1, guard, 0, upright);
+      }
       if (rank > 0) {
-        const sign = sprites.picture(`!veteran${Math.min(3, rank) - 1}`);
-        if (sign) sprites.add(e[12], e[13] + box.max.y * MODEL_SCALE + 0.9, e[14], 0.65, 1, 1, 1, 1, sign);
+        const chevrons = sprites.picture(`!veteran${Math.min(3, rank) - 1}`);
+        if (chevrons) sprites.add(x, above + 0.02, z, sign, 1, 1, 1, 1, chevrons, 0, upright);
       }
-      if (!isSelected || Health.max[eid] <= 0) continue;
-      const width = Math.max(box.max.x - box.min.x, Math.min(box.max.z - box.min.z, 3 * (box.max.x - box.min.x)));
-      const size = Math.max(1.3, width * MODEL_SCALE * 0.72);
-      const y = e[13] + 0.25;
+      if (!isSelected) continue;
+      const ring = (name: string, share = 1, turn = 0): void => {
+        const picture = sprites.picture(name);
+        if (picture) sprites.add(x, y, z, size, 1, 1, 1, 1, picture, 0, { isFlat: true, aboveShroud: true, share, turn });
+      };
+      ring('!Halo', 1, ticks * HALO_TURNS);
       const health = Health.current[eid] / Health.max[eid];
-      const ring = sprites.picture(`@!Health${Math.min(6, Math.floor(health * 7))}`);
-      const mark = { isFlat: true, aboveShroud: true };
-      if (ring) sprites.add(e[12], y, e[14], size, 1, 1, 1, 0.85, ring, 0, { ...mark, share: health });
-      if (hasComponent(world, Shield, eid) && Shield.max[eid] > 0) {
-        const shield = sprites.picture('@!Shield');
-        if (shield) sprites.add(e[12], y, e[14], size * 1.12, 1, 1, 1, 1, shield, 0, { ...mark, share: Shield.current[eid] / Shield.max[eid] });
-      }
+      ring(`@!Health${Math.min(6, Math.floor(health * 7))}`, health);
+      if (hasComponent(world, Shield, eid) && Shield.max[eid] > 0) ring('@!Shield', Shield.current[eid] / Shield.max[eid]);
       const load = hasComponent(world, Harvester, eid) && Harvester.maxCapacity[eid] > 0 ? Harvester.spiceCarried[eid] / Harvester.maxCapacity[eid] : this.magazineOf(eid);
-      if (load !== null) {
-        const full = sprites.picture('@!Harv');
-        if (full) sprites.add(e[12], y, e[14], size * 1.1, 1, 1, 1, 1, full, 0, { ...mark, share: load });
-      }
+      if (load !== null) { ring('@!EmptyHarv'); ring('@!Harv', load); }
+      const group = this.groupOf(eid);
+      if (group > 0) sprites.add(x, y + 0.1, z, Math.min(0.7, size * 0.3), 1, 1, 1, 1, sprites.digit(group), 0, upright);
     }
+  }
+
+  /** The number of the group in which the player has put a unit, or 0. */
+  groupOf: (eid: number) => number = () => 0;
+
+  /** It was told to guard the place where it stands, and does. */
+  private holdsPost(eid: number): boolean {
+    const { combatSystem } = this.ctx, post = combatSystem.getGuardPosition(eid);
+    return post !== undefined && combatSystem.targetOf(eid) < 0 && Math.hypot(post.x - Position.x[eid], post.z - Position.z[eid]) < AT_POST;
   }
 
   /** How full the magazine of an aircraft is, or null for those who never run out. */
@@ -773,6 +799,11 @@ export class UnitRenderer {
     return best;
   }
 }
+
+const baseOf = (xaf: string): string => xaf.replace(/\.x[ab]f$/i, '');
+/** Not every model has the finest shape. */
+const filesOf = (xaf: string, variant: string): string[] =>
+  (variant === 'h0' ? ['_h0', '_m0', '_l0', '_h1', ''] : ['h', 'm'].map(size => `_${size}${variant.slice(1)}`)).map(end => `${baseOf(xaf)}${end}.xbf`);
 
 /** How far along the ray the figure is, or Infinity. */
 function distanceTo({ model: { box, hull }, place }: Figure, ray: THREE.Ray): number {

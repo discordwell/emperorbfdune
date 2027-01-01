@@ -43,7 +43,7 @@ export function palaceButton(ctx: GameContext): () => void {
     if (!palace) return '';
     const { name: title, does } = SUPERWEAPONS[palace.type], now = palace.ready ? 'Press, then choose the target' : 'Loads while the palace stands, slower without power';
     return `<b>${title}</b><div class="use">${does[0].toUpperCase() + does.slice(1)}</div><div class="row"><span>${now}</span></div>${keyLine('N')}`;
-  }, 'left');
+  }, 'column');
   document.getElementById('hud')!.append(node);
   return () => {
     const palace = palaceOf();

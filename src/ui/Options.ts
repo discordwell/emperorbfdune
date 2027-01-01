@@ -1,4 +1,5 @@
 import type { AudioManager } from '../audio/AudioManager';
+import { FIRST_VOLUMES } from '../audio/Loudness';
 import { keepGraphics, readGraphics, type Graphics } from '../rendering/Quality';
 import { helpText } from '../input/Keys';
 import { el } from './dom';
@@ -8,9 +9,9 @@ import { choice, menuButton, openPage } from './menuScreen';
 
 /** What the player has set, for all battles. */
 export interface Settings {
-  musicVol: number;
-  sfxVol: number;
-  voiceVol: number;
+  music: number;
+  effects: number;
+  voices: number;
   scrollSpeed: number;
   fogEnabled: boolean;
   rangeCircles: boolean;
@@ -30,7 +31,7 @@ export interface BattleSettings {
 }
 
 const KEY = 'ebfd_settings';
-const FIRST: Settings = { musicVol: 0.3, sfxVol: 0.5, voiceVol: 0.6, scrollSpeed: 1, fogEnabled: true, rangeCircles: true, leftClickOrders: false };
+const FIRST: Settings = { ...FIRST_VOLUMES, scrollSpeed: 1, fogEnabled: true, rangeCircles: true, leftClickOrders: false };
 
 export function readSettings(): Settings {
   try { return { ...FIRST, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }; } catch { return { ...FIRST }; }
@@ -77,9 +78,10 @@ export function showOptions(audio: AudioManager, battle?: BattleSettings): Promi
       el('h2', 'title', 'Options'),
       el('div', 'options-columns', [
         el('div', '', [
-          slider('Music', settings.musicVol, 1, value => { settings.musicVol = value; audio.setMusicVolume(value); }),
-          slider('Effects', settings.sfxVol, 1, value => { settings.sfxVol = value; audio.setSfxVolume(value); }),
-          slider('Voices', settings.voiceVol, 1, value => { settings.voiceVol = value; audio.setVoiceVolume(value); }),
+          toggle('Sound', !audio.isMuted(), on => { if (on === audio.isMuted()) audio.toggleMute(); }),
+          slider('Music', settings.music, 1, value => { settings.music = value; audio.setVolume('music', value); }),
+          slider('Effects', settings.effects, 1, value => { settings.effects = value; audio.setVolume('effects', value); }),
+          slider('Voices', settings.voices, 1, value => { settings.voices = value; audio.setVolume('voices', value); }),
           byFinger() ? null : slider('Scroll speed', settings.scrollSpeed, 2, value => { settings.scrollSpeed = value; battle?.setScrollSpeed(value); }),
           byFinger() ? null : el('div', 'setting', [el('span', '', 'Orders'), choice<boolean>([{ value: false, label: 'Right button' }, { value: true, label: 'Left, as in 2001' }], settings.leftClickOrders, on => { settings.leftClickOrders = on; battle?.setLeftClickOrders(on); keep(); })]),
           battle ? el('div', 'setting', [el('span', '', 'Game speed'), choice([{ value: 0.5, label: 'Slow' }, { value: 1, label: 'Normal' }, { value: 2, label: 'Fast' }], battle.speed(), value => battle.setSpeed(value))]) : null,

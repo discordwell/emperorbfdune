@@ -1,3 +1,5 @@
+import { openText } from '../import/files';
+
 /** The texts of the game, read from its own files in the player's copy: sections, and in them rows of a key and a text. */
 const FOLDER = '/extracted/STRINGS0001/';
 /** In the order in which the game reads them: mission scripts and briefings count the rows of a section over all files. */
@@ -14,9 +16,9 @@ let loading: Promise<void> | null = null;
 
 export function loadGameTexts(): Promise<void> {
   loading ??= Promise.all(TEXT_FILES.map(async file => {
-    const response = await fetch(FOLDER + encodeURIComponent(file));
-    if (!response.ok) throw new Error(`The texts of the game are missing: ${file}`);
-    return new TextDecoder('utf-16le').decode(await response.arrayBuffer());
+    const text = await openText(FOLDER + file, 'utf-16le');
+    if (text === null) throw new Error(`The texts of the game are missing: ${file}`);
+    return text;
   })).then(useGameTexts);
   return loading;
 }
@@ -25,14 +27,14 @@ export function loadGameTexts(): Promise<void> {
 export function useGameTexts(files: readonly string[]): void {
   rows = new Map();
   for (const file of files) readFile(file);
-  byKey = new Map([...rows].map(([section, list]) => [section, new Map(list.map(({ key, text }) => [key, text]))]));
+  byKey = new Map([...rows].map(([section, list]) => [section, new Map(list.map(({ key, text }) => [key.toLowerCase(), text]))]));
 }
 
 /** All rows of a section, in the order in which the game counts them. */
 export const textRows = (section: string): readonly TextRow[] => rows.get(section) ?? [];
 
-/** Of two rows with one key the later one counts. */
-export const gameText = (section: string, key: string): string | undefined => byKey.get(section)?.get(key);
+/** Of two rows with one key the later one counts. Capitals do not: rules.txt writes some names with others. */
+export const gameText = (section: string, key: string): string | undefined => byKey.get(section)?.get(key.toLowerCase());
 
 function readFile(content: string): void {
   let section: string | null = null;

@@ -10,10 +10,13 @@ export const HAZE = 14;
 /** `[StormUnit]` in rules.txt: three tiles wide, speed 3, on sand only */
 const REACH = 6, SPEED = 3 * 0.04;
 
+/** Steps in which it only gathers: it rose in the middle of a marching column and killed in the same second as it was told of. */
+const BREWS = 75;
+
 /** Now and then a whirlwind wanders over the sand. Whatever it touches it picks up, or at least damages. */
 export class Sandstorm {
   private wait = GameConstants.STORM_MIN_WAIT;
-  private storm: { x: number; z: number; heading: number; ticksLeft: number; touched: Set<number> } | null = null;
+  private storm: { x: number; z: number; heading: number; ticksLeft: number; brews: number; touched: Set<number> } | null = null;
 
   constructor() { this.wait = this.nextWait(); }
 
@@ -41,7 +44,7 @@ export class Sandstorm {
       if (!this.isSand(ctx, x, z)) continue;
       const life = GameConstants.STORM_MIN_LIFE
         + Math.floor(simRng.random() * (GameConstants.STORM_MAX_LIFE - GameConstants.STORM_MIN_LIFE));
-      this.storm = { x, z, heading: simRng.random() * Math.PI * 2, ticksLeft: life, touched: new Set() };
+      this.storm = { x, z, heading: simRng.random() * Math.PI * 2, ticksLeft: life, brews: BREWS, touched: new Set() };
       EventBus.emit('storm:began', { x, z });
       return;
     }
@@ -58,6 +61,7 @@ export class Sandstorm {
       EventBus.emit('storm:ended', {});
       return;
     }
+    if (storm.brews > 0) { storm.brews--; return; }
     if (storm.ticksLeft % 25 === 0) storm.heading += (simRng.random() - 0.5) * 0.9;
     for (const turn of [0, 0.7, -0.7, 1.6, -1.6, Math.PI]) {
       const heading = storm.heading + turn;

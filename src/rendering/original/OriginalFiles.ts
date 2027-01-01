@@ -1,3 +1,6 @@
+import { fetchAhead, openFile, openText } from '../../import/files';
+import { SIGN } from '../../import/ownCopy';
+import { withParts, type Part } from '../../import/pack';
 import { readTga, type Picture } from '../../import/formats/tga';
 import { readXbf, type Xbf } from '../../import/formats/xbf';
 
@@ -14,14 +17,11 @@ const pictures = new Map<string, Promise<Picture | null>>();
 const sizes = new Map<string, number>();
 
 function listed(): Promise<Map<string, string>> {
-  names ??= fetch('/assets/models/original.json')
-    .then(answer => {
-      if (!answer.ok) throw new Error(`The list of original files is missing (HTTP ${answer.status}). Run: npm run manifest`);
-      return answer.json() as Promise<string[]>;
-    })
+  names ??= openText(SIGN)
     .then(list => {
+      if (list === null) throw new Error('The list of original files is missing. Run: npm run manifest');
       const map = new Map<string, string>();
-      for (const name of list) {
+      for (const name of JSON.parse(list) as string[]) {
         const small = name.toLowerCase();
         map.set(small, name);
         // Models are asked for by their bare name; the folders hold no two alike that differ in more than place.
@@ -33,9 +33,15 @@ function listed(): Promise<Map<string, string>> {
   return names;
 }
 
-async function bytes(path: string): Promise<Uint8Array | null> {
-  const answer = await fetch(ROOT + path.split('/').map(encodeURIComponent).join('/'));
-  return answer.ok ? new Uint8Array(await answer.arrayBuffer()) : null;
+const bytes = (path: string): Promise<Uint8Array<ArrayBuffer> | null> => openFile(ROOT + path);
+
+/** Models that will be opened soon, each by the files of which the first that exists is wanted: they come together, and then their pictures. */
+export async function fetchModelsAhead(models: readonly (readonly string[])[], picturesOf: (file: Uint8Array) => string[]): Promise<void> {
+  const all = await listed();
+  const addressOf = (name: string | undefined): string[] => name ? [ROOT + ARCHIVE + name] : [];
+  const files = await fetchAhead(models.flatMap(names => addressOf(names.map(name => all.get(name.toLowerCase())).find(Boolean))));
+  const keys = files.flatMap(file => file ? picturesOf(file) : []).map(pictureKey).filter(key => !sizes.has(key) && !pictures.has(key));
+  await fetchAhead(keys.flatMap(key => addressOf(all.get(key))));
 }
 
 /** The first of these files that exists, e.g. ['at_inf_h0.xbf', 'at_inf_m0.xbf']. */
@@ -102,8 +108,9 @@ export function fillHoles(pixels: Uint8Array, width: number, height: number): vo
   }
 }
 
-/** A file of a map. The folders are called "#T1 GM Harkonnen Jump Point S LOD2", and the list names one file of each. */
-export async function openMapFile(mapId: string, file: string): Promise<Uint8Array | null> {
+/** A file of a map, or some parts of it. The folders are called "#T1 GM Harkonnen Jump Point S LOD2", and the list names one file of each. */
+export async function openMapFile(mapId: string, name: string, parts?: readonly Part[]): Promise<Uint8Array<ArrayBuffer> | null> {
+  const file = parts ? withParts(name, parts) : name;
   const all = await listed();
   const start = `maps0001/#${mapId.toLowerCase()}`;
   for (const [small, path] of all) {

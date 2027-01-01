@@ -189,7 +189,18 @@ The scene of `MAPS0001/#<id> .../test.xbf` carries the map in its extra data: se
 | 5 | points by group and kind, names of 20 letters: "Base" has Default, Primary ... where a base may start |
 | 7 | what stands there: name, x, owner, z, quarter turns. Owner 0 the player, 1 the computer's house, 2 nobody, 3 everybody's enemy |
 
-`test.CPF` is not what can be passed, as older notes said.
+The look of the ground lies beside it. [data, exe 0x425BA0, 0x54EE00, 0x539000]
+
+| file | content |
+|---|---|
+| `test.CPT` | the "wash": a picture painted over the whole map, 8 points a tile. Width and height (2048), then 64 pieces of 256 x 256 in DXT3, row after row. Alpha is how much of it covers the pictures of the tiles |
+| `texture.dat` | baked light, 2048 x 2048 bytes, 8 a tile: 0 full sun, 255 shade |
+| `test.lit` | direction of the sun (x, y, -z), ambient and sun for the models, ambient and sun for the ground |
+| `test.CPF` | 256 x 256 points RGB565, one a tile: mix(white, wash, alpha) in the light of the ground, for graphics cards that had no room for the wash. Older notes took it for what can be passed, and `test.CPT` for heights |
+
+The ground is `mix(tile, wash, alpha) * (ambient + sun * (255 - light) / 256)`, in display colours. Spice is 1 to 4 triangles of `spicetga_32` on a tile,
+18 units in radius give or take 6, blended over it without light [exe 0x542F50]. While a building is placed `Placement/build_building`, `build_skirt` and
+`build_cantbuild` stand on the tiles.
 
 ## 7. Recordings [data]
 

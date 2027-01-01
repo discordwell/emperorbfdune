@@ -1,4 +1,5 @@
 import type { GameContext } from '../core/GameContext';
+import { Health, Owner, buildingQuery, unitQuery } from '../core/ECS';
 import { load, restart, toMainMenu } from '../core/KeepBattle';
 import { HOUSES, type HouseId } from '../config/skirmish';
 import { PLAYER } from '../simulation/Diplomacy';
@@ -21,7 +22,7 @@ export function showResult(ctx: GameContext, won: boolean): void {
       emblem(sides[0].house),
       el('div', '', [el('h2', '', won ? 'Victory' : 'Defeat'), el('p', 'label', `House ${house.name}, ${playedTime(game.getTickCount())}`)]),
     ]),
-    table(sides, stats),
+    table(sides, stats, standing(ctx)),
     stats.timestamps.length > 2 ? armies(sides, stats) : null,
     el('div', 'row', [
       menuButton('btn go', 'Play again', () => restart(ctx)),
@@ -33,15 +34,28 @@ export function showResult(ctx: GameContext, won: boolean): void {
   page.element.dataset.page = 'result';
 }
 
-const COLUMNS: { name: string; of: (stats: GameStats) => number[]; isLoss?: boolean }[] = [
-  { name: 'Units', of: stats => stats.unitsBuilt }, { name: 'Units lost', of: stats => stats.unitsLost, isLoss: true },
-  { name: 'Buildings', of: stats => stats.buildingsBuilt }, { name: 'Buildings lost', of: stats => stats.buildingsLost, isLoss: true },
+interface Standing { units: number[]; buildings: number[] }
+
+/** What each side has left. With what it lost that is all it ever had, also men out of wrecks, captured machines and the first troops. */
+function standing({ game, commands, totalPlayers }: GameContext): Standing {
+  const left: Standing = { units: Array(totalPlayers).fill(0), buildings: Array(totalPlayers).fill(0) };
+  const count = (eids: ArrayLike<number>, defOf: (eid: number) => { countsForStats: boolean } | null, numbers: number[]): void => {
+    for (const eid of Array.from(eids)) if (Health.current[eid] > 0 && Owner.playerId[eid] < totalPlayers && defOf(eid)?.countsForStats) numbers[Owner.playerId[eid]]++;
+  };
+  count(unitQuery(game.getWorld()), eid => commands.unitDef(eid), left.units);
+  count(buildingQuery(game.getWorld()), eid => commands.buildingDef(eid), left.buildings);
+  return left;
+}
+
+const COLUMNS: { name: string; of: (stats: GameStats, left: Standing) => number[]; isLoss?: boolean }[] = [
+  { name: 'Units', of: (stats, { units }) => stats.unitsLost.map((lost, i) => lost + units[i]) }, { name: 'Units lost', of: stats => stats.unitsLost, isLoss: true },
+  { name: 'Buildings', of: (stats, { buildings }) => stats.buildingsLost.map((lost, i) => lost + buildings[i]) }, { name: 'Buildings lost', of: stats => stats.buildingsLost, isLoss: true },
   { name: 'Money earned', of: stats => stats.creditsEarned }, { name: 'Damage done', of: stats => stats.damageDealt },
 ];
 
-function table(sides: Side[], stats: GameStats): HTMLElement {
+function table(sides: Side[], stats: GameStats, left: Standing): HTMLElement {
   const number = ({ of, isLoss }: (typeof COLUMNS)[number], i: number): HTMLElement => {
-    const values = of(stats);
+    const values = of(stats, left);
     return el('td', !isLoss && values[i] > 0 && values[i] === Math.max(...values) ? 'most' : '', Math.round(values[i] ?? 0).toLocaleString('en'));
   };
   const rows = sides.map((side, i) => {

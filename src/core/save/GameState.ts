@@ -15,9 +15,12 @@ import { SKILLS } from '../../ai/Skill';
 import { Specials } from '../../ai/Specials';
 import { BattleEnd } from '../../campaign/BattleEnd';
 import { ComputerSide } from '../../campaign/ComputerSide';
-import { Garrison } from '../../campaign/Garrison';
+import { FirstMission } from '../../campaign/FirstMission';
+import { Classroom } from '../../campaign/LessonSteps';
+import { NoWayBack } from '../../campaign/NoWayBack';
 import { Reinforcements } from '../../campaign/Reinforcements';
 import { Retreat } from '../../campaign/Retreat';
+import { Teacher } from '../../campaign/Teacher';
 import { ScriptCamera } from '../../campaign/scripting/ScriptCamera';
 import { ScriptEvents } from '../../campaign/scripting/tok/ScriptEvents';
 import { ScriptObjects } from '../../campaign/scripting/tok/ScriptObjects';
@@ -73,7 +76,7 @@ const FIELDS: Record<keyof GameContext, Kind> = {
 const CLASSES = {
   Navigation, AttackRuns, Fighters, Nearby, CombatSight, Shots, Damage, Spice, Refineries, Carryalls, Starport,
   Mind, Army, Economy, Ways, Hands, Roster, Settlers, Sight, Specials,
-  BattleEnd, ComputerSide, Garrison, Reinforcements, Retreat, ScriptCamera, ScriptEvents, ScriptObjects, ScriptState, Vector3,
+  BattleEnd, ComputerSide, FirstMission, NoWayBack, Teacher, Classroom, Reinforcements, Retreat, ScriptCamera, ScriptEvents, ScriptObjects, ScriptState, Vector3,
 };
 
 const fields = Object.entries(FIELDS) as [keyof GameContext, Kind][];

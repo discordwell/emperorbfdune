@@ -49,8 +49,8 @@ export class AIPlayer implements GameSystem {
   constructor(private ctx: GameContext, private setup: AISetup) {
     this.playerId = setup.player;
     this.skill = setup.temper ? tempered(SKILLS[setup.strength], setup.temper, setup.tech ?? 1) : SKILLS[setup.strength];
-    EventBus.on('combat:hit', ({ entityId, targetOwner, attackerOwner, x, z }) => {
-      if (targetOwner === this.playerId && attackerOwner !== targetOwner) this.mind?.hitAt(entityId, x, z);
+    EventBus.on('combat:hit', ({ entityId, targetOwner, attackerOwner, attackerEntity, x, z }) => {
+      if (targetOwner === this.playerId && attackerOwner !== targetOwner) this.mind?.hitAt(entityId, x, z, attackerEntity);
     });
   }
 
@@ -143,9 +143,9 @@ export class Mind {
     this.hands.move(all.filter(eid => !this.hands.isGoingTo(eid, to.x, to.z, 12 * TILE_SIZE)), to.x, to.z);
   }
 
-  hitAt(eid: number, x: number, z: number): void {
+  hitAt(eid: number, x: number, z: number, attacker: number): void {
     const step = this.ctx.game.getTickCount();
-    this.army.hitAt(eid, x, z, step);
+    this.army.hitAt(eid, x, z, step, attacker);
     if (this.roster.isBuilding(eid)) this.economy.hitAt(x, z, step);
   }
 

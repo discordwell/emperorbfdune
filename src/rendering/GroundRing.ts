@@ -19,16 +19,18 @@ export class GroundRing {
     scene.add(this.mesh);
   }
 
-  show(x: number, z: number, radius: number): void {
+  /** `most`: so far above and below its middle it follows the ground. A small ring that climbed each rock was a scribble. */
+  show(x: number, z: number, radius: number, most = Infinity): void {
     this.mesh.visible = true;
     const { shown } = this;
     if (shown.x === x && shown.z === z && shown.radius === radius) return;
     this.shown = { x, z, radius };
+    const level = this.groundAt(x, z);
     for (let i = 0, n = 0; i <= STEPS; i++) {
       const turn = i / STEPS * 2 * Math.PI, c = Math.cos(turn), s = Math.sin(turn);
       for (const r of [radius - WIDE, radius]) {
         this.points[n++] = x + c * r;
-        this.points[n++] = this.groundAt(x + c * r, z + s * r) + 0.25;
+        this.points[n++] = Math.max(level - most, Math.min(level + most, this.groundAt(x + c * r, z + s * r))) + 0.25;
         this.points[n++] = z + s * r;
       }
     }

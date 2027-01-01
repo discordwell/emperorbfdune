@@ -1,5 +1,6 @@
 import type { Temper } from '../campaign/Battle';
 import type { GameContext } from '../core/GameContext';
+import { GameConstants } from '../utils/Constants';
 
 /** Steps in a minute of the game. */
 export const MINUTE = 1500;
@@ -97,8 +98,8 @@ export interface Terms {
   turrets: number;
   /** An attacker who loses his base this early lands again with a new MCV, so many times */
   landings: { times: number; beforeMinute: number };
-  /** Squads that join the enemy's base in the first mission of a campaign: how many, how often, and the worth of each as in `firstTroops` */
-  firstGarrison: { squads: number; everySeconds: number; worth: number };
+  /** The first mission of a campaign: how long nobody attacks, and the squads that join the enemy's guards: how many, how often, and the worth of each as in `firstTroops` */
+  firstMission: { quietSeconds: number; squads: number; everySeconds: number; worth: number };
   /** With its reinforcements comes a new MCV when its yard is gone */
   rebuildsYard: boolean;
   /** A natural ally lends the computer its units from the second chapter on */
@@ -115,10 +116,10 @@ export interface Terms {
   playerTroops: number;
   /** Troops from the neighbouring territories in percent of what the original sends */
   reinforcements: { player: number; computer: number };
-  /** So that a long battle comes to an end: from this minute on the computer's reinforcements grow, and until the other one the player's run dry; Infinity: never */
-  longBattle: { fromMinute: number; dryAtMinute: number };
-  /** The player hears where an attack comes from and who is in it */
-  warnings: boolean;
+  /** So that a long battle comes to an end: from this minute on the computer's reinforcements grow; Infinity: never. A person needs three times as long as the robot of tools/missions */
+  harderFromMinute: number;
+  /** What the mentat tells of an attack when it sets out. The radar shows it on every level */
+  warnings: 'where and who' | 'where' | 'nothing';
   /** Share of their health that the player's buildings get back each minute by themselves */
   selfRepair: number;
   /** The same for his units in the missions of the story, where many have no computer player that could be made weaker, and the dead are not replaced */
@@ -134,10 +135,10 @@ export const SKILLS: Record<Strength, Skill> = {
     focusFire: false, pullBack: false, allHands: false, raids: false, counters: true, shrewd: false, scouts: 1, spotters: false,
     refineries: 2, pads: 1, boom: 1, growth: 0.4, bases: 1, repairs: 1, turrets: 2, tricks: false, purse: 800, queue: 1, maxUnits: 24, trainEvery: 0, maxBuildings: Infinity,
     campaign: {
-      haste: 0.4, army: 0.4, buildings: 8, wave: { from: 4.5, quiet: 2.5, units: 4, perMinute: 0.6 }, firstTroops: { attacker: 0, defender: 10, perArmy: 10, perChapter: 0 }, turrets: 1,
-      landings: { times: 1, beforeMinute: 6 }, firstGarrison: { squads: 5, everySeconds: 40, worth: 4 }, rebuildsYard: false, sideHouse: false,
-      lastChapter: { health: 0.5, enemyMoney: 0.25, playerMoney: 2 }, raids: 0.34, playerTroops: 10, reinforcements: { player: 200, computer: 50 }, longBattle: { fromMinute: 18, dryAtMinute: Infinity },
-      warnings: true, selfRepair: 0.1, storyHealing: 1,
+      haste: 0.4, army: 0.4, buildings: 8, wave: { from: 8, quiet: 4, units: 6, perMinute: 0.75 }, firstTroops: { attacker: 0, defender: 10, perArmy: 10, perChapter: 0 }, turrets: 1,
+      landings: { times: 1, beforeMinute: 6 }, firstMission: { quietSeconds: 150, squads: 5, everySeconds: 40, worth: 4 }, rebuildsYard: false, sideHouse: false,
+      lastChapter: { health: 0.5, enemyMoney: 0.25, playerMoney: 2 }, raids: 0.34, playerTroops: 10, reinforcements: { player: 200, computer: 50 }, harderFromMinute: Infinity,
+      warnings: 'where and who', selfRepair: 0.1, storyHealing: 1,
     },
   },
   normal: {
@@ -146,10 +147,10 @@ export const SKILLS: Record<Strength, Skill> = {
     focusFire: true, pullBack: false, allHands: true, raids: true, counters: true, shrewd: true, scouts: 1, spotters: true,
     refineries: 2, pads: 4, boom: 2, growth: 0.4, bases: 2, repairs: 3, turrets: 4, tricks: true, purse: 0, queue: 1, maxUnits: 60, trainEvery: 0, maxBuildings: Infinity,
     campaign: {
-      haste: 0.5, army: 0.5, buildings: 9, wave: { from: 6.5, quiet: 1.5, units: 10, perMinute: 1 }, firstTroops: { attacker: 5, defender: 20, perArmy: 15, perChapter: 12 }, turrets: 3,
-      landings: { times: 1, beforeMinute: 10 }, firstGarrison: { squads: 12, everySeconds: 18, worth: 6 }, rebuildsYard: false, sideHouse: false,
-      lastChapter: { health: 0.75, enemyMoney: 0.25, playerMoney: 1.5 }, raids: 1, playerTroops: 0, reinforcements: { player: 100, computer: 100 }, longBattle: { fromMinute: 12, dryAtMinute: 27 },
-      warnings: false, selfRepair: 0, storyHealing: 0,
+      haste: 0.5, army: 0.5, buildings: 9, wave: { from: 6, quiet: 1.5, units: 10, perMinute: 1.5 }, firstTroops: { attacker: 5, defender: 20, perArmy: 15, perChapter: 12 }, turrets: 3,
+      landings: { times: 1, beforeMinute: 10 }, firstMission: { quietSeconds: 100, squads: 12, everySeconds: 18, worth: 6 }, rebuildsYard: false, sideHouse: false,
+      lastChapter: { health: 0.75, enemyMoney: 0.25, playerMoney: 1.5 }, raids: 0.6, playerTroops: 0, reinforcements: { player: 100, computer: 100 }, harderFromMinute: 30,
+      warnings: 'where', selfRepair: 0, storyHealing: 0,
     },
   },
   hard: {
@@ -159,9 +160,9 @@ export const SKILLS: Record<Strength, Skill> = {
     refineries: 5, pads: 9, boom: 6, growth: 0.55, bases: 3, repairs: 6, turrets: 5, tricks: true, purse: 0, queue: 2, maxUnits: 150, trainEvery: 0, maxBuildings: Infinity,
     campaign: {
       haste: 1.5, army: 1, buildings: 18, wave: { from: 4, quiet: 0.7, units: 20, perMinute: 2.5 }, firstTroops: { attacker: 20, defender: 30, perArmy: 20, perChapter: 25 }, turrets: 5,
-      landings: { times: 2, beforeMinute: 15 }, firstGarrison: { squads: 16, everySeconds: 15, worth: 7 }, rebuildsYard: true, sideHouse: true,
-      lastChapter: { health: 1, enemyMoney: 1, playerMoney: 1 }, raids: 1, playerTroops: 0, reinforcements: { player: 100, computer: 100 }, longBattle: { fromMinute: 9, dryAtMinute: 24 },
-      warnings: false, selfRepair: 0, storyHealing: 0,
+      landings: { times: 2, beforeMinute: 15 }, firstMission: { quietSeconds: 50, squads: 16, everySeconds: 15, worth: 7 }, rebuildsYard: true, sideHouse: true,
+      lastChapter: { health: 1, enemyMoney: 1, playerMoney: 1 }, raids: 1, playerTroops: 0, reinforcements: { player: 100, computer: 100 }, harderFromMinute: 20,
+      warnings: 'nothing', selfRepair: 0, storyHealing: 0,
     },
   },
 };
@@ -174,18 +175,37 @@ const CHAPTERS: [army: number, trainEvery: number][] = [[22, 875], [23, 875], [3
 const LEAST = 12;
 
 /**
- * The same player as the campaign's map shows him. The army grows with the chapter, a weak opponent is two tech levels behind
- * and a strong one two ahead; one attacks early, another digs in and comes late with more.
+ * What the words of the briefing are worth, "weak defender" or "strong attacker": factors on the numbers of the
+ * difficulty. `army` shifts the tech level whose army it may have.
  */
+const WORDS = {
+  strength: [{ troops: 0.6, attack: 0.6, pause: 1.3, army: -2, turrets: -1 }, { troops: 1, attack: 1, pause: 1, army: 0, turrets: 0 }, { troops: 1.4, attack: 1.4, pause: 0.8, army: 2, turrets: 1 }],
+  style: [{ attack: 1, pause: 1, turrets: -1 }, { attack: 0.8, pause: 1.2, turrets: 0 }, { attack: 0.6, pause: 1.5, turrets: 1 }],
+} as const;
+
+/** The same player as the campaign's map shows him: his army grows with the chapter, his attacks follow the words. */
 export function tempered(skill: Skill, { style, strength }: Temper, tech: number): Skill {
-  const [army, trainEvery] = CHAPTERS[Math.max(1, Math.min(CHAPTERS.length, tech + (strength - 1) * 2)) - 1];
-  const might = [0.7, 1, 1.3][strength], [wait, size, guns] = [[0.75, 0.85, -1], [1, 1, 0], [1.4, 1.2, 2]][style];
+  const how = WORDS.strength[strength], way = WORDS.style[style], size = how.attack * way.attack, pause = how.pause * way.pause;
+  const [army, trainEvery] = CHAPTERS[Math.max(1, Math.min(CHAPTERS.length, tech + how.army)) - 1];
   const { wave } = skill.campaign;
   return {
     ...skill,
-    firstAttack: wave.from * wait, quiet: wave.quiet * wait, wave: skill.wave * might * size, waveGrowth: skill.waveGrowth * might * size,
-    waveMost: skill.waveMost * might * size, waveUnits: wave.units, moreUnits: wave.perMinute,
+    firstAttack: wave.from * Math.sqrt(pause), quiet: wave.quiet * pause, wave: skill.wave * size, waveGrowth: skill.waveGrowth * size,
+    waveMost: skill.waveMost * size, waveUnits: wave.units * size, moreUnits: wave.perMinute * size,
     maxUnits: Math.max(LEAST, Math.round(army * skill.campaign.army)), trainEvery: Math.round(trainEvery / skill.campaign.haste),
-    turrets: Math.max(1, skill.turrets + guns), maxBuildings: skill.campaign.buildings,
+    turrets: Math.max(1, skill.turrets + way.turrets + how.turrets), maxBuildings: skill.campaign.buildings,
+  };
+}
+
+/** Value of the first troops of either side by rules.txt */
+export const usualTroops = (attacks: boolean): number => (attacks ? GameConstants.UNIT_VALUE_ATTACKER : GameConstants.UNIT_VALUE_DEFENDER);
+
+/** Value of the computer's first troops and number of its turrets in a battle for a territory. The strength bar of the briefing counts the same. */
+export function firstForces(terms: Terms, temper: Temper, battle: { attacks: boolean; armies: number; phase: number }): { troops: number; turrets: number } {
+  const { attacker, defender, perArmy, perChapter } = terms.firstTroops, how = WORDS.strength[temper.strength];
+  const usual = usualTroops(battle.attacks), more = (battle.attacks ? attacker : defender) + perArmy * battle.armies + perChapter * (battle.phase - 1);
+  return {
+    troops: Math.max(usual, Math.round((usual + more) * how.troops)),
+    turrets: battle.attacks ? 0 : Math.max(0, terms.turrets + WORDS.style[temper.style].turrets + how.turrets),
   };
 }

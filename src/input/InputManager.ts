@@ -6,7 +6,7 @@ import type { Cursor } from './Cursors';
 /** Pixels from the edge of the window where the map scrolls */
 const EDGE = 8;
 /** Part of the view that passes in a second */
-const KEY_SPEED = 1.1, EDGE_SPEED = 0.9;
+const KEY_SPEED = 0.95, EDGE_SPEED = 0.8;
 const WHEEL_STEP = 1.12;
 const TURN_SPEED = 1.2;
 /** Radians off north that are not meant */
@@ -88,14 +88,15 @@ export class InputManager implements RenderSystem {
     if (this.enabled) this.zoomAt(WHEEL_STEP ** Math.max(-3, Math.min(3, deltaY / 100)), x, y);
   }
 
-  turn(angle: number): void { this.scene.rotateCamera(angle); }
+  turn(angle: number, tilt = 0): void {
+    this.scene.rotateCamera(angle);
+    if (tilt !== 0) this.scene.tiltCamera(tilt);
+  }
   /** So near to north up, a turn means just that. */
   settleTurn(): void { if (Math.abs(this.scene.offNorth()) < STRAIGHT) this.scene.turnBack(); }
 
   private shift(x: number, z: number): void {
-    if (!this.enabled) return;
-    const turn = this.scene.getCameraRotation(), c = Math.cos(turn), s = Math.sin(turn);
-    this.scene.panCamera(x * c + z * s, z * c - x * s);
+    if (this.enabled) this.scene.moveCamera(x, z);
   }
 
   /** The point of this height under a point of the window */

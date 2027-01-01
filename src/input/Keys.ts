@@ -3,6 +3,7 @@ import { Health, Owner, Position, buildingQuery, unitQuery } from '../core/ECS';
 import { byFinger } from '../ui/hand';
 import { aimPalaceWeapon } from '../ui/PalaceWeapon';
 import type { EventList } from './EventList';
+import { ATTACK_ON_THE_WAY } from './Intent';
 
 type Group = 'Orders' | 'Choosing units' | 'Building' | 'View' | 'Game';
 
@@ -32,7 +33,7 @@ let lastKind = 0;
 
 /** All keys of the battle in one table. The help shows the same table, so it cannot say anything that does not work. */
 const KEYS: Key[] = [
-  { group: 'Orders', on: 'a', help: ['A, then click', 'Attack what they meet on the way'], run: ({ ctx }) => ctx.commandManager.setMode({ kind: 'attackMove', label: 'Attack on the way: choose where to' }) },
+  { group: 'Orders', on: 'a', help: ['A, then click', 'Attack what they meet on the way'], run: ({ ctx }) => ctx.commandManager.setMode({ kind: 'attackMove', label: ATTACK_ON_THE_WAY }) },
   { group: 'Orders', on: 's', help: ['S', 'Stop'], run: ({ ctx }) => ctx.commandManager.tell('stop') },
   { group: 'Orders', on: 'g', help: ['G', 'Guard this place'], run: ({ ctx }) => ctx.commandManager.tell('guard') },
   { group: 'Orders', on: 'f', help: ['F, then click', 'Follow a unit and guard it'], run: ({ ctx }) => ctx.commandManager.setMode({ kind: 'escort', label: 'Escort: choose one of your units' }) },
@@ -65,7 +66,7 @@ const KEYS: Key[] = [
 
   { group: 'View', on: ' ', help: ['Space', 'To the last event; again: the one before'], run: ({ ctx, events }) => { if (!events.goToNext()) toBase(ctx); } },
   { group: 'View', on: 'h', help: ['H', 'To your base'], run: ({ ctx }) => toBase(ctx) },
-  { group: 'View', on: 'home', help: ['Home', 'Usual height and direction'], run: ({ ctx }) => ctx.scene.straighten() },
+  { group: 'View', on: 'home', help: ['Home', 'The usual view'], run: ({ ctx }) => ctx.scene.straighten() },
   { group: 'View', on: 'f3 f4', help: ['F3 F4', 'To a place (Ctrl: remember it)'], run: ({ ctx }, key) => { const at = bookmarks.get(key); if (at) ctx.scene.panTo(at.x, at.z); } },
   { group: 'View', on: 'ctrl+f3 ctrl+f4', run: ({ ctx }, key) => { bookmarks.set(key, ctx.scene.getCameraTarget()); ctx.selectionPanel.addMessage('Place remembered'); } },
 
@@ -142,26 +143,33 @@ const TOUCH_ROWS: Row[] = [
   ['Choosing units', 'Tap twice', 'All of its kind on the screen'],
   ['Choosing units', 'Hold, then drag', 'All in the box'],
   ['Choosing units', 'Hold on a unit', 'Add it or take it out'],
-  ['Building', 'Tap', 'Build one, or one more'],
-  ['Building', 'Hold', 'What it is; take one back'],
+  ['Building', 'Tap a tab', 'Open or close its list'],
+  ['Building', 'Tap a picture', 'Build one, or one more'],
+  ['Building', 'Hold a picture', 'What it is; take one back'],
   ['Building', 'Tap the building', 'Place it; tap or drag elsewhere: move it there'],
   ['View', 'Drag', 'Move the map'],
   ['View', 'Two fingers', 'Zoom and turn'],
+  ['View', 'Tap a message', 'Look there'],
 ];
 
 const mouseRows = (order: string): Row[] => [
   ['Orders', order, 'Move, attack, harvest, get in: the pointer shows which'],
+  ...(order === 'Click' ? [['Orders', 'Right click', 'Let go of what is chosen'] as Row] : []),
   ['Orders', `Shift + ${order.toLowerCase()}`, 'Afterwards, as many as you like'],
   ['Orders', `${order} on itself`, 'Deploy or unload'],
   ['Orders', `Ctrl + ${order.toLowerCase()}`, 'Fire there and at nothing else, even at bare ground'],
   ['Orders', `Alt + ${order.toLowerCase()}`, 'Drive there, whatever is there'],
+  // The radar needs its left button for looking round, whichever gives the orders on the ground
+  ['Orders', 'Radar: right click', 'Send them there'],
   ['Choosing units', 'Click, drag', 'One, or all in the box'],
   ['Choosing units', 'Shift + click', 'Add or take out'],
   ['Choosing units', 'Double click', 'All of its kind on the screen'],
+  ['View', 'Radar: click', 'Look there'],
   ['View', 'Arrows, edge', 'Scroll'],
   ['View', 'Wheel', 'Zoom to the pointer'],
   ['View', 'Hold right button', 'Drag the map'],
-  ['View', 'Both buttons, [ ]', 'Turn'],
+  ['View', 'Hold both buttons', 'Turn; up and down: tilt'],
+  ['View', '[ ]', 'Turn'],
 ];
 
 /** The page of keys, as HTML for a `.help` element. */

@@ -26,8 +26,8 @@ interface Runner { x: number; z: number; turn: number; sign: number; body: Body 
 /** Somebody on his way down the throat */
 interface Morsel { figure: Figure; worm: Runner; isGreat: boolean; x: number; y: number; z: number; turn: number; age: number }
 
-const RIDGE: Emitter = own({ mode: 'cone', cone: 55, count: 2, life: 26, lifeMore: 18, speed: 1.4, speedMore: 1.4, gravity: 0.02, size: 26, alpha: 190, texture: '!@sdust', pictures: 11, colorStep: [0, 0, 0, -4], colorEvery: 1, grow: 1.04, growEvery: 1 });
-const SPRAY: Emitter = own({ mode: 'cone', cone: 35, count: 3, life: 20, lifeMore: 14, speed: 4, speedMore: 4, gravity: 0.3, size: 24, alpha: 220, texture: '!@sdust', pictures: 11, colorStep: [0, 0, 0, -4], colorEvery: 1, grow: 1.05, growEvery: 1 });
+const RIDGE: Emitter = own({ mode: 'cone', cone: 55, count: 2, life: 26, lifeMore: 18, speed: 1.4, speedMore: 1.4, gravity: 0.02, size: 26, alpha: 190, texture: '!@sdust', pictures: 11, colorStep: [0, 0, 0, -4], colorAfter: 0, grow: 1.04, growAfter: 0 });
+const SPRAY: Emitter = own({ mode: 'cone', cone: 35, count: 3, life: 20, lifeMore: 14, speed: 4, speedMore: 4, gravity: 0.3, size: 24, alpha: 220, texture: '!@sdust', pictures: 11, colorStep: [0, 0, 0, -4], colorAfter: 0, grow: 1.05, growAfter: 0 });
 /** The frame at which the great mouth breaks out of the sand, and its speed before and after. */
 const MOUTH_OUT = 50, MOUTH_COMES = 0.9, MOUTH_SPEED = 2.3;
 /** Steps in which a crawler and the great worm swallow somebody */
@@ -86,7 +86,7 @@ export class Worms {
   private encircle(hunting: readonly Worm[]): void {
     hunting.forEach(({ x, z, kind }, i) => {
       this.rings[i] ??= new GroundRing(this.scene.scene, this.ground, RING);
-      this.rings[i].show(x, z, (kind === 'great' ? GREAT_RING_AT : RING_AT) + Math.sin(this.now * 0.2));
+      this.rings[i].show(x, z, (kind === 'great' ? GREAT_RING_AT : RING_AT) + Math.sin(this.now * 0.2), 1.5);
     });
     for (const ring of this.rings.slice(hunting.length)) ring.hide();
   }

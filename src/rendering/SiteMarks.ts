@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { TILE_SIZE } from '../utils/MathUtils';
+import { PlacingMarks, type PlacingKind } from './PlacingMarks';
 import type { SceneManager } from './SceneManager';
 
 export interface Tile { tx: number; tz: number }
@@ -8,37 +9,19 @@ interface Point { x: number; z: number }
 /** Half the width of the line to a place aside */
 const LEAD = 0.15;
 
-/** Arrows that run over the tiles before the door, the way that units walk out: towards -z. */
-const wayOut = (): THREE.ShaderMaterial => new THREE.ShaderMaterial({
-  uniforms: { seconds: { value: 0 } }, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
-  vertexShader: `varying vec2 at; void main() { at = position.xz / ${TILE_SIZE.toFixed(1)}; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-  fragmentShader: `uniform float seconds; varying vec2 at;
-    void main() {
-      float arrow = fract(-at.y * 2.0 + abs(fract(at.x) - 0.5) * 1.6 - seconds * 0.7);
-      gl_FragColor = vec4(0.7, 0.9, 0.58, 0.12 + 0.5 * smoothstep(0.0, 0.08, arrow) * (1.0 - smoothstep(0.34, 0.42, arrow)));
-    }`,
-});
-
 /** What the ground says while a building is in the hand: where it can stand, where rocks are in the way, and its own tiles. */
 export class SiteMarks {
   private readonly land: THREE.Mesh;
   private readonly rim: THREE.LineSegments;
   private readonly rocks: THREE.Mesh;
-  private readonly good: THREE.Mesh;
-  private readonly apron: THREE.Mesh;
-  private readonly bad: THREE.Mesh;
+  private readonly tiles: PlacingMarks;
   private readonly lead: THREE.Mesh;
-  private readonly way = wayOut();
 
   constructor(private scene: SceneManager, private groundAt: (x: number, z: number) => number) {
-    // The ground lies under what stands on it; the building in the hand is seen everywhere
+    // Under what stands on it
     this.land = this.layer(0x8fe06a, 0.17, 1, true);
     this.rocks = this.layer(0x8c2414, 0.35, 1, true);
-    this.good = this.layer(0xb4e494, 0.42, 15);
-    this.apron = this.layer(0xb4e494, 0.16, 15);
-    this.apron.material = this.way;
-    this.scene.onFrame((_, seconds) => { if (this.apron.visible) this.way.uniforms.seconds.value += seconds; });
-    this.bad = this.layer(0xff3524, 0.5, 15);
+    this.tiles = new PlacingMarks(scene.scene, groundAt);
     this.lead = this.layer(0xffd257, 0.9, 16);
     this.rim = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x8fe06a, transparent: true, opacity: 0.8 }));
     this.rim.frustumCulled = false;
@@ -65,15 +48,11 @@ export class SiteMarks {
 
   /** The tiles of the building itself: walls, the ground before its door, and where it does not fit */
   showTiles(good: Tile[], apron: Tile[], bad: Tile[]): void {
-    this.fill(this.good, good, 0.04);
-    this.fill(this.apron, apron, 0.04);
-    this.fill(this.bad, bad, 0.04);
-    this.hideTiles(false);
+    const marks = (tiles: Tile[], kind: PlacingKind) => tiles.map(({ tx, tz }) => ({ x: (tx + 0.5) * TILE_SIZE, z: (tz + 0.5) * TILE_SIZE, kind }));
+    this.tiles.show([...marks(good, 'body'), ...marks(apron, 'wayOut'), ...marks(bad, 'blocked')]);
   }
 
-  hideTiles(hidden: boolean): void {
-    for (const mesh of [this.good, this.apron, this.bad]) mesh.visible = !hidden;
-  }
+  hideTiles(): void { this.tiles.hide(); }
 
   /** A line over the ground from the pointer to the building that could not stand there */
   showLead(from: Point | null, to: Point): void {
@@ -92,7 +71,7 @@ export class SiteMarks {
   hide(): void {
     this.lead.visible = false;
     for (const mesh of [this.land, this.rocks, this.rim]) mesh.visible = false;
-    this.hideTiles(true);
+    this.hideTiles();
   }
 
   private layer(color: number, opacity: number, order: number, isUnder = false): THREE.Mesh {

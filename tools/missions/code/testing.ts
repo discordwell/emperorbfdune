@@ -9,5 +9,5 @@ export { footprintOf, originOf, turnsOf, SOLID } from '../../../src/simulation/B
 export { canWorkOn } from '../../../src/simulation/abilities';
 export { intentOf } from '../../../src/input/Intent';
 export { scriptPoint } from '../../../src/campaign/scripting/tok/ScriptPlaces';
-export { lookAtTask } from '../../../src/campaign/Lesson';
 export { messageOf } from '../../../src/campaign/CampaignData';
+export { Classroom, LESSON_STEPS } from '../../../src/campaign/LessonSteps';

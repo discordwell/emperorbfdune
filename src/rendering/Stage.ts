@@ -147,6 +147,7 @@ const fragmentShader = /* glsl */ `
   varying vec3 vWorld, vNormal, vPicture;
   varying vec4 vHouse, vPaint;
   flat varying int vFlags;
+  uniform float outline;
 
   void main() {
     vec4 color = texture(pictures, vPicture);
@@ -162,9 +163,12 @@ const fragmentShader = /* glsl */ `
       // The original has ambient and sun only. Two quiet additions give the flat walls some shape: what the sunny
       // ground throws back from below, and a dull shine of the sun.
       vec3 shade = ambient * (0.87 + 0.3 * normal.y) + groundSun * vec3(0.17, 0.12, 0.09) * clamp(0.5 - 0.6 * normal.y, 0.0, 1.0);
-      vec3 halfway = normalize(sunDirection + normalize(cameraPosition - vWorld));
+      vec3 toViewer = normalize(cameraPosition - vWorld);
+      vec3 halfway = normalize(sunDirection + toViewer);
       float gloss = lit > 0.0 ? 0.4 * pow(max(dot(normal, halfway), 0.0), 24.0) * lit / max(angle, 0.05) : 0.0;
-      color.rgb *= abs(vPaint.w) * (shade + sun * (lit + gloss)) + glows(vWorld, normal);
+      color.rgb *= lightUp(abs(vPaint.w) * (shade + sun * (lit + gloss)), vWorld, normal);
+      float turned = 1.0 - abs(dot(normal, toViewer));
+      color.rgb += outline * (0.06 + 0.5 * turned * turned) * vec3(0.8, 0.9, 1.0);
     }
     #if BLEND == 0
       color.rgb += vPaint.rgb;
@@ -296,7 +300,7 @@ function materialsOf(own: Record<string, THREE.IUniform>, hasShapes: boolean): {
       uniforms: { ...surroundings, ...own, ...cloak }, vertexShader, fragmentShader, defines: { ...defines, BLEND: 0, GHOST: 1 },
       transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     }),
-    shadow: new THREE.ShaderMaterial({ uniforms: own, vertexShader: shadowVertexShader, fragmentShader: shadowFragmentShader, defines, side: THREE.DoubleSide }),
+    shadow: new THREE.ShaderMaterial({ uniforms: own, vertexShader: shadowVertexShader, fragmentShader: shadowFragmentShader, defines, side: THREE.DoubleSide, colorWrite: false }),
   };
 }
 

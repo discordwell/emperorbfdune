@@ -37,7 +37,7 @@ export function brief(stage: CampaignStage, view: CampaignView, plan: BattlePlan
     const line = plan.territory === null ? view.chapter === plan.title ? '' : view.chapter
       : attacks ? `Your attack from ${start}` : `Your territory: defend it. House ${HOUSE_NAMES[plan.attacker]} attacks from ${start}.`;
 
-    const news = newToBuild(newUnits(house, options.knownTech, plan.tech, plan.newFriends), sounds);
+    const news = newToBuild(newUnits(house, options.knownTech, plan.tech, plan.newFriends), view.commanded, sounds);
     const story = el('div', 'story', [...plan.briefing.map(part => el('p', '', [part.text]))]);
     const words = el('div', 'words glass scroll',
       [el('div', 'head', [mentat(house), el('div', '', [el('h1', '', [plan.title]), line ? el('p', '', [line]) : null,
@@ -93,10 +93,12 @@ export const friendSign = (friend: SideHouse): HTMLImageElement => picture(textu
 function facts(view: CampaignView, plan: BattlePlan, enemy: House | null): HTMLElement | null {
   const rows: [string, Node][] = [];
   const armies = plan.armies.filter(a => a.committed).length;
+  // Elsewhere the script hands out the troops and the money, and allies give nothing to build
+  const isOwnBattle = plan.territory !== null || view.phase >= 12;
   const mine = [
-    plan.territory !== null || view.phase >= 12 ? el('span', '', [`${plan.money.toLocaleString('en')} solaris`]) : null,
+    isOwnBattle ? el('span', '', [`${plan.money.toLocaleString('en')} solaris`]) : null,
     armies ? el('span', '', [`${armies} ${armies === 1 ? 'army' : 'armies'}`]) : null,
-    ...[...view.friends, ...plan.newFriends].map(friend => el('span', '', [friendSign(friend), SIDE_HOUSE_NAMES[friend]])),
+    ...(isOwnBattle ? [...view.friends, ...plan.newFriends] : []).map(friend => el('span', '', [friendSign(friend), SIDE_HOUSE_NAMES[friend]])),
   ].filter((part): part is HTMLSpanElement => !!part);
   if (mine.length) rows.push(['You bring', el('dd', '', [...mine])]);
   if (enemy) {

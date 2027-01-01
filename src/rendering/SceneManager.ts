@@ -3,6 +3,7 @@ import type { RenderSystem } from '../core/Game';
 import type { MapLighting } from '../config/MapLoader';
 import type { PIPRenderer } from './PIPRenderer';
 import { pause } from '../utils/Later';
+import { USUAL_DISTANCE } from '../utils/MathUtils';
 import type { OriginalModel } from './original/OriginalModel';
 import { setShelfRenderer } from './original/Shelf';
 import { Quality } from './Quality';
@@ -10,21 +11,35 @@ import { Stage } from './Stage';
 import { setMapLight, surroundings } from './Surroundings';
 
 const TWO_PI = Math.PI * 2;
-/** Radians above the horizon, far away and close by. */
-const PITCH_FAR = THREE.MathUtils.degToRad(52);
-const PITCH_NEAR = THREE.MathUtils.degToRad(38);
-const MIN_DISTANCE = 22;
-const MAX_DISTANCE = 120;
-/** The original's zoom factor 1.0 */
-const START_DISTANCE = 66;
-/** Buildings have their door towards -z: seen from there. */
-const START_ROTATION = Math.PI;
+const radians = THREE.MathUtils.degToRad;
+/**
+ * The original's CAMERA.INI: MinZoom 0.5 to MaxZoom 1.25 (the distance is divided by it), DefaultAngle 45, DefaultTilt 50,
+ * MinTilt 30, MaxTilt 70. So one looks across the map, at two walls
+ * of each building, and its doors (towards -z) open to the lower left.
+ */
+const MAX_DISTANCE = USUAL_DISTANCE / 0.5;
+/** Closer than the original's nearest the view sinks, for a look at single men */
+const ORIGINAL_NEAREST = USUAL_DISTANCE / 1.25, MIN_DISTANCE = 26;
+/** North is up (utils/Compass.ts). */
+export const USUAL_ROTATION = Math.PI * 1.25;
+const USUAL_TILT = radians(50), NEAR_TILT = radians(36), MIN_TILT = radians(30), MAX_TILT = radians(70);
+/** StartZoom, StartZoomSpin and StartZoomTime: a battle begins high over the base */
+const SWOOP_DISTANCE = USUAL_DISTANCE / 0.35, SWOOP_TURN = radians(45), SWOOP_SECONDS = 4;
+/** World units that the first view keeps from the edge of the map; what stands there is still in the picture */
+const EDGE = 12;
 /** World units over the ground within which things throw their shadow into the picture. */
 const TALLEST = 14;
 
-/** The nearer, the lower it looks. */
-export function placeCamera(camera: THREE.Camera, target: THREE.Vector3, distance: number, rotation: number): void {
-  const pitch = THREE.MathUtils.lerp(PITCH_NEAR, PITCH_FAR, THREE.MathUtils.smoothstep(distance, MIN_DISTANCE, START_DISTANCE));
+/** The original's lens: 45 degrees across a screen of 4:3. Wider screens see more at the sides, upright ones a little more above and below. */
+export function setLens(camera: THREE.PerspectiveCamera, aspect: number): void {
+  camera.aspect = aspect;
+  camera.fov = 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(radians(22.5)) * 0.75 * THREE.MathUtils.clamp(Math.sqrt(4 / 3 / aspect), 1, 1.5)));
+  camera.updateProjectionMatrix();
+}
+
+/** `tilt`: how far above the horizon the player has set the view. */
+export function placeCamera(camera: THREE.Camera, target: THREE.Vector3, distance: number, rotation: number, tilt = USUAL_TILT): void {
+  const pitch = THREE.MathUtils.lerp(Math.min(NEAR_TILT, tilt), tilt, THREE.MathUtils.smoothstep(distance, MIN_DISTANCE, ORIGINAL_NEAREST));
   camera.position.set(Math.sin(rotation) * Math.cos(pitch), Math.sin(pitch), Math.cos(rotation) * Math.cos(pitch)).multiplyScalar(distance).add(target);
   camera.lookAt(target);
   camera.updateMatrixWorld();
@@ -42,8 +57,11 @@ export class SceneManager implements RenderSystem {
 
   /** The point on the ground in the middle of the picture. */
   readonly cameraTarget = new THREE.Vector3(55, 0, 55);
-  private distance = START_DISTANCE;
-  private rotation = START_ROTATION;
+  private distance = USUAL_DISTANCE;
+  private rotation = USUAL_ROTATION;
+  private tilt = USUAL_TILT;
+  /** On its way down to the base at the start of a battle. Who zooms or turns meanwhile takes that part of it over. */
+  private swoop: { distance: number | null; rotation: number | null; seconds: number } | null = null;
   private panTarget: THREE.Vector3 | null = null;
   /** On its way back to north up */
   private isTurningBack = false;
@@ -68,7 +86,8 @@ export class SceneManager implements RenderSystem {
 
   constructor(existingRenderer?: THREE.WebGLRenderer) {
     this.canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
-    this.camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 2, 600);
+    this.camera = new THREE.PerspectiveCamera(40, 1, 2, 600);
+    setLens(this.camera, window.innerWidth / window.innerHeight);
     this.ownsRenderer = !existingRenderer;
     this.renderer = existingRenderer ?? new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -108,14 +127,14 @@ export class SceneManager implements RenderSystem {
     const isColumn = !!right && right.width > 0 && right.width < width * 0.45;
     const x = isColumn ? (width - right.left) / 2 : 0;
     const y = !isColumn && below && below.height > 0 && below.top > height * 0.4 ? (height - below.top) / 2 : 0;
-    this.camera.aspect = width / height;
+    setLens(this.camera, width / height);
     this.camera.setViewOffset(width, height, x, y, width, height);
     this.free.set(1 - 2 * x / (width / 2), 1 - 2 * y / (height / 2));
   }
 
-  /** Radians between the view and north up */
+  /** Radians between the view and north up; the opening swoop does not count */
   offNorth(): number {
-    const turn = this.rotation - START_ROTATION, off = turn > Math.PI ? turn - TWO_PI : turn;
+    const turn = (this.swoop?.rotation ?? this.rotation) - USUAL_ROTATION, off = turn > Math.PI ? turn - TWO_PI : turn;
     return Math.abs(off) < 1e-6 ? 0 : off;
   }
 
@@ -124,8 +143,32 @@ export class SceneManager implements RenderSystem {
 
   /** Usual height and direction */
   straighten(): void {
-    this.setZoom(START_DISTANCE);
-    this.setRotation(START_ROTATION);
+    this.tilt = USUAL_TILT;
+    this.setZoom(USUAL_DISTANCE);
+    this.setRotation(USUAL_ROTATION);
+  }
+
+  /** From high above down to what is in the picture now, as each battle of the original begins. */
+  swoopDown(): void {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    this.swoop = { distance: this.distance, rotation: this.rotation, seconds: 0 };
+    this.followSwoop(0);
+  }
+
+  /** Somebody else leads the view from here on: it is where the swoop would have brought it. */
+  endSwoop(): void {
+    if (this.swoop) this.followSwoop(SWOOP_SECONDS);
+  }
+
+  private followSwoop(seconds: number): void {
+    const { swoop } = this;
+    if (!swoop) return;
+    swoop.seconds += seconds;
+    const left = 1 - THREE.MathUtils.smootherstep(swoop.seconds, 0, SWOOP_SECONDS);
+    // Evenly as it looks: each moment nearer by the same share
+    if (swoop.distance !== null) this.distance = swoop.distance * (SWOOP_DISTANCE / swoop.distance) ** left;
+    if (swoop.rotation !== null) this.rotation = swoop.rotation - SWOOP_TURN * left;
+    if (left === 0) this.swoop = null;
   }
 
   /** Puts this part of the ground into the free picture, as large as it fits. */
@@ -133,13 +176,14 @@ export class SceneManager implements RenderSystem {
     this.fitFreePicture();
     this.panTarget = null;
     area.getCenter(this.cameraTarget);
+    [this.cameraTarget.x, this.cameraTarget.z] = this.offTheEdge(this.cameraTarget.x, this.cameraTarget.z);
     const point = new THREE.Vector3();
     const { min, max } = area;
     const isInside = (): boolean => [min.x, max.x].every(x => [min.y, max.y].every(y => [min.z, max.z].every(z => {
       point.set(x, y, z).project(this.camera);
       return point.x > -1 && point.x < this.free.x && point.y < 0.95 && point.y > -this.free.y;
     })));
-    for (this.distance = START_DISTANCE; this.distance < MAX_DISTANCE; this.distance += 3) {
+    for (this.distance = USUAL_DISTANCE; this.distance < MAX_DISTANCE; this.distance += 3) {
       this.updateCameraPosition();
       if (isInside()) break;
     }
@@ -169,13 +213,14 @@ export class SceneManager implements RenderSystem {
     if (this.isTurningBack) {
       const rest = this.offNorth() * Math.exp(-10 * seconds);
       this.isTurningBack = Math.abs(rest) >= 0.01;
-      this.setRotation(START_ROTATION + (this.isTurningBack ? rest : 0));
+      this.setRotation(USUAL_ROTATION + (this.isTurningBack ? rest : 0));
     }
     if (this.panTarget) {
       this.cameraTarget.x += (this.panTarget.x - this.cameraTarget.x) * (1 - Math.exp(-8 * seconds));
       this.cameraTarget.z += (this.panTarget.z - this.cameraTarget.z) * (1 - Math.exp(-8 * seconds));
       if (Math.hypot(this.panTarget.x - this.cameraTarget.x, this.panTarget.z - this.cameraTarget.z) < 0.3) this.panTarget = null;
     }
+    this.followSwoop(seconds);
     const ground = Math.max(0, this.groundHeight(this.cameraTarget.x, this.cameraTarget.z));
     this.cameraTarget.y += (ground - this.cameraTarget.y) * (1 - Math.exp(-4 * seconds));
     this.updateCameraPosition();
@@ -227,7 +272,7 @@ export class SceneManager implements RenderSystem {
       .multiply(camera.projectionMatrix).multiply(camera.matrixWorldInverse);
 
     this.renderer.setRenderTarget(this.shadowTarget);
-    this.renderer.clear();
+    this.renderer.clear(false, true, false);
     this.renderer.render(this.stage.shadows, camera);
   }
 
@@ -274,16 +319,34 @@ export class SceneManager implements RenderSystem {
   }
 
   panTo(x: number, z: number): void {
-    const [cx, cz] = this.clampToMap(x, z);
+    const { x: dx, z: dz } = this.besideThePanel();
+    const [cx, cz] = this.clampToMap(x + dx, z + dz);
     this.panTarget = new THREE.Vector3(cx, 0, cz);
+  }
+
+  /** On a phone the panel of what is chosen lies over the middle of the picture: so far away from it a place comes to stand above it. */
+  private besideThePanel(): { x: number; z: number } {
+    const { innerWidth: width, innerHeight: height } = window, { offsetX = 0, offsetY = 0 } = this.camera.view ?? {};
+    const panel = document.getElementById('lower')?.getBoundingClientRect(), x = width / 2 - offsetX, y = height / 2 - offsetY;
+    if (!panel || panel.height === 0 || panel.left > x || panel.right < x || panel.top > y + height * 0.08) return { x: 0, z: 0 };
+    const level = new THREE.Plane(new THREE.Vector3(0, 1, 0), -this.cameraTarget.y), on = (at: number) => this.aim(x, at).intersectPlane(level, new THREE.Vector3());
+    const middle = on(y), above = on(panel.top / 2);
+    return middle && above ? { x: middle.x - above.x, z: middle.z - above.z } : { x: 0, z: 0 };
   }
 
   getCameraTarget(): { x: number; z: number } {
     return { x: this.cameraTarget.x, z: this.cameraTarget.z };
   }
 
+  /** Where a battle begins and a mission looks: not half a picture of nothing when that lies at the edge of the map. */
+  private offTheEdge(x: number, z: number): [number, number] {
+    const inside = (at: number, size: number): number => size > 4 * EDGE ? Math.max(EDGE, Math.min(size - EDGE, at)) : at;
+    return [inside(x, this.mapWidth), inside(z, this.mapDepth)];
+  }
+
   snapTo(x: number, z: number): void {
     this.panTarget = null;
+    [x, z] = this.offTheEdge(x, z);
     this.cameraTarget.set(x, Math.max(0, this.groundHeight(x, z)), z);
     this.updateCameraPosition();
   }
@@ -304,6 +367,7 @@ export class SceneManager implements RenderSystem {
   zoom(delta: number): void { this.setZoom(this.distance + delta); }
   getZoom(): number { return this.distance; }
   setZoom(distance: number): void {
+    if (this.swoop) this.swoop.distance = null;
     this.distance = THREE.MathUtils.clamp(distance, MIN_DISTANCE, MAX_DISTANCE);
     this.updateCameraPosition();
   }
@@ -314,7 +378,13 @@ export class SceneManager implements RenderSystem {
   }
   getCameraRotation(): number { return this.rotation; }
   setRotation(rotation: number): void {
+    if (this.swoop) this.swoop.rotation = null;
     this.rotation = ((rotation % TWO_PI) + TWO_PI) % TWO_PI;
+    this.updateCameraPosition();
+  }
+  /** Flatter or steeper, as far as the original lets one. */
+  tiltCamera(delta: number): void {
+    this.tilt = THREE.MathUtils.clamp(this.tilt + delta, MIN_TILT, MAX_TILT);
     this.updateCameraPosition();
   }
 
@@ -350,7 +420,7 @@ export class SceneManager implements RenderSystem {
   shake(strength: number): void { this.shakeStrength = Math.max(this.shakeStrength, strength); }
 
   updateCameraPosition(): void {
-    placeCamera(this.camera, this.cameraTarget, this.distance, this.rotation);
+    placeCamera(this.camera, this.cameraTarget, this.distance, this.rotation, this.tilt);
   }
 
   private onResize = (): void => {

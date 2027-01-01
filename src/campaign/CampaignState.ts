@@ -105,6 +105,8 @@ export interface CampaignState {
   /** Scripts that have lain on a territory. None is dealt twice. */
   dealt: string[];
   friends: SideHouse[];
+  /** Kinds of units the player has had in his battles: they are no news to him */
+  commanded: string[];
   armies: ArmyState[];
   armiesRaised: number;
   /** What comes now, and what follows it. Never empty between two calls. */

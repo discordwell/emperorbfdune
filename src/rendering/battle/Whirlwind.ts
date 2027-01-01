@@ -83,7 +83,7 @@ export class Whirlwind {
           cover *= 1.15 * vLook.x * smoothstep(5.0, 20.0, distance(cameraPosition, vWorld));
           vec3 light = groundAmbient + groundSun * 0.85;
           light = mix(light, vec3(dot(light, vec3(0.35, 0.45, 0.2))), 0.35);
-          vec3 color = light * vec3(0.98, 0.84, 0.68) * (0.45 + 0.9 * bands) + glows(vWorld, vOut) * 0.5;
+          vec3 color = lightUp(light * vec3(0.98, 0.84, 0.68) * (0.45 + 0.9 * bands), vWorld, vOut);
           cover = clamp(cover, 0.0, 0.92);
           gl_FragColor = vec4(color * cover * seen(vWorld), cover);
         }`,

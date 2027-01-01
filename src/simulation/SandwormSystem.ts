@@ -25,6 +25,10 @@ const CHEWS_VEHICLE = 75, CHEWS_MAN = 15;
 const FRIGHT = 40, GREAT_FRIGHT = 14;
 /** How far they look for rock, in tiles, and how far they run where there is none. */
 const ROCK_WITHIN = 24, RUNS = 24;
+/** Idle neighbours so near to each other run to the same rock; none that lies so near to an enemy with a gun */
+const TOGETHER = 24, KEEPS_OFF = 28;
+/** So many tiles more they run to a rock without an enemy. */
+const DETOUR = 8;
 /** Height of a worm's back. */
 const BACK = 2.3;
 
@@ -95,7 +99,8 @@ export class SandwormSystem {
 
   /**
    * Whoever stands idle on the sand walks to the nearest rock by himself, or out of the way of the great worm. Orders count
-   * for more. Who was put on a post by a mission or its map comes back afterwards: scripts wait for him there.
+   * for more. Afterwards he comes back to where he stood: an army that had just arrived before the enemy's base was strewn over the
+   * rocks around it for good, and the scripts of missions wait for their garrisons.
    */
   private frighten(ctx: GameContext, worm: Worm): void {
     const { nearby, fighters: f } = ctx.combatSystem, reach = worm.kind === 'great' ? GREAT_FRIGHT : FRIGHT;
@@ -110,13 +115,12 @@ export class SandwormSystem {
     }
     while (idle.length > 0) {
       const { x, z } = { x: Position.x[idle[0]], z: Position.z[idle[0]] }, owner = Owner.playerId[idle[0]];
-      const isNear = (eid: number) => Owner.playerId[eid] === owner && Math.hypot(Position.x[eid] - x, Position.z[eid] - z) < 12;
+      const isNear = (eid: number) => Owner.playerId[eid] === owner && Math.hypot(Position.x[eid] - x, Position.z[eid] - z) < TOGETHER;
       const party = idle.filter(isNear);
       idle = idle.filter(eid => !isNear(eid));
-      const rock = worm.kind === 'great' ? null : this.nearestRock(ctx, x, z, Math.ceil(Math.sqrt(party.length) / 2));
+      const rock = worm.kind === 'great' ? null : this.nearestRock(ctx, x, z, Math.min(3, Math.ceil(Math.sqrt(party.length) / 2)), owner);
       const { strayed } = ctx.combatSystem;
-      const posts = party.filter(eid => owner >= ctx.totalPlayers || ctx.combatSystem.holdsPost(eid))
-        .map(eid => [eid, strayed.get(eid) ?? { x: Position.x[eid], z: Position.z[eid] }] as const);
+      const posts = party.map(eid => [eid, strayed.get(eid) ?? { x: Position.x[eid], z: Position.z[eid] }] as const);
       if (rock) ctx.commands.execute({ type: 'move', eids: party, ...rock });
       else for (const eid of party) {
         const away = Math.atan2(Position.x[eid] - worm.x, Position.z[eid] - worm.z);
@@ -135,23 +139,35 @@ export class SandwormSystem {
     }
   }
 
-  /** Middle of the nearest place without sand, `half` tiles wide to each side, that one can walk to. */
-  private nearestRock(ctx: GameContext, x: number, z: number, half: number): { x: number; z: number } | null {
+  /** Middle of the nearest place without sand, `half` tiles wide to each side, that one can walk to. One beside an enemy whom the side sees only when no other is about as near. */
+  private nearestRock(ctx: GameContext, x: number, z: number, half: number, owner: number): { x: number; z: number } | null {
     const { tx, tz } = worldToTile(x, z), spots: { dx: number; dz: number; far: number }[] = [];
     for (let dz = -ROCK_WITHIN; dz <= ROCK_WITHIN; dz++) for (let dx = -ROCK_WITHIN; dx <= ROCK_WITHIN; dx++) {
       if (!ctx.terrain.isSand(tx + dx, tz + dz)) spots.push({ dx, dz, far: dx * dx + dz * dz });
     }
     spots.sort((a, b) => a.far - b.far || a.dz - b.dz || a.dx - b.dx);
-    for (const { dx, dz } of spots) {
+    let besideAFoe: { x: number; z: number; far: number } | null = null;
+    for (const { dx, dz, far } of spots) {
+      if (besideAFoe && Math.sqrt(far) > besideAFoe.far + DETOUR) break;
       let free = true;
       for (let j = -half; free && j <= half; j++) for (let i = -half; free && i <= half; i++) {
         const cx = tx + dx + i, cz = tz + dz + j;
         free = !ctx.terrain.isSand(cx, cz) && !ctx.movement.isBlocked((cx + 0.5) * TILE_SIZE, (cz + 0.5) * TILE_SIZE);
       }
       const to = { x: (tx + dx + 0.5) * TILE_SIZE, z: (tz + dz + 0.5) * TILE_SIZE };
-      if (free && ctx.movement.canReach(x, z, to.x, to.z)) return to;
+      if (!free || !ctx.movement.canReach(x, z, to.x, to.z)) continue;
+      if (!this.isHeld(ctx, owner, to)) return to;
+      besideAFoe ??= { ...to, far: Math.sqrt(far) };
     }
-    return null;
+    return besideAFoe;
+  }
+
+  private isHeld(ctx: GameContext, owner: number, { x, z }: { x: number; z: number }): boolean {
+    const { nearby, fighters: f } = ctx.combatSystem, count = nearby.units(x, z, KEEPS_OFF, around);
+    const isFoe = (eid: number): boolean => f.lives(eid) && f.isFoe(owner, eid) && f.of(eid).guns.length > 0 && f.shownTo(eid, owner)
+      && f.gapTo(x, z, eid) < KEEPS_OFF && ctx.combatSystem.sight.sees(owner, Position.x[eid], Position.z[eid], f.onRock[eid] === 1);
+    for (let i = 0; i < count; i++) if (isFoe(around[i])) return true;
+    return nearby.buildings.some(isFoe);
   }
 
   private thump(): void {
@@ -438,4 +454,4 @@ export class SandwormSystem {
 
   // --- Saved games ---
 }
-const found = new Int32Array(256);
+const found = new Int32Array(256), around = new Int32Array(256);

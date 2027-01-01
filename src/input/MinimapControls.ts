@@ -2,6 +2,9 @@ import type { MinimapRenderer } from '../rendering/MinimapRenderer';
 import type { SceneManager } from '../rendering/SceneManager';
 import type { CommandManager, Held } from './CommandManager';
 import { CURSORS } from './Cursors';
+import { tooltip } from '../ui/Tooltip';
+
+const BLIND = '<b>Radar</b><div class="no">Needs an Outpost</div>';
 
 /** Left click or drag on the minimap looks there, right click orders the chosen units there. An order that waits for its place takes a click here too. */
 export class MinimapControls {
@@ -19,7 +22,10 @@ export class MinimapControls {
     canvas.style.touchAction = 'none';
     canvas.addEventListener('pointerdown', e => {
       if (e.button === 2 && command.getMode()) command.setMode(null);
-      else if (!map.isRadarActive()) return;
+      else if (!map.isRadarActive()) {
+        tooltip.get().isHeld = e.pointerType === 'touch';
+        tooltip.get().show(BLIND, e.clientX, e.clientY, 'left');
+      }
       else if (e.button === 2) order(e);
       else if (e.pointerType === 'touch' && command.pointAt(map.worldAt(e.clientX, e.clientY))) return;
       else if (e.button === 0 && command.getMode()) order(e);
@@ -30,12 +36,19 @@ export class MinimapControls {
       }
     });
     canvas.addEventListener('pointermove', e => {
-      if (!map.isRadarActive()) { canvas.style.cursor = ''; return; }
+      if (!map.isRadarActive()) {
+        canvas.style.cursor = '';
+        if (e.pointerType === 'mouse') tooltip.get().show(BLIND, e.clientX, e.clientY, 'left');
+        return;
+      }
       if (looking) look(e);
       command.pointAt(map.worldAt(e.clientX, e.clientY));
       canvas.style.cursor = CURSORS[command.intentOnMap(map.worldAt(e.clientX, e.clientY), heldIn(e)).cursor];
     });
-    canvas.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') command.pointAt(null); });
+    canvas.addEventListener('pointerleave', e => {
+      tooltip.get().hide();
+      if (e.pointerType !== 'touch') command.pointAt(null);
+    });
     for (const end of ['pointerup', 'pointercancel'] as const) canvas.addEventListener(end, () => { looking = false; });
   }
 }

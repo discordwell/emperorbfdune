@@ -28,7 +28,7 @@ export interface BattleSide {
   buildings: StandingBuilding[];
 }
 
-/** How the computer fights here: 0 attacks, 1 mixes, 2 defends; 0 weak, 1 normal, 2 strong */
+/** How the computer fights here: 0 attacks, 1 mixes, 2 defends; 0 weak, 1 normal, 2 strong. What that is worth says ai/Skill.ts. */
 export interface Temper {
   style: 0 | 1 | 2;
   strength: 0 | 1 | 2;
@@ -58,6 +58,8 @@ export interface CampaignBattle {
     /** Reserve armies that join in */
     armies: number;
     sideHouses: SideHouse[];
+    /** Those of them who were his allies before this battle */
+    allies?: SideHouse[];
     canRetreat: boolean;
   };
   /** Null in missions whose script makes all the enemies */
@@ -68,10 +70,16 @@ export interface BattleResult {
   won: boolean;
   /** What the mission script asked for was done: not the same as winning */
   objectiveMet: boolean;
+  /** Half of the scripts never say whether it was */
+  hasObjective?: boolean;
+  /** What lost it, in the words that the player heard */
+  why?: string;
   /** Ten units got away: the battle is lost, an army is saved */
   retreated: boolean;
   /** The winner's buildings, for the next battle here */
   buildings: StandingBuilding[];
   minutes: number;
+  /** Kinds of units the player had under his command */
+  commanded?: string[];
   score: { unitsKilled: number; unitsLost: number; buildingsKilled: number; buildingsLost: number; spiceHarvested: number; built: number };
 }

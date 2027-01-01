@@ -3,10 +3,12 @@ import { Harvester, Health, MoveTarget, Owner, Position, UnitType, buildingQuery
 import { EventBus } from '../core/EventBus';
 import { getShortName } from '../config/DisplayNames';
 import { HarvesterState } from '../simulation/HarvestSystem';
+import { poolRadius } from '../simulation/Hazards';
 import { HAZE } from '../simulation/Sandstorm';
 import { worldToTile } from '../utils/MathUtils';
 import type { Message } from './MessageFeed';
 import { placesOf } from './Places';
+import { sideName } from './Sides';
 
 const PLAYER = 0;
 /** World units round the flying sand in which one should get out of its way */
@@ -68,6 +70,8 @@ export function showStanding(ctx: GameContext): void {
 
   const noHarvester = (harvesters: number[]): Message | null => {
     if (harvesters.length > 0 || !productionSystem.ownsAnyBuildingSuffix(PLAYER, 'Refinery') || !isSpiceKnown(terrain, fogOfWar)) return null;
+    // The first one comes with the Refinery, as soon as that stands
+    if (buildingQuery(game.getWorld()).some(eid => Owner.playerId[eid] === PLAYER && ctx.rising.has(eid) && commands.buildingDef(eid)?.refinery)) return null;
     const steps = harvestSystem.nextReplacement(PLAYER);
     if (steps !== null) return { text: `No Harvester: a new one comes in ${Math.ceil(steps / SECOND)} s`, weight: 'warning' };
     if (productionSystem.getQueue(PLAYER, false, 'vehicle').some(({ typeName }) => typeName === 'Harvester')) return { text: 'No Harvester: a new one is being built', weight: 'warning' };
@@ -98,12 +102,24 @@ export function showStanding(ctx: GameContext): void {
     return { text: 'Money is gone: wait for the Harvester', weight: 'warning', go: take([harvesters[0]]) };
   };
 
+  /** They do not leave by themselves, and one saw them die with no enemy near. */
+  const poison = (units: number[]): Message | null => {
+    const pools = ctx.groundSplats.filter(({ type, ownerPlayerId }) => type === 'fallout' || ownerPlayerId !== PLAYER);
+    if (pools.length === 0) return null;
+    const suffers = (eid: number, type: string): boolean => !commands.unitDef(eid)?.canFly && (type === 'fallout' || commands.unitDef(eid)?.infantry === true);
+    const hurt = units.filter(eid => pools.some(({ x, z, type }) => suffers(eid, type) && Math.hypot(Position.x[eid] - x, Position.z[eid] - z) < poolRadius(ctx, type)));
+    if (hurt.length === 0) return null;
+    return { text: `${hurt.length} ${hurt.length > 1 ? 'units stand' : 'unit stands'} in poison: move ${hurt.length > 1 ? 'them' : 'it'} out`, weight: 'warning', color: 'var(--bad)', go: take(hurt) };
+  };
+
   /** Nobody should march round the whole map for the last building: a press goes from one to the next. */
   let looked = 0;
   const end = (): Message | null => {
     const rest = [...minimapRenderer.alwaysShown], isBuildings = rest.some(eid => !hasComponent(game.getWorld(), UnitType, eid));
     if (rest.length === 0) return null;
-    const what = `${rest.length} enemy ${isBuildings ? 'building' : 'unit'}${rest.length > 1 ? 's' : ''} left`;
+    const sides = new Set(rest.map(eid => Owner.playerId[eid])), thing = `${isBuildings ? 'building' : 'unit'}${rest.length > 1 ? 's' : ''} left`;
+    // Another enemy may still have his whole base
+    const what = ctx.opponents.length > 1 && sides.size === 1 ? `${sideName(ctx, [...sides][0])}: ${rest.length} ${thing}` : `${rest.length} enemy ${thing}`;
     return {
       text: `${what}${minimapRenderer.isRadarActive() ? ', shown on the radar' : ''}`, weight: 'warning',
       go: () => { const eid = rest[looked++ % rest.length]; (lookAt({ x: Position.x[eid], z: Position.z[eid] }) ?? (() => minimapRenderer.flashPing(Position.x[eid], Position.z[eid], '#ff7a5c')))(); },
@@ -118,6 +134,7 @@ export function showStanding(ctx: GameContext): void {
     feed.hold('idle', idle(harvesters, tick));
     feed.hold('no harvester', noHarvester(harvesters));
     feed.hold('money', money(harvesters));
+    feed.hold('poison', poison(units));
     feed.hold('left', end());
   });
 }

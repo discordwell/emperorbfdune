@@ -78,10 +78,12 @@ export class ComputerSide {
 
   /** Tells the player where an attack comes from and who is in it. */
   announce(ctx: GameContext, men: number[]): void {
-    if (!termsOf(ctx).warnings || men.length === 0) return;
+    const { warnings } = termsOf(ctx);
+    if (warnings === 'nothing' || men.length === 0) return;
     const base = sidePosition(ctx, PLAYER), middle = { x: men.reduce((sum, eid) => sum + Position.x[eid], 0) / men.length, z: men.reduce((sum, eid) => sum + Position.z[eid], 0) / men.length };
     const onFoot = men.filter(eid => ctx.gameRules.units.get(ctx.typeRegistry.unitTypeNames[UnitType.id[eid]] ?? '')?.infantry).length;
     const who = [[onFoot, 'infantry'], [men.length - onFoot, men.length - onFoot === 1 ? 'vehicle' : 'vehicles']].filter(([n]) => n).map(([n, kind]) => `${n} ${kind}`).join(' and ');
-    ctx.report.say({ key: 'EnemyAttackComes', passing: true, text: `Mentat : An attack is coming from the ${directionOf(middle.x - base.x, middle.z - base.z)}: ${who}.` });
+    const from = directionOf(middle.x - base.x, middle.z - base.z);
+    ctx.report.say({ key: 'EnemyAttackComes', passing: true, text: `Mentat : An attack is coming from the ${from}${warnings === 'where' ? '' : `: ${who}`}.` });
   }
 }

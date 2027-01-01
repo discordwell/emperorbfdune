@@ -58,10 +58,6 @@ export class Reinforcements {
     for (const id of [PLAYER, ENEMY]) {
       const side = id === PLAYER ? this.battle.player : this.battle.enemy;
       if (!side || ctx.mission?.retreat.isRetreating(id)) continue;
-      if (id === PLAYER && this.sides[id].columns.length > 0 && tick >= termsOf(ctx).longBattle.dryAtMinute * MINUTE) {
-        this.sides[id].columns = [];
-        ctx.report.say({ key: '', text: 'Mentat : The neighbouring territories have no more troops to send. End this battle with what you have.', silent: true });
-      }
       for (const column of this.sides[id].columns) {
         if (id === PLAYER && tick === column.due - GameConstants.TICKS_BEFORE_REINFORCEMENTS_MESSAGE) ctx.report.reinforcements(column.from, 'approaching');
         if (tick < column.due) continue;
@@ -79,8 +75,8 @@ export class Reinforcements {
     const door = attacks ? start : entranceNear(ctx, start);
     const home = sidePosition(ctx, id);
     const { value } = this.sides[id];
-    const { reinforcements, longBattle: { fromMinute, dryAtMinute } } = termsOf(ctx), late = Math.max(0, ctx.game.getTickCount() / MINUTE - fromMinute);
-    const share = id === PLAYER ? reinforcements.player * (1 - late / (dryAtMinute - fromMinute)) : reinforcements.computer * (1 + late / 6);
+    const { reinforcements, harderFromMinute } = termsOf(ctx), late = Math.max(0, ctx.game.getTickCount() / MINUTE - harderFromMinute);
+    const share = id === PLAYER ? reinforcements.player : reinforcements.computer * (1 + late / 6);
     const percent = this.sides[id].percent * share / 100;
     if (id === ENEMY && ctx.mission?.computer.bringsYard(ctx)) place(ctx, id, 'MCV', door);
     const eids = unitsWorth(ctx, side, Math.round(value * percent / 100)).map(name => place(ctx, id, name, door)).filter(eid => eid >= 0);

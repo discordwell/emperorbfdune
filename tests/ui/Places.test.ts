@@ -6,10 +6,10 @@ describe('where something happens, in words', () => {
   const size = { width: 200, depth: 200 };
   it('is the base when it is near one of our buildings, else a part of the map as the view begins', () => {
     expect(whereIs({ x: 60, z: 50 }, size, [{ x: 50, z: 50 }])).toBe('at your base');
-    expect(whereIs({ x: 20, z: 180 }, size, [])).toBe('north-east');
-    expect(whereIs({ x: 100, z: 10 }, size, [])).toBe('south');
+    expect(whereIs({ x: 20, z: 180 }, size, [])).toBe('east');
+    expect(whereIs({ x: 100, z: 10 }, size, [])).toBe('south-west');
     expect(whereIs({ x: 105, z: 95 }, size, [])).toBe('middle of the map');
-    expect(whereIs({ x: 190, z: 90 }, size, [])).toBe('west');
+    expect(whereIs({ x: 190, z: 90 }, size, [])).toBe('north-west');
   });
 });
 

@@ -307,8 +307,8 @@ export class BuildingPlacement {
     this.isDrawn = true;
     if (def.wall) {
       const tiles = lineOf(this.lineFrom ?? at, at), free = tiles.filter(tile => this.isFree(tile));
-      marks.showTiles(free, [], tiles.filter(tile => !free.includes(tile)));
-      marks.hideTiles(this.isOverUnit);
+      if (this.isOverUnit) marks.hideTiles();
+      else marks.showTiles(free, [], tiles.filter(tile => !free.includes(tile)));
       return;
     }
     const walls: Tile[] = [], apron: Tile[] = [], bad: Tile[] = [], isNear = at.fits || grid.isNearOwn(def, at.tx, at.tz, PLAYER);
@@ -317,8 +317,8 @@ export class BuildingPlacement {
       const tile = { tx: at.tx + i % fp.w, tz: at.tz + Math.floor(i / fp.w) };
       (!at.fits && !(isNear && grid.tileFits(def, cell, tile.tx, tile.tz)) ? bad : cell === APRON ? apron : walls).push(tile);
     });
-    marks.showTiles(walls, apron, bad);
-    marks.hideTiles(this.isOverUnit);
+    if (this.isOverUnit) marks.hideTiles();
+    else marks.showTiles(walls, apron, bad);
     const middle = positionOf(fp, at.tx, at.tz), reach = combatSystem.arsenal.reachOf(typeName);
     if (reach > 0 && !this.isOverUnit) this.reach.show(middle.x, middle.z, reach);
     else this.reach.hide();

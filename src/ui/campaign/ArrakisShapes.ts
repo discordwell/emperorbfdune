@@ -2,6 +2,7 @@
  * The shapes of the 33 territories as the original drew them, read from the
  * map scene in the player's own copy. Up is up: y grows downwards as on a page.
  */
+import { openFile } from '../../import/files';
 import { readXbf, type XbfNode } from '../../import/formats/xbf';
 
 export type Point = readonly [number, number];
@@ -26,9 +27,9 @@ const SCENE = '/extracted/UI0001/FRONTEND/CAMPAIGN.XBF';
 let loading: Promise<ArrakisShapes> | null = null;
 
 export function loadArrakisShapes(): Promise<ArrakisShapes> {
-  loading ??= fetch(SCENE).then(async file => {
-    if (!file.ok) throw new Error('The map of Arrakis is missing');
-    return readShapes(readXbf(new Uint8Array(await file.arrayBuffer())).nodes);
+  loading ??= openFile(SCENE).then(file => {
+    if (!file) throw new Error('The map of Arrakis is missing');
+    return readShapes(readXbf(file).nodes);
   });
   return loading;
 }

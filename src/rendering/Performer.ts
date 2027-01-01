@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import type { Clip, LightSpec, Stretch } from './original/FxData';
+import { ONCE, type Clip, type LightSpec, type Stretch } from './original/FxData';
 import { MODEL_SCALE, Turn, type ModelNode } from './original/OriginalModel';
-import type { Particles } from './Particles';
+import { isLamp, type Particles } from './Particles';
 import type { Figure } from './Stage';
 
 /**
@@ -9,8 +9,6 @@ import type { Figure } from './Stage';
  * lights and sounds. Time runs in frames, 25 a second, one each tick of the game.
  */
 interface Running { emitter: number; node: number; wait: number; isStopping: boolean; isGone: boolean }
-/** An emitter that rests so long between two times is a lamp: its light goes out when it stops. */
-const LAMP = 100;
 export interface NodeLight { light: LightSpec; node: number }
 
 const flip = new THREE.Matrix4().makeScale(MODEL_SCALE, MODEL_SCALE, -MODEL_SCALE);
@@ -95,12 +93,11 @@ export class Performer {
     }
     if (!isSeen) return;
     for (const run of this.running) {
-      if (--run.wait > 0) continue;
-      const emitter = this.figure.model.fx.emitters[run.emitter];
-      run.wait = Math.max(1, emitter.interval + Math.random() * emitter.intervalMore);
-      if (run.wait > 1e4) continue;
-      const isLamp = emitter.interval >= LAMP;
-      this.particles.burst(emitter, this.nodePlace(run.node, place), out => !(isLamp && run.isGone) && this.nodePoint(run.node, out), this.figure.house);
+      if (--run.wait >= 0) continue;
+      const emitter = this.figure.model.fx.emitters[run.emitter], isOnlyOne = emitter.wait === ONCE || isLamp(emitter);
+      run.wait = isOnlyOne ? Infinity : emitter.wait;
+      // A lamp goes out when it stops: the next movement lights it again
+      this.particles.burst(emitter, this.nodePlace(run.node, place), out => !(isOnlyOne && run.isGone) && this.nodePoint(run.node, out), this.figure.house);
     }
     let kept = 0;
     for (const run of this.running) if (!(run.isGone = run.isStopping)) this.running[kept++] = run;
@@ -126,7 +123,10 @@ export class Performer {
         for (const run of this.running) if (run.emitter === event.emitter && run.node === node) run.isStopping = true;
       } else if (event.kind === 'light') {
         const node = model.node(event.node);
-        if (node >= 0 && !this.lights.some(light => light.node === node)) this.lights.push({ light: event.light, node });
+        // A light that swells is written as one after the other
+        const old = this.lights.find(light => light.node === node);
+        if (old) old.light = event.light;
+        else if (node >= 0) this.lights.push({ light: event.light, node });
       } else if (event.kind === 'sound' && isSeen) this.onSound?.(event.sound);
     }
   }

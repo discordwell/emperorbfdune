@@ -56,6 +56,12 @@ export function pricesAgainst([first, ...others]: Difficulty[]): string {
   return others.some(one => one !== first) ? `Enemy 1 sets your prices: ${pays}` : `${STRENGTHS.find(one => one.id === first)!.name}: ${pays}`;
 }
 
+/** How many computers find a place on a map for so many players: who only watches takes none. */
+export const mostComputers = ({ watch }: Pick<Skirmish, 'watch'>, players: number): number => players - (watch ? 0 : 1);
+
+/** Why it cannot begin yet, or empty. */
+export const whatIsMissingFor = ({ watch, enemies }: Pick<Skirmish, 'watch' | 'enemies'>): string => watch && enemies.length < 2 ? 'Needs two players' : '';
+
 export const MONEY = [3000, 5000, 10000, 20000, 30000];
 /** What a battle takes where no spice brings in more. */
 export const MONEY_WITHOUT_SPICE = 20000;

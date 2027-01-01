@@ -14,6 +14,9 @@ import { MINUTE, type Skill } from './Skill';
 /** What a mission script tells a computer player. 'defensive': everybody comes home and stays there. */
 export type Mood = 'normal' | 'aggressive' | 'defensive';
 
+/** Somebody was hit here; `side` points to where the shot came from, one long. */
+interface Hit extends Point { step: number; side: Point | null }
+
 /** A group with one task. All groups of a wave start together and strike at the same moment. */
 interface Squad {
   sort: 'attack' | 'raid';
@@ -66,12 +69,20 @@ export class Army {
   private lastRaid = 0;
   /** Grows with every wave that was beaten back, so that the next one is bigger */
   private caution = 1;
+  /** Fighters that were hit, and from which side */
+  private shelled = new Map<number, Hit>();
+  /** Places where a squad went to look for the enemy, with the step */
+  private searched = new Map<string, number>();
   /** No new wave before this step: a beaten one wins the other side some quiet */
   private restUntil = 0;
   /** Units sent out since the last wave set off, those who followed it too */
   private sent = 0;
-  private harvesterHit: (Point & { step: number }) | null = null;
-  private baseHit: (Point & { step: number }) | null = null;
+  private harvesterHit: Hit | null = null;
+  private baseHit: Hit | null = null;
+  /** Since when somebody shoots whom nobody sees; 0 when nobody does */
+  private firstHit = 0;
+  /** Whoever went out against him stays out so long */
+  private outUntil = 0;
 
   constructor(
     private ctx: GameContext, private player: number, private skill: Skill, private opening: Opening,
@@ -80,13 +91,36 @@ export class Army {
   ) {}
 
   /** One of our own was hit. */
-  hitAt(eid: number, x: number, z: number, step: number): void {
-    if (hasComponent(this.ctx.game.getWorld(), Harvester, eid)) this.harvesterHit = { x, z, step };
-    else if (this.roster.isBuilding(eid)) this.baseHit = { x, z, step };
+  hitAt(eid: number, x: number, z: number, step: number, attacker: number): void {
+    // One sees from which side a shot comes, and no more: who fired it, and how far off, one has to find out
+    const dx = Position.x[attacker] - x, dz = Position.z[attacker] - z, far = Math.hypot(dx, dz);
+    const hit: Hit = { x, z, step, side: attacker >= 0 && far > 0 ? { x: dx / far, z: dz / far } : null };
+    if (hasComponent(this.ctx.game.getWorld(), Harvester, eid)) this.harvesterHit = hit;
+    else if (this.roster.isBuilding(eid)) this.baseHit = hit;
+    else this.shelled.set(eid, hit);
+  }
+
+  /** The last shot that hit one of them in the last seconds. */
+  private lastHit(units: number[]): Hit | null {
+    let last: Hit | null = null;
+    for (const eid of units) {
+      const hit = this.shelled.get(eid);
+      if (hit && (!last || hit.step > last.step)) last = hit;
+    }
+    return last;
+  }
+
+  /** So far out towards whoever fired that shot that one sees him. */
+  private towards(hit: Hit): Point {
+    const from = this.enemyPlace(), way = Math.max(1, Math.hypot(from.x - hit.x, from.z - hit.z));
+    const side = hit.side ?? { x: (from.x - hit.x) / way, z: (from.z - hit.z) / way };
+    const inside = (at: number, size: number) => Math.max(2 * T, Math.min((size - 2) * T, at)), { terrain } = this.ctx;
+    return { x: inside(hit.x + side.x * 15 * T, terrain.getMapWidth()), z: inside(hit.z + side.z * 15 * T, terrain.getMapHeight()) };
   }
 
   think(step: number): void {
     this.sortOut();
+    for (const [eid, hit] of this.shelled) if (step - hit.step >= 250) this.shelled.delete(eid);
     this.defend(step);
     this.scout();
     if (this.mood === 'defensive') {
@@ -168,23 +202,28 @@ export class Army {
     const posts: Point[] = roster.buildings.map(b => ({ x: b.x, z: b.z }));
     const near = (known: Sighting, places: Point[], reach: number) => places.some(p => Math.abs(p.x - known.x) < reach && Math.abs(p.z - known.z) < reach);
     const harvesters = roster.harvesters.map(eid => ({ x: Position.x[eid], z: Position.z[eid] }));
+    const waiting = this.reserve(), shelled = this.lastHit(waiting);
     const intruders = [...sight.enemies.values()].filter(known => known.kind.unit && known.kind.armed && sight.isVisible(known)
-      && (near(known, posts, 18 * T) || near(known, harvesters, 12 * T)));
+      && (near(known, posts, 18 * T) || near(known, harvesters, 12 * T) || (shelled && near(known, [shelled], known.kind.range + 4 * T))));
     const inBase = intruders.filter(known => near(known, posts, 16 * T));
     const worth = inBase.reduce((sum, known) => sum + known.kind.cost, 0);
     this.inDanger = worth > 600;
 
     if (intruders.length === 0) {
-      const hit = [this.baseHit, this.harvesterHit].find(h => h && step - h.step < 250);
-      if (hit && step - hit.step > this.skill.reaction && this.defenders.size === 0) {
-        // Nobody is to be seen: a gun far off. Everybody goes out to where the shots come from
-        const siege = hit === this.baseHit && this.skill.allHands, guard = this.closest(this.reserve(), hit, siege ? 99 : 5);
-        const from = this.enemyPlace(), way = Math.max(1, Math.hypot(from.x - hit.x, from.z - hit.z)), out = siege ? Math.min(14 * T, way) / way : 0;
-        for (const eid of guard) this.defenders.add(eid);
-        this.hands.attackMove(guard, hit.x + (from.x - hit.x) * out, hit.z + (from.z - hit.z) * out);
-        this.baseHit = this.harvesterHit = null;
-      } else if (!hit) {
-        this.recall();
+      const hit = [this.baseHit, shelled, this.harvesterHit].find(h => h && step - h.step < 250);
+      if (!hit) {
+        this.firstHit = 0;
+        if (step > this.outUntil) this.recall();
+      } else {
+        this.firstHit ||= step;
+        if (step - this.firstHit >= this.skill.reaction && [...this.defenders].every(eid => this.hands.isIdle(eid))) {
+          // Nobody is to be seen: a gun far off. Everybody goes out to where the shots come from
+          const siege = hit !== this.harvesterHit && this.skill.allHands, to = siege ? this.towards(hit) : hit;
+          const guard = this.closest(waiting, hit, siege ? 99 : 5);
+          for (const eid of guard) this.defenders.add(eid);
+          this.hands.attackMove(guard, to.x, to.z);
+          this.outUntil = step + 15 * 25;
+        }
       }
       this.alarm = 0;
       return;
@@ -350,8 +389,10 @@ export class Army {
     const aside = skill.aside && (this.inDanger || this.wave % 2 === 0), goal = this.chooseTarget(units, aside);
     const defence = this.sight.around(goal.x, goal.z, 18 * T, 2 * MINUTE).filter(e => e.kind.armed);
     const odds = this.book.odds(roster.combatants(units), defence), worth = roster.worth(units);
-    const full = this.isFull(), patience = step - Math.max(this.lastWave, 0) > 6 * MINUTE;
-    if (!full && !bold && (worth < need * (patience ? 0.6 : 1) || odds < skill.dare)) return;
+    const full = this.isFull(), idle = (step - Math.max(this.lastWave, 0)) / MINUTE;
+    // Who cannot pay for a bigger army goes in the end with what he has
+    const patience = idle > 6 ? Math.max(0, 0.6 - (idle - 6) * 0.15) : 1;
+    if (!full && !bold && (worth < need * patience || odds < skill.dare)) return;
 
     // Some stay at home
     if (minute > 6 && !bold) units = this.closest(units, goal, Math.ceil(units.length * 0.85));
@@ -478,6 +519,13 @@ export class Army {
       const close = armed.filter(e => Math.hypot(e.x - middle.x, e.z - middle.z) < Math.max(e.kind.unit ? 12 * T : 0, e.kind.range + 3 * T) && sight.isVisible(e));
       if (close.length > 0) { this.fight(squad.units, close, close[0]); squad.ordered = -1; return; }
     }
+    // Who stands and waits for the others, or looks for a target, goes for the gun that shells him from far off
+    const hit = squad.stage !== 'march' && !armed.some(e => sight.isVisible(e)) && !this.sight.enemies.has(squad.target) ? this.lastHit(squad.units) : null;
+    if (hit && skill.allHands) {
+      if (squad.units.some(eid => this.hands.isIdle(eid))) { const to = this.towards(hit); this.hands.attackMove(squad.units, to.x, to.z); }
+      squad.ordered = -1;
+      return;
+    }
     if (squad.stage === 'march') {
       if (this.follow(squad, middle, step, true)) { squad.stage = 'wait'; squad.since = step; }
       return;
@@ -526,18 +574,20 @@ export class Army {
     }
     if (siege && (target || armed.length > 0)) { this.fightWithGuns(squad.units, target, armed); squad.ordered = -1; return; }
     if (target && sight.isVisible(target)) {
-      // The last man of a wave does not shoot at a factory for ten minutes
-      if (this.roster.worth(squad.units) < squad.startWorth * 0.5 && this.timeToFell(squad.units, target) > 60) {
+      // The last man of a wave does not shoot at a factory for ten minutes, and where the enemy still has men, not for one
+      const time = sight.around(target.x, target.z, 20 * T, MINUTE).some(e => e.kind.armed) ? 60 : 240;
+      if (this.roster.worth(squad.units) < squad.startWorth * 0.5 && this.timeToFell(squad.units, target) > time) {
         this.fallBack(squad, step, `is too few with ${squad.units.length} units and goes home`);
         return;
       }
-      this.hands.aim(squad.units, target.eid, eid => this.book.of(eid).reach);
+      this.hands.aim(squad.units, target.eid);
       return;
     }
     // Not in view yet, or nothing known: go and look
-    const arrived = Math.hypot(middle.x - squad.goal.x, middle.z - squad.goal.z) < 8 * T;
-    if (!target && (arrived || step - squad.since > 1.5 * MINUTE)) {
-      const next = this.unseen(middle);
+    const left = Math.hypot(middle.x - squad.goal.x, middle.z - squad.goal.z);
+    if (!target && (left < 8 * T || step - squad.since > (left > 30 * T ? 3 : 1.5) * MINUTE)) {
+      this.searched.set(place(squad.goal), step);
+      const next = this.unseen(middle, step);
       if (!next) { this.fallBack(squad, step, 'finds nobody left and comes home'); return; }
       squad.goal = next; squad.since = step; squad.ordered = -1;
     }
@@ -570,9 +620,17 @@ export class Army {
     const near = armed.filter(e => Math.hypot(e.x - middle.x, e.z - middle.z) < 15 * T);
     if (near.length > 0) { this.fight(guns, near, near[0]); this.fight(shield, near, near[0]); return; }
     const to = target ?? armed[0], far = Math.max(1, Math.hypot(to.x - middle.x, to.z - middle.z));
-    this.hands.aim(guns, to.eid, eid => this.book.of(eid).reach);
-    const x = middle.x + (to.x - middle.x) / far * 4 * T, z = middle.z + (to.z - middle.z) / far * 4 * T;
-    this.hands.attackMove(shield.filter(eid => this.hands.distance(eid, x, z) > 6 * T && !this.hands.isGoingTo(eid, x, z, 6 * T)), x, z);
+    this.hands.aim(guns, to.eid);
+    // The shorter the weapon the further before the guns: at their side whoever shoots as far
+    const rows = new Map<number, number[]>();
+    for (const eid of shield) {
+      const row = Math.max(0, Math.min(4, Math.round(7 - this.book.of(eid).range / T * 0.6)));
+      rows.set(row, [...rows.get(row) ?? [], eid]);
+    }
+    for (const [row, units] of rows) {
+      const x = middle.x + (to.x - middle.x) / far * row * T, z = middle.z + (to.z - middle.z) / far * row * T;
+      this.hands.attackMove(units.filter(eid => this.hands.distance(eid, x, z) > 6 * T && !this.hands.isGoingTo(eid, x, z, 6 * T)), x, z);
+    }
   }
 
   private nextTarget(from: Point): Sighting | undefined {
@@ -588,18 +646,19 @@ export class Army {
     return undefined;
   }
 
-  /** A place nearby that nobody has looked at for long. */
-  private unseen(from: Point): Point | null {
+  /** Where to look next: first where the map lets somebody begin, then nearby, wherever nobody has been for long. */
+  private unseen(from: Point, step: number): Point | null {
     const { ctx, sight } = this, w = ctx.terrain.getMapWidth() * T, h = ctx.terrain.getMapHeight() * T;
     let best: Point | null = null, bestScore = 0;
-    for (let z = 16; z < h; z += 24) {
-      for (let x = 16; x < w; x += 24) {
-        const age = Math.min(5 * MINUTE, sight.age(x, z));
-        if (age < 2 * MINUTE) continue;
-        const score = age / (40 + Math.hypot(x - from.x, z - from.z));
-        if (score > bestScore && this.ways.costTo({ x, z }) < Infinity) { best = { x, z }; bestScore = score; }
-      }
-    }
+    const weigh = (x: number, z: number, weight: number) => {
+      // Some places never come into view, like the far side of a cliff: to have gone there is enough
+      const age = Math.min(5 * MINUTE, sight.age(x, z), step - (this.searched.get(place({ x, z })) ?? -Infinity));
+      const score = weight * age / (40 + Math.hypot(x - from.x, z - from.z));
+      if (age >= 2 * MINUTE && score > bestScore && this.ways.costTo({ x, z }) < Infinity) { best = { x, z }; bestScore = score; }
+    };
+    for (const p of this.startPlaces()) weigh(p.x, p.z, 6);
+    for (let z = 16; z < h; z += 24) for (let x = 16; x < w; x += 24) weigh(x, z, 1);
+    if (best) this.searched.set(place(best), step);
     return best;
   }
 
@@ -691,11 +750,11 @@ export class Army {
     const orders = new Map<number, number[]>(), idle: number[] = [];
     for (const eid of units) {
       const kind = this.book.of(eid), current = AttackTarget.active[eid] === 1 ? AttackTarget.entityId[eid] : -1;
-      const standing = this.ctx.combatSystem.isDeployed(eid);
+      const { combatSystem } = this.ctx, standing = combatSystem.isDeployed(eid);
+      // A gun that stands stays where it is and takes what comes into its range. Who shoots further than it does not come
+      const reached = standing ? enemies.filter(e => combatSystem.inReach(eid, e.eid)) : enemies;
       let best = 0, bestScore = 0;
-      for (const e of enemies) {
-        // A gun that stands stays where it is and takes what comes into its range
-        if (standing && this.hands.distance(eid, e.x, e.z) - (Body.radius[e.eid] || 0) > kind.reach[1]) continue;
+      for (const e of reached.length > 0 ? reached : enemies.filter(e => e.kind.range > kind.reach[1])) {
         const damage = this.book.damage(kind, e.kind);
         if (damage <= 0) continue;
         const health = left.get(e.eid)!, far = Math.max(0, this.hands.distance(eid, e.x, e.z) - (Body.radius[e.eid] || 0) - kind.range);
@@ -709,7 +768,7 @@ export class Army {
       const list = orders.get(best);
       if (list) list.push(eid); else orders.set(best, [eid]);
     }
-    for (const [target, list] of orders) this.hands.aim(list, target, eid => this.book.of(eid).reach);
+    for (const [target, list] of orders) this.hands.aim(list, target);
     this.hands.attackMove(idle, first.x, first.z);
   }
 

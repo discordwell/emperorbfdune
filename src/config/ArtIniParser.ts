@@ -7,8 +7,18 @@ export interface ArtEntry {
   sideBarType: string;
 }
 
+/**
+ * rules.txt and ArtIni.txt spell some names with different capitals, which the original does not mind: the Emperor Worm of the last
+ * battle had no picture, nor had the bubble houses of the Ordos and the camp fires of the Fremen.
+ */
+class ArtList extends Map<string, ArtEntry> {
+  override get(name: string): ArtEntry | undefined { return super.get(name.toLowerCase()); }
+  override has(name: string): boolean { return super.has(name.toLowerCase()); }
+  override set(name: string, entry: ArtEntry): this { return super.set(name.toLowerCase(), entry); }
+}
+
 export function parseArtIni(text: string): Map<string, ArtEntry> {
-  const entries = new Map<string, ArtEntry>();
+  const entries = new ArtList();
   let currentName = '';
   let current: ArtEntry | null = null;
 

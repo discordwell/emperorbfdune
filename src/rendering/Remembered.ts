@@ -57,6 +57,9 @@ export class Remembered {
     this.known.set(placeOf(seen), seen);
   }
 
+  /** The player was told that it is gone. */
+  forget(eid: number): void { this.known.delete(placeOf({ x: Position.x[eid], z: Position.z[eid] })); }
+
   /** One corner of it is enough. */
   isInSight(eid: number): boolean { return this.inSight.has(eid); }
 

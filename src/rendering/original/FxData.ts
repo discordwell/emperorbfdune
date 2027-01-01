@@ -9,39 +9,49 @@ export interface Stretch { start: number; end: number; /** How often it is playe
 /** A named movement: from one frame to another, or several such stretches one after the other. */
 export interface Clip { name: string; start: number; end: number; stretches?: Stretch[] }
 
+/**
+ * Of smoke, sparks and flames. What the numbers mean stands in the original's program; its makers' names are not known.
+ * An emitter of the original uses none of `speedMore`, `alpha`, `rise` and `shines`; those are for our own (battle/Shapes.ts).
+ */
 export interface Emitter {
-  /** How a particle sets off: with the node's own direction, straight up, or in a cone round the node's direction. */
-  mode: 'node' | 'up' | 'cone';
+  /** Where a particle sets off to: along the node, straight up, into a cone round the node's direction, anywhere, or anywhere in the flat; or in one of the two upright planes. */
+  mode: 'node' | 'up' | 'cone' | 'any' | 'flat' | 'uprightX' | 'uprightZ';
   /** Particles each time. */
   count: number;
-  /** Frames; the second is added at random. */
+  /** Ticks; up to so many are added at random. */
   life: number;
   lifeMore: number;
-  /** Model units each frame, and what gravity takes from the way up each frame (negative: it rises like smoke). */
+  /** Model units each tick, what is added at random, and what each tick takes from it. */
   speed: number;
+  speedMore: number;
+  brake: number;
+  /** What each tick takes from the way up (negative: it rises like smoke). */
   gravity: number;
   /** Model units. */
   size: number;
   color: [number, number, number];
   alpha: number;
-  /** Frames between two times, and a random addition. */
-  interval: number;
-  intervalMore: number;
-  /** The particle stays at the node. It is a lamp or a pilot flame. */
-  attached: boolean;
-  /** Degrees; -3 stands for every direction. */
+  /** Ticks until it has its full strength. */
+  rise?: number;
+  /** It is as bright at night, whatever its picture says. */
+  shines?: boolean;
+  /** Ticks between two times. ONCE: only one, and its particles stay at the node. */
+  wait: number;
+  /** Degrees */
   cone: number;
-  speedMore: number;
   /** The picture is texture + 0, texture + 1, ... */
   texture: string;
   pictures: number;
-  /** Added to red, green, blue, alpha every so many frames (0: never). */
+  /** Ticks that each picture stands; the row goes round and round. 0: the row is as long as the life. */
+  pictureTime: number;
+  /** Added to red, green, blue, alpha in every tick after so many (NEVER: it keeps its colour). */
   colorStep: [number, number, number, number];
-  colorEvery: number;
-  /** The size is multiplied with it every so many frames. */
+  colorAfter: number;
+  /** The size is multiplied with it in every tick after so many (NEVER). */
   grow: number;
-  growEvery: number;
+  growAfter: number;
 }
+export const ONCE = -1, NEVER = -1;
 
 export interface LightSpec { color: [number, number, number]; range: number; attenuation: [number, number, number] }
 
@@ -88,23 +98,25 @@ export function readFxData(extra: Uint8Array): FxData {
     const count = int();
     for (let i = 0; i < count; i++) {
       byName.set(sized(), i);
-      const mode = (['node', 'up', 'cone'] as const)[int()] ?? 'cone';
+      int(); // a number that the program reads and does not use
       const particles = int(), life = int(), lifeMore = int();
       const speed = float(), gravity = float(), size = float();
       const color: [number, number, number] = [int(), int(), int()];
-      const interval = int(), more = int();
-      const cone = float(), speedMore = float();
+      const pictureTime = int() + 1, wait = int();
+      const cone = float(), brake = float();
       float(); // gravity once more
       const pictures = int();
       const texture = sized();
-      const alpha = int();
-      const colorStep: [number, number, number, number] = [int(), int(), int(), int()];
-      const colorEvery = int(), growEvery = int(), grow = float();
+      int(); // alpha: thrown away with the first change of the colour
+      const [r, g, b] = [int(), int(), int()];
+      int();
+      const colorAfter = int(), growAfter = int(), grow = float();
       data.emitters.push({
-        mode, count: particles, life, lifeMore, speed, gravity, size, color, alpha: Math.min(255, Math.max(0, alpha)),
-        interval, intervalMore: Math.max(0, more), attached: more < 0, cone, speedMore, texture, pictures, colorStep,
-        colorEvery: colorEvery < 0 ? 0 : Math.max(1, colorEvery),
-        grow: grow > 0 ? grow : 1, growEvery: growEvery < 0 ? 0 : Math.max(1, growEvery),
+        mode: cone > 0 ? 'cone' : cone === 0 ? 'any' : cone === -1 ? 'uprightX' : cone === -2 ? 'uprightZ' : 'flat',
+        // The program adds two chances of up to twice the angle and a degree, one each way
+        cone: Math.min(70, (cone * 2 + 1) * 0.6),
+        count: particles, life, lifeMore, speed, speedMore: 0, brake, gravity, size, color, alpha: 255, wait, texture, pictures, pictureTime,
+        colorStep: [r, g, b, 0], colorAfter, grow: grow > 0 ? grow : 1, growAfter,
       });
     }
     const size = int();

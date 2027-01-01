@@ -22,12 +22,14 @@ export interface Measures {
   base: BaseSize[];
   /** What the computer has ordered */
   ordered: { foot: number; vehicles: number };
+  /** Minutes at which the player has his barracks, his factory and his first vehicle made there */
+  milestones: { barracks?: number; factory?: number; tank?: number };
   lost: { units: number; buildings: number; harvesters: number };
   killed: { units: number; buildings: number };
 }
 
 export class Measure {
-  readonly result: Measures = { attacks: [], raids: [], sent: [], base: [], ordered: { foot: 0, vehicles: 0 }, lost: { units: 0, buildings: 0, harvesters: 0 }, killed: { units: 0, buildings: 0 } };
+  readonly result: Measures = { attacks: [], raids: [], sent: [], base: [], ordered: { foot: 0, vehicles: 0 }, milestones: {}, lost: { units: 0, buildings: 0, harvesters: 0 }, killed: { units: 0, buildings: 0 } };
   private running = new Map<Attack[], { attack: Attack | null; lastNear: number }>();
 
   constructor(private ctx: GameContext) {
@@ -39,6 +41,10 @@ export class Measure {
       const def = isBuilding || owner !== COMPUTER ? undefined : ctx.gameRules.units.get(unitType);
       if (def?.turretAttach) this.result.ordered[def.infantry ? 'foot' : 'vehicles']++;
     });
+    EventBus.on('unit:built', ({ owner, typeName }) => {
+      const def = ctx.gameRules.units.get(typeName);
+      if (owner === PLAYER && def?.turretAttach && !def.infantry) this.result.milestones.tank ??= this.minute();
+    });
     EventBus.on('unit:died', ({ entityId }) => {
       if (Owner.playerId[entityId] === PLAYER && hasComponent(world, Harvester, entityId)) this.result.lost.harvesters++;
     });
@@ -48,6 +54,9 @@ export class Measure {
   look(): void {
     const tick = this.ctx.game.getTickCount();
     if (tick % 25 === 0) {
+      const has = (kind: string) => this.ctx.productionSystem.ownsAnyBuildingSuffix(PLAYER, kind);
+      if (has('Barracks')) this.result.milestones.barracks ??= this.minute();
+      if (has('Factory')) this.result.milestones.factory ??= this.minute();
       const raiders = Array.from({ length: 12 }, (_, i) => i + 2).filter(side => this.ctx.diplomacy.isEnemy(side, PLAYER));
       this.attack(tick, [COMPUTER], this.result.attacks);
       this.attack(tick, raiders, this.result.raids);

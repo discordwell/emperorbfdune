@@ -4,15 +4,18 @@
  * browser allows no sound: requests are noted, only music is remembered.
  */
 import { EventBus } from '../core/EventBus';
+import { openText } from '../import/files';
 import { onArrived } from '../import/ownCopy';
 import { Announcer } from './Announcer';
-import { Mixer, SFX_PATH, type LogRow, type PlayOptions } from './Mixer';
+import { amplitude, FIRST_VOLUMES, type Ear } from './Loudness';
+import { Mixer, pathOf, type LogRow, type PlayOptions } from './Mixer';
 import { MusicPlayer, type MusicScene } from './MusicPlayer';
 import { StoryVoice } from './StoryVoice';
-import { readAnnouncements, readMusic, readRecordings, readSoundEvents, type SoundEvent } from './SoundTables';
+import { PRIORITIES, readAnnouncements, readMusic, readRecordings, readSoundEvents, type SoundEvent } from './SoundTables';
 
 const TABLES_PATH = '/assets/audio/tables/';
 const SETTINGS_KEY = 'ebfd_settings';
+const MUTED_KEY = 'ebfd_muted';
 
 type VoiceAction = 'select' | 'move' | 'attack' | 'special0' | 'special1';
 
@@ -36,6 +39,9 @@ const CUES: Record<string, string | null> = {
 
 const SUFFIX: Record<VoiceAction, string> = { select: 'selection', move: 'move', attack: 'attack', special0: 'special0', special1: 'special1' };
 
+/** What a palace sends is heard once in ten minutes. The tables leave it among the guns, which would drown it. */
+const RARE = ['image', 'screech', 'wingbeat', 'chaoslightning', 'deathhandlaunch', 'largebuildingbang'];
+
 /** Clicking on without waiting: the unit stays silent, as in the original. */
 const VOICE_PAUSE = 0.25;
 
@@ -50,11 +56,8 @@ export class AudioManager {
   private tables: Promise<void> | null = null;
   private wanted: { scene: MusicScene; phase: number | null } | null = null;
   private house = '';
-  private muted = false;
-  private musicVolume = 0.3;
-  private sfxVolume = 0.5;
-  private voiceVolume = 0.6;
-  private combat = 0;
+  private muted = localStorage.getItem(MUTED_KEY) === '1';
+  private volumes = { ...FIRST_VOLUMES };
   private unitName: (eid: number) => string = () => '';
   private voice: { name: string; since: number; until: number; stop: () => void } | null = null;
   private voicePending = false;
@@ -62,10 +65,8 @@ export class AudioManager {
 
   constructor() {
     try {
-      const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as { musicVol?: number; sfxVol?: number; voiceVol?: number };
-      if (saved.musicVol !== undefined) this.musicVolume = saved.musicVol;
-      if (saved.sfxVol !== undefined) this.sfxVolume = saved.sfxVol;
-      if (saved.voiceVol !== undefined) this.voiceVolume = saved.voiceVol;
+      const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as Partial<typeof FIRST_VOLUMES>;
+      for (const key of Object.keys(FIRST_VOLUMES) as (keyof typeof FIRST_VOLUMES)[]) this.volumes[key] = saved[key] ?? FIRST_VOLUMES[key];
     } catch { /* no saved settings */ }
     const unlock = (): void => {
       if (this.films > 0) return; // the click was for the film
@@ -107,16 +108,20 @@ export class AudioManager {
   /** The game's lists of what is heard when: without them everything is silent. */
   loadTables(): Promise<void> {
     return this.tables ??= (async () => {
+      const texts = new Map<string, Promise<string | null>>();
       const read = async (name: string): Promise<string> => {
-        const r = await fetch(TABLES_PATH + name);
-        if (!r.ok) throw new Error(`${name}: ${r.status}`);
-        return new TextDecoder('windows-1252').decode(await r.arrayBuffer());
+        const coming = texts.get(name) ?? openText(TABLES_PATH + name, 'windows-1252');
+        texts.set(name, coming);
+        const text = await coming;
+        if (text === null) throw new Error(`${name} is missing`);
+        return text;
       };
       try {
         const [events, messages, music, recordings] = await Promise.all([readSoundEvents(read), readAnnouncements(read), readMusic(read), readRecordings(read)]);
+        for (const name of RARE) { const event = events.get(name); if (event) event.priority = PRIORITIES.indexOf('high'); }
         this.events = events;
         const mixer = this.getMixer();
-        this.announcer = new Announcer(mixer, messages, () => this.muted, silence => this.unitTalks(silence));
+        this.announcer = new Announcer(mixer, messages, () => this.muted, { story: () => this.story.secondsLeft, unit: silence => this.unitTalks(silence) });
         this.announcer.setPlayerFaction(this.house);
         this.player = new MusicPlayer(mixer, music);
         this.story.setRecordings(recordings);
@@ -140,7 +145,7 @@ export class AudioManager {
 
   preloadEvents(names: string[]): void {
     const files = names.flatMap(n => this.events.get(n.toLowerCase())?.files ?? []);
-    this.getMixer().preload([...new Set(files)].map(f => `${SFX_PATH}${f}.ogg`));
+    this.getMixer().preload([...new Set(files)].map(pathOf));
   }
 
   setPlayerFaction(house: string): void {
@@ -197,24 +202,34 @@ export class AudioManager {
     if (name) this.playEvent(name, { x, z });
   }
 
-  /** One file by its name, for mission scripts. */
-  playFile(file: string): void {
-    this.playEvent('interfaceclick', { file: file.toLowerCase(), scale: 2.5 });
-  }
-
-  updateListener(x: number, z: number, rotation: number, zoom: number): void {
-    this.mixer?.setView(x, z, rotation, zoom);
-  }
+  /** Sounds on the battlefield are heard from here on by this ear. */
+  listenWith(ear: Ear): void { this.getMixer().listenWith(ear); }
+  /** The view may have moved. */
+  follow(): void { this.mixer?.follow(); }
 
   // --- Answers of units ---
 
   /** Several kinds selected together answer as a group of their house. */
+  private answerOf(action: VoiceAction, names: string[]): SoundEvent | undefined {
+    const [name] = names;
+    const candidates = names.length > 1 ? [this.house + 'Group', name] : [name, this.house + name, name.slice(0, 2) + 'Group'];
+    return candidates.map(c => this.events.get((c + SUFFIX[action]).toLowerCase())).find(e => e);
+  }
+
+  /** The player has such a unit: what it will answer first is made ready. */
+  expectAnswers(name: string): void {
+    for (const action of Object.keys(SUFFIX) as VoiceAction[]) {
+      const event = this.answerOf(action, [name]);
+      if (event) this.getMixer().prepare(event);
+    }
+  }
+
+  /** The player has clicked, and hears an answer, whoever else is speaking. */
   playUnitVoice(action: VoiceAction, eids: number[]): boolean {
     const names = [...new Set(eids.map(e => this.unitName(e)).filter(Boolean))];
     if (names.length === 0) return false;
     const name = names[0];
-    const candidates = names.length > 1 ? [this.house + 'Group', name] : [name, this.house + name, name.slice(0, 2) + 'Group'];
-    const event = candidates.map(c => this.events.get((c + SUFFIX[action]).toLowerCase())).find(e => e);
+    const event = this.answerOf(action, names);
     const mixer = this.getMixer();
     if (!event) { mixer.note(name + SUFFIX[action], 'unknown'); return false; }
     if (this.muted) { mixer.note(event.name, 'muted'); return true; }
@@ -222,12 +237,11 @@ export class AudioManager {
     // An order or another unit may cut off an old answer, a second click on the same unit may not.
     const talking = this.voice !== null && now < this.voice.until;
     if (this.voicePending || (talking && action === 'select' && (this.voice?.name === event.name || now - (this.voice?.since ?? 0) < 0.6))) { mixer.note(event.name, 'busy'); return true; }
-    if (this.announcer?.busy || this.story.secondsLeft > 0) { mixer.note(event.name, 'busy'); return true; }
     this.voice?.stop();
     this.voice = null;
     this.voicePending = true;
     const file = mixer.pick(event);
-    void mixer.speak(`${SFX_PATH}${file}.ogg`, event.volume).then(spoken => {
+    void mixer.speak(pathOf(file), event.volume, 'unit').then(spoken => {
       this.voicePending = false;
       mixer.note(event.name, spoken ? 'played' : mixer.ctx.state === 'running' ? 'missing' : 'locked', file, event.volume);
       const since = performance.now() / 1000;
@@ -236,9 +250,8 @@ export class AudioManager {
     return true;
   }
 
-  /** Seconds until whoever speaks has finished; 0 when it is quiet. A unit can be silenced, the people of the story cannot. */
+  /** Seconds until the unit that speaks has finished; 0 when it is quiet. */
   private unitTalks(silence: boolean): number {
-    if (this.story.secondsLeft > 0) return this.story.secondsLeft;
     if (this.voicePending) return 0.1;
     if (!this.voice) return 0;
     if (silence) { this.voice.stop(); this.voice = null; return 0; }
@@ -258,33 +271,24 @@ export class AudioManager {
   playVictoryMusic(): void { this.playMusic('score'); }
   getCurrentTrackName(): string | null { return this.player?.title ?? null; }
 
-  /** Shots and explosions: the music rises a little in a fight. */
-  bumpCombat(amount: number): void { this.combat = Math.min(1, this.combat + amount); }
-  updateIntensity(): void {
-    this.combat = Math.max(0, this.combat - 0.004);
-    if (this.mixer && !this.muted) this.mixer.music.gain.setTargetAtTime(this.musicLevel(), this.mixer.ctx.currentTime, 0.8);
-  }
-  private musicLevel(): number { return this.musicVolume * (0.85 + this.combat * 0.25); }
-
   // --- Controls ---
 
   private applyVolumes(): void {
-    const m = this.mixer;
-    if (!m) return;
-    const now = m.ctx.currentTime;
-    m.effects.gain.setTargetAtTime(this.muted ? 0 : this.sfxVolume, now, 0.02);
-    m.speech.gain.setTargetAtTime(this.muted ? 0 : this.voiceVolume, now, 0.02);
-    m.music.gain.setTargetAtTime(this.muted ? 0 : this.musicLevel(), now, 0.02);
+    for (const key of Object.keys(this.volumes) as (keyof typeof FIRST_VOLUMES)[]) this.mixer?.setVolume(key, this.muted ? 0 : this.volumes[key]);
   }
 
-  toggleMute(): void { this.muted = !this.muted; this.applyVolumes(); }
+  /** Kept: after the next loading the sound came back at full. */
+  toggleMute(): void {
+    this.muted = !this.muted;
+    localStorage.setItem(MUTED_KEY, this.muted ? '1' : '0');
+    this.applyVolumes();
+    EventBus.emit('sound:muted', { isMuted: this.muted });
+  }
   isMuted(): boolean { return this.muted; }
-  setMusicVolume(v: number): void { this.musicVolume = Math.max(0, Math.min(1, v)); this.applyVolumes(); }
-  setSfxVolume(v: number): void { this.sfxVolume = Math.max(0, Math.min(1, v)); this.applyVolumes(); }
-  setVoiceVolume(v: number): void { this.voiceVolume = Math.max(0, Math.min(1, v)); this.applyVolumes(); }
+  setVolume(key: keyof typeof FIRST_VOLUMES, volume: number): void { this.volumes[key] = Math.max(0, Math.min(1, volume)); this.applyVolumes(); }
 
   /** Volume for the sound of a film. */
-  filmVolume(): number { return this.muted ? 0 : this.sfxVolume; }
+  filmVolume(): number { return this.muted ? 0 : amplitude(this.volumes.voices); }
 
   /** Holds music and all other sound while a film plays. Call the result to go on. */
   holdForFilm(): () => void {

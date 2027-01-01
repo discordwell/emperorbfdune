@@ -19,7 +19,7 @@ import { Worms } from './battle/Worms';
 import { Wounds } from './battle/Wounds';
 import type { Effects } from './Effects';
 import type { FogOfWar } from './FogOfWar';
-import { loadModel } from './original/OriginalModel';
+import { expectModels, loadModel } from './original/OriginalModel';
 import type { SceneManager } from './SceneManager';
 import type { DeathKind, UnitRenderer } from './UnitRenderer';
 
@@ -75,6 +75,7 @@ export class EffectsManager {
   /** Loads what shots, deaths and the wonders of the desert need while the battle runs, first for these types. */
   loadLater(typeNames: readonly string[]): void {
     const files = new Set([...FILES.slice(0, FIRST), ...typeNames.flatMap(name => this.weapons.files(name)), ...FILES.slice(FIRST)]);
+    void expectModels([...files].map(file => [`${file}.xbf`]));
     for (const file of files) later(() => loadModel(`${file}.xbf`));
     later(() => this.worms.load());
     later(() => this.finds.load());
@@ -151,9 +152,12 @@ export class EffectsManager {
     const isWall = def?.wall ?? false, at = { x, y: this.ground(x, z) + 1, z };
     this.wounds.debris(extent > 7 ? 'DebrisLarge' : extent > 3 ? 'DebrisMedium' : 'DebrisSmall', this.scene.camera.position.clone().set(at.x, at.y, at.z), isWall ? 3 : Math.min(14, 4 + Math.round(extent)), { speed: 8 + extent * 0.45, spread: extent * 0.6, owner });
     this.dust.round(x, z, width, depth, isWall ? 4 : Math.min(46, Math.round(width + depth) * 2), 1 + extent * 0.07);
-    this.wounds.burn(x, z, extent * 1.35, 0.9, 200);
+    this.wounds.burn(x, z, extent * 1.35, 0.9);
     if (!isWall) this.wounds.blaze(x, z, width * 0.8, depth * 0.8, 180 + Math.round(extent * 16), 0.5 + extent * 0.05);
   }
+
+  /** A new building does not stand on the burnt ground of the one before it. */
+  clearGround(eid: number): void { const [width, depth] = this.extentOf(eid); this.marks.wipe(Position.x[eid], Position.z[eid], width * 1.5 + 3, depth * 1.5 + 3); }
 
   /** A light that swells in a unit: its reactor, or a bomb that is about to go off. */
   glow(eid: number, color: string, reach: number): void {

@@ -66,6 +66,8 @@ export class SelectionManager {
     if (same.length > 0) this.select(same);
   }
 
+  hasArmy(): boolean { return this.units().some(eid => this.goesWithArmy(eid)); }
+
   /** The whole army; when it is chosen already, the camera goes there. */
   selectArmy(): void {
     const army = this.units().filter(eid => this.goesWithArmy(eid)), now = this.getSelectedEntities();

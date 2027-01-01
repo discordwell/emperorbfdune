@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import { openFile } from '../import/files';
 import { readXbf, type Pose, type XbfNode } from '../import/formats/xbf';
-import { readFxData, type FxData, type FxEvent } from '../rendering/original/FxData';
+import { ONCE, readFxData, type FxData, type FxEvent } from '../rendering/original/FxData';
 
 /**
  * One of the original's own menu scenes (UI0001/FRONTEND/*.XBF), read at run time from the player's files.
@@ -68,9 +69,9 @@ export class FrontEndScene {
   private time = 0;
 
   static async load(file: string): Promise<FrontEndScene> {
-    const answer = await fetch(FOLDER + file);
-    if (!answer.ok) throw new Error(`${file}: HTTP ${answer.status}`);
-    const xbf = readXbf(new Uint8Array(await answer.arrayBuffer()));
+    const scene = await openFile(FOLDER + file);
+    if (!scene) throw new Error(`${file} is missing`);
+    const xbf = readXbf(scene);
     if (!xbf.nodes.length) throw new Error(`${file} is empty`);
     return new FrontEndScene(xbf.nodes, xbf.textureData, xbf.extra);
   }
@@ -302,7 +303,7 @@ export class FrontEndScene {
   private addLamp(name: string, index: number): void {
     const parent = this.node(name);
     const emitter = this.fx.emitters[index];
-    if (!parent || !emitter?.attached) return;
+    if (!parent || emitter?.wait !== ONCE) return;
     const pictures = Array.from({ length: Math.max(1, emitter.pictures) }, (_, i) => menuTexture(`${emitter.texture}${i}`));
     const material = new THREE.SpriteMaterial({
       map: pictures[0], color: new THREE.Color().setRGB(emitter.color[0] / 255, emitter.color[1] / 255, emitter.color[2] / 255, THREE.SRGBColorSpace),

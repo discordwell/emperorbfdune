@@ -1,9 +1,9 @@
-import type { GameRules } from '../../config/RulesParser';
+import { type GameRules, primaryTurretName } from '../../config/RulesParser';
 import type { UnitDef } from '../../config/UnitDefs';
 import type { BuildingDef } from '../../config/BuildingDefs';
 import { classifyImpactType, type BulletDef, type ImpactType, type TurretDef } from '../../config/WeaponDefs';
 import { MODEL_SCALE, TILE_SIZE } from '../../utils/MathUtils';
-import { PACE } from './Damage';
+import { CORRECTIONS, PACE, RANKS } from './Damage';
 
 export const enum Flight {
   /** Hits in the step it is fired. */
@@ -115,6 +115,28 @@ export const perSalvo = (gun: Gun) => gun.damage * gun.salvo * (gun.flight === F
 
 const DEGREES = Math.PI / 180;
 
+export interface Weapon { turret: TurretDef; bullet: BulletDef }
+
+/** To the hundredth, because people read it. */
+const share = (number: number, part: number) => Math.round(number * part * 100) / 100;
+
+/** One weapon of a unit or building with its entry in `CORRECTIONS`. Units share bullets in rules.txt, so a corrected one is a copy. */
+function weapon(rules: GameRules, owner: string, turretName: string, steps = 0): Weapon | null {
+  const turret = rules.turrets.get(turretName), bullet = turret && rules.bullets.get(turret.bullet);
+  if (!turret || !bullet) return null;
+  const correction = CORRECTIONS[owner];
+  if (!correction) return { turret, bullet };
+  const { damage = 1, blast = 1, reach = 1, pause = 1 } = correction;
+  return {
+    turret: { ...turret, reloadCount: Math.max(steps, share(Math.max(turret.reloadCount, steps), pause)) },
+    bullet: { ...bullet, damage: share(bullet.damage, damage), blastRadius: share(bullet.blastRadius, blast), maxRange: share(bullet.maxRange, reach) },
+  };
+}
+
+/** The first weapon of a unit or building as it fights, for all that a player reads about it. */
+export const mainWeapon = (rules: GameRules, { name, turretAttach }: UnitDef | BuildingDef): Weapon | null =>
+  weapon(rules, name, primaryTurretName(turretAttach), FIRING[name]?.[0][1]);
+
 export class Arsenal {
   readonly guns: Gun[] = [];
   readonly loadouts: Loadout[] = [];
@@ -163,9 +185,9 @@ export class Arsenal {
   private add(name: string, unit: UnitDef | null, building: BuildingDef | null, turretAttach: string): void {
     const guns: Gun[] = [];
     for (const turretName of turretAttach.split(',')) {
-      const turret = this.rules.turrets.get(turretName.trim());
-      const bullet = turret && this.rules.bullets.get(turret.bullet);
-      if (turret && bullet) guns.push(this.makeGun(turret, bullet, ...FIRING[name]?.[guns.length] ?? []));
+      const [shots, steps] = FIRING[name]?.[guns.length] ?? [1, 0];
+      const armed = weapon(this.rules, name, turretName.trim(), steps);
+      if (armed) guns.push(this.makeGun(armed.turret, armed.bullet, shots, steps));
     }
     const reach = (without: Stand) => guns.reduce((r, gun) => gun.stand === without ? r : Math.max(r, gun.range), 0);
     const armours = this.rules.armourTypes.length;
@@ -233,8 +255,8 @@ function ranksOf(unit: UnitDef | null): Rank[] {
   for (const level of unit?.veterancy ?? []) {
     rank = {
       score: level.scoreThreshold,
-      damage: level.extraDamage ? 1 + level.extraDamage / 100 : rank.damage,
-      through: level.extraArmour ? 1 - level.extraArmour / 100 : rank.through,
+      damage: level.extraDamage ? 1 + level.extraDamage / 100 * RANKS.damage : rank.damage,
+      through: level.extraArmour ? 1 - level.extraArmour / 100 * RANKS.armour : rank.through,
       range: level.extraRange ? 1 + level.extraRange / 100 : rank.range,
       speed: level.speed ?? rank.speed,
       health: level.health ?? rank.health,

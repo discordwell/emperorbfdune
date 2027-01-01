@@ -5,7 +5,7 @@
  * moves; it starts with tick 0. It has no memory but its variables. What the
  * simulation did since the last pass comes as events that one pass sees.
  */
-import type { TokBlock, TokExpr, TokPos, TokProgram, TokStatement } from './TokTypes';
+import type { TokBlock, TokExpr, TokFuncCallExpr, TokPos, TokProgram, TokStatement } from './TokTypes';
 import { FUNC, FUNC_NAMES, VarType } from './TokTypes';
 import type { GameContext } from '../../../core/GameContext';
 import { EventBus } from '../../../core/EventBus';
@@ -13,12 +13,24 @@ import { getObjectTip } from '../../CampaignData';
 import { parseTokFile } from './TokParser';
 import { ScriptObjects, NO_OBJECT } from './ScriptObjects';
 import { ScriptEvents } from './ScriptEvents';
-import { SCRIPT_FUNCTIONS, type ScriptValue } from './ScriptFunctions';
+import { SCRIPT_FUNCTIONS, clock, type ScriptValue } from './ScriptFunctions';
 import { ScriptState } from './ScriptState';
 import { thinRaids } from '../Raids';
+import { clockMeaning, sayFirstTask } from '../../MissionHelp';
+import { causesOf, failuresOf, fatalCounters, type Failure } from './Outlook';
+import { TOK_TYPE_NAMES } from './TokNames';
+import { NO_BASE_LEFT } from '../../BattleEnd';
+import { getDisplayName } from '../../../config/DisplayNames';
+import { BuildingType, UnitType, hasComponent, unitQuery, Health, Owner, Position } from '../../../core/ECS';
+import { PLAYER } from '../../../simulation/Diplomacy';
+
+/** Ticks before a failure from which on its clock is shown, and the shortest time that is worth a clock */
+const CLOCK_FROM = 10 * 1500, CLOCK_LEAST = 1500;
+/** Seconds: with less there is no time to read a line too */
+const SOON = 30;
 
 export class TokInterpreter {
-  static readonly transient = ['program', 'types', 'listeners', 'nameless'];
+  static readonly transient = ['program', 'types', 'listeners', 'nameless', 'failures', 'fatal', 'reasons'];
 
   private program: TokProgram = [];
   private scriptId = '';
@@ -27,6 +39,19 @@ export class TokInterpreter {
   private written = new Set<number>();
   private types = new Map<number, VarType>();
   private listeners: (() => void)[] = [];
+  /** What the script will call a failure, and the variables that count down to a defeat */
+  private failures: Failure[] = [];
+  private fatal = new Set<number>();
+  /** Conditions of the lines that are being read, the outermost first */
+  private reasons: TokExpr[] = [];
+  /** The clock at the top is ours and not the script's */
+  private ownClock = false;
+  /** What the script's clock showed last: the variable, and its seconds */
+  private shown: { slot: number; seconds: number } | null = null;
+  /** Who was pointed at because he must not get away, by side */
+  private fleeing = new Set<number>();
+  /** What the objects were that the script knew and that have fallen: the name in the rules, or the number of the script's own name for it */
+  private fallen = new Map<number, string | number>();
   /** Objects that this pass has made and keeps no hold of */
   private nameless: number[] = [];
 
@@ -40,6 +65,8 @@ export class TokInterpreter {
     this.program = program;
     this.scriptId = scriptId;
     this.types = varDecls;
+    this.failures = failuresOf(program);
+    this.fatal = fatalCounters(program);
     for (const [slot, type] of varDecls) {
       this.vars[slot] = type === VarType.Pos ? { x: 0, z: 0 } : type === VarType.Obj ? NO_OBJECT : 0;
     }
@@ -49,6 +76,9 @@ export class TokInterpreter {
   isActive(): boolean {
     return this.scriptId !== '';
   }
+
+  /** Is this function called anywhere in the script? */
+  mentions(funcId: number): boolean { return JSON.stringify(this.program).includes(`"funcId":${funcId}`); }
 
   getScriptId(): string | null {
     return this.scriptId || null;
@@ -74,12 +104,82 @@ export class TokInterpreter {
     for (const block of this.program) this.block(block, ctx, tick);
     if (tick > 0) thinRaids(ctx, this.nameless.map(handle => this.objects.entity(ctx.game.getWorld(), handle)));
     this.nameless = [];
+    if (tick % 25 === 0) this.lookAhead(ctx, tick);
+    sayFirstTask(ctx, this.scriptId, tick);
     this.events.clear();
   }
 
+  /** The time that is left, and who must not get away, as far as the script has come to it. */
+  private lookAhead(ctx: GameContext, tick: number): void {
+    const near = this.failures.filter(failure => failure.guards.every(guard => truthy(this.value(guard, ctx, tick))));
+    const times = near.flatMap(failure => (failure.kind === 'time' ? [{ left: Number(this.value(failure.at, ctx, tick)) - tick, defeat: failure.defeat }] : []))
+      .filter(({ left }) => left > 0 && left <= CLOCK_FROM && (this.ownClock || left >= CLOCK_LEAST)).sort((a, b) => a.left - b.left);
+    if (times.length > 0) ctx.report.setClock(`${times[0].defeat ? 'Defeat' : 'Goal lost'} in ${clock(times[0].left / 25)}`);
+    else if (this.ownClock) ctx.report.setClock(null);
+    this.ownClock = times.length > 0;
+
+    for (const failure of near) if (failure.kind === 'flight' && !truthy(this.value(failure.who, ctx, tick))) this.pointAtFugitive(ctx, failure.who, tick);
+  }
+
+  private pointAtFugitive(ctx: GameContext, { funcId, args }: TokFuncCallExpr, tick: number): void {
+    const world = ctx.game.getWorld(), named = Number(this.value(args[0], ctx, tick));
+    const object = funcId === FUNC.ObjectNearToSideBase ? this.objects.entity(world, named) : -1;
+    const side = funcId === FUNC.ObjectNearToSideBase ? (object < 0 ? -1 : Owner.playerId[object]) : named;
+    const who = object >= 0 ? object : [...unitQuery(world)].find(eid => Owner.playerId[eid] === side && Health.current[eid] > 0 && Position.x[eid] >= 0);
+    if (who === undefined || side <= PLAYER) return;
+    ctx.report.pointAt({ x: Position.x[who], z: Position.z[who], side, until: tick + 50 });
+    if (this.fleeing.has(side)) return;
+    this.fleeing.add(side);
+    ctx.report.say({ key: 'GetsAway', text: `Mentat : ${this.nameOf(ctx, who)} sighted on the way out. The arrow shows where. Stop this, or our goal is lost.` });
+  }
+
+  private kindOf(ctx: GameContext, eid: number): string | number {
+    const world = ctx.game.getWorld(), { unitTypeNames, buildingTypeNames } = ctx.typeRegistry;
+    return this.state.tips.get(this.objects.handleOf(eid)) ?? (hasComponent(world, UnitType, eid) ? unitTypeNames[UnitType.id[eid]]
+      : hasComponent(world, BuildingType, eid) ? buildingTypeNames[BuildingType.id[eid]] : undefined) ?? '';
+  }
+
+  private nameOf(ctx: GameContext, eid: number): string {
+    return inWords(this.kindOf(ctx, eid));
+  }
+
+  /** Why the script ends the battle at this line, in words; null when its conditions do not tell. */
+  private whyItEnds(ctx: GameContext, tick: number): string | null {
+    const causes = this.reasons.flatMap(condition => causesOf(condition, e => truthy(this.value(e, ctx, tick))));
+    for (const cause of causes) {
+      const compared = cause.kind === 'binary' ? cause : null, asked = compared ? compared.left : cause;
+      if (asked.kind === 'var' && this.fatal.has(asked.slot)) return 'Time has run out.';
+      if (asked.kind !== 'callExpr') continue;
+      const first = asked.args[0] ? Number(this.value(asked.args[0], ctx, tick)) : NO_OBJECT, fell = this.fallen.get(first);
+      switch (asked.funcId) {
+        case FUNC.EventObjectDestroyed: case FUNC.ObjectDestroyed: case FUNC.ObjectValid:
+          if (fell) return `${inWords(fell)}: lost. Everything depended on that.`;
+          break;
+        case FUNC.GetObjectSide: {
+          const eid = this.objects.entity(ctx.game.getWorld(), first);
+          if (eid >= 0) return `${this.nameOf(ctx, eid)}: in the hands of the enemy. Everything depended on that.`;
+          break;
+        }
+        case FUNC.NormalConditionLose: return NO_BASE_LEFT;
+        case FUNC.SideUnitCount:
+          if (first === PLAYER) return 'Your last unit has fallen.';
+          if (!ctx.diplomacy.isEnemy(PLAYER, first)) return 'Those whom you had to protect have all fallen.';
+          break;
+        case FUNC.SideObjectCount:
+          if (first === PLAYER) return `${getDisplayName(TOK_TYPE_NAMES[Number(this.value(asked.args[1], ctx, tick))] ?? '')}: none left. Everything depended on that.`;
+          break;
+        case FUNC.EventSideAttacksSide: return 'Your troops have attacked those whom you had to protect.';
+        case FUNC.ModelTick: if (compared?.op === '==') return 'Time has run out.';
+      }
+    }
+    return null;
+  }
+
   private block(block: TokBlock, ctx: GameContext, tick: number): void {
-    const branch = truthy(this.value(block.condition, ctx, tick)) ? block.body : block.elseBody;
-    for (const statement of branch) this.statement(statement, ctx, tick);
+    const holds = truthy(this.value(block.condition, ctx, tick));
+    if (holds) this.reasons.push(block.condition);
+    for (const statement of holds ? block.body : block.elseBody) this.statement(statement, ctx, tick);
+    if (holds) this.reasons.pop();
   }
 
   private statement(statement: TokStatement, ctx: GameContext, tick: number): void {
@@ -87,11 +187,31 @@ export class TokInterpreter {
       case 'block': this.block(statement, ctx, tick); break;
       case 'assign': this.assign(statement.varSlot, this.value(statement.value, ctx, tick)); break;
       case 'call': {
+        if (statement.funcId === FUNC.TimerMessage) { this.showClock(statement.args[0], ctx, tick); break; }
+        if (statement.funcId === FUNC.TimerMessageRemove) this.endClock(ctx);
         const result = this.call(statement.funcId, statement.args, ctx, tick);
         if (statement.funcId === FUNC.NewObject) this.nameless.push(Number(result));
         break;
       }
     }
+  }
+
+  /** The clock says what it counts down to, and a line says it too when it begins or is set anew. */
+  private showClock(counter: TokExpr, ctx: GameContext, tick: number): void {
+    this.ownClock = false;
+    const seconds = Number(this.value(counter, ctx, tick)), slot = counter.kind === 'var' ? counter.slot : -1, isFatal = this.fatal.has(slot);
+    const what = clockMeaning(this.scriptId, slot)?.counts ?? (isFatal ? 'Defeat' : undefined), last = this.shown;
+    ctx.report.setClock(what ? `${what} in ${clock(seconds)}` : clock(seconds));
+    this.shown = { slot, seconds };
+    if (!what || seconds < SOON || (last?.slot === slot && seconds <= last.seconds && seconds >= last.seconds - 2)) return;
+    // The first number that is shown is one second less than what was meant
+    ctx.report.say({ key: '', silent: true, text: `Mentat : ${what} in ${clock(Math.ceil(seconds / 10) * 10)}.${isFatal && what !== 'Defeat' ? ' Then the battle is lost.' : ''}` });
+  }
+
+  private endClock(ctx: GameContext): void {
+    const { shown } = this, after = shown && shown.seconds <= 1 ? clockMeaning(this.scriptId, shown.slot)?.after : undefined;
+    this.shown = null;
+    if (after) ctx.report.say({ key: '', silent: true, text: `Mentat : ${after}` });
   }
 
   private value(e: TokExpr, ctx: GameContext, tick: number): ScriptValue {
@@ -138,6 +258,7 @@ export class TokInterpreter {
     if (!run) throw new Error(`Mission script ${this.scriptId}: ${FUNC_NAMES[id] ?? id} is not there`);
     return run({
       ctx, script: this, tick,
+      why: () => this.whyItEnds(ctx, tick),
       args: args.map(arg => this.value(arg, ctx, tick)),
       give: (index, value) => {
         const target = args[index];
@@ -166,7 +287,10 @@ export class TokInterpreter {
     });
     on('unit:died', ({ entityId, silent }) => {
       // Who left the map or turned into something else was not destroyed
-      if (!silent) this.events.post({ kind: 'destroyed', object: this.objects.handleOf(entityId) });
+      if (!silent) {
+        this.events.post({ kind: 'destroyed', object: this.objects.handleOf(entityId) });
+        if (this.vars.includes(this.objects.handleOf(entityId))) this.fallen.set(this.objects.handleOf(entityId), this.kindOf(ctx, entityId));
+      }
       this.state.forget(this.objects.handleOf(entityId));
       this.objects.release(entityId);
     });
@@ -192,3 +316,5 @@ function same(a: ScriptValue, b: ScriptValue): boolean {
 }
 
 export type { TokPos };
+
+const inWords = (kind: string | number): string => (typeof kind === 'number' ? getObjectTip(kind) : undefined) ?? getDisplayName(String(kind));

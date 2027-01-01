@@ -19,15 +19,15 @@ describe('the line for beginners, about buildings', () => {
 
 /** Eleven units worth 1,500, strung out, were sent against an army worth 2,600 and died in 15 seconds. */
 describe('the advice to attack', () => {
-  it('waits until the army is worth much more than the strongest enemy', () => {
-    expect(readiness(11, 1500, [2600])).toBeLessThan(0.3);
-    expect(readiness(11, 1500, [200, 2600])).toBeLessThan(0.3);
-    expect(readiness(22, 10290, [3929])).toBe(1);
+  it('waits until the fight would be a clear win', () => {
+    expect(readiness(11, 0.5)).toBeLessThan(0.3);
+    expect(readiness(22, 1)).toBeLessThan(0.6);
+    expect(readiness(22, 2.1)).toBe(1);
   });
 
   it('waits for ten fighters, also when the enemy has nobody', () => {
-    expect(readiness(4, 3200, [0])).toBe(0.4);
-    expect(readiness(10, 900, [0])).toBe(1);
+    expect(readiness(4, 99)).toBe(0.4);
+    expect(readiness(10, 99)).toBe(1);
   });
 
   it('waits until they stand together, a straggler or two aside', () => {

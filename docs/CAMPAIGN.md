@@ -56,7 +56,9 @@ The worth of a unit is `ReinforcementValue` in rules.txt: a light infantryman 1,
 
 ## Difficulty
 
-On the map, "normal" is the original. The steps are data in [CampaignDifficulty.ts](../src/campaign/CampaignDifficulty.ts).
+The steps are two tables of data: [CampaignDifficulty.ts](../src/campaign/CampaignDifficulty.ts) for the map, `campaign` in [Skill.ts](../src/ai/Skill.ts) for the battle.
+
+On the map, "normal" is the original:
 
 | | Easy | Normal | Hard |
 |---|---|---|---|
@@ -65,6 +67,25 @@ On the map, "normal" is the original. The steps are data in [CampaignDifficulty.
 | A lost battle can be fought again | always | capitals and story | capitals and story |
 | Reserve army after a mission of the story | yes | yes | no |
 | Enemy houses | may rest | may rest | never rest, and push for the capital |
+
+In battle, against an enemy whom the briefing calls a normal attacker:
+
+| | Easy | Normal | Hard |
+|---|---|---|---|
+| First attack, not before minute | 8 | 6 | 4 |
+| Quiet after an attack, in minutes | 4 | 1.5 | 0.7 |
+| Units in the first attack at most, and more with each minute after it | 6, +0.75 | 10, +1.5 | 20, +2.5 |
+| Nobody attacks in the first mission for | 150 s | 100 s | 50 s |
+| Builds a lost yard again, gets help from a side house | no | no | yes |
+| The mentat says of an attack | from where, and who | from where | nothing |
+| The computer's reinforcements grow from minute | never | 30 | 20 |
+| The player's buildings mend by themselves | yes | no | no |
+
+The words in the briefing ("weak", "strong", "attacker", "defender") change first troops, turrets, size and pace of the attacks: `WORDS` in Skill.ts. The strength bar counts the same numbers.
+
+## The training
+
+It is our own course and not the original's script: 18 steps, each of which stays until it is done. [LessonSteps.ts](../src/campaign/LessonSteps.ts) has the steps, [Teacher.ts](../src/campaign/Teacher.ts) leads through them. No storms and no worms come there.
 
 ## Where it leaves the original
 
@@ -75,12 +96,16 @@ On the map, "normal" is the original. The steps are data in [CampaignDifficulty.
 - Land that was explored, craters and spice are not kept from one battle to the next; buildings are.
 - In battle the rules are those of every skirmish: a hit takes less than in the original, so fights last longer. Only Contaminators fall as fast as they did, since one touch of theirs kills, and the base that ends the lesson.
 - The computer leads its army better than the original's, so it gets a smaller one: the original's table by tech level, times what [Skill.ts](../src/ai/Skill.ts) says for easy, normal and hard.
+- In the first mission of a house nobody attacks at the beginning, and the enemy's guard grows while the player builds.
+- Fewer nameless men come in the raids of the mission scripts on easy and normal, and the last chapter is weaker there.
+- A mission of the story that can no longer be won ends after a minute, and every lost battle says what lost it.
 
 ## Trying it without a picture
 
 ```
 npx tsx tools/missions/play.ts ATP1M6FR --verbose    one mission, played by a robot
 npx tsx tools/missions/table.ts ATP1 --jobs=4        many
+npx tsx tools/missions/pupil.ts --seeds=3            the training, played by a robot pupil
 npx tsx tools/missions/campaigns.ts --seeds 60       whole campaigns, battles decided by dice
 node tools/battle/same.mjs --saved 16 ATP1M6FR       saved and loaded, compared step by step; --missions: all
 ```

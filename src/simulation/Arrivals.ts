@@ -8,6 +8,7 @@ import { clearGround, doorFor, freeSpot, portOf, spawnFreeUnit, type Door } from
 import { footprintOf, positionOf } from './BuildingGrid';
 import { waitForPlace } from './BaseOrders';
 import { takeDown } from './Deaths';
+import { RANKS } from './combat/Damage';
 
 /** From so high units sink to the ground. */
 const DROP_HEIGHT = 15;
@@ -63,12 +64,14 @@ function stepOut(ctx: GameContext, def: UnitDef, owner: number, door: Door, trai
 
 /** Men from an improved Atreides barracks have had their training. */
 function isTrained(ctx: GameContext, def: UnitDef, owner: number): boolean {
-  return def.infantry && housePrefix(ctx, owner) === 'AT' && ctx.productionSystem.isUpgraded(owner, 'ATBarracks');
+  return RANKS.trained && def.infantry && housePrefix(ctx, owner) === 'AT' && ctx.productionSystem.isUpgraded(owner, 'ATBarracks');
 }
 
 function leaveDoor(ctx: GameContext, eid: number, def: UnitDef, door: Door): void {
   const { commands } = ctx;
-  if (commands.sendToRally(eid, door.eid) || def.canFly || hasComponent(ctx.game.getWorld(), Harvester, eid)) return;
+  // What has no pad and no harvester to go to hung over the roof of the Hangar, where nobody found it
+  const isCalled = def.canFly && !def.eyeInTheSky && !def.airborneMine;
+  if (commands.sendToRally(eid, door.eid) || isCalled || hasComponent(ctx.game.getWorld(), Harvester, eid)) return;
   const out = freeSpot(ctx, door.x, door.z - WALK_ON * TILE_SIZE, def.infantry, def.size * TILE_SIZE * 0.5);
   if (commands.canReach([eid], out)) commands.execute({ type: 'move', eids: [eid], ...out });
 }

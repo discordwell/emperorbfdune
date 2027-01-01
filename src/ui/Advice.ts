@@ -22,15 +22,14 @@ export function inQueue(wanted: string, queue: readonly Ordered[]): Construction
 /** So many fighters make an army at all. */
 export const ARMY = 10;
 /**
- * So many times the enemy's own fighters and guns an army must be worth, in money. He stands at home, gets new ones
- * during the fight and shoots at whoever comes first: in trial battles the same worth lost, and double won.
+ * So much better than even the fight must look (Book.odds). The enemy stands at home, gets new men during the fight and
+ * shoots at whoever comes first.
  */
 const ADVANTAGE = 2;
 
-/** From 0 to 1, where 1 is enough to win. `enemies` has the worth of each enemy; the strongest counts. */
-export function readiness(fighters: number, worth: number, enemies: readonly number[]): number {
-  const foe = Math.max(0, ...enemies) * ADVANTAGE;
-  return Math.min(1, fighters / ARMY, foe > 0 ? worth / foe : 1);
+/** From 0 to 1, where 1 is enough to win. */
+export function readiness(fighters: number, odds: number): number {
+  return Math.min(1, fighters / ARMY, odds / ADVANTAGE);
 }
 
 interface Place { x: number; z: number }

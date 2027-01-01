@@ -14,7 +14,7 @@ import { SIDE_HOUSE_IN_RULES, SIDE_HOUSE_PREFIX, type SideHouse } from '../campa
 import { computersAlly } from '../campaign/ComputerSide';
 import { isLesson } from '../campaign/Lesson';
 import { findFreePlace } from './Placement';
-import { termsOf } from '../ai/Skill';
+import { firstForces, termsOf, usualTroops } from '../ai/Skill';
 import { GameConstants } from '../utils/Constants';
 import { TILE_SIZE, worldToTile } from '../utils/MathUtils';
 import { simRng } from '../utils/DeterministicRNG';
@@ -81,12 +81,10 @@ export function spawnCampaignBattle(ctx: GameContext, battle: CampaignBattle, fi
       }
     } else if (!battle.special) {
       startBase(ctx, id, side, yard);
-      if (id === ENEMY) guardBase(ctx, side, termsOf(ctx).turrets);
+      if (id === ENEMY) guardBase(ctx, side, forcesOf(ctx, battle).turrets);
     }
     if (battle.special) continue;
-    const { firstTroops: more, playerTroops } = termsOf(ctx);
-    const value = (attacks ? GameConstants.UNIT_VALUE_ATTACKER : GameConstants.UNIT_VALUE_DEFENDER)
-      + (id === ENEMY ? (attacks ? more.attacker : more.defender) + more.perArmy * battle.player.armies + more.perChapter * (battle.phase - 1) : playerTroops);
+    const value = id === ENEMY ? forcesOf(ctx, battle).troops : usualTroops(attacks) + termsOf(ctx).playerTroops;
     for (const name of unitsWorth(ctx, side, value)) {
       place(ctx, id, name, { x: start.x + (4 + simRng.random() * 2) * TILE_SIZE, z: start.z });
     }
@@ -107,6 +105,10 @@ export function spawnCampaignBattle(ctx: GameContext, battle: CampaignBattle, fi
   }
   const view = sidePosition(ctx, PLAYER);
   ctx.scene.snapTo(view.x, view.z);
+}
+
+function forcesOf(ctx: GameContext, { enemy, playerAttacks, player, phase }: CampaignBattle): { troops: number; turrets: number } {
+  return firstForces(termsOf(ctx), enemy!.temper, { attacks: !playerAttacks, armies: player.armies, phase });
 }
 
 /** Houses, barrels, garrisons and the great bases that belong to the map itself. Returns what is the computer's. */
@@ -159,6 +161,8 @@ function startBase(ctx: GameContext, id: number, side: BattleSide, yard: Spot): 
       if (kind === 'Refinery' && eid >= 0) place(ctx, id, 'Harvester', centre);
     }
   }
+  // The refinery of the last battle stood there without one, and no money came
+  if (side.buildings.some(({ type }) => type === `${side.house}Refinery`)) place(ctx, id, 'Harvester', centre);
 }
 
 /** Turrets in front of the computer's base, in a row across the way from the player. */

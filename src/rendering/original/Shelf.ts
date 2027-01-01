@@ -12,6 +12,9 @@ let renderer: THREE.WebGLRenderer | null = null;
 /** An array that gets more room is copied on the graphics card, and for that one must know it. */
 export function setShelfRenderer(drawing: THREE.WebGLRenderer): void { renderer = drawing; }
 
+/** Whether pictures in DXT3 can stay as they are, a quarter of the size. Phones mostly cannot. */
+export const takesDxt = (): boolean => renderer?.extensions.has('WEBGL_compressed_texture_s3tc') ?? false;
+
 /** The page forgets the numbers of this texture as soon as the graphics card has them. */
 export function handOver(texture: THREE.DataTexture | THREE.DataArrayTexture): void {
   texture.onUpdate = () => {

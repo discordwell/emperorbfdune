@@ -46,9 +46,9 @@ const FLAME_TICKS = 17, GAS_TICKS = 9;
 const UP = new THREE.Vector3(0, 1, 0);
 const spot = new THREE.Vector3(), way = new THREE.Vector3(), here = new THREE.Vector3(), place = new THREE.Matrix4();
 
-const FLAME: Emitter = own({ mode: 'cone', count: 2, life: 9, lifeMore: 4, speed: 5, speedMore: 1, cone: 4, gravity: -0.04, size: 20, color: [255, 190, 150], texture: '!%01fire', pictures: 12, colorStep: [-15, -15, -15, 0], colorEvery: 4, grow: 1.06, growEvery: 1 });
-const GROUND_FIRE: Emitter = own({ mode: 'up', count: 1, life: 16, lifeMore: 10, speed: 0.7, speedMore: 0.5, size: 22, texture: '!%01fire', pictures: 12, grow: 0.99, growEvery: 1 });
-const GAS: Emitter = own({ mode: 'cone', count: 2, life: 16, lifeMore: 8, speed: 4, speedMore: 1, cone: 9, gravity: -0.02, size: 13, color: [90, 200, 70], alpha: 130, texture: '!@sm', pictures: 11, colorStep: [0, -2, 0, -4], colorEvery: 1, grow: 1.05, growEvery: 1 });
+const FLAME: Emitter = own({ mode: 'cone', count: 2, life: 9, lifeMore: 4, speed: 5, speedMore: 1, cone: 4, gravity: -0.04, size: 20, color: [255, 190, 150], texture: '!%01fire', pictures: 12, colorStep: [-4, -4, -4, 0], colorAfter: 0, grow: 1.06, growAfter: 0 });
+const GROUND_FIRE: Emitter = own({ mode: 'up', count: 1, life: 16, lifeMore: 10, speed: 0.7, speedMore: 0.5, size: 22, texture: '!%01fire', pictures: 12, grow: 0.99, growAfter: 0 });
+const GAS: Emitter = own({ mode: 'cone', count: 2, life: 16, lifeMore: 8, speed: 4, speedMore: 1, cone: 9, gravity: -0.02, size: 13, color: [90, 200, 70], alpha: 130, texture: '!@sm', pictures: 11, colorStep: [0, -2, 0, -4], colorAfter: 0, grow: 1.05, growAfter: 0 });
 
 function trailLook(column: number, width: number): Trail['look'] {
   const left = (column % 8) / 8;
@@ -136,10 +136,6 @@ export class Weapons {
     if (instant && target >= 0 && f.building[target]) to.addScaledVector(way, -1);
     const isShown = this.units.isShown(eid), flash = artMap.get(gun.turret.muzzleFlash)?.xaf;
     if (isShown && flash) this.effects.playAt(flash, aimed(from, way, new THREE.Matrix4()));
-    if (isShown && look !== 'laser' && look !== 'flame') {
-      const isSmall = look === 'tracer';
-      this.effects.flash(from.x, from.y + 0.4, from.z, isSmall ? '#c89040' : look === 'bolt' ? '#60d040' : look === 'lightning' ? '#90a0ff' : '#ffb060', isSmall ? 3.5 : 6, 4);
-    }
     const key = eid * 2 + Math.max(0, n);
     if (look === 'flame') this.streams.set(key, { weapon, eid, mark: barrel, target, x, z, until: this.now + FLAME_TICKS, range: gun.range });
     else if (look === 'gas') this.streams.set(key, { weapon, eid, mark: barrel, target, x, z, until: this.now + GAS_TICKS, range: gun.range });
@@ -310,10 +306,9 @@ export class Weapons {
     const isBuilding = !isInAir && nearby.buildings.some(eid => fighters.gapTo(at.x, at.z, eid) < 0.4);
     if (isBuilding) at.y = Math.max(at.y, floor + 1.2);
     else if (!isInAir) at.y = floor + (look === 'tracer' ? 0.35 : 0.2);
-    this.effects.playArt(explosion, at.x, at.y, at.z, { rotation: Math.random() * Math.PI * 2 });
+    this.effects.playArt(explosion, at.x, at.y, at.z, { rotation: Math.random() * Math.PI * 2, isBlast: true });
     if (look === 'tracer') { if (!isBuilding && !isInAir) this.wounds.puff(at, 0.5); return; }
     const isGas = explosion === 'DeviateHit';
-    this.effects.flash(at.x, at.y + 0.8, at.z, look === 'laser' ? '#40b060' : isGas ? '#40c020' : '#ff9a48', bullet.blastRadius > 0 ? 9 : 6, 7);
     if (isInAir || explosion === 'BloodSplat') return;
     if (!isBuilding) {
       if (!isGas) this.wounds.crater(at.x, at.z, 30);

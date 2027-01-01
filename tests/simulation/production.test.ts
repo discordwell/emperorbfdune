@@ -308,10 +308,11 @@ describe('ProductionSystem', () => {
       production.setDifficulty(0, 'easy');
       expect(production.getAdjustedCost(0, 'ATBarracks', true)).toBe(150);
       expect(production.getAdjustedCost(0, 'ATHanger', true)).toBe(1300);
-      expect(production.getBuildTime(0, rules.buildings.get('ATHanger')!)).toBe(540);
+      const hangar = rules.buildings.get('ATHanger')!, barracks = rules.buildings.get('ATBarracks')!;
+      expect(production.getBuildTime(0, hangar)).toBe(production.getBuildTime(1, hangar));
       production.startUpgrade(0, 'ATBarracks');
       expect(harvest.getSolaris(0)).toBe(9500);
-      for (let i = 0; i < 99; i++) production.update();
+      for (let i = 1; i < barracks.buildTime; i++) production.update();
       expect(production.isUpgraded(0, 'ATBarracks')).toBe(false);
       production.update();
       expect(production.isUpgraded(0, 'ATBarracks')).toBe(true);
@@ -367,8 +368,7 @@ describe('ProductionSystem', () => {
       production.startUpgrade(0, 'ATBarracks');
       expect(production.isUpgraded(0, 'ATBarracks')).toBe(false);
 
-      // Tick until complete (buildTime * 0.5 = 200 * 0.5 = 100)
-      for (let i = 0; i < 100; i++) {
+      for (let i = 0; i < 200; i++) {
         production.update();
       }
       expect(production.isUpgraded(0, 'ATBarracks')).toBe(true);
@@ -412,6 +412,22 @@ describe('ProductionSystem', () => {
         production.update();
       }
       expect(handler).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('when the last barracks is gone', () => {
+    it('what stood in its line is struck off and what was paid for it comes back', () => {
+      const told = vi.fn();
+      EventBus.on('production:stopped', told);
+      production.addPlayerBuilding(0, 'ATBarracks');
+      for (let i = 0; i < 2; i++) production.startProduction(0, 'ATLightInf', false);
+      for (let i = 0; i < 20; i++) production.update();
+      production.removePlayerBuilding(0, 'ATBarracks');
+      expect(production.getQueue(0, false)).toHaveLength(2);
+      production.removePlayerBuilding(0, 'ATBarracks');
+      expect(production.getQueue(0, false)).toHaveLength(0);
+      expect(harvest.getSolaris(0)).toBe(10000);
+      expect(told).toHaveBeenCalledWith({ owner: 0, line: 'infantry', orders: ['ATLightInf', 'ATLightInf'], refund: 50 });
     });
   });
 

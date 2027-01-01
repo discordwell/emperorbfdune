@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import type { Sight } from '../simulation/combat/Sight';
 import { TILE_SIZE } from '../utils/MathUtils';
-import { noShroud, surroundings } from './Surroundings';
+import { groundLift, noShroud, surroundings } from './Surroundings';
 import type { TerrainRenderer } from './TerrainRenderer';
 
 /** Side of a cell in world units: the one in which the rules reckon who sees what. */
 const CELL = 2 * TILE_SIZE;
-/** How much of the ground is seen, 0 to 255: nothing at all of what was never explored. */
+/** How much of the ground is seen, 0 to 255: nothing at all of what was never explored. On dark maps the dusk is lighter. */
 const NEVER = 0, EXPLORED = 118, IN_SIGHT = 255;
 /** Share of the way to its new brightness that a cell goes each step. */
 const EASE = 0.2;
@@ -110,10 +110,11 @@ export class FogOfWar {
   private look(): void {
     this.sinceLook = 0;
     const { width, height, known, raw, sight, player, keepsSight, opening } = this;
+    const explored = EXPLORED * Math.sqrt(groundLift);
     for (let z = 0, i = 0; z < height; z++) for (let x = 0; x < width; x++, i++) {
       const isSeen = opening ? opening[i] === 1 : sight.sees(player, (x + 0.5) * CELL, (z + 0.5) * CELL);
       if (isSeen) known[i] = 1;
-      raw[i] = isSeen ? IN_SIGHT : !known[i] ? NEVER : keepsSight ? IN_SIGHT : EXPLORED;
+      raw[i] = isSeen ? IN_SIGHT : !known[i] ? NEVER : keepsSight ? IN_SIGHT : explored;
     }
     this.soften();
   }

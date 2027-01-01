@@ -6,6 +6,7 @@ import { mapSign, type MapSign } from './ArrakisMap';
 import type { BattlePlan, CampaignRules, CampaignStep, CampaignView, TerritoryView } from '../../campaign/CampaignGame';
 import { storyText } from '../../campaign/StoryTexts';
 import type { CampaignStage } from './CampaignStage';
+import { newNames } from './NewUnits';
 import { el, HOUSE_TINT } from '../dom';
 import { click, menuButton } from '../menuScreen';
 import { crest, picture, texture, wait } from './theme';
@@ -190,7 +191,11 @@ export const PEOPLE: Record<SideHouse, string> = { FR: 'Fremen', SA: 'Sardaukar'
 const STANDING: Record<Stance, string> = {
   friend: 'are on your side.', enemy: 'are your enemies.', neutral: 'are neither friends nor enemies yet.', divided: 'are divided: some are with you, some against you.',
 };
-const standing = ({ house, stance }: TerritoryView['people'][number]): string => `The ${PEOPLE[house]} here ${STANDING[stance]}`;
+/** The mission there makes them so, whatever their house has agreed with the player. */
+const BUT_ALLIES: Record<Stance, string> = {
+  friend: STANDING.friend, enemy: 'fight against you, although their house is your ally.', neutral: 'do not follow you yet, although their house is your ally.', divided: STANDING.divided,
+};
+const standing = ({ house, stance, isAlly }: TerritoryView['people'][number]): string => `The ${PEOPLE[house]} here ${(isAlly ? BUT_ALLIES : STANDING)[stance]}`;
 
 /** What a territory is good for, or would be. */
 function gives({ owner, buildings, attackable, jumpPointOf, friendsGained, friendsLost }: TerritoryView, view: CampaignView): HTMLElement | null {
@@ -200,7 +205,9 @@ function gives({ owner, buildings, attackable, jumpPointOf, friendsGained, frien
     if (buildings) lines.push(`${count(buildings, 'building still stands', 'buildings still stand')} here: you defend with ${buildings === 1 ? 'it' : 'them'}.`);
     lines.push('It sends you reinforcements in battles next to it.');
   } else if (!jumpPointOf) {
-    lines.push(`Taking it brings you reinforcements in battles next to it${attackable && view.captureBringsTech ? ', and something new to build' : ''}.`);
+    lines.push('Taking it brings you reinforcements in battles next to it.');
+    const news = attackable ? newNames(view.house, view.tech, view.techAfterCapture) : [];
+    if (news.length) lines.push(`You can then also build: ${news.join(', ')}.`);
   }
   if (attackable && friendsGained.length) lines.push(`Fighting here makes the ${names(friendsGained)} your allies.`);
   if (attackable && friendsLost.length) lines.push(`Fighting here costs you the ${names(friendsLost)} as allies.`);

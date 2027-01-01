@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Clip, Emitter } from '../original/FxData';
+import { NEVER, type Clip, type Emitter } from '../original/FxData';
 import type { OriginalModel } from '../original/OriginalModel';
 
 /** Small helpers that all effects of the battlefield share. */
@@ -18,8 +18,8 @@ export function aimed(at: THREE.Vector3, direction: THREE.Vector3, out: THREE.Ma
 /** An emitter of our own with the original's fields; what is not said is still. */
 export function own(given: Partial<Emitter> & Pick<Emitter, 'texture' | 'pictures' | 'size' | 'life'>): Emitter {
   return {
-    mode: 'up', count: 1, lifeMore: 0, speed: 0, gravity: 0, color: [255, 255, 255], alpha: 255, interval: 1, intervalMore: 0, attached: false,
-    cone: 0, speedMore: 0, colorStep: [0, 0, 0, 0], colorEvery: 0, grow: 1, growEvery: 0, ...given,
+    mode: 'up', count: 1, lifeMore: 0, speed: 0, gravity: 0, color: [255, 255, 255], alpha: 255, wait: 0,
+    cone: 0, speedMore: 0, brake: 0, pictureTime: 0, colorStep: [0, 0, 0, 0], colorAfter: NEVER, grow: 1, growAfter: NEVER, ...given,
   };
 }
 

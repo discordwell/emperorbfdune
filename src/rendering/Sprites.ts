@@ -30,6 +30,9 @@ export interface Picture {
   isSand: boolean;
 }
 
+/** Rings and signs of the chosen. They run up to the border of their picture, and are seen whole. */
+const SIGN = /^@?!(health|shield|harv|empty|halo|guard|veteran)/i;
+
 const rise = (share: number): number => share >= 1 ? 1 : share * share * (3 - 2 * share);
 
 /** Some clouds run on over the border of their picture, and a straight line shows where it ends. How wide each such side fades, as a share of the picture. */
@@ -47,15 +50,17 @@ function cutSides(pixels: Uint8Array, width: number, height: number): { left: nu
 }
 
 /** One picture of a cloud, flame or sign in the size of its layer. */
-function paint(picture: { width: number; height: number; pixels: Uint8Array }, { isGlow, isCover, isHouse, isSand }: { isGlow: boolean; isCover: boolean; isHouse: boolean; isSand: boolean }): Uint8Array {
+function paint(picture: { width: number; height: number; pixels: Uint8Array }, { isGlow, isCover, isHouse, isSand, isSign }: { isGlow: boolean; isCover: boolean; isHouse: boolean; isSand: boolean; isSign: boolean }): Uint8Array {
   const { width, height } = picture, pixels = new Uint8Array(picture.pixels), out = new Uint8Array(LAYER_SIZE * LAYER_SIZE * 4);
   for (let i = 0; i < pixels.length; i += 4) {
+    // Its ground is not quite black, and would be seen as a square
+    if (isSign && isGlow) for (let k = 0; k < 3; k++) pixels[i + k] = Math.max(0, pixels[i + k] - 20) * 1.08;
     if (isHouse && pixels[i] < 9 && pixels[i + 1] < 9) pixels[i] = pixels[i + 1] = pixels[i + 2];
     // Its colour is that of the ground it comes from, and most of that is in the map's light.
     if (isSand) { const grey = (pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3; for (let k = 0; k < 3; k++) pixels[i + k] += (grey - pixels[i + k]) * 0.55; }
   }
   resize(pixels, width, height, out, LAYER_SIZE, false);
-  const cut = isGlow || isCover ? cutSides(pixels, width, height) : null;
+  const cut = (isGlow || isCover) && !isSign ? cutSides(pixels, width, height) : null;
   if (!cut && !isCover) return out;
   for (let y = 0, at = 0; y < LAYER_SIZE; y++) for (let x = 0; x < LAYER_SIZE; x++, at += 4) {
     const u = x / (LAYER_SIZE - 1), v = y / (LAYER_SIZE - 1);
@@ -65,7 +70,7 @@ function paint(picture: { width: number; height: number; pixels: Uint8Array }, {
     // The lumps of sand are drawn large, many over each other, and have no soft rim of their own.
     if (isSand) strength *= 0.75 * Math.max(0, 1 - Math.hypot(u - 0.48, v - 0.48) * 2.1);
     for (let k = 0; k < 3; k++) out[at + k] *= 255 / Math.max(1, bright);
-    out[at + 3] = bright * 0.6 * strength;
+    out[at + 3] = bright * (isSign ? 1 : 0.6) * strength;
   }
   return out;
 }
@@ -101,9 +106,10 @@ export class Sprites {
     this.mesh = new THREE.Mesh(this.geometry, new THREE.ShaderMaterial({
       uniforms: { ...surroundings, pictures: this.pictures.uniform },
       vertexShader: /* glsl */ `
-        attribute vec4 place, tint, look, more;
+        attribute vec4 place, tint, look, more; // more: glow, lit by the sun, share of the circle, seen through the shroud
+        ${SURROUNDINGS_GLSL}
         varying vec4 vTint;
-        varying vec3 vPicture, vWorld;
+        varying vec3 vPicture, vWorld, vLight;
         varying vec2 vCorner;
         flat varying vec4 vMore;
         void main() {
@@ -114,10 +120,22 @@ export class Sprites {
           vPicture = vec3(position.x * 0.5 + 0.5, 0.5 - position.y * 0.5, look.x);
           vCorner = position.xy;
           vTint = tint;
+          vLight = vec3(1.0);
+          if (more.y > 0.5) {
+            vec3 light = ambient + sun * 0.75;
+            if (more.y > 1.5) {
+              // Flying sand is paler than the sand that lies, or nobody would see it against the ground.
+              light = groundAmbient + groundSun * 0.85;
+              light = mix(light, vec3(dot(light, vec3(0.35, 0.45, 0.2))), 0.45) * 1.12;
+            }
+            vLight = lightUp(light, place.xyz, vec3(0.0, 1.0, 0.0));
+          }
           vMore = more;
           gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
-          // As if it were round: nearer by its size, so that no edge shows where it dips into the ground
-          vec3 near = vWorld + normalize(cameraPosition - vWorld) * (look.z > 0.5 ? 0.9 : min(place.w * 1.5, 9.0));
+          // It faces the camera, so its lower half would dip into the ground: that half is drawn as if it stood on it. What stands
+          // before the middle of a cloud or a blast stays in front of it.
+          vec3 back = normalize(cameraPosition - vWorld);
+          vec3 near = vWorld + back * (look.z > 0.5 ? 2.5 : min(place.w * 0.5, 1.5) + max(place.y - vWorld.y, 0.0) / max(back.y, 0.3));
           vec4 front = projectionMatrix * viewMatrix * vec4(near, 1.0);
           gl_Position.z = front.z / front.w * gl_Position.w;
         }`,
@@ -127,20 +145,14 @@ export class Sprites {
         uniform sampler2DArray pictures;
         uniform vec4 soil;
         varying vec4 vTint;
-        varying vec3 vPicture, vWorld;
+        varying vec3 vPicture, vWorld, vLight;
         varying vec2 vCorner;
-        flat varying vec4 vMore; // glow, lit by the sun, share of the circle, seen through the shroud
+        flat varying vec4 vMore;
         void main() {
           vec4 color = texture(pictures, vPicture) * vTint;
-          vec3 light = ambient + sun * 0.75;
-          if (vMore.y > 1.5) {
-            // Flying sand is paler than the sand that lies, or nobody would see it against the ground.
-            color.rgb = mix(color.rgb, soil.rgb * max(color.r, max(color.g, color.b)), soil.a);
-            light = groundAmbient + groundSun * 0.85;
-            light = mix(light, vec3(dot(light, vec3(0.35, 0.45, 0.2))), 0.45) * 1.12;
-          }
-          if (vMore.y > 0.5) color.rgb *= light + glows(vWorld, vec3(0.0, 1.0, 0.0));
-          if (vMore.z < 1.0 && atan(-vCorner.x, -vCorner.y) / 6.2831853 + 0.5 > vMore.z) color.rgb *= 0.25;
+          if (vMore.y > 1.5) color.rgb = mix(color.rgb, soil.rgb * max(color.r, max(color.g, color.b)), soil.a);
+          color.rgb *= vLight;
+          if (vMore.z < 1.0 && atan(-vCorner.x, -vCorner.y) / 6.2831853 + 0.5 > vMore.z) discard;
           float visible = vMore.w > 0.5 ? 1.0 : seen(vWorld);
           gl_FragColor = vMore.x > 0.5 ? vec4(color.rgb * visible, 0.0) : vec4(color.rgb * color.a * visible, color.a);
         }`,
@@ -166,6 +178,30 @@ export class Sprites {
     return null;
   }
 
+  /** A number of one figure, for the group of a unit. */
+  digit(number: number): Picture {
+    const key = `digit${number}*1`, known = this.known.get(key);
+    if (known) return known;
+    const picture: Picture = { layer: this.used++, count: 1, isGlow: false, isSelfLit: true, isHouse: false, isSand: false };
+    this.known.set(key, picture);
+    this.writeDigit(number, picture.layer);
+    return picture;
+  }
+
+  private writeDigit(number: number, layer: number): void {
+    // Painted in memory: to read it back from the graphics card the game would halt until all that is drawn is finished
+    const canvas = new OffscreenCanvas(LAYER_SIZE, LAYER_SIZE), pen = canvas.getContext('2d', { willReadFrequently: true })!;
+    pen.font = `bold ${LAYER_SIZE * 0.8}px sans-serif`;
+    pen.textAlign = 'center';
+    pen.textBaseline = 'middle';
+    pen.lineWidth = LAYER_SIZE / 8;
+    pen.strokeStyle = '#201008';
+    pen.fillStyle = '#ffe9a0';
+    pen.strokeText(`${number}`, LAYER_SIZE / 2, LAYER_SIZE * 0.54);
+    pen.fillText(`${number}`, LAYER_SIZE / 2, LAYER_SIZE * 0.54);
+    this.pictures.put(layer, new Uint8Array(pen.getImageData(0, 0, LAYER_SIZE, LAYER_SIZE).data.buffer));
+  }
+
   /** Reads them into layers of their own, or again into those that they had. */
   private async fetch(name: string, count: number, again?: Picture): Promise<void> {
     const marks = /^[^a-z]*/i.exec(name)![0];
@@ -180,17 +216,17 @@ export class Sprites {
     const isGlow = marks.includes('!') && !marks.includes('@');
     // '@' without an alpha channel: what is bright covers what is behind
     const isCover = marks.includes('@') && !hasAlpha;
-    const isSand = /sand|dust/i.test(name);
+    const isSand = /sand|dust/i.test(name), isSign = SIGN.test(name);
     for (let index = 0; index < count; index++) {
       last = pictures[index] ?? last;
-      this.pictures.put(layer + index, paint(last, { isGlow, isCover, isHouse, isSand }));
+      this.pictures.put(layer + index, paint(last, { isGlow, isCover, isHouse, isSand, isSign }));
     }
     this.known.set(`${name}*${count}`, { layer, count, isGlow, isSelfLit: isGlow || marks.includes('%') && !isSand, isHouse, isSand });
   }
 
   /** After the browser has lost the graphics card and got it back. */
   async refill(): Promise<void> {
-    await Promise.all([...this.known].map(([key, picture]) => picture && this.fetch(key.slice(0, key.lastIndexOf('*')), picture.count, picture)));
+    await Promise.all([...this.known].map(([key, picture]) => picture && (key.startsWith('digit') ? this.writeDigit(+key[5], picture.layer) : this.fetch(key.slice(0, key.lastIndexOf('*')), picture.count, picture))));
   }
 
   /** isAlone: no other camera looks at the same sprites. */
@@ -219,14 +255,14 @@ export class Sprites {
   }
 
   /** The same without any wishes, for thousands of particles. */
-  addCloud(x: number, y: number, z: number, size: number, r: number, g: number, b: number, a: number, picture: Picture, index: number): void {
+  addCloud(x: number, y: number, z: number, size: number, r: number, g: number, b: number, a: number, picture: Picture, index: number, shines = false): void {
     if (this.count >= MOST) return;
     const d = this.data;
     const at = this.count * FLOATS;
     d[at] = x; d[at + 1] = y; d[at + 2] = z; d[at + 3] = size;
     d[at + 4] = r; d[at + 5] = g; d[at + 6] = b; d[at + 7] = a;
     d[at + 8] = picture.layer + Math.min(index, picture.count - 1); d[at + 9] = 0; d[at + 10] = 0; d[at + 11] = 1;
-    d[at + 12] = picture.isGlow ? 1 : 0; d[at + 13] = picture.isSelfLit ? 0 : picture.isSand ? 2 : 1; d[at + 14] = 1; d[at + 15] = 0;
+    d[at + 12] = picture.isGlow ? 1 : 0; d[at + 13] = shines || picture.isSelfLit ? 0 : picture.isSand ? 2 : 1; d[at + 14] = 1; d[at + 15] = 0;
     const dx = x - this.eye.x, dy = y - this.eye.y, dz = z - this.eye.z;
     // A flame shines through its own smoke, which comes from the same place and would lie on it as a grey blot.
     this.depths[this.count++] = Math.sqrt(dx * dx + dy * dy + dz * dz) - (picture.isGlow ? 1.5 : 0);

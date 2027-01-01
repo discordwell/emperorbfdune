@@ -28,6 +28,8 @@ const PATIENCE = 14;
 /** Seconds until it is tried again after it did not help. */
 const REST = 60;
 const KEY = 'ebfd_graphics';
+/** What ran smoothly on this screen the last time */
+const FOUND_KEY = 'ebfd_graphics_found';
 
 export function readGraphics(): Graphics {
   const kept = localStorage.getItem(KEY);
@@ -35,6 +37,14 @@ export function readGraphics(): Graphics {
 }
 
 export const keepGraphics = (mode: Graphics): void => localStorage.setItem(KEY, mode);
+
+/** Another window or screen has other numbers of pixels, and there the search begins anew. */
+const screenNow = (): string => [window.innerWidth, window.innerHeight, window.devicePixelRatio].join('x');
+
+function levelFound(): number {
+  const [screen, level] = (localStorage.getItem(FOUND_KEY) ?? '').split(' ');
+  return screen === screenNow() && Number(level) in LEVELS ? Number(level) : 0;
+}
 
 const middleOf = (numbers: number[]): number => numbers.sort((a, b) => a - b)[numbers.length >> 1];
 
@@ -52,7 +62,8 @@ export class Quality {
   private skipsNext = true;
 
   constructor(private readonly apply: (pixelRatio: number, shadowSize: number) => void, private readonly isLoading: () => boolean = () => laterCount() > 0) {
-    this.use(this.mode === 'fast' ? FAST : 0);
+    // Else each battle on a weak card would stutter again until the level is found
+    this.use(this.mode === 'fast' ? FAST : this.mode === 'auto' ? levelFound() : 0);
     // In a hidden tab no frames are drawn: the first one afterwards seems to have taken minutes.
     document.addEventListener('visibilitychange', () => this.restart());
   }
@@ -100,6 +111,11 @@ export class Quality {
     else this.fastEnough(time);
   }
 
+  private keep(): void {
+    const found = `${screenNow()} ${this.level}`;
+    if (localStorage.getItem(FOUND_KEY) !== found) localStorage.setItem(FOUND_KEY, found);
+  }
+
   private tooSlow(time: number, busy: number): void {
     this.smoothWindows = 0;
     if (this.way) this.way.times[this.level] = time;
@@ -111,6 +127,7 @@ export class Quality {
       this.rest = REST;
       const level = times[fastest] > times[from] * 0.93 ? from : fastest;
       if (level !== this.level) this.use(level);
+      this.keep();
       return;
     }
     if (this.level === LEVELS.length - 1 || this.rest > 0 || busy > time * SCRIPT_SHARE) return;
@@ -120,6 +137,7 @@ export class Quality {
 
   private fastEnough(time: number): void {
     this.way = null;
+    this.keep();
     if (this.level === 0 || time >= SMOOTH || ++this.smoothWindows <= PATIENCE || this.triesLeft === 0) return;
     this.smoothWindows = 0;
     this.triesLeft--;

@@ -2,7 +2,7 @@
 
 import type { GameFile } from './formats/gamefile';
 import type { News, Order } from './import.worker';
-import { markOwnCopy, onShowFiles, OWN_COPY, SIGN, tellArrived, tellCopying } from './ownCopy';
+import { markFilesVersion, markOwnCopy, onShowFiles, OWN_COPY, SIGN, tellArrived, tellCopying } from './ownCopy';
 import { canPlay, PARTS, stateOf, type Part } from './recognise';
 import { forget, look, type Kept } from './storage';
 
@@ -27,8 +27,12 @@ let isOutdated = false;
 
 async function gameAnswers(): Promise<boolean> {
   const response = await fetch(SIGN).catch(() => null);
-  if (response?.headers.has(OWN_COPY)) markOwnCopy();
-  return response !== null && response.ok && !response.headers.get('Content-Type')?.includes('html');
+  const isThere = response !== null && response.ok && !response.headers.get('Content-Type')?.includes('html');
+  if (!isThere) return false;
+  const version = response.headers.get('ETag') ?? response.headers.get('Last-Modified');
+  if (response.headers.has(OWN_COPY)) markOwnCopy();
+  else if (version) markFilesVersion(version);
+  return true;
 }
 
 /** The service worker answers for the files from its first visit on, but not on a page that was loaded past it. */

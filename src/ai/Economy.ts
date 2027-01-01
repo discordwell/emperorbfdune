@@ -60,6 +60,9 @@ function spiceFirst(pads: number): Step[] {
   return Array.from({ length: pads }, (_x, i): Step[] => i > 0 && i % 2 === 0 ? ['Refinery', 'RefineryDock'] : ['RefineryDock']).flat();
 }
 
+/** What it can do without when it has to sell, the first first, and how many of them it keeps. */
+const DISPENSABLE: [type: string, keep: number][] = [['Starport', 0], ['Hanger', 0], ['Factory', 1], ['Barracks', 1]];
+
 /** Buys everything: power, refineries, harvesters, upgrades, turrets and the army, and finds places for the buildings. */
 export class Economy {
   /** Solaris spent on growth and on the army; the opening says how they should stand to each other. */
@@ -70,6 +73,7 @@ export class Economy {
   private hits: { x: number; z: number; step: number }[] = [];
   private nextUnitAt = 0;
   private nextShip = 0;
+  private hadRefinery = false;
   /** Step after which it buys the next scout */
   private scoutsAgain = MINUTE;
   /** Buildings that found no place, with the step after which it tries again */
@@ -97,8 +101,11 @@ export class Economy {
     if (this.roster.buildings.length === 0) return;
     this.mend();
     let budget = this.money();
-    const must = this.mustHave();
+    const must = this.mustHave(), earns = this.roster.has(`${this.house}Refinery`) > 0;
+    this.hadRefinery ||= earns;
     if (must) {
+      // Nothing comes in any more: only a sale can pay for a new start
+      if (this.hadRefinery && !earns && !inDanger && must.cost > budget) { this.sellFor(must.cost - budget); return; }
       if (this.buy(must, budget)) return;
       budget -= must.cost;
       if (!inDanger && budget <= 0) return;
@@ -126,6 +133,13 @@ export class Economy {
     }
   }
 
+  /** Sells one building that it can spare, if all of them together would bring so much. */
+  private sellFor(missing: number): void {
+    const spare = DISPENSABLE.flatMap(([type, keep]) => this.roster.buildings.filter(b => b.kind.name === this.house + type).slice(keep));
+    const worth = spare.reduce((sum, b) => sum + b.kind.cost * 0.5 * Health.current[b.eid] / Health.max[b.eid], 0);
+    if (spare.length > 0 && worth >= missing) this.ctx.sellBuilding(spare[0].eid);
+  }
+
   private buyForArmy(purchase: Purchase, budget: number): boolean {
     const step = this.ctx.game.getTickCount();
     if (step < this.nextUnitAt || !this.buy(purchase, budget)) return false;
@@ -142,7 +156,7 @@ export class Economy {
   }
 
   private money(): number {
-    const purse = this.roster.fighters.length < 6 ? 0 : this.skill.purse; // what it left lying is for bad days
+    const purse = this.roster.fighters.length < 6 || !this.roster.has(`${this.house}Refinery`) ? 0 : this.skill.purse; // what it left lying is for bad days
     return this.ctx.harvestSystem.getSolaris(this.player) - this.ctx.productionSystem.getOwed(this.player) - purse;
   }
 
@@ -203,8 +217,8 @@ export class Economy {
   }
 
   private incomeUntilYardIsFree(): number {
-    const [item] = this.ctx.productionSystem.getQueue(this.player, true);
-    const left = (1 - item.progress) * (this.ctx.gameRules.buildings.get(item.typeName)?.buildTime ?? 0);
+    const { productionSystem, gameRules } = this.ctx, [item] = productionSystem.getQueue(this.player, true);
+    const left = (1 - item.progress) * productionSystem.getBuildTime(this.player, gameRules.buildings.get(item.typeName)!);
     return left / MINUTE * this.roster.harvesters.length * HARVESTER_INCOME;
   }
 

@@ -11,12 +11,10 @@ export function getDisplayName(internalName: string): string {
 
 /** Without the house, for what is one's own; short enough for a button */
 export function getShortName(internalName: string): string {
-  // Beside the own house's Palace it would be another one without a name
-  if (internalName === 'GUPalace') return getDisplayName(internalName);
   return getDisplayName(internalName)
-    .replace(/^(Atreides|Harkonnen|Ordos|Tleilaxu|Ixian|Imperial|Guild|Fremen) /, '')
+    .replace(/^(Atreides|Harkonnen|Ordos|Tleilaxu|Ixian|Imperial|Guild(?! Palace)|Fremen) /, '')
     .replace('Flamethrower Infantry', 'Flamer').replace('Extra Refinery Pad', 'Refinery Pad')
-    .replace('Construction Yard', 'Con. Yard');
+    .replace('Construction Yard', 'Con. Yard').replace('Infantry Barracks', 'Barracks');
 }
 
 const FACTION_NAMES: Record<string, string> = {

@@ -14,8 +14,15 @@ import { ENEMY, PLAYER } from '../simulation/Diplomacy';
 const AFTERMATH = 100;
 /** So long a story mission goes on for a player who can do nothing any more: help may be on its way */
 const HELPLESS_TICKS = 1500;
+const WARN_EVERY = 25;
+/** So many buildings that count make a base */
+const A_BASE = 3;
 
 export type Outcome = 'won' | 'lost';
+
+export const NO_BASE_LEFT = 'Our last building has fallen, and we have no MCV. Troops alone cannot hold the field.';
+const ONE_BUILDING_LEFT = 'Only one building is left to us. If it falls the battle is lost, whatever troops we have.';
+const NOBODY_LEFT = 'Nobody is left who could fight or build.';
 
 export class BattleEnd {
   /** What the script says about its own goal; it does not end anything. */
@@ -24,6 +31,11 @@ export class BattleEnd {
   private retreated = false;
   private since = 0;
   private helplessFor = 0;
+  /** What lost the battle, for the player */
+  why: string | null = null;
+  private warned = false;
+  /** The most buildings he had at any time since the warning; a young base is no dying one */
+  private most = 0;
 
   constructor(private battle: CampaignBattle) {}
 
@@ -35,12 +47,15 @@ export class BattleEnd {
     return this.retreated;
   }
 
-  win(ctx: GameContext): void {
+  win(ctx: GameContext, beaten?: number): void {
+    if (beaten !== undefined) destroyAll(ctx, beaten);
     this.decide(ctx, 'won');
   }
 
-  lose(ctx: GameContext): void {
+  lose(ctx: GameContext, why: string | null = null): void {
     if (this.outcome) return;
+    this.why = why;
+    if (why) ctx.report.say({ key: 'WhyLost', text: `Mentat : ${why}`, urgent: true });
     destroyAll(ctx, PLAYER);
     this.decide(ctx, 'lost');
   }
@@ -64,16 +79,29 @@ export class BattleEnd {
     if (this.battle.special) {
       // The scripts ask for the last unit, and a lone repair vehicle kept a lost mission open for ever
       this.helplessFor = isHelpless(ctx, PLAYER) ? this.helplessFor + 1 : 0;
-      if (this.helplessFor >= HELPLESS_TICKS) this.lose(ctx);
+      if (this.helplessFor >= HELPLESS_TICKS) this.lose(ctx, NOBODY_LEFT);
       return false;
     }
+    if (ctx.game.getTickCount() % WARN_EVERY === 0) this.warnOfTheEnd(ctx);
     for (const side of [PLAYER, ENEMY]) {
       if ((side === ENEMY && !this.battle.enemy) || ctx.mission?.retreat.isRetreating(side) || !isBeaten(ctx, side)) continue;
       if (side === ENEMY && ctx.mission?.computer.landsAgain(ctx)) continue;
-      destroyAll(ctx, side);
-      this.decide(ctx, side === PLAYER ? 'lost' : 'won');
+      if (side === PLAYER) this.lose(ctx, NO_BASE_LEFT);
+      else this.win(ctx, side);
     }
     return false;
+  }
+
+  /** An army of twenty-eight was on its way to the enemy when the last barracks at home fell and the battle was over. */
+  private warnOfTheEnd(ctx: GameContext): void {
+    const left = ctx.mission?.retreat.isRetreating(PLAYER) || hasMcv(ctx, PLAYER) ? Infinity : countingBuildings(ctx, PLAYER).length;
+    if (Number.isFinite(left)) this.most = Math.max(this.most, left);
+    if (left > 1) this.warned = false;
+    else if (left === 1 && !this.warned && this.most >= A_BASE) {
+      this.warned = true;
+      this.most = 0;
+      ctx.report.say({ key: 'LastBuilding', text: `Mentat : ${ONE_BUILDING_LEFT}` });
+    }
   }
 }
 
@@ -84,16 +112,16 @@ export function countsForBattle(ctx: GameContext, building: string): boolean {
 }
 
 export function isBeaten(ctx: GameContext, side: number): boolean {
-  const world = ctx.game.getWorld();
-  const { buildingTypeNames, unitTypeNames } = ctx.typeRegistry;
-  for (const eid of buildingQuery(world)) {
-    if (Owner.playerId[eid] !== side || Health.current[eid] <= 0) continue;
-    if (countsForBattle(ctx, buildingTypeNames[BuildingType.id[eid]] ?? '')) return false;
-  }
-  for (const eid of unitQuery(world)) {
-    if (Owner.playerId[eid] === side && Health.current[eid] > 0 && unitTypeNames[UnitType.id[eid]] === 'MCV') return false;
-  }
-  return true;
+  return countingBuildings(ctx, side).length === 0 && !hasMcv(ctx, side);
+}
+
+function countingBuildings(ctx: GameContext, side: number): number[] {
+  return [...buildingQuery(ctx.game.getWorld())].filter(eid => Owner.playerId[eid] === side && Health.current[eid] > 0
+    && countsForBattle(ctx, ctx.typeRegistry.buildingTypeNames[BuildingType.id[eid]] ?? ''));
+}
+
+function hasMcv(ctx: GameContext, side: number): boolean {
+  return [...unitQuery(ctx.game.getWorld())].some(eid => Owner.playerId[eid] === side && Health.current[eid] > 0 && ctx.typeRegistry.unitTypeNames[UnitType.id[eid]] === 'MCV');
 }
 
 /** Nobody left who fights, captures or builds, and no building that counts. */

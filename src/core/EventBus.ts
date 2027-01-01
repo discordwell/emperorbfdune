@@ -53,6 +53,8 @@ interface EventMap {
   /** `starport`: it comes with a Guild frigate and not out of a factory. */
   'production:complete': { unitType: string; owner: number; buildingId: number; isBuilding: boolean; starport?: boolean };
   'production:started': { unitType: string; owner: number; isBuilding: boolean };
+  /** The last building is gone that worked off this line: its orders are struck off and paid back. */
+  'production:stopped': { owner: number; line: 'building' | 'infantry' | 'vehicle'; orders: string[]; refund: number };
   'starport:ordered': { owner: number; unit: string; price: number };
   /** A ship of the Guild stands on the pad with these aboard; then it lets them out one after the other. */
   'starport:landed': { owner: number; units: string[] };
@@ -119,6 +121,7 @@ interface EventMap {
   'thumper:deployed': { x: number; z: number };
   'thumper:rhythm': { x: number; z: number };
   // Presses in the interface that want a sound
+  'sound:muted': { isMuted: boolean };
   'ui:sound': { cue: 'click' | 'menuClick' | 'hover' | 'slider' | 'tab' | 'denied' | 'place' | 'cannotPlace' | 'buildingReady' };
 }
 

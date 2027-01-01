@@ -23,6 +23,8 @@ export function connectInput(ctx: GameContext, withMenu: (openMenu: () => void) 
   withMenu(openMenu);
 
   game.addRenderSystem(input);
+  // The rings of the chosen show in which group they are
+  ctx.unitRenderer.groupOf = eid => { for (const [key, eids] of selectionManager.getControlGroups()) if (eids.includes(eid)) return key; return 0; };
   game.addRenderSystem(new MouseControls(canvas, selectionManager, commandManager, picker, input, buildingPlacement, new Hover(ctx)));
   game.addRenderSystem(buildingPlacement);
   game.addRenderSystem(new TouchControls(canvas, selectionManager, commandManager, picker, input, buildingPlacement));

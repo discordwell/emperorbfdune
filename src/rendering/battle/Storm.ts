@@ -27,9 +27,9 @@ const NEAR = 20, FAR = 64;
 const HAZE = 17;
 /** Lumps of sand that go round with the whirlwind, and steps until it has its full strength. */
 const LUMPS = 44, GATHERS = 55;
-const GUST: Emitter = own({ mode: 'node', count: 1, life: 24, lifeMore: 12, speed: 9, speedMore: 5, gravity: -0.03, size: 120, color: [330, 262, 190], alpha: 235, texture: '!@sm', pictures: 11, colorStep: [0, 0, 0, -7], colorEvery: 1, grow: 1.02, growEvery: 1 });
+const GUST: Emitter = own({ mode: 'node', count: 1, life: 24, lifeMore: 12, speed: 9, speedMore: 5, gravity: -0.03, size: 120, color: [330, 262, 190], alpha: 235, texture: '!@sm', pictures: 11, colorStep: [0, 0, 0, -7], colorAfter: 0, grow: 1.02, growAfter: 0 });
 const GRAIN: Emitter = own({ mode: 'node', count: 1, life: 20, lifeMore: 10, speed: 15, speedMore: 9, gravity: 0, size: 2.6, color: [460, 400, 320], alpha: 230, texture: '!@sdust', pictures: 1 });
-const SKIRT: Emitter = own({ mode: 'node', count: 1, life: 30, lifeMore: 14, speed: 5, speedMore: 3, gravity: -0.02, size: 62, color: [300, 262, 225], alpha: 220, texture: '!@sdust', pictures: 11, colorStep: [0, 0, 0, -6], colorEvery: 1, grow: 1.02, growEvery: 1 });
+const SKIRT: Emitter = own({ mode: 'node', count: 1, life: 30, lifeMore: 14, speed: 5, speedMore: 3, gravity: -0.02, size: 62, color: [300, 262, 225], alpha: 220, texture: '!@sdust', pictures: 11, colorStep: [0, 0, 0, -6], colorAfter: 0, grow: 1.02, growAfter: 0 });
 /** What is left of the map's light in the middle of it, for models and ground */
 const INSIDE = { sun: 0.62, ambient: 1.12, tint: new THREE.Color(1, 0.9, 0.74) };
 const LIGHTS = ['ambient', 'sun', 'groundAmbient', 'groundSun'] as const;

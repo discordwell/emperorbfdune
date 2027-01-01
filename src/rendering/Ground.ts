@@ -1,16 +1,20 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { openFile } from '../import/files';
+import { layWash, readWash, washParts } from '../import/formats/wash';
 import { fillHoles, openMapFile, openPicture } from './original/OriginalFiles';
-import { handOver, pictureArray } from './original/Shelf';
 import { worldOf } from '../config/Worlds';
-import { SURROUNDINGS_GLSL, setSoil, surroundings } from './Surroundings';
+import { handOver, pictureArray, takesDxt } from './original/Shelf';
+import { SURROUNDINGS_GLSL, setGroundColor, setSoil, surroundings } from './Surroundings';
 
 /**
- * The ground of a map in one draw call: the original mesh with its pictures, the light and shade that the makers baked
- * for it (texture.dat, 8 points a tile), spice, scorch marks, the shadow of the models and the shroud.
+ * The ground of a map in one draw call: the original mesh with its small pictures, over them the large one that the makers
+ * painted for the whole map (test.CPT), all in the light and shade that they baked for it (texture.dat), then spice, the
+ * shadow of the models and the shroud. The original does the same: mix(tile, painted, its alpha) * (ambient + sun * light).
  */
-const LIGHT_PER_TILE = 8;
+/** Points of the painted picture and of the baked light on a tile */
+const PER_TILE = 8;
 const LIGHT_WIDTH = 2048;
 const PICTURE_SIZE = 256;
 /** So much spice covers the sand altogether. At the start of a battle 1.2 lie on a tile. */
@@ -18,9 +22,9 @@ const THICKEST = 1.5;
 
 const vertexShader = /* glsl */ `
   attribute float layer;
-  attribute vec3 cell;
+  attribute vec4 cell;
   varying vec3 vWorld, vNormal, vPicture;
-  flat varying vec3 vCell;
+  flat varying vec4 vCell;
   void main() {
     vWorld = position;
     vNormal = normal;
@@ -34,15 +38,13 @@ const fragmentShader = /* glsl */ `
   precision highp sampler2DArray;
   ${SURROUNDINGS_GLSL}
   uniform sampler2DArray pictures;
-  uniform sampler2D bakedShade, spice, spicePicture;
-  uniform bool hasBakedShade;
+  uniform sampler2D painted, bakedShade, spice, spicePicture;
+  uniform bool isOriginal;
   uniform float glint;
   // dustbowl.ini and sea.ini: seconds of the two swings, and how far they go
   const vec4 DUST_BOWL = vec4(3.0, 4.0, 0.06, 0.06), SEA = vec4(2.0, 4.0, 0.03, 0.06);
   varying vec3 vWorld, vNormal, vPicture;
-  flat varying vec3 vCell; // the repetition of the picture that the triangle lies in, and whether it lies in one only
-
-  float streaks(vec2 at) { return texture2D(spicePicture, at).a; }
+  flat varying vec4 vCell; // the repetition of the picture that the triangle lies in, whether it lies in one only, and what it is of a cliff: 1 wall, 2 its upper part
 
   void main() {
     vec2 dx = dFdx(vPicture.xy), dy = dFdy(vPicture.xy);
@@ -58,99 +60,118 @@ const fragmentShader = /* glsl */ `
     vec4 color = textureGrad(pictures, vec3(spot, vPicture.z), dx, dy);
     if (color.a < 0.5) discard;
     vec2 map = vWorld.xz / mapSize;
+    if (isOriginal) {
+      vec4 wash = texture2D(painted, map);
+      color.rgb = mix(color.rgb, wash.rgb, wash.a);
+    }
     vec3 normal = normalize(vNormal);
-    float lit = hasBakedShade ? 1.0 - texture2D(bakedShade, map).r : max(dot(normal, sunDirection), 0.0);
+    float lit = isOriginal ? 1.0 - texture2D(bakedShade, map).r : max(dot(normal, sunDirection), 0.0);
 
-    // The original strews 35 thin pictures over each other on a tile
+    if (vCell.w > 0.5) {
+      // More than the original does: a cliff stands out from ground that one can drive on. Its upper edge is brighter, above all
+      // on the side without sun, and its wall darker.
+      float tilt = 1.0 - normal.y;
+      float edge = vCell.w > 1.5 ? smoothstep(0.01, 0.1, tilt) * (1.0 - smoothstep(0.2, 0.45, tilt)) : 0.0;
+      color.rgb *= 1.0 + 0.5 * edge * (1.15 - lit) - 0.3 * smoothstep(0.3, 0.7, tilt);
+    }
+    float open = lit > 0.02 ? sunlit(vWorld, normal) : 0.0;
+    color.rgb *= lightUp(groundAmbient + groundSun * lit * open, vWorld, normal);
+
+    // The original strews thin pictures over each other, which no light touches: a stain in streaks that one finds at night too
     float amount = texture2D(spice, map).r;
-    float shine = 0.0;
     if (amount > 0.01) {
       vec2 at = vWorld.xz;
-      float thick = streaks(at * 0.31) + streaks(at.yx * 0.23 + 0.37) + streaks(vec2(at.x + at.y, at.x - at.y) * 0.13 + 0.71) + streaks(vec2(at.x - at.y, at.x + at.y) * 0.47 + 0.19);
-      float cover = 1.0 - exp(-amount * amount * (0.5 + thick * 11.0));
-      vec3 dust = texture2D(spicePicture, at * 0.37, 3.0).rgb * vec3(1.05, 1.3, 1.2) * (0.85 + thick * 1.1);
-      color.rgb = mix(color.rgb, dust, cover);
+      vec4 thick = texture2D(spicePicture, at * 0.31) + texture2D(spicePicture, at.yx * 0.23 + 0.37) + texture2D(spicePicture, vec2(at.x + at.y, at.x - at.y) * 0.13 + 0.71);
+      float cover = 1.0 - exp(-amount * (0.4 + thick.a * 13.0));
       vec2 grain = floor(at * 7.0);
       float dice = fract(sin(dot(grain, vec2(12.9898, 78.233))) * 43758.5453);
-      shine = cover * step(0.985, dice) * max(0.0, sin(glint * 2.0 + dice * 900.0));
+      float shine = step(0.985, dice) * max(0.0, sin(glint * 2.0 + dice * 900.0));
+      color.rgb = mix(color.rgb, thick.rgb / 3.0 * (0.6 + 0.4 * open) + shine * 0.3, cover);
     }
-    // Large soft patches, so that the eye does not find the repeating picture
-    vec2 wide = vWorld.xz * 0.021;
-    if (vCell.z > 1.5) {
-      // Rock has no direction: in some places it lies a quarter turned
-      float where = sin(vWorld.x * 0.23 + sin(vWorld.z * 0.19) * 2.1) + sin(vWorld.z * 0.27 + sin(vWorld.x * 0.17 + 2.0) * 2.3);
-      vec3 turned = textureGrad(pictures, vec3(0.37 - spot.y, spot.x + 0.21, vPicture.z), vec2(-dx.y, dx.x), vec2(-dy.y, dy.x)).rgb;
-      color.rgb = mix(color.rgb, turned, smoothstep(-0.12, 0.12, where));
-    }
-    float patchy = 0.5 + 0.25 * (sin(wide.x * 3.1 + sin(wide.y * 2.3) * 1.7) + sin(wide.y * 3.7 + sin(wide.x * 2.9 + 1.3) * 1.9)) * 0.5 + 0.25 * sin(wide.x * 9.7 + wide.y * 7.3 + sin(wide.y * 8.1) * 1.5) * 0.5;
-    color.rgb *= 0.88 + 0.24 * patchy;
-    float open = lit > 0.02 ? sunlit(vWorld, normal) : 0.0;
-    vec3 light = groundAmbient + groundSun * lit * open + glows(vWorld, normal);
-    color.rgb = color.rgb * light + shine * groundSun * 0.5;
 
     vec2 edge = smoothstep(vec2(0.0), vec2(5.0), min(vWorld.xz, mapSize - vWorld.xz));
     gl_FragColor = vec4(color.rgb * seen(vWorld) * edge.x * edge.y, 1.0);
   }
 `;
 
-/** For each corner of a triangle: which repetition of the picture the triangle lies in, and 1 if it lies in one only (2: plain rock). Below 0: ground that moves. */
-function cellsOf(uv: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, swing: number, isRock: boolean): THREE.BufferAttribute {
-  const cells = new Float32Array(uv.count * 3);
+/** For each corner of a triangle what the shader has in vCell. */
+function cellsOf({ attributes: { position, normal, uv } }: THREE.BufferGeometry, swing: number, isCliff: boolean): THREE.BufferAttribute {
+  const cells = new Float32Array(uv.count * 4);
   for (let i = 0; i < uv.count; i += 3) {
-    const u = [uv.getX(i), uv.getX(i + 1), uv.getX(i + 2)], v = [uv.getY(i), uv.getY(i + 1), uv.getY(i + 2)];
+    const corners = [i, i + 1, i + 2], u = corners.map(at => uv.getX(at)), v = corners.map(at => uv.getY(at));
     const x = Math.floor(Math.min(...u) + 0.01), y = Math.floor(Math.min(...v) + 0.01);
     const isInOne = Math.max(...u) <= x + 1.01 && Math.max(...v) <= y + 1.01;
-    for (let j = 0; j < 3; j++) cells.set([x, y, swing || (isInOne ? isRock ? 2 : 1 : 0)], (i + j) * 3);
+    // Where a cliff is flatter above than below it bends over from the plateau, else it runs out into the ground at its foot
+    const height = corners.reduce((sum, at) => sum + position.getY(at), 0) / 3;
+    const isUpper = corners.reduce((sum, at) => sum + (position.getY(at) - height) * normal.getY(at), 0) > 0;
+    for (const at of corners) cells.set([x, y, swing || Number(isInOne), isCliff ? isUpper ? 2 : 1 : 0], at * 4);
   }
-  return new THREE.BufferAttribute(cells, 3);
+  return new THREE.BufferAttribute(cells, 4);
 }
 
 /** The graphics card has the numbers now. */
 function forget(this: { array: unknown }): void { this.array = null; }
 
-/** The ground from above, one colour a tile: the mean of the pictures that lie on it, and how much sun it gets. */
-function fromAbove(parts: THREE.BufferGeometry[], pictures: Uint8Array, shade: Uint8Array | null, width: number, depth: number): Float32Array {
-  const size = PICTURE_SIZE * PICTURE_SIZE * 4, step = 4 * 37;
-  const colors = parts.map((_, layer) => {
+/** The mean colour of the ground that one can stand on, without light and then as much of it as the sun meets. */
+function colorsOf(geometry: THREE.BufferGeometry, pictures: Uint8Array, wash: Uint8Array, light: Uint8Array, width: number, height: number): [THREE.Color, THREE.Color] {
+  const { position, normal, layer } = geometry.attributes, size = PICTURE_SIZE * PICTURE_SIZE * 4;
+  const means = Array.from({ length: pictures.length / size }, (_, i) => {
     const sum = [0, 0, 0];
-    let count = 0;
-    for (let i = layer * size; i < (layer + 1) * size; i += step, count++) for (let c = 0; c < 3; c++) sum[c] += pictures[i + c];
-    return sum.map(each => each / count);
+    for (let at = i * size; at < (i + 1) * size; at += 52) for (let k = 0; k < 3; k++) sum[k] += pictures[at + k];
+    return sum.map(each => each / (size / 52));
   });
-  const tiles = new Float32Array(width * depth * 4), counts = new Uint8Array(width * depth);
-  parts.forEach(({ attributes: { position } }, layer) => {
-    for (let i = 0; i < position.count; i += 3) {
-      const [ax, bx, cx] = [0, 1, 2].map(j => position.getX(i + j) / 2), [az, bz, cz] = [0, 1, 2].map(j => position.getZ(i + j) / 2);
-      // Every tile whose middle lies under the triangle
-      for (let tz = Math.max(0, Math.ceil(Math.min(az, bz, cz) - 0.5)); tz < depth && tz + 0.5 <= Math.max(az, bz, cz); tz++) {
-        for (let tx = Math.max(0, Math.ceil(Math.min(ax, bx, cx) - 0.5)); tx < width && tx + 0.5 <= Math.max(ax, bx, cx); tx++) {
-          const x = tx + 0.5, z = tz + 0.5;
-          const sides = [(bx - ax) * (z - az) - (bz - az) * (x - ax), (cx - bx) * (z - bz) - (cz - bz) * (x - bx), (ax - cx) * (z - cz) - (az - cz) * (x - cx)];
-          if (sides.some(side => side < -1e-4) && sides.some(side => side > 1e-4)) continue;
-          const at = tz * width + tx;
-          counts[at]++;
-          for (let c = 0; c < 3; c++) tiles[at * 4 + c] += colors[layer][c];
-        }
-      }
+  const all = [0, 0, 0], sunny = [0, 0, 0];
+  let count = 0;
+  for (let i = 0; i < position.count; i += 3) {
+    const mean = means[layer.getX(i)];
+    // Not the walls, nor the black of an abyss
+    if (normal.getY(i) < 0.9 || mean[0] + mean[1] + mean[2] < 24) continue;
+    const x = Math.floor(position.getX(i) / 2 * PER_TILE), y = Math.floor(position.getZ(i) / 2 * PER_TILE);
+    if (x < 0 || y < 0 || x >= width || y >= height) continue;
+    const block = ((y >> 2) * (width >> 2) + (x >> 2)) * 16, paint = readWash(wash.subarray(block, block + 16), 4, 4), at = ((y & 3) * 4 + (x & 3)) * 4;
+    const cover = paint[at + 3] / 255, lit = 1 - light[y * width + x] / 255;
+    for (let k = 0; k < 3; k++) {
+      const color = (mean[k] + (paint[at + k] - mean[k]) * cover) / 255;
+      all[k] += color;
+      sunny[k] += color * lit;
     }
-  });
-  for (let tz = 0; tz < depth; tz++) for (let tx = 0; tx < width; tx++) {
-    const at = tz * width + tx;
-    for (let c = 0; c < 3; c++) tiles[at * 4 + c] /= counts[at] || 1;
-    tiles[at * 4 + 3] = shade ? 1 - shade[(tz + 0.5) * LIGHT_PER_TILE * LIGHT_WIDTH + (tx + 0.5) * LIGHT_PER_TILE] / 255 : 0.8;
+    count++;
   }
-  return tiles;
+  const color = (sum: number[]): THREE.Color => new THREE.Color().fromArray(sum.map(each => each / Math.max(1, count)));
+  return [color(all), color(sunny)];
+}
+
+/** One picture for the whole map */
+function overTheMap(data: Uint8Array<ArrayBuffer>, width: number, height: number, format: THREE.PixelFormat): THREE.DataTexture {
+  const texture = new THREE.DataTexture(data, width, height, format);
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.unpackAlignment = 1;
+  texture.needsUpdate = true;
+  handOver(texture);
+  return texture;
+}
+
+/** The painted picture as it is on the disc. It has eight points on a tile and never lies so far away that it would need smaller copies. */
+function compressed(blocks: Uint8Array<ArrayBuffer>, width: number, height: number): THREE.CompressedTexture {
+  const texture = new THREE.CompressedTexture([{ data: blocks, width, height }], width, height, THREE.RGBA_S3TC_DXT3_Format);
+  texture.magFilter = texture.minFilter = THREE.LinearFilter;
+  texture.onUpdate = () => { texture.mipmaps = []; };
+  texture.needsUpdate = true;
+  return texture;
 }
 
 export class Ground {
-  private tiles: Float32Array | null = null;
   private mesh: THREE.Mesh | null = null;
   private spice: THREE.DataTexture | null = null;
   private readonly uniforms = {
     ...surroundings,
     pictures: { value: null as THREE.Texture | null },
+    painted: { value: null as THREE.Texture | null },
     bakedShade: { value: null as THREE.Texture | null },
-    hasBakedShade: { value: false },
+    /** Not in the editor, where new ground has neither a painted picture nor baked light */
+    isOriginal: { value: false },
     spice: { value: null as THREE.Texture | null },
     spicePicture: { value: null as THREE.Texture | null },
     glint: { value: 0 },
@@ -173,9 +194,13 @@ export class Ground {
     this.again = () => this.load(mapId, width, depth);
     surroundings.mapSize.value.set(width * 2, depth * 2);
     setSoil(worldOf(mapId).soil);
-    const [gltf, shade] = await Promise.all([
-      new GLTFLoader().loadAsync(`/assets/maps/terrain/${mapId}.terrain.glb`),
-      openMapFile(mapId, 'texture.dat'),
+    const [gltf, wash, shade] = await Promise.all([
+      openFile(`/assets/maps/terrain/${mapId}.terrain.glb`).then(file => {
+        if (!file) throw new Error(`No ground for map ${mapId}`);
+        return new GLTFLoader().parseAsync(file.buffer, '');
+      }),
+      openMapFile(mapId, 'test.CPT', washParts(width * PER_TILE, depth * PER_TILE)),
+      openMapFile(mapId, 'texture.dat', [[0, LIGHT_WIDTH * depth * PER_TILE]]),
       this.loadSpicePicture(),
     ]);
     const parts: THREE.BufferGeometry[] = [];
@@ -187,8 +212,7 @@ export class Ground {
       if (!image) return;
       const geometry = (node.geometry as THREE.BufferGeometry).toNonIndexed();
       const swing = /^sea/i.test(material.name) ? -2 : /^dustbowl$/i.test(material.name) ? -1 : 0;
-      const isRock = /^(systembigrock|flattoprock)$/i.test(material.name);
-      geometry.setAttribute('cell', cellsOf(geometry.attributes.uv, swing, isRock));
+      geometry.setAttribute('cell', cellsOf(geometry, swing, /cliff/i.test(material.name) && !/ramp/i.test(material.name)));
       geometry.setAttribute('layer', new THREE.BufferAttribute(new Float32Array(geometry.attributes.position.count).fill(images.length), 1));
       parts.push(geometry);
       images.push(image);
@@ -214,28 +238,23 @@ export class Ground {
     pictures.needsUpdate = true;
     handOver(pictures);
 
-    this.tiles = fromAbove(parts, data, shade, width, depth);
-    if (shade) this.bakeShade(shade, width, depth);
     const geometry = mergeGeometries(parts);
+    if (wash && shade) this.paint(wash, shade, width * PER_TILE, depth * PER_TILE, geometry, data);
     geometry.computeBoundingSphere();
     for (const attribute of Object.values(geometry.attributes)) (attribute as THREE.BufferAttribute).onUpload(forget);
     this.show(geometry, pictures);
   }
 
-  private bakeShade(shade: Uint8Array, width: number, depth: number): void {
-    const w = width * LIGHT_PER_TILE, h = depth * LIGHT_PER_TILE;
-    const cut = new Uint8Array(w * h);
-    for (let row = 0; row < h; row++) cut.set(shade.subarray(row * LIGHT_WIDTH, row * LIGHT_WIDTH + w), row * w);
-    const texture = new THREE.DataTexture(cut, w, h, THREE.RedFormat);
-    texture.magFilter = THREE.LinearFilter;
-    texture.minFilter = THREE.LinearMipmapLinearFilter;
-    texture.generateMipmaps = true;
-    texture.unpackAlignment = 1;
-    texture.needsUpdate = true;
-    handOver(texture);
-    this.uniforms.bakedShade.value?.dispose();
-    this.uniforms.bakedShade.value = texture;
-    this.uniforms.hasBakedShade.value = true;
+  private paint(file: Uint8Array, shade: Uint8Array, width: number, height: number, geometry: THREE.BufferGeometry, pictures: Uint8Array): void {
+    const wash = layWash(file, width, height), light = new Uint8Array(width * height);
+    for (let row = 0; row < height; row++) light.set(shade.subarray(row * LIGHT_WIDTH, row * LIGHT_WIDTH + width), row * width);
+    setGroundColor(colorsOf(geometry, pictures, wash, light, width, height));
+    const { painted, bakedShade, isOriginal } = this.uniforms;
+    painted.value?.dispose();
+    painted.value = takesDxt() ? compressed(wash, width, height) : overTheMap(readWash(wash, width, height), width, height, THREE.RGBAFormat);
+    bakedShade.value?.dispose();
+    bakedShade.value = overTheMap(light, width, height, THREE.RedFormat);
+    isOriginal.value = true;
   }
 
   private async loadSpicePicture(): Promise<void> {
@@ -271,10 +290,11 @@ export class Ground {
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geometry.setAttribute('layer', new THREE.Float32BufferAttribute(layers, 1));
-    geometry.setAttribute('cell', new THREE.Float32BufferAttribute(new Float32Array(positions.length), 3));
+    geometry.setAttribute('cell', new THREE.Float32BufferAttribute(new Float32Array(positions.length / 3 * 4), 4));
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
-    this.uniforms.hasBakedShade.value = false;
+    this.uniforms.isOriginal.value = false;
+    setGroundColor(null);
     this.show(geometry, pictures);
   }
 
@@ -289,15 +309,9 @@ export class Ground {
     this.mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader, fragmentShader, side: THREE.DoubleSide }));
     this.mesh.name = 'ground';
     this.mesh.frustumCulled = false;
+    // After the models: it is the dearest thing in the picture for the card, and what they hide of it is then not painted
+    this.mesh.renderOrder = 3;
     this.scene.add(this.mesh);
-  }
-
-  /** Red, green and blue of each tile in the light of the map, 0 to 255; null for a ground that was laid by hand. */
-  overview(): Float32Array | null {
-    if (!this.tiles) return null;
-    const { groundAmbient: { value: ambient }, groundSun: { value: sun } } = surroundings;
-    const light = [[ambient.r, sun.r], [ambient.g, sun.g], [ambient.b, sun.b]];
-    return this.tiles.map((value, i) => i % 4 === 3 ? 255 : value * (light[i % 4][0] + light[i % 4][1] * this.tiles![i - i % 4 + 3]));
   }
 
   /** amounts: spice on each tile, as the rules count it. */
@@ -309,8 +323,17 @@ export class Ground {
       this.spice.unpackAlignment = 1;
       this.uniforms.spice.value = this.spice;
     }
+    // Each tile shares with its eight neighbours, so that a field has no corners
     const data = this.spice.image.data as Uint8Array;
-    for (let i = 0; i < data.length; i++) data[i] = Math.min(1, amounts[i] / THICKEST) * 255;
+    for (let z = 0, i = 0; z < depth; z++) {
+      const up = z > 0 ? -width : 0, down = z < depth - 1 ? width : 0;
+      for (let x = 0; x < width; x++, i++) {
+        const left = x > 0 ? -1 : 0, right = x < width - 1 ? 1 : 0;
+        const sum = amounts[i] * 4 + (amounts[i + up] + amounts[i + down] + amounts[i + left] + amounts[i + right]) * 2
+          + amounts[i + up + left] + amounts[i + up + right] + amounts[i + down + left] + amounts[i + down + right];
+        data[i] = Math.min(1, sum / 16 / THICKEST) * 255;
+      }
+    }
     this.spice.needsUpdate = true;
   }
 
@@ -324,7 +347,7 @@ export class Ground {
       (this.mesh.material as THREE.Material).dispose();
       this.mesh = null;
     }
-    for (const uniform of [this.uniforms.pictures, this.uniforms.bakedShade, this.uniforms.spice, this.uniforms.spicePicture]) {
+    for (const uniform of [this.uniforms.pictures, this.uniforms.painted, this.uniforms.bakedShade, this.uniforms.spice, this.uniforms.spicePicture]) {
       uniform.value?.dispose();
       uniform.value = null;
     }

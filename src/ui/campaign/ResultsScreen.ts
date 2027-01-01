@@ -27,7 +27,7 @@ export function showResults(stage: CampaignStage, view: CampaignView, result: De
     };
 
     const verdict = el('h1', `verdict ${result.won ? 'won' : 'lost'}`, [result.won ? 'Victory' : retreated ? 'Retreat' : 'Defeat']);
-    const goal = result.texts.length && result.territory !== null
+    const goal = result.texts.length && result.territory !== null && result.result.hasObjective !== false
       ? el('span', `goal ${result.objectiveMet ? 'met' : 'missed'}`, [result.objectiveMet ? 'Objective met' : 'Objective missed']) : null;
 
     const changes = el('ul');
@@ -36,12 +36,15 @@ export function showResults(stage: CampaignStage, view: CampaignView, result: De
     for (const friend of result.newFriends) change(`The ${PEOPLE[friend]} stay your allies.`, friendSign(friend));
     for (const friend of result.lostFriends) change(`Ally lost: ${SIDE_HOUSE_NAMES[friend]}.`, friendSign(friend));
     for (const line of armyNews(result)) change(line);
+    // A mission of the story is the only way on
+    if (!result.won && result.territory === null) change('This mission comes again.');
 
-    const news = newToBuild(newUnits(house, result.techBefore, result.techAfter), sounds);
+    const news = newToBuild(newUnits(house, result.techBefore, result.techAfter), view.commanded, sounds);
 
     const words = el('div', 'words results glass scroll',
       [el('div', 'head', [result.texts.length ? mentat(house) : null, el('div', '', [verdict, el('h2', '', [result.title]), goal])]),
       el('div', 'told scroll', [
+        result.result.why ? el('p', 'why', [result.result.why]) : null,
         el('div', 'story', [result.outcome ? el('p', '', [result.outcome.text]) : null, ...result.texts.map(text => el('p', '', [text.text]))]),
         changes.childElementCount ? changes : null, news,
       ]),
@@ -92,7 +95,7 @@ function numbers(house: House, enemy: House | null, score: Debriefing['result'][
   pair('Your structures lost', score.buildingsLost, 'Enemy structures lost', score.buildingsKilled);
   pair('Your units lost', score.unitsLost, 'Enemy units lost', score.unitsKilled);
   const spice = Math.round(score.spiceHarvested);
-  box.append(el('div', 'whole', [el('span', '', [`${Math.max(1, Math.round(minutes))} min`]), spice ? el('span', '', [`Spice for ${spice.toLocaleString('en')} solaris`]) : null]));
+  box.append(el('div', 'whole', [el('span', '', [`${Math.max(1, Math.round(minutes))} min`]), spice ? el('span', '', [`Earned ${spice.toLocaleString('en')} solaris`]) : null]));
   return box;
 }
 

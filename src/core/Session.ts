@@ -7,6 +7,7 @@ import type { AudioManager } from '../audio/AudioManager';
 import type { HouseChoice } from '../ui/HouseSelect';
 import type { CampaignBattle } from '../campaign/Battle';
 import { loadMap, loadMapManifest, getMapMetadata } from '../config/MapLoader';
+import { isLesson } from '../campaign/Lesson';
 import { isOnArrakis } from '../config/Worlds';
 import { loadBattlefield } from '../campaign/Battlefield';
 import { setUpSides, spawnCampaignBattle } from './CampaignSpawn';
@@ -76,15 +77,15 @@ export async function startSession(
     ctx.mapMetadata = getMapMetadata(entry);
     if (entry.lighting) ctx.scene.setMapLighting(entry.lighting);
   }
-  ctx.sandwormSystem.wild = isOnArrakis(setup.mapId);
+  ctx.sandwormSystem.wild = isOnArrakis(setup.mapId) && !isLesson(battle);
 
   progress(50, 'Bases');
   startRules(ctx);
   showBattle(ctx);
   tellBattle(ctx);
 
-  // The script comes before the restore, which gives it its state back
-  if (battle?.script) {
+  // The script comes before the restore, which gives it its state back. The lesson has a course of its own (campaign/Teacher.ts)
+  if (battle?.script && !isLesson(battle)) {
     const script = await loadTokScript(battle.script);
     if (!script) throw new Error(`Mission script not found: ${battle.script}`);
     const interpreter = new TokInterpreter();

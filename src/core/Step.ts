@@ -58,7 +58,8 @@ function step(ctx: GameContext, tick: number): void {
   ctx.sandwormSystem.update(ctx);
   if (every(GameConstants.REARM_RATE, 5)) rearmAircraft(ctx);
   ctx.crates.update(ctx, tick);
-  if (isOnArrakis(ctx.activeMapId)) ctx.sandstorm.update(ctx);
+  // The lesson teaches other things than the weather
+  if (isOnArrakis(ctx.activeMapId) && !ctx.mission?.teacher) ctx.sandstorm.update(ctx);
   ctx.victorySystem.update(world);
   if (every(250)) sampleStats(ctx, tick);
   if (every(SECOND)) recordHash(ctx, tick);
@@ -66,7 +67,10 @@ function step(ctx: GameContext, tick: number): void {
 
 function runMission(ctx: GameContext, tick: number): void {
   // The scripts count from 0: `if (ModelTick() == 0)` sets a mission up
-  if (ctx.missionScriptRunner?.isActive() && !ctx.mission?.end.decided) ctx.missionScriptRunner.tick(ctx, tick - 1);
+  if (ctx.missionScriptRunner?.isActive() && !ctx.mission?.end.decided) {
+    const first = ctx.mission?.first, time = first ? first.scriptTime(ctx, tick - 1) : tick - 1;
+    if (time !== null) ctx.missionScriptRunner.tick(ctx, time);
+  }
   if (!ctx.frozen) ctx.sideOrders.update(ctx, tick);
   const result = ctx.mission?.update(ctx, tick - 1);
   if (result) EventBus.emit('campaign:battle-over', result);

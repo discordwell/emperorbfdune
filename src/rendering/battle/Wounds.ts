@@ -13,19 +13,20 @@ import { own } from './Shapes';
 
 /** What shots do to the ground, to units and to buildings: craters, flying pieces, fire, smoke, wrecks. */
 
-interface Crater { damage: number; take: (() => void) | null; at: number }
+interface Crater { damage: number; take: (() => void) | null }
 interface Piece { points: number[]; look: BandLook; isOver: boolean }
 /** The trail of a piece that flies: the fourth column of the picture. */
 const trailOf = (width: number): BandLook => ({ band: 'trail', width: width * 1.8, endWidth: width, across: [3 / 8 + 0.012, 3 / 8 + 0.113], along: [0.95, 0.1], alpha: [0, 0.45], isGlow: true });
 
-const DUST: Emitter = own({ mode: 'cone', cone: 75, count: 4, life: 14, lifeMore: 10, speed: 1.6, speedMore: 1.6, gravity: -0.01, size: 20, alpha: 170, texture: '!@sdust', pictures: 11, colorStep: [0, 0, 0, -6], colorEvery: 1, grow: 1.05, growEvery: 1 });
-const GRIT: Emitter = own({ mode: 'cone', cone: 50, count: 3, life: 12, lifeMore: 6, speed: 2.5, speedMore: 2, gravity: 0.28, size: 5, color: [150, 130, 112], texture: '!%@bSm', pictures: 11, alpha: 190, grow: 1.03, growEvery: 1 });
-const SMOKE: Emitter = own({ mode: 'up', count: 1, life: 60, lifeMore: 35, speed: 1, speedMore: 0.8, gravity: -0.014, size: 20, color: [80, 74, 70], alpha: 210, texture: '!@HKsm', pictures: 11, grow: 1.02, growEvery: 1, colorStep: [1, 1, 1, -2], colorEvery: 1 });
-const FIRE: Emitter = own({ mode: 'up', count: 1, life: 16, lifeMore: 12, speed: 0.8, speedMore: 0.8, gravity: -0.03, size: 20, texture: '!%01fire', pictures: 12, grow: 0.99, growEvery: 1 });
-const TAIL: Emitter = own({ mode: 'up', count: 1, life: 9, lifeMore: 9, speed: 0.1, speedMore: 0.5, gravity: -0.01, size: 9, color: [255, 235, 205], alpha: 130, texture: '!@%Bru', pictures: 21, grow: 1.05, growEvery: 1, colorStep: [-3, -4, -5, -6], colorEvery: 1 });
+const DUST: Emitter = own({ mode: 'cone', cone: 75, count: 4, life: 14, lifeMore: 10, speed: 1.6, speedMore: 1.6, gravity: -0.01, size: 20, alpha: 170, texture: '!@sdust', pictures: 11, colorStep: [0, 0, 0, -6], colorAfter: 0, grow: 1.05, growAfter: 0 });
+const GRIT: Emitter = own({ mode: 'cone', cone: 50, count: 3, life: 12, lifeMore: 6, speed: 2.5, speedMore: 2, gravity: 0.28, size: 5, color: [150, 130, 112], texture: '!%@bSm', pictures: 11, alpha: 190, grow: 1.03, growAfter: 0 });
+/** What the original's damaged tanks are wrapped in (SFX_Fire): small brown clouds that rise one by one, and flames. */
+const SMOKE: Emitter = own({ mode: 'up', count: 1, life: 42, lifeMore: 14, speed: 0.4, speedMore: 0.4, gravity: -0.05, size: 15, color: [130, 105, 75], texture: '!@%Bru', pictures: 21, grow: 1.012, growAfter: 0 });
+const FIRE: Emitter = own({ mode: 'any', count: 1, life: 24, speed: 1, gravity: -0.1, size: 18, color: [255, 230, 223], texture: '!%01fire', pictures: 12, pictureTime: 1, colorStep: [-18, -20, -20, 0], colorAfter: 5 });
 /** Pieces fall a little slower than shells, so that one sees them. */
 const FALL = 0.6 * MODEL_SCALE;
-const CRATER_LIFE = 150;
+/** Seconds. What a fight leaves on the ground stays, as in the original: one sees where the front was. */
+const STAYS = 3600;
 
 const matrix = new THREE.Matrix4();
 const turn = new THREE.Quaternion(), step = new THREE.Quaternion(), axis = new THREE.Vector3(), size = new THREE.Vector3();
@@ -50,21 +51,20 @@ export class Wounds {
   crater(x: number, z: number, damage: number): void {
     const key = Math.floor(x / 2) * 4096 + Math.floor(z / 2);
     let crater = this.craters.get(key);
-    if (!crater || this.seconds - crater.at > CRATER_LIFE) this.craters.set(key, crater = { damage: 0, take: null, at: this.seconds });
+    if (!crater) this.craters.set(key, crater = { damage: 0, take: null });
     const before = Math.min(3, Math.floor(crater.damage / 60));
     crater.damage += damage * (0.7 + Math.random() * 0.6);
     const level = Math.min(3, Math.floor(crater.damage / 60));
     if (crater.take && level === before) return;
     crater.take?.();
-    crater.at = this.seconds;
     const made = crater;
     // The same place each time: the next picture of it holds the last one
     const jitter = (salt: number): number => { const s = Math.sin(key * 0.618 + salt) * 43758.5453; return s - Math.floor(s); };
     const cx = (Math.floor(x / 2) + 0.5) * 2 + (jitter(1) - 0.5) * 1.4, cz = (Math.floor(z / 2) + 0.5) * 2 + (jitter(2) - 0.5) * 1.4;
-    crater.take = this.marks.lay(Stain.Crater1 + level, cx, cz, 2.1 + level * 0.35, { turn: jitter(3) * Math.PI * 2, seconds: CRATER_LIFE, alpha: 0.95 }, () => { made.take = null; made.damage = 0; });
+    crater.take = this.marks.lay(Stain.Crater1 + level, cx, cz, 2.1 + level * 0.35, { turn: jitter(3) * Math.PI * 2, seconds: STAYS, alpha: 0.95 }, () => { made.take = null; made.damage = 0; });
   }
 
-  burn(x: number, z: number, width: number, alpha = 0.85, seconds = 110): void {
+  burn(x: number, z: number, width: number, alpha = 0.85, seconds = STAYS): void {
     this.marks.lay(Stain.Burnt, x, z, width, { turn: Math.random() * Math.PI * 2, seconds, alpha });
   }
 
@@ -105,9 +105,6 @@ export class Wounds {
             piece.isOver = true;
             if (Math.random() < 0.5) this.puff(here, 0.5);
           }
-          // Its own smoke comes once a tick, which at this speed is a string of pearls.
-          const puffs = Math.min(5, Math.ceil(velocity.length() / 0.3));
-          for (let i = 0; i < puffs; i++) { const back = (i + Math.random() * 0.6) / puffs; this.effects.particles.burst(TAIL, matrix.makeTranslation(here.x - velocity.x * back, here.y - velocity.y * back, here.z - velocity.z * back)); }
           piece.points.push(here.x, here.y, here.z);
           if (piece.points.length > 21) piece.points.splice(0, 3);
           place.compose(here, attitude, size.setScalar(share));
@@ -125,9 +122,7 @@ export class Wounds {
 
   explode(name: string, x: number, y: number, z: number, scale = 1): void {
     const at = Math.max(y, this.ground(x, z));
-    this.effects.playArt(name || 'Explosion', x, at + 0.3, z, { rotation: Math.random() * Math.PI * 2, scale });
-    const reach = { SmExplosion: 8, MidExplosion: 14, BigExplosion: 20, DHBigExplosion: 26, AerialExplosion: 12 }[name] ?? 11;
-    this.effects.flash(x, at + 1.5, z, '#ffb060', reach * scale, 14);
+    this.effects.playArt(name || 'Explosion', x, at + 0.3, z, { rotation: Math.random() * Math.PI * 2, scale, isBlast: true });
   }
 
   /** A unit is gone. Soldiers fall by themselves; machines burst. */
@@ -135,8 +130,8 @@ export class Wounds {
     const at = new THREE.Vector3(Position.x[eid], Position.y[eid], Position.z[eid]);
     this.quench(eid);
     if (def?.infantry) {
-      if (kind === 'explode' || kind === 'bigExplosion') { this.puff(at, 1.5); this.burn(at.x, at.z, 1.6, 0.5, 60); }
-      if (kind === 'burn') this.burn(at.x, at.z, 1.4, 0.6, 60);
+      if (kind === 'explode' || kind === 'bigExplosion') { this.puff(at, 1.5); this.burn(at.x, at.z, 1.6, 0.5); }
+      if (kind === 'burn') this.burn(at.x, at.z, 1.4, 0.6);
       return;
     }
     const weight = Math.max(1, def?.size ?? 1), isHigh = at.y > this.ground(at.x, at.z) + 2;
@@ -186,8 +181,8 @@ export class Wounds {
       const share = 1 - fire.age / fire.life;
       const somewhere = (): THREE.Matrix4 => matrix.makeTranslation(fire.x + (Math.random() - 0.5) * fire.width, fire.y + 0.2, fire.z + (Math.random() - 0.5) * fire.depth);
       const area = Math.max(1, fire.width * fire.depth / 14);
-      if (Math.random() < 0.34 * fire.strength * area * (0.35 + 0.65 * share)) this.effects.particles.burst({ ...SMOKE, size: SMOKE.size * (0.8 + fire.strength * 0.9) }, somewhere());
-      if (share > 0.45 && Math.random() < 0.5 * fire.strength * area * share) this.effects.particles.burst({ ...FIRE, size: FIRE.size * (0.8 + fire.strength * 0.9) }, somewhere());
+      if (Math.random() < 0.34 * fire.strength * area * (0.35 + 0.65 * share)) this.effects.particles.burst({ ...SMOKE, size: SMOKE.size * (0.8 + fire.strength * 0.5) }, somewhere());
+      if (share > 0.45 && Math.random() < 0.5 * fire.strength * area * share) this.effects.particles.burst({ ...FIRE, size: FIRE.size * (0.8 + fire.strength * 0.5) }, somewhere());
       if (share > 0.45 && fire.age % 12 === 0) this.effects.flash(fire.x, fire.y + 1, fire.z, '#c05818', 4 + fire.strength * 4, 14);
     }
     this.fires = this.fires.filter(fire => fire.age < fire.life);

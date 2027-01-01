@@ -37,5 +37,6 @@ function next(): void {
   const job = jobs.shift();
   if (!job) return;
   running++;
-  void Promise.resolve().then(job).catch(error => console.error('Loading in the background:', error)).finally(() => { running--; next(); });
+  // What it needs has mostly come already, so without the pause one model after the other would be made in one go
+  void pause().then(job).catch(error => console.error('Loading in the background:', error)).finally(() => { running--; next(); });
 }

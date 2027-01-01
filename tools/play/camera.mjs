@@ -23,7 +23,7 @@ check('so does the right one when it is held', now.x > home.x + 3, now.x - home.
 await back(); await p.mouse.down(); await p.mouse.down({ button: 'right' }); await p.mouse.move(760, 360, { steps: 4 }); await p.mouse.up({ button: 'right' }); await p.mouse.up(); now = await view();
 check('both buttons turn it', Math.abs(now.turn) > 0.3, now.turn);
 await p.keyboard.press('Home'); await wait(50); now = await view();
-check('Home sets it straight', Math.abs(now.turn - Math.PI) < 0.01 && now.zoom === 66);
+check('Home sets it straight', Math.abs(now.turn - Math.PI * 1.25) < 0.01 && now.zoom > 80 && now.zoom < 81);
 
 const men = await T(() => { const c = ctx.scene.cameraTarget; return [0, 1, 2].map(i => spawnUnit('ATInfantry', 0, c.x + 40 + i * 2, c.z)); });
 await T(m => ctx.selectionManager.select(m), men);

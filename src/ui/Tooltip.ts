@@ -75,13 +75,21 @@ export function whenHeld(node: HTMLElement, run: (at: PointerEvent) => void): vo
   node.addEventListener('click', (e) => { if (wasHeld) { wasHeld = false; e.stopImmediatePropagation(); } }, true);
 }
 
-/** What a button is: shown under the mouse, and under a finger for as long as it stays. */
-export function explain(node: HTMLElement, html: () => string, side: 'left' | 'above'): void {
+/**
+ * What a button is: shown under the mouse, and under a finger for as long as it stays. `column`: beside the whole column of
+ * controls, so that it lies on none of them; a phone held upright has no column.
+ */
+export function explain(node: HTMLElement, html: () => string, side: 'left' | 'above' | 'column'): void {
   const show = ({ clientX, clientY }: PointerEvent): void => {
-    // Over a button it covers none beside it, and over the panel not what the mission says there
-    const { left } = node.getBoundingClientRect(), { top } = (node.closest('#lower') ?? node).getBoundingClientRect();
-    tooltip.get().of = node;
-    if (side === 'above') tooltip.get().show(html(), left, top, side); else tooltip.get().show(html(), clientX, clientY, side);
+    const tip = tooltip.get(), column = document.getElementById('hud')!.getBoundingClientRect();
+    tip.of = node;
+    if (side === 'left') tip.show(html(), clientX, clientY, side);
+    else if (side === 'column' && column.width > 0) tip.show(html(), column.left + 8, clientY - 24, 'left');
+    else {
+      // Over a button it covers none beside it, and over the panel not what the mission says there
+      const { left } = node.getBoundingClientRect(), { top } = (node.closest('#lower') ?? node).getBoundingClientRect();
+      tip.show(html(), left, top, 'above');
+    }
   };
   node.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') show(e); });
   whenHeld(node, (at) => { tooltip.get().isHeld = true; show(at); });

@@ -3,7 +3,6 @@ import type { GameContext } from '../core/GameContext';
 import { getShortName } from '../config/DisplayNames';
 import { BuildingType, Health, Owner, Position, buildingQuery, hasComponent } from '../core/ECS';
 import { EventBus } from '../core/EventBus';
-import { worldToTile } from '../utils/MathUtils';
 import { sideName } from './Sides';
 
 /** So few buildings of an enemy show on the map wherever they stand, and when he has none his units, so that nobody has to search for the last one. */
@@ -14,7 +13,7 @@ const LAST_UNITS = 5;
 /** Tells what the enemies lose and what each still has to lose before he is beaten, and shows where the battle was decided. */
 export function setupEnemyLosses(ctx: GameContext): void {
   if (ctx.house.gameMode === 'observer') return;
-  const { gameRules, typeRegistry, selectionPanel, minimapRenderer, fogOfWar, gameStats, scene, victorySystem } = ctx;
+  const { gameRules, typeRegistry, selectionPanel, minimapRenderer, fogOfWar, remembered, gameStats, scene, victorySystem } = ctx;
   const nameOf = (eid: number) => typeRegistry.buildingTypeNames[BuildingType.id[eid]] ?? '';
   /** What the player sees as a building, a windtrap too */
   const isBuilding = (name: string) => {
@@ -58,11 +57,13 @@ export function setupEnemyLosses(ctx: GameContext): void {
     if (silent || side === 0 || !ctx.diplomacy.isEnemy(0, side)) return;
     lastFall = { x, z };
     if (!hasComponent(ctx.game.getWorld(), BuildingType, entityId) || !counts(nameOf(entityId))) return;
-    const left = remainsOf(side).buildings.length, { tx, tz } = worldToTile(x, z), isLast = left <= LAST;
-    if (!fogOfWar.isTileVisible(tx, tz) && !isLast) return;
+    const left = remainsOf(side).buildings.length, isLast = left <= LAST;
+    if (!remembered.isInSight(entityId) && !isLast) return;
+    remembered.forget(entityId);
     const others = standing(side, isBuilding).length - left;
     const rest = !isLast ? '' : left > 0 ? `, ${count(left, 'building')} left` : others === 0 ? ', the last building' : '';
-    say(`${sideName(ctx, side)}: ${getShortName(nameOf(entityId))} destroyed${rest}`);
+    // The sides of a mission are made of people and buildings of several houses, now and then the player's own
+    say(`${ctx.diplomacy.isUnled(side) ? 'Enemy' : sideName(ctx, side)}: ${getShortName(nameOf(entityId))} destroyed${rest}`);
     if (!isLast || left === 0 || others === 0 || hasExplained) return;
     hasExplained = true;
     say('His Windtraps need not fall');

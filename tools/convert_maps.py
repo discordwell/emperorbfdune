@@ -11,7 +11,8 @@ Binary format (.bin):
     uint16 LE: height (tiles)
     8 bytes unused (the light is in manifest.json)
   Body (3 × W×H bytes):
-    [W*H bytes] heightMap  — CPT elevation 0-255, averaged from 8×8 blocks
+    [W*H bytes] heightMap  — no heights: bytes of test.CPT, which is a picture (docs/ORIGINAL_CAMPAIGN_FORMAT.md, 6).
+                             The game takes the heights from the .terrain.heights files
     [W*H bytes] terrain    — type per tile, 0-7 as in rules.txt [TerrainTypes]:
                              0 Sand, 1 Rock, 2 Cliff, 3 NBRock, 4 InfRock,
                              5 DustBowl, 6 MapEdge, 7 Ramp; +128 where spice lies
@@ -200,7 +201,7 @@ def parse_lit_full(path: str) -> dict | None:
 
 
 def read_cpt(path: str, w: int, h: int) -> np.ndarray:
-    """Read CPT heightmap and downsample to W×H by averaging 8×8 blocks."""
+    """Bytes of the painted picture, averaged in 8×8 blocks: once taken for heights, kept so that the .bin files stay the same."""
     with open(path, 'rb') as f:
         f.read(8)  # skip header
         raw = np.frombuffer(f.read(2048 * 2048), dtype=np.uint8)

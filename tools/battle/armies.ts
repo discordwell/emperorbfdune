@@ -70,7 +70,7 @@ export interface Outcome {
   destroyed: Record<Name, Record<string, Record<string, number>>>;
 }
 
-interface Leader { think(step: number): void; hitAt?(eid: number, x: number, z: number): void }
+interface Leader { think(step: number): void; hitAt?(eid: number, x: number, z: number, attacker: number): void }
 interface Camp { player: number; units: number[]; scouts: number[]; base: Point; place: Point; enemy: Point; middle: Point }
 
 export interface UnitFacts { type: string; house: string; cost: number; tech: number; upgrade: string; from: string; also: string[]; armed: boolean; flies: boolean; infantry: boolean; special: boolean }
@@ -83,8 +83,8 @@ export class Field {
     this.book = bookOf(ctx);
     ctx.harvestSystem.update = () => {}; // no spice mounds, and no crates
     ctx.crates.update = () => {};
-    EventBus.on('combat:hit', ({ entityId, targetOwner, attackerOwner, x, z }) => {
-      if (targetOwner !== attackerOwner) this.minds.get(targetOwner)?.hitAt?.(entityId, x, z);
+    EventBus.on('combat:hit', ({ entityId, targetOwner, attackerOwner, attackerEntity, x, z }) => {
+      if (targetOwner !== attackerOwner) this.minds.get(targetOwner)?.hitAt?.(entityId, x, z, attackerEntity);
     });
   }
 
@@ -207,7 +207,7 @@ export class Field {
     if (does !== 'hold') mind.army.strikeAt(camp.units.filter(eid => this.book.of(eid).armed), { ...camp.enemy, eid: 0 });
     return {
       think(step) { if (does === 'hold') mind.army.front = camp.place; mind.update(step); },
-      hitAt: (eid, x, z) => mind.hitAt(eid, x, z),
+      hitAt: (eid, x, z, attacker) => mind.hitAt(eid, x, z, attacker),
     };
   }
 }

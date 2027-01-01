@@ -4,12 +4,13 @@
  * engine under <unit>MoveFxStart, a death under <house>NormalManDying.
  */
 import { hasComponent } from 'bitecs';
-import { BuildingType, Harvester, Owner, Position, UnitType, unitQuery } from '../core/ECS';
+import { buildingQuery, BuildingType, Harvester, Health, Owner, Position, TurretRotation, UnitType, unitQuery } from '../core/ECS';
 import { EventBus, type DeathType, type SpecialEvent } from '../core/EventBus';
 import type { GameContext } from '../core/GameContext';
 import { HarvesterState } from '../simulation/HarvestSystem';
 import { worldToTile } from '../utils/MathUtils';
 import type { AudioManager } from './AudioManager';
+import { earAt } from './Loudness';
 
 const ME = 0;
 
@@ -80,7 +81,7 @@ export function wireBattleSounds(ctx: GameContext, audio: AudioManager): void {
     if (!houses.has(name.slice(0, 2))) continue;
     const gun = def.turretAttach ? gunSound(def.turretAttach, has) : null;
     if (gun) early.push(gun);
-    early.push(`${name}movefxstart`);
+    for (const mover of [name, def.turretAttach?.split(',')[0].trim()]) if (mover) early.push(`${mover}movefxstart`, `${mover}movefx`);
   }
   for (const h of houses) early.push(`${h}normalmandying`, `${h}burningmandying`, `${h}choking`, `${h}crush`, `${h}largebuildingbang`);
   early.push('stealth', 'veteranupgrade', 'newunitdraw', 'harvesterharvest', 'elitesardukar', 'wormsignlarge', 'deathhandlaunch', 'chaoslightning', 'image', 'screech', 'wingbeat', 'mcvundeploy', 'mcvmovefxstart', 'powerdown', 'powerup', 'radaronline', 'greentvscreenoff', 'navbuttonclick', 'harvesterdeposit', 'groundrumble');
@@ -93,7 +94,6 @@ export function wireBattleSounds(ctx: GameContext, audio: AudioManager): void {
   });
 
   EventBus.on('combat:fire', ({ attackerX, attackerZ, attackerEntity }) => {
-    audio.bumpCombat(0.02);
     if (attackerEntity === undefined) return;
     const name = nameOf(attackerEntity);
     const def = gameRules.units.get(name) ?? gameRules.buildings.get(name);
@@ -108,7 +108,6 @@ export function wireBattleSounds(ctx: GameContext, audio: AudioManager): void {
     const def = gameRules.units.get(name);
     if (!def) return;
     audio.playSoundAt(deathSound(name, def.infantry, def.explosionType, deathType, has), Position.x[entityId], Position.z[entityId]);
-    audio.bumpCombat(0.1);
     if (Owner.playerId[entityId] === ME && !consumed) say('unitLost');
   });
 
@@ -117,7 +116,6 @@ export function wireBattleSounds(ctx: GameContext, audio: AudioManager): void {
     if (taken) { audio.playSoundAt('mcvundeploy', x, z); return; }
     const own = `${nameOf(entityId).slice(0, 2).toLowerCase()}largebuildingbang`;
     audio.playSoundAt(has(own) ? own : 'largebuildingbang', x, z);
-    audio.bumpCombat(0.25);
     if (owner === ME) say('buildingLost');
   });
   EventBus.on('special', ({ what, eid, owner, victim, x, z }) => {
@@ -174,23 +172,24 @@ export function wireBattleSounds(ctx: GameContext, audio: AudioManager): void {
   EventBus.on('superweapon:fired', ({ owner, type, x, z }) => {
     const kind = { DeathHand: 'HK', ChaosLightning: 'OR', HawkStrike: 'AT' }[type];
     if (kind === 'HK') audio.playEvent('deathhandlaunch');
-    else if (kind === 'OR') audio.playSoundAt('chaoslightning', x, z);
-    else if (kind === 'AT') { audio.playSoundAt('image', x, z); audio.playSoundAt('screech', x, z); setTimeout(() => audio.playSoundAt('wingbeat', x, z), 700); }
+    // The lightning is heard from its model. So is the hawk, but for what happens before the picture of it begins
+    else if (kind === 'AT') { audio.playSoundAt('image', x, z); setTimeout(() => audio.playSoundAt('screech', x, z), 400); }
     if (owner !== ME && kind === 'HK') say('deathHandIncoming');
     if (owner !== ME && kind === 'OR') say('chaosIncoming');
     if (owner !== ME && kind === 'AT') say('hawkIncoming');
   });
-  EventBus.on('superweapon:struck', ({ x, z }) => audio.playSoundAt('largebuildingbang', x, z));
 
   // --- Things that have no event: looked at five times a second ---
   const was = new Map<number, { x: number; z: number; moving: boolean; harvest: number }>();
-  let radar: boolean | null = null, power: boolean | null = null, storm = false, money = -1, lastTick = 0, looks = 0;
+  const expected = new Set<string>();
+  const turrets = new Map<number, { y: number; isTurning: boolean }>();
+  let radar: boolean | null = null, power: boolean | null = null, storm = false, money = -1, lastTick = 0, looks = 0, whirring: string[] = [];
+
+  audio.listenWith(earAt(ctx.scene.camera, (x, z) => ctx.terrain.getHeightAt(x, z)));
+  EventBus.on('game:paused', () => audio.getMixer().stopLoops());
 
   EventBus.on('game:tick', ({ tick, steps }) => {
-    const { scene } = ctx;
-    audio.updateIntensity();
-    const eye = scene.getCameraTarget();
-    audio.updateListener(eye.x, eye.z, scene.getCameraRotation(), scene.getZoom());
+    audio.follow();
     if (Math.floor(tick / 5) === Math.floor((tick - steps) / 5)) return;
     const world = game.getWorld();
 
@@ -201,7 +200,12 @@ export function wireBattleSounds(ctx: GameContext, audio: AudioManager): void {
       const x = Position.x[eid], z = Position.z[eid];
       const harvest = hasComponent(world, Harvester, eid) ? Harvester.state[eid] : 0;
       const old = was.get(eid);
-      if (!old) { was.set(eid, { x, z, moving: false, harvest }); continue; }
+      if (!old) {
+        was.set(eid, { x, z, moving: false, harvest });
+        const name = nameOf(eid);
+        if (Owner.playerId[eid] === ME && !expected.has(name)) { expected.add(name); audio.expectAnswers(name); }
+        continue;
+      }
       const moving = Math.hypot(x - old.x, z - old.z) > 0.05;
       if (moving && !old.moving && isHeard(eid)) {
         const name = nameOf(eid).toLowerCase();
@@ -215,6 +219,21 @@ export function wireBattleSounds(ctx: GameContext, audio: AudioManager): void {
       old.x = x; old.z = z; old.moving = moving; old.harvest = harvest;
     }
     for (const eid of was.keys()) if (!seen.has(eid)) was.delete(eid);
+
+    const turning = new Map<string, number>();
+    for (const eid of buildingQuery(world)) {
+      const gun = gameRules.buildings.get(nameOf(eid))?.turretAttach.split(',')[0].trim().toLowerCase();
+      const sound = `${gun}movefx`;
+      if (!gun || !has(sound) || !hasComponent(world, TurretRotation, eid)) continue;
+      const y = TurretRotation.y[eid], old = turrets.get(eid) ?? { y, isTurning: false };
+      const isTurning = Math.abs(Math.sin((y - old.y) / 2)) > 0.02 && Health.current[eid] > 0 && isHeard(eid);
+      if (isTurning && !old.isTurning) audio.playSoundAt(`${sound}start`, Position.x[eid], Position.z[eid]);
+      if (isTurning && !turning.has(sound)) turning.set(sound, eid);
+      turrets.set(eid, { y, isTurning });
+    }
+    for (const [sound, eid] of turning) audio.loopAt(sound, Position.x[eid], Position.z[eid]);
+    for (const sound of whirring) if (!turning.has(sound)) audio.getMixer().endLoop(sound, 0.05);
+    whirring = [...turning.keys()];
 
     const now = performance.now();
     const cash = Math.floor(ctx.harvestSystem.getSolaris(ME));
@@ -233,7 +252,7 @@ export function wireBattleSounds(ctx: GameContext, audio: AudioManager): void {
 
     const whirlwind = ctx.sandstorm.at;
     if (whirlwind && looks % 3 === 0) audio.loopAt('stormunitmovefx', whirlwind.x, whirlwind.z);
-    if (!whirlwind && storm) audio.getMixer().stopLoops('stormunitmovefx', 2);
+    if (!whirlwind && storm) audio.getMixer().endLoop('stormunitmovefx', 2);
     storm = whirlwind !== null;
   });
 }

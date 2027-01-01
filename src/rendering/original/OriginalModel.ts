@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import type { ShapeMovement, Xbf, XbfNode } from '../../import/formats/xbf';
+import { textureDataOf, type ShapeMovement, type Xbf, type XbfNode } from '../../import/formats/xbf';
 import { tendChimneys } from './Chimneys';
 import { readFxData, type Clip, type FxData } from './FxData';
-import { openModel } from './OriginalFiles';
+import { fetchModelsAhead, openModel } from './OriginalFiles';
+import { isLoose, PIECES_FLY, throwPiece } from './Pieces';
 import { handOver, shelve, type ArrayUniform, type Shelved } from './Shelf';
 
 /**
@@ -67,6 +68,8 @@ export class OriginalModel {
   readonly texels: number;
   readonly hasPads: boolean;
   readonly frameCount: number;
+  /** The frames behind those of the file, in which its loose parts fly off: they begin here, and the rest of the model is as at `from` and after. */
+  private readonly burst: { start: number; from: number; length: number } | null = null;
   /** In model units, of the first frame. */
   readonly box = new THREE.Box3();
   /** The makers' own hull for picking, or the box. */
@@ -102,7 +105,9 @@ export class OriginalModel {
     for (const node of xbf.nodes) list(node, -1);
     for (const clip of this.fx.clips) if (clip.end < 100000) last = Math.max(last, clip.end);
     for (const event of this.fx.events) last = Math.max(last, event.frame);
-    this.frameCount = Math.min(last + 1, frames);
+    const own = Math.min(last + 1, frames);
+    if (this.nodes.some(node => isLoose(node.name) && node.source.faceCount)) this.burst = this.addBurst(own);
+    this.frameCount = own + (this.burst ? Math.max(PIECES_FLY, this.burst.length) : 0);
 
     const drawn = this.nodes.filter(node => isDrawn(node.source, textures));
     drawn.forEach((node, part) => { node.part = part; });
@@ -229,7 +234,22 @@ export class OriginalModel {
     return out.set(kept[at + 12], kept[at + 13], kept[at + 14]);
   }
 
-  private findNode(index: number, frame: number, out: THREE.Matrix4): THREE.Matrix4 {
+  /** The movement for blowing up moves behind all others, where there is room for the flight of the pieces. */
+  private addBurst(start: number): { start: number; from: number; length: number } {
+    const old = this.clips.get('Explode'), from = old?.start ?? 0, length = old ? old.end - old.start + 1 : 1;
+    this.clips.set('Explode', { name: 'Explode', start, end: start + Math.max(PIECES_FLY, length) - 1 });
+    if (old) for (const event of this.fx.events.filter(({ frame }) => frame >= old.start && frame <= old.end)) this.fx.events.push({ ...event, frame: event.frame - from + start });
+    return { start, from, length };
+  }
+
+  /** The frame of the file that is shown. */
+  private inFile(frame: number): number {
+    const { burst } = this;
+    return burst && frame >= burst.start ? burst.from + Math.min(frame - burst.start, burst.length - 1) : frame;
+  }
+
+  private findNode(index: number, at: number, out: THREE.Matrix4): THREE.Matrix4 {
+    const frame = this.inFile(at);
     localMatrix(this.nodes[index].source, frame, out);
     for (let up = this.nodes[index].parent; up >= 0; up = this.nodes[up].parent) {
       out.premultiply(localMatrix(this.nodes[up].source, frame, tmpUp));
@@ -272,7 +292,7 @@ export class OriginalModel {
     }
     // A death ends the unit: what it hides or blows up is whole again in the movements that stand behind it in the file.
     const deaths = this.fx.clips.some(clip => !DEATH.test(clip.name)) ? this.fx.clips.filter(clip => DEATH.test(clip.name)) : [];
-    const isDeath = (frame: number): boolean => deaths.some(clip => frame >= clip.start && frame <= clip.end);
+    const isDeath = (frame: number): boolean => frame >= (this.burst?.start ?? Infinity) || deaths.some(clip => frame >= clip.start && frame <= clip.end);
     let alive = state;
     const copy = (from: typeof state): void => from.forEach((each, part) => Object.assign(state[part], each));
 
@@ -284,7 +304,7 @@ export class OriginalModel {
     }
 
     let at = 0;
-    for (let frame = 0; frame < this.frameCount; frame++) {
+    for (let frame = 0; frame < (this.burst?.start ?? this.frameCount); frame++) {
       if (isDeath(frame)) {
         if (alive === state) alive = state.map(each => ({ ...each }));
         else if (deaths.some(clip => clip.start === frame)) copy(alive);
@@ -330,10 +350,39 @@ export class OriginalModel {
         }
       }
     }
+    if (this.burst) this.blowUp(drawn, data, this.burst);
     this.movement.image = { data: data as unknown as Uint8ClampedArray, width: DATA_WIDTH, height: data.length / 4 / DATA_WIDTH };
     this.movement.source.dataReady = true;
     this.movement.needsUpdate = true;
   }
+
+  /** Each frame of the flight is one of the file, with the loose parts where they have flown by then. */
+  private blowUp(drawn: ModelNode[], data: Float32Array, { start, length }: { start: number; length: number }): void {
+    const partSize = this.texels * 4, frameSize = drawn.length * partSize, rest = new THREE.Matrix4(), middle = new THREE.Vector3(), spot = new THREE.Matrix4();
+    const middles = this.middles ??= drawn.map(({ source: { vertices } }) => {
+      const box = new THREE.Box3();
+      for (let i = 0; i < vertices.length; i += 6) box.expandByPoint(middle.fromArray(vertices, i));
+      return box.getCenter(new THREE.Vector3());
+    });
+    const flights = drawn.map((node, part) => isLoose(node.name) ? throwPiece(Math.max(0, middle.copy(middles[part]).applyMatrix4(this.findNode(this.nodes.indexOf(node), start, rest)).y)) : null);
+    for (let frame = start; frame < this.frameCount; frame++) {
+      const age = frame - start;
+      data.copyWithin(frame * frameSize, this.inFile(frame) * frameSize, (this.inFile(frame) + 1) * frameSize);
+      flights.forEach((flight, part) => {
+        const at = frame * frameSize + part * partSize, VISIBLE = at + 15;
+        if (age >= (flight ? flight.life : length)) { data[VISIBLE] = 0; return; }
+        if (!flight) return;
+        const way = flight.ways[age];
+        this.findNode(this.nodes.indexOf(drawn[part]), start, rest);
+        middle.copy(middles[part]).applyMatrix4(rest);
+        rest.premultiply(spot.makeTranslation(-middle.x, -middle.y, -middle.z)).premultiply(flight.turns[age]).premultiply(spot.makeTranslation(middle.x + way.x, middle.y + way.y, middle.z + way.z));
+        const m = rest.elements;
+        for (let row = 0; row < 3; row++) for (let column = 0; column < 4; column++) data[at + row * 4 + column] = m[column * 4 + row];
+      });
+    }
+  }
+  /** Of each part, in its own room; kept, because the shapes are given away once the graphics card has them */
+  private middles: THREE.Vector3[] | null = null;
 
   private measure(drawn: ModelNode[], positions: number[], parts: number[]): void {
     const matrices = drawn.map(node => this.findNode(this.nodes.indexOf(node), this.clip('Stationary', 'Idle 0')?.start ?? 0, new THREE.Matrix4()));
@@ -448,9 +497,15 @@ function textureNames(data: Uint8Array): string[] {
   return text.split(TEXTURE_BREAK).map(name => name.replace(/[\x00-\x1f]/g, '')).filter(Boolean);
 }
 
+const keyOf = (files: readonly string[]): string => files.join('|').toLowerCase();
+
+/** These will be asked for soon, each by its files as loadModel has them. */
+export const expectModels = (wanted: readonly (readonly string[])[]): Promise<void> =>
+  fetchModelsAhead(wanted.filter(files => !models.has(keyOf(files))), file => textureNames(textureDataOf(file)));
+
 /** The first of these files that exists, ready to be drawn. The same names give the same model. */
 export function loadModel(...files: string[]): Promise<OriginalModel | null> {
-  const key = files.join('|').toLowerCase();
+  const key = keyOf(files);
   let model = models.get(key);
   if (!model) {
     model = openModel(...files).then(async xbf => {

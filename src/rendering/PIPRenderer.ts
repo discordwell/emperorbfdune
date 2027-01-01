@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { placeCamera } from './SceneManager';
+import { placeCamera, setLens, USUAL_ROTATION } from './SceneManager';
 
 const WIDTH = 200, HEIGHT = 150, MARGIN = 8;
 const MIN_ZOOM = 20, MAX_ZOOM = 200;
@@ -13,17 +13,17 @@ export class PIPRenderer {
   private readonly camera = new THREE.PerspectiveCamera(40, WIDTH / HEIGHT, 2, 600);
   private readonly cameraTarget = new THREE.Vector3(55, 0, 55);
   private distance = 40;
-  private rotation = Math.PI;
+  private rotation = USUAL_ROTATION;
   private isOpen = false;
   private mapWidth = 256;
   private mapDepth = 256;
   private groundAt: (x: number, z: number) => number = () => 0;
+  private isKnown: (x: number, z: number) => boolean = () => true;
   private readonly frame = document.createElement('div');
 
   constructor() {
+    setLens(this.camera, WIDTH / HEIGHT);
     this.frame.id = 'pip-viewport';
-    this.frame.style.width = `${WIDTH}px`;
-    this.frame.style.height = `${HEIGHT}px`;
     document.getElementById('ui-overlay')?.append(this.frame);
   }
 
@@ -31,6 +31,7 @@ export class PIPRenderer {
 
   setMapBounds(width: number, depth: number): void { this.mapWidth = width; this.mapDepth = depth; }
   setGround(groundAt: (x: number, z: number) => number): void { this.groundAt = groundAt; }
+  setShroud(isKnown: (x: number, z: number) => boolean): void { this.isKnown = isKnown; }
 
   show(): void { this.isOpen = true; this.restorePicture(); }
   release(): void { this.isOpen = false; this.restorePicture(); }
@@ -51,17 +52,20 @@ export class PIPRenderer {
   getCameraRotation(): number { return this.rotation; }
   setRotation(rotation: number): void { this.rotation = rotation; }
 
-  /** After the large picture, into the same canvas. */
+  /** After the large picture, into the same canvas. Not while it would show nothing but the shroud: scripts open it before anybody has come. */
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene): void {
     if (!this.isOpen) return;
+    const isDark = !this.isKnown(this.cameraTarget.x, this.cameraTarget.z);
+    this.frame.style.visibility = isDark ? 'hidden' : '';
+    if (isDark) return;
     this.cameraTarget.y = Math.max(0, this.groundAt(this.cameraTarget.x, this.cameraTarget.z));
     placeCamera(this.camera, this.cameraTarget, this.distance, this.rotation);
 
-    const size = renderer.getSize(new THREE.Vector2()), { right, top } = this.place(), x = size.x - right - WIDTH, y = size.y - top - HEIGHT;
+    const size = renderer.getSize(new THREE.Vector2()), { right, top, width, height } = this.place(), x = size.x - right - width, y = size.y - top - height;
     const viewport = renderer.getViewport(new THREE.Vector4());
     renderer.setScissorTest(true);
-    renderer.setViewport(x, y, WIDTH, HEIGHT);
-    renderer.setScissor(x, y, WIDTH, HEIGHT);
+    renderer.setViewport(x, y, width, height);
+    renderer.setScissor(x, y, width, height);
     renderer.clearDepth();
     renderer.render(scene, this.camera);
     renderer.setScissorTest(false);
@@ -69,24 +73,33 @@ export class PIPRenderer {
   }
 
   /**
-   * Puts the frame, and says where it is from the right and from above: beside the column of controls, and there under the
-   * money when that stands outside of it; on an upright phone, which has no column, under the radar.
+   * Puts the frame, and says where it is from the right and from above: beside the column of controls with all that stands
+   * in front of it; on an upright phone, which has no column, under the radar and as wide as it, so that the messages
+   * beside it stay free.
    */
-  private place(): { right: number; top: number } {
+  private place(): { right: number; top: number; width: number; height: number } {
     const of = (id: string): DOMRect | null => {
       const box = document.getElementById(id)?.getBoundingClientRect();
       return box && box.width > 0 ? box : null;
     };
-    const column = of('sidebar'), purse = of('purse'), radar = of('minimap-container'), weapon = of('palace-weapon');
-    let right = MARGIN * 2, top = MARGIN;
+    const column = of('sidebar'), radar = of('minimap-container');
+    let right = MARGIN * 2, top = MARGIN, width = WIDTH;
     if (column && column.left > innerWidth / 3) {
-      const left = Math.min(column.left, radar && radar.left > innerWidth / 3 ? radar.left : Infinity);
-      right += innerWidth - left;
-      if (purse && purse.right <= left) top += purse.bottom;
-    } else if (radar) top += Math.max(radar.bottom, weapon?.bottom ?? 0);
+      right += innerWidth - Math.min(...['sidebar', 'grid', 'minimap-container', 'purse', 'power-status', 'clock'].map(id => of(id)?.left ?? Infinity).filter(left => left > innerWidth / 3));
+      // The messages may become as wide as their box allows
+      const feed = document.getElementById('feed');
+      if (feed) width = Math.min(WIDTH, innerWidth - right - feed.offsetLeft - parseFloat(getComputedStyle(feed).maxWidth) - MARGIN);
+    } else if (radar) {
+      top += Math.max(radar.bottom, of('palace-weapon')?.bottom ?? 0);
+      right = innerWidth - radar.right;
+      width = radar.width;
+    }
+    const height = width * HEIGHT / WIDTH;
     this.frame.style.right = `${right}px`;
     this.frame.style.top = `${top}px`;
-    return { right, top };
+    this.frame.style.width = `${width}px`;
+    this.frame.style.height = `${height}px`;
+    return { right, top, width, height };
   }
 
   dispose(): void { this.frame.remove(); }

@@ -1,7 +1,7 @@
 /**
  * While a mission shows a scene the player only watches: no selecting, no
  * orders, no keys, no side bar. The script is never cut short, but a click or
- * Escape lets the scene run faster until it is over.
+ * Escape lets the scene run faster until it is over. Those of the lesson end at once.
  */
 import type { GameContext } from '../core/GameContext';
 
@@ -17,13 +17,17 @@ export function watchMissionFilms(ctx: GameContext): void {
     event.stopImmediatePropagation();
     if (event instanceof KeyboardEvent && !['Escape', ' ', 'Enter'].includes(event.key)) return;
     if (event.cancelable) event.preventDefault();
-    if (event.type === 'click' || event.type === 'keydown') game.setSpeed(FAST);
+    if (event.type !== 'click' && event.type !== 'keydown') return;
+    // A script must run to its end, the lesson need not
+    if (ctx.mission?.teacher) ctx.mission.teacher.skip();
+    else game.setSpeed(FAST);
   };
 
   report.onFilm = begins => {
     if (begins === on) return;
     on = begins;
     document.body.classList.toggle('mission-film', begins);
+    document.body.classList.toggle('lesson-film', begins && !!ctx.mission?.teacher);
     // A loaded battle may stand in the middle of a scene, and may have been saved while it ran fast
     if (begins) speed = game.getSpeed() === FAST ? 1 : game.getSpeed();
     game.setSpeed(begins ? 1 : speed);

@@ -6,7 +6,7 @@ const T = (f, a) => p.evaluate(f, a);
 const wait = async ms => { await p.waitForTimeout(ms); await T(() => T.step()); };
 const right = async (x, y) => { await p.mouse.move(x, y); await wait(80); await p.mouse.click(x, y, { button: 'right' }); await wait(60); };
 // The left button orders, as in 2001
-await T(()=>{ const c=ctx.scene.cameraTarget; window.HOME={x:c.x,z:c.z}; window.U=[spawnUnit('ATMongoose',0,c.x-8,c.z+20), spawnUnit('ATInfantry',0,c.x-2,c.z+20), spawnUnit('ATAPC',0,c.x+6,c.z+22)]; ctx.scene.snapTo(c.x,c.z+10); ctx.commandManager.leftOrders=true; }); await wait(900);
+await T(()=>{ const c=ctx.scene.cameraTarget; window.HOME={x:c.x,z:c.z}; window.U=[spawnUnit('ATMongoose',0,c.x-8,c.z+20), spawnUnit('ATInfantry',0,c.x-2,c.z+20), spawnUnit('ATAPC',0,c.x+6,c.z+22)]; ctx.scene.snapTo(c.x,c.z+10); ctx.commandManager.leftOrders=true; }); await p.waitForFunction(()=>U.every(e=>T.at(e))); await wait(300);
 let q=await T(()=>T.at(U[1])); await p.mouse.click(q.x,q.y); await wait(50); check('left selects', (await T(()=>T.sel())).join()==='ATInfantry');
 q=await T(()=>T.at(U[2])); await p.mouse.click(q.x,q.y); await T(()=>T.step()); check('left on the transport boards', await T(()=>ctx.commands.routeOf(U[1])?.type)==='enter');
 q=await T(()=>T.at(U[0])); await p.mouse.click(q.x,q.y); await wait(50); check('left on another chooses it', (await T(()=>T.sel())).join()==='ATMongoose');

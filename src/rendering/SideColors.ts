@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { HOSTILE } from '../simulation/Diplomacy';
+import { HOSTILE, PLAYER } from '../simulation/Diplomacy';
 
 /** The original's own colours, Side (0) to (10) in ArtIni.txt. Mission scripts name them by their number. */
 const COLORS = ['#0085e2', '#af2416', '#92fdca', '#ff7919', '#40ff00', '#7f48bd', '#fff06a', '#ffa3e0', '#0000ff', '#ff0000', '#00ff00'];
@@ -22,9 +22,21 @@ export function setSideColors(housePrefixes: readonly string[], scripts: Readonl
   lastPaints.length = 0;
 }
 
+/** Two blues, two reds and two greens that one cannot tell apart on the radar */
+const SAME = new Map([[COLORS[8], COLORS[0]], [COLORS[9], COLORS[1]], [COLORS[10], COLORS[4]]]);
+const look = (color: string): string => SAME.get(color) ?? color;
+
+/** One that neither a house nor the script has given to anybody; the same each time. */
+function freeColor(side: number): string {
+  const taken = new Set([...ofPlayer, ...[...ofScript.values()].map(given => COLORS[given])].map(look)), free = COLORS.filter(color => !taken.has(look(color)));
+  return free[side % Math.max(1, free.length)] ?? '#ffffff';
+}
+
 /** For the screen: "#0085e2". */
 export function sideColor(side: number): string {
   const given = ofScript.get(side);
+  // The sides of scripts are red unless they say otherwise, and so is a Harkonnen
+  if (given !== undefined && side !== PLAYER && look(COLORS[given]) === look(ofPlayer[PLAYER])) return freeColor(side);
   return given !== undefined ? COLORS[given] ?? NOBODY : ofPlayer[side] ?? (side >= HOSTILE ? NOBODY : COLORS[6]);
 }
 

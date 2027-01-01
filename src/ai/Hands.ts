@@ -1,5 +1,5 @@
 import type { GameContext } from '../core/GameContext';
-import { AttackTarget, Body, MoveTarget, Position } from '../core/ECS';
+import { AttackTarget, MoveTarget, Position } from '../core/ECS';
 import { use } from '../simulation/abilities';
 
 /** The orders a computer player gives. The same ones a person gives with the mouse. */
@@ -30,11 +30,10 @@ export class Hands {
   }
 
   /** Kindjals, mortars and Kobras set their big gun up as soon as it reaches the target, and fire from there. */
-  aim(eids: number[], target: number, reach: (eid: number) => [number, number]): void {
+  aim(eids: number[], target: number): void {
     const { combatSystem } = this.ctx, others: number[] = [];
     for (const eid of eids) {
-      const [near, far] = reach(eid), gap = this.distance(eid, Position.x[target], Position.z[target]) - (Body.radius[target] || 0);
-      if (far > near && gap > near && gap < far && !combatSystem.isDeployed(eid)) this.setUp(eid);
+      if (!combatSystem.isDeployed(eid) && !combatSystem.inReach(eid, target) && combatSystem.inReach(eid, target, true)) this.setUp(eid);
       else others.push(eid);
     }
     this.attack(others, target);

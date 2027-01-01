@@ -28,7 +28,8 @@ export async function enter(b, { house='AT', map='M1', foes='HK', viewport={widt
       name: e => (ctx.commands.unitDef(e) ?? ctx.commands.buildingDef(e))?.name,
       mine: () => [...r.unitQuery(w())].filter(e=>r.Owner.playerId[e]===0 && r.Health.current[e]>0),
       sel: () => ctx.selectionManager.getSelectedEntities().map(e=>T.name(e)),
-      at: e => { const q=ctx.picker.toScreen(e); return q && {x:q.x,y:q.y}; },
+      // Nowhere until its model has come and been drawn once
+      at: e => { const q=ctx.unitRenderer.isShown(e) ? ctx.picker.toScreen(e) : null; return q && {x:q.x,y:q.y}; },
       ground: (x,z) => { const c=ctx.scene; const v=c.cameraTarget.clone(); v.set(x, ctx.terrain.getHeightAt(x,z), z); v.project(c.camera); return {x:(v.x+1)/2*innerWidth,y:(1-v.y)/2*innerHeight}; },
       run: n => { ctx.game.paused=true; for(let i=0;i<n;i++) ctx.game.tick(); ctx.game.paused=false; ctx.game.lastTime=performance.now(); },
       // Orders take effect with the next step
@@ -48,7 +49,7 @@ export async function enter(b, { house='AT', map='M1', foes='HK', viewport={widt
     };
     // The scripts count on +z being nearer, on a few hundred pixels being a base, and from a place beside the yard
     ctx.scene.setRotation(0);
-    ctx.scene.setZoom(50);
+    ctx.scene.setZoom(62);
     const yard = [...r.buildingQuery(w())].find(e => r.Owner.playerId[e] === 0 && ctx.commands.isYard(e));
     if (yard !== undefined) ctx.scene.snapTo(r.Position.x[yard] + 5, r.Position.z[yard] - 1);
     T.quick(true);

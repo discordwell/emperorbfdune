@@ -10,9 +10,10 @@ describe('the automatic choice of graphics', () => {
   let hidden: () => void;
   let isLoading: boolean;
   beforeEach(() => {
-    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
+    const kept = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) });
     vi.stubGlobal('navigator', { webdriver: false });
-    vi.stubGlobal('window', { devicePixelRatio: 1 });
+    vi.stubGlobal('window', { devicePixelRatio: 1, innerWidth: 1920, innerHeight: 1080 });
     vi.stubGlobal('document', { addEventListener: (_: string, heard: () => void) => { hidden = heard; } });
     isLoading = false;
   });
@@ -63,6 +64,13 @@ describe('the automatic choice of graphics', () => {
       quality.frame(600, 0.005);
     }
     expect(quality.now).toBe(0);
+  });
+
+  it('begins the next battle on the same screen with what it has found, and on a larger one anew', () => {
+    run(start(), { card: 27, script: 5 }, 8);
+    expect(start().now).toBe(2);
+    window.innerWidth = 3840;
+    expect(start().now).toBe(0);
   });
 
   it('leaves a screen of 50 pictures a second alone', () => expect(run(start(), { card: 9, script: 5, hz: 50 }, 30)).toBe(0));

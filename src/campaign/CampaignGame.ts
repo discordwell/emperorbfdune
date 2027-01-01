@@ -112,7 +112,7 @@ export interface TerritoryView {
   /** A line about the territory when something is known of it */
   about: StoryText | null;
   /** The side houses that line speaks of, and how they stand to the player there */
-  people: { house: SideHouse; stance: Stance }[];
+  people: { house: SideHouse; stance: Stance; /** Their house is the player's ally already */ isAlly: boolean }[];
   /** Whom a battle here makes the player's friends, and whom it costs him, won or lost */
   friendsGained: SideHouse[];
   friendsLost: SideHouse[];
@@ -137,8 +137,10 @@ export interface CampaignView {
   turn: House;
   /** What the player can build in battle */
   tech: number;
-  /** The next territory the player takes lets him build something new */
-  captureBringsTech: boolean;
+  /** What he can build after the next territory he takes */
+  techAfterCapture: number;
+  /** Kinds of units he has had in his battles */
+  commanded: string[];
   friends: SideHouse[];
   lostBattles: number;
   /** Lost battles at which the campaign is over; null when this phase has no such number */
@@ -210,7 +212,7 @@ export class CampaignGame implements CampaignRules {
       territories: TERRITORIES.map(id => ({
         owner: firstOwner(id), storm: false, untouched: true, scarred: false, script: null, life: 0, temper: { style: 1, strength: 1 }, buildings: [],
       })),
-      dealt: [], friends: [], armies: [], armiesRaised: 0, stages: [], fighting: null,
+      dealt: [], friends: [], commanded: [], armies: [], armiesRaised: 0, stages: [], fighting: null,
     });
     game.goOn();
     return game;
@@ -220,7 +222,8 @@ export class CampaignGame implements CampaignRules {
     if (typeof saved !== 'object' || saved === null || (saved as CampaignState).version !== 1) {
       throw new Error('This is not a saved campaign of this version');
     }
-    return new CampaignGame(copyOf(saved as CampaignState));
+    // Campaigns from before the kinds of units were kept
+    return new CampaignGame({ ...copyOf(saved as CampaignState), commanded: (saved as Partial<CampaignState>).commanded ?? [] });
   }
 
   save(): CampaignState {
@@ -258,7 +261,8 @@ export class CampaignGame implements CampaignRules {
       chapter: chapterName(s.phase),
       turn: turnOrder(s.house)[s.turn],
       tech: battleTech(s, 'player'),
-      captureBringsTech: this.captureBringsTech(),
+      techAfterCapture: this.techAfterCapture(),
+      commanded: [...s.commanded],
       friends: [...s.friends],
       lostBattles: s.lost,
       lostBattlesAllowed: s.phase === 3 ? this.profile.lostBattles : null,
@@ -278,11 +282,11 @@ export class CampaignGame implements CampaignRules {
     };
   }
 
-  private captureBringsTech(): boolean {
+  private techAfterCapture(): number {
     const { tech, captured } = this.state;
     const next = TECH_STEPS[tech];
-    return !!next && 'captured' in next && captured + 1 >= next.captured
-      && battleTech({ ...this.state, tech: tech + 1 }, 'player') > battleTech(this.state, 'player');
+    const brings = !!next && 'captured' in next && captured + 1 >= next.captured;
+    return battleTech({ ...this.state, tech: brings ? tech + 1 : tech }, 'player');
   }
 
   private peopleOf(id: number): Pick<TerritoryView, 'people' | 'friendsGained' | 'friendsLost'> {
@@ -291,7 +295,7 @@ export class CampaignGame implements CampaignRules {
     const { people = {}, friends } = missionScript(script);
     const known = this.state.friends;
     return {
-      people: SIDE_HOUSES.flatMap(house => (people[house] ? [{ house, stance: people[house] }] : [])),
+      people: SIDE_HOUSES.flatMap(house => (people[house] ? [{ house, stance: people[house], isAlly: known.includes(house) }] : [])),
       friendsGained: SIDE_HOUSES.filter(house => friends[house] === 1 && !known.includes(house)),
       friendsLost: SIDE_HOUSES.filter(house => friends[house] === -1 && known.includes(house)),
     };
@@ -552,6 +556,7 @@ export class CampaignGame implements CampaignRules {
     attacked = false,
   ): void {
     const { title, ...known } = changes;
+    this.state.commanded = [...new Set([...this.state.commanded, ...result.commanded ?? []])];
     const played = script ? missionScript(script) : null;
     const outcome = attacked ? (result.won ? 'ResultsWonTerritory' : 'ResultsRepelled') : (result.won ? 'ResultsHeldTerritory' : 'ResultsLostTerritory');
     this.state.stages = [{

@@ -11,6 +11,8 @@ import { SelectionBox } from './SelectionBox';
 const STEADY = 6;
 /** A right click may be hasty and slip; only after this many ms it becomes a drag. */
 const SLIP_TIME = 180;
+/** ms between the two halves of a double click */
+const TWICE = 400;
 const CURSOR_EVERY = 60;
 /** What a click on one's own can mean besides choosing it */
 const FOR_OWN: Cursor[] = ['enter', 'repair', 'deploy', 'guard', 'forceFire'];
@@ -19,11 +21,12 @@ const heldIn = (e: MouseEvent): Held => ({ shift: e.shiftKey, ctrl: e.ctrlKey ||
 
 /** Left selects, right orders. Listens on the picture of the map only, so that a click on a panel stays there. */
 export class MouseControls {
-  private left: { x: number; y: number; boxing: boolean } | null = null;
+  private left: { x: number; y: number; boxing: boolean; onNews?: boolean } | null = null;
   private right: { x: number; y: number; time: number; dragging: boolean } | null = null;
   private at: { x: number; y: number; held: Held } | null = null;
   private dragging = false;
   private cursorTime = 0;
+  private chosenAt = -TWICE;
   private readonly box = new SelectionBox();
 
   constructor(
@@ -36,6 +39,7 @@ export class MouseControls {
     private tip: Hover,
   ) {
     canvas.addEventListener('pointerdown', this.onDown);
+    window.addEventListener('pointerdown', this.onNews, true);
     window.addEventListener('pointermove', this.onMove);
     window.addEventListener('pointerup', this.onUp);
     canvas.addEventListener('dblclick', this.onDouble);
@@ -92,6 +96,12 @@ export class MouseControls {
     if (e.button === 2) this.right = { x: e.clientX, y: e.clientY, time: e.timeStamp, dragging: false };
   };
 
+  /** The news stand where people begin to draw a box. Only a press without a way belongs to a line of them. */
+  private onNews = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch' || e.button !== 0 || !(e.target as Element).closest?.('#feed')) return;
+    if (!this.placement.isActive() && !this.command.getMode() && this.selection.isEnabled()) this.left = { x: e.clientX, y: e.clientY, boxing: false, onNews: true };
+  };
+
   private leftDown(e: PointerEvent): void {
     if (this.placement.isActive()) {
       if (this.placement.describe()!.line !== null || !this.isOwnUnit(e.clientX, e.clientY)) {
@@ -122,7 +132,7 @@ export class MouseControls {
       this.right = null;
     }
     this.dragging = both || (e.buttons & 4) !== 0;
-    if (both || ((e.buttons & 4) && e.shiftKey)) this.camera.turn((e.clientX - from.x) * 0.006);
+    if (both || ((e.buttons & 4) && e.shiftKey)) this.camera.turn((e.clientX - from.x) * 0.006, (e.clientY - from.y) * 0.004);
     else if (e.buttons & 4) this.camera.drag(from.x, from.y, e.clientX, e.clientY);
     if (this.left && (this.left.boxing || Math.hypot(e.clientX - this.left.x, e.clientY - this.left.y) > STEADY)) {
       this.left.boxing = true;
@@ -147,7 +157,8 @@ export class MouseControls {
     if (right && !right.dragging) this.rightClick(e);
   };
 
-  private selectWith(left: { x: number; y: number; boxing: boolean }, e: PointerEvent): void {
+  private selectWith(left: { x: number; y: number; boxing: boolean; onNews?: boolean }, e: PointerEvent): void {
+    if (left.onNews && !left.boxing) return;
     const { shift, ctrl } = heldIn(e);
     if (left.boxing) {
       const found = this.picker.inside(this.box.rect(left.x, left.y, e.clientX, e.clientY), this.command.player);
@@ -161,6 +172,7 @@ export class MouseControls {
       if (!shift) this.selection.clear();
       return;
     }
+    this.chosenAt = e.timeStamp;
     if (ctrl) this.selection.selectKind([under], false);
     else if (shift) this.selection.toggle([under]);
     else this.selection.select([under]);
@@ -174,6 +186,8 @@ export class MouseControls {
   /** A click on one's own units chooses them, unless they can be boarded or are to be used. */
   private orderWithLeft(under: number | null, e: PointerEvent): boolean {
     const intent = this.command.intentAt(e.clientX, e.clientY, heldIn(e), under);
+    // A double click wants all of its kind, and not that the first one deploys
+    if (intent.cursor === 'deploy' && e.timeStamp - this.chosenAt < TWICE) return true;
     if (intent.orders.length === 0 || (this.selection.canSelect(under) && !FOR_OWN.includes(intent.cursor))) return false;
     return this.command.carryOut(intent, heldIn(e));
   }

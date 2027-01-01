@@ -4,6 +4,7 @@ import { getShortName } from '../config/DisplayNames';
 import { opens } from '../config/Purpose';
 import { EventBus } from '../core/EventBus';
 import { canPayUpgrade, orderUpgrade } from '../input/BaseControls';
+import { ATTACK_ON_THE_WAY, ROUTE } from '../input/Intent';
 import { sellPrice } from '../simulation/Deaths';
 import { HarvesterState } from '../simulation/HarvestSystem';
 import { MessageFeed, weightOf } from './MessageFeed';
@@ -11,6 +12,7 @@ import { actsOf, statusOf } from './acts';
 import { button, el } from './dom';
 import { glyph, type GlyphName } from './glyphs';
 import { byFinger } from './hand';
+import { isCompact } from './layout';
 import { explain, keyLine, tooltip } from './Tooltip';
 
 const RANKS = ['', 'Veteran', 'Elite', 'Heroic'];
@@ -24,9 +26,13 @@ const AT_WORK: Record<number, string> = {
 const PLAYER = 0;
 /** ms in which "Sure?" waits for the second press */
 const SURE = 3000;
+/** On a phone so many orders stand in the row, the rest behind "More" */
+const IN_ROW = 4;
+/** So many pictures of who is aboard, or what is in work */
+const INSIDE = 6;
 
 /** `key` is the letter on the keyboard, `hint` says in a few words what will happen, or why not. */
-interface Action { id: string; label: string; icon: GlyphName; run: () => void; key?: string; hint?: string; on?: boolean; sure?: boolean; disabled?: boolean }
+interface Action { id: string; label: string; icon: GlyphName; run: () => void; key?: string; hint?: string; on?: boolean; sure?: boolean; disabled?: boolean; /** On a phone behind "More" */ isRare?: boolean }
 
 const click = (): void => EventBus.emit('ui:sound', { cue: 'click' });
 
@@ -38,6 +44,7 @@ export class SelectionPanel {
   private signature = '';
   /** The button that was pressed once and asks whether one is sure */
   private asking: { id: string; until: number } | null = null;
+  private isUnfolded = false;
 
   constructor(private ctx: GameContext) {
     EventBus.on('unit:selected', ({ entityIds }) => this.show(entityIds));
@@ -53,6 +60,7 @@ export class SelectionPanel {
   private show(eids: number[]): void {
     this.selected = eids;
     this.asking = null;
+    this.isUnfolded = false;
     this.render();
   }
 
@@ -75,17 +83,57 @@ export class SelectionPanel {
       const type = this.typeOf(eid);
       kinds.set(type, [...(kinds.get(type) ?? []), eid]);
     }
-    const lines = alive.length === 1 ? this.lines(alive[0]) : { note: '', detail: `${alive.length} selected` };
+    if (!isCompact() && byFinger()) actions.push(this.letGo());
+    const lines = alive.length === 1 ? this.lines(alive[0]) : { note: '', detail: isCompact() ? String(alive.length) : `${alive.length} selected` };
     // Buttons that are rebuilt under a finger swallow the press, so only what differs is drawn anew
-    const signature = [...kinds].map(([type, list]) => `${type}${list.length}`).join() + JSON.stringify(actions.map(({ run: _, ...a }) => a)) + lines.note;
+    const inside = alive.length === 1 ? this.inside(alive[0]) : [];
+    const signature = [...kinds].map(([type, list]) => `${type}${list.length}`).join() + JSON.stringify(actions.map(({ run: _, ...a }) => a)) + lines.note
+      + inside.map(({ type }) => type).join() + isCompact() + this.isUnfolded;
     if (signature !== this.signature) {
       this.signature = signature;
       tooltip.get().hide(this.container);
-      this.container.replaceChildren(alive.length === 1 ? this.single(alive[0], lines.note) : this.group(kinds), el('div', 'sel-acts', actions.map((a) => this.actButton(a))));
+      const who = [alive.length === 1 ? this.single(alive[0], lines.note) : this.group(kinds), inside.length > 0 && el('div', 'sel-inside', inside.map(({ type }) => this.small(type)))];
+      this.container.replaceChildren(...isCompact() ? this.inRow(who, actions) : [el('div', 'sel-who', who), el('div', 'sel-acts', actions.map((a) => this.actButton(a)))]);
     }
+    this.container.querySelectorAll<HTMLElement>('.sel-inside .done').forEach((clock, i) => clock.style.setProperty('--done', `${Math.round((inside[i]?.progress ?? 1) * 100)}%`));
     this.meters(alive.length === 1 ? [[alive[0]]] : [...kinds.values()].sort((a, b) => b.length - a.length));
     const detail = this.container.querySelector<HTMLElement>('.sel-line');
     if (detail && detail.textContent !== lines.detail) detail.textContent = lines.detail;
+  }
+
+  /** On a phone everything stands in one row at the thumb, and what is seldom used opens over it. What cannot be done now keeps its place: none may come under the finger that means another. */
+  private inRow(who: (HTMLElement | false)[], actions: Action[]): HTMLElement[] {
+    const isAll = actions.length <= IN_ROW + 1, row = isAll ? actions : actions.filter(({ isRare }) => !isRare).slice(0, IN_ROW), rest = actions.filter((action) => !row.includes(action));
+    const more: Action = { id: 'more', label: 'More', icon: 'more', on: this.isUnfolded, run: () => { click(); this.isUnfolded = !this.isUnfolded; } };
+    const line = el('div', 'sel-row', [el('div', 'sel-who', who), el('div', 'sel-acts', [...row, ...rest.length > 0 ? [more] : [], this.letGo()].map((a) => this.actButton(a)))]);
+    return this.isUnfolded && rest.length > 0 ? [el('div', 'sel-acts', rest.map((a) => this.actButton(a))), line] : [line];
+  }
+
+  /** A finger on empty ground sends them there, so letting go has a button of its own. */
+  private letGo(): Action {
+    const { selectionManager, commandManager } = this.ctx;
+    return { id: 'letGo', label: 'Let go', icon: 'close', run: () => { click(); commandManager.setMode(null); selectionManager.clear(); } };
+  }
+
+  /** Who is aboard, or what this building makes, the first one with its clock. */
+  private inside(eid: number): { type: string; progress?: number }[] {
+    const { commands, specials, productionSystem, gameRules } = this.ctx, building = commands.buildingDef(eid);
+    if (!building) return (specials.passengers.get(eid) ?? []).slice(0, INSIDE).map((one) => ({ type: this.typeOf(one) }));
+    if (commands.isYard(eid)) return this.inWork(productionSystem.getQueue(PLAYER, true));
+    const own = (one: { typeName: string }): boolean => { const def = gameRules.units.get(one.typeName); return def?.primaryBuilding === building.name || def?.primaryBuildingAlts.includes(building.name) === true; };
+    return this.inWork([...productionSystem.getQueue(PLAYER, false, 'infantry').filter(own), ...productionSystem.getQueue(PLAYER, false, 'vehicle').filter(own)]);
+  }
+
+  private inWork(queue: readonly { typeName: string; progress: number }[]): { type: string; progress: number }[] {
+    return queue.slice(0, INSIDE).map(({ typeName, progress }) => ({ type: typeName, progress }));
+  }
+
+  private small(type: string): HTMLElement {
+    const grey = el('div', 'pic'), lit = el('div', 'pic done');
+    for (const picture of [grey, lit]) this.ctx.pictures.apply(type, picture);
+    const node = el('div', 'small', [grey, lit]);
+    node.setAttribute('aria-label', getShortName(type));
+    return node;
   }
 
   private actButton({ id, label, icon, run, key, hint, on, sure, disabled = false }: Action): HTMLElement {
@@ -125,14 +173,14 @@ export class SelectionPanel {
     const { selectionManager, pictures } = this.ctx;
     const tiles = [...kinds].sort((a, b) => b[1].length - a[1].length).slice(0, 8).map(([type, list]) => {
       const tile = button('kind', `<span class="who">${getShortName(type)}</span><span class="n lift">${list.length}</span><div class="meter"><i></i></div>`, (e) => {
-        selectionManager.select(e.ctrlKey || e.metaKey ? this.selected.filter((eid) => !list.includes(eid)) : list);
+        selectionManager.select(e.shiftKey || e.ctrlKey || e.metaKey ? this.selected.filter((eid) => !list.includes(eid)) : list);
       });
       tile.setAttribute('aria-label', `${list.length} ${getShortName(type)}`);
-      explain(tile, () => `<b>${getShortName(type)}</b><div class="row"><span>${byFinger() ? 'Tap: only these' : 'Click: only these. Ctrl: without these'}</span></div>`, 'above');
+      explain(tile, () => `<b>${getShortName(type)}</b><div class="row"><span>${byFinger() ? 'Tap: only these' : 'Click: only these. Shift: without these'}</span></div>`, 'above');
       pictures.apply(type, tile);
       return tile;
     });
-    return el('div', '', [el('div', 'kinds', tiles), el('div', 'sel-line')]);
+    return el('div', 'sel-many', [el('div', 'kinds', tiles), el('div', 'sel-line')]);
   }
 
   private lines(eid: number): { note: string; detail: string } {
@@ -154,7 +202,7 @@ export class SelectionPanel {
     const upgrade = building && productionSystem.getUpgradeProgress(PLAYER, building.name);
     if (upgrade) parts.push(`Upgrading ${Math.round(upgrade.progress * 100)}%`);
     const rank = hasComponent(world, Veterancy, eid) ? Veterancy.rank[eid] : 0;
-    return { note: RANKS[rank] || (building && productionSystem.isUpgraded(PLAYER, building.name) ? 'Upgraded' : ''), detail: parts.join(' · ') };
+    return { note: RANKS[rank] || (building && productionSystem.isUpgraded(PLAYER, building.name) ? 'Upgraded' : ''), detail: parts.join(', ') };
   }
 
   // --- What it can do ----------------------------------------------------------------
@@ -207,25 +255,37 @@ export class SelectionPanel {
     const { game, commands, commandManager, combatSystem, specials } = this.ctx;
     const world = game.getWorld(), mode = commandManager.getMode()?.kind;
     const acts = actsOf(this.ctx, eids);
-    const actions: Action[] = acts.map((act, i) => ({
-      id: act.id, label: act.isOn && act.back ? act.back : act.label, icon: act.icon, hint: act.problem || (act.isOn ? '' : act.hint),
-      key: i === 0 ? 'D' : undefined, on: act.isOn, disabled: act.problem !== '', run: () => commandManager.act(act.eids),
-    }));
+    const actions: Action[] = acts.map((act, i) => {
+      const run = (): void => commandManager.act(act.eids);
+      // The Eye in the Sky costs more than all others that end this way, and looks as if one chose a place next
+      const asks = act.id === 'dropBombs' ? this.ifSure(act.id, run) : { run };
+      return {
+        id: act.id, label: 'sure' in asks && asks.sure ? 'Sure?' : act.isOn && act.back ? act.back : act.label, icon: act.icon, hint: act.problem || (act.isOn ? '' : act.hint),
+        key: i === 0 ? 'D' : undefined, on: act.isOn, disabled: act.problem !== '', ...asks,
+      };
+    });
     const hasRoom = eids.some((eid) => { const def = commands.unitDef(eid); return def?.apc && (specials.passengers.get(eid)?.length ?? 0) < def.passengerCapacity; });
     if (hasRoom) actions.push({ id: 'load', label: 'Load', icon: 'infantry', key: 'L', hint: 'Calls soldiers from nearby', run: () => commandManager.callAboard() });
     if (eids.some((eid) => hasComponent(world, Harvester, eid))) actions.push({ id: 'return', label: 'Return', icon: 'coin', key: 'C', hint: 'Unload at the refinery', run: () => commandManager.sendHarvestersHome() });
-    const toggle = (kind: 'patrol' | 'escort' | 'route', label: string) => () => { click(); commandManager.setMode(mode === kind ? null : { kind, label }); };
-    // A finger has no Shift for what comes afterwards
-    if (byFinger()) actions.push({ id: 'route', label: 'Route', icon: 'route', hint: 'Several places one after the other', on: mode === 'route', run: toggle('route', 'Route: choose one place after the other') });
+    const toggle = (kind: 'patrol' | 'escort' | 'route' | 'attackMove', label: string) => () => { click(); commandManager.setMode(mode === kind ? null : { kind, label }); };
+    // A phone has no row of commands under the radar
+    if (isCompact()) {
+      actions.unshift({ id: 'stop', label: 'Stop', icon: 'stop', hint: 'Where they are', run: () => commandManager.tell('stop') });
+      actions.push({ id: 'route', label: 'Route', icon: 'route', isRare: true, hint: 'Several places one after the other', on: mode === 'route', run: toggle('route', ROUTE) });
+    }
     const fighters = eids.filter((eid) => hasComponent(world, UnitType, eid) && commands.isArmed(eid) && !hasComponent(world, Harvester, eid));
     if (fighters.length === 0) return actions;
+    if (isCompact()) {
+      actions.unshift({ id: 'attack', label: 'Attack', icon: 'attack', hint: 'Whatever they meet on the way', on: mode === 'attackMove', run: toggle('attackMove', ATTACK_ON_THE_WAY) });
+      actions.push({ id: 'guard', label: 'Guard', icon: 'guard', isRare: true, hint: 'This place', run: () => commandManager.tell('guard') });
+    }
     actions.push(
-      { id: 'patrol', label: 'Patrol', icon: 'repeat', key: 'P', hint: 'To and fro, fights on the way', on: mode === 'patrol', run: toggle('patrol', 'Patrol: choose where to') },
-      { id: 'escort', label: 'Escort', icon: 'guard', key: 'F', hint: 'Follows a unit and guards it', on: mode === 'escort', run: toggle('escort', 'Escort: choose one of your units') },
-      { id: 'scatter', label: 'Scatter', icon: 'scatter', key: 'X', hint: 'Away from each other, from shells and worms', run: () => commandManager.tell('scatter') },
+      { id: 'patrol', label: 'Patrol', icon: 'repeat', isRare: true, key: 'P', hint: 'To and fro, fights on the way', on: mode === 'patrol', run: toggle('patrol', 'Patrol: choose where to') },
+      { id: 'escort', label: 'Escort', icon: 'guard', isRare: true, key: 'F', hint: 'Follows a unit and guards it', on: mode === 'escort', run: toggle('escort', 'Escort: choose one of your units') },
+      { id: 'scatter', label: 'Scatter', icon: 'scatter', isRare: true, key: 'X', hint: 'Away from each other, from shells and worms', run: () => commandManager.tell('scatter') },
     );
     const stance = combatSystem.getStance(fighters[0]);
-    actions.push({ id: 'stance', label: STANCES[stance] ?? '', icon: 'stance', key: 'V', hint: STANCE_HINTS[stance], run: () => commandManager.nextStance() });
+    actions.push({ id: 'stance', label: STANCES[stance] ?? '', icon: 'stance', isRare: true, key: 'V', hint: STANCE_HINTS[stance], run: () => commandManager.nextStance() });
     return actions;
   }
 }

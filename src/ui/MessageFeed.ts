@@ -67,7 +67,6 @@ export class MessageFeed {
   private readonly states = document.getElementById('states');
   private lines: Line[] = [];
   private readonly held = new Map<string, Line>();
-  private settled: Timer;
 
   tell(message: Message): void {
     if (!this.events) return;
@@ -99,20 +98,16 @@ export class MessageFeed {
     this.lines = this.lines.filter(other => other !== line);
   }
 
-  /** Those below it move up. Where they were takes a press for a moment longer: on the ground it would send the army there. */
+  /** Those below it move up. Where a button was takes a press for a moment longer: on the ground it would send the army there. */
   private takeOut({ node }: Line): void {
-    const { feed } = this;
-    if (feed) {
-      feed.style.minWidth = `${feed.offsetWidth}px`;
-      feed.style.minHeight = `${feed.offsetHeight}px`;
-      feed.classList.add('settles');
-      clearTimeout(this.settled);
-      this.settled = setTimeout(() => {
-        feed.style.minWidth = feed.style.minHeight = '';
-        feed.classList.remove('settles');
-      }, SETTLES);
-    }
+    const { feed } = this, buttons = feed ? [...feed.querySelectorAll('.msg.live')].map(line => line.getBoundingClientRect()) : [];
     node.remove();
+    for (const { left, top, width, height } of buttons) {
+      const shield = el('div', 'shield');
+      Object.assign(shield.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
+      feed!.append(shield);
+      setTimeout(() => shield.remove(), SETTLES);
+    }
   }
 
   /** A line that stands as long as something is so; null when it is over. */
