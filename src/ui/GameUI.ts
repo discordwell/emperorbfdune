@@ -1,5 +1,6 @@
 import './hud.css';
 import type { GameContext } from '../core/GameContext';
+import { PLAYER, WATCHES } from '../core/Me';
 import { EventBus } from '../core/EventBus';
 import { getShortName } from '../config/DisplayNames';
 import { Health } from '../core/ECS';
@@ -12,6 +13,7 @@ import { palaceButton } from './PalaceWeapon';
 import { pauseSign } from './Pause';
 import { fillScreen } from './phone';
 import { guardPresses } from './PressedPlace';
+import { ownSide } from './Sides';
 import { explain, keyLine } from './Tooltip';
 
 const byId = (id: string): HTMLElement => document.getElementById(id)!;
@@ -19,8 +21,8 @@ const click = (): void => EventBus.emit('ui:sound', { cue: 'click' });
 
 /** Builds the display over the battle and keeps it in line with the game. */
 export function setupGameUI(ctx: GameContext, openMenu: () => void): void {
-  setHouseTint(ctx.house.prefix);
-  document.body.classList.toggle('observing', ctx.house.gameMode === 'observer');
+  setHouseTint(ownSide(ctx).prefix);
+  document.body.classList.toggle('observing', WATCHES || ctx.house.gameMode === 'observer');
   fillScreen();
 
   const updates = [commandRow(ctx, openMenu), purse(ctx), powerRing(ctx), groups(ctx), modeLine(ctx), placeBar(ctx), palaceButton(ctx), guideFirstBattle(ctx), pauseSign(ctx)];
@@ -86,7 +88,7 @@ function purse(ctx: GameContext): () => void {
   let ticks = 0;
   let clock = 0;
   return () => {
-    const now = Math.floor(ctx.harvestSystem.getSolaris(0)), leap = ctx.game.getTickCount() - clock;
+    const now = Math.floor(ctx.harvestSystem.getSolaris(PLAYER)), leap = ctx.game.getTickCount() - clock;
     clock += leap;
     // At the start, and when a battle was loaded: nobody has earned or spent that
     if (shown < 0 || leap > 100) { shown = now; before = now; }
@@ -133,7 +135,7 @@ function powerRing(ctx: GameContext): () => void {
   text.append(number);
   text.classList.add('live');
   const tellPower = (): string => {
-    const { produced, consumed } = ctx.productionSystem.getPowerInfo(0);
+    const { produced, consumed } = ctx.productionSystem.getPowerInfo(PLAYER);
     return `<b>Power</b><div class="row"><span>${consumed} used of ${produced} made</span></div>${consumed > produced ? '<div class="no">Too little: building is slow, turrets are off</div>' : ''}<div class="row"><span>Windtraps make it</span></div>`;
   };
   for (const node of [text, ring.querySelector<HTMLElement>('.touchable')!]) explain(node, tellPower, 'column');
@@ -145,7 +147,7 @@ function powerRing(ctx: GameContext): () => void {
   holder.append(compass);
   let shown = 0.5;
   return () => {
-    const { produced, consumed } = ctx.productionSystem.getPowerInfo(0);
+    const { produced, consumed } = ctx.productionSystem.getPowerInfo(PLAYER);
     const share = 0.5 + 0.5 * (produced - consumed) / Math.max(produced, consumed, 1);
     shown += (share - shown) * 0.35;
     const degrees = ARC.low + (ARC.high - ARC.low) * shown;

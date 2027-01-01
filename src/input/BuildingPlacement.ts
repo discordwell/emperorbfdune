@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { GameContext } from '../core/GameContext';
+import { PLAYER } from '../core/Me';
 import type { BuildingDef } from '../config/BuildingDefs';
 import { getShortName } from '../config/DisplayNames';
 import { Health, Owner, Position, unitQuery } from '../core/ECS';
@@ -14,7 +15,6 @@ import { TILE_SIZE } from '../utils/MathUtils';
 import { Sites, inOnePiece } from './Sites';
 
 const ONE_TILE: Footprint = { w: 1, h: 1, body: { x: 0, z: 0, w: 1, h: 1 }, apron: { x: 0, z: 0, w: 0, h: 0 }, cells: new Uint8Array([SOLID]) };
-const PLAYER = 0;
 /** A building goes to the nearest place where it fits, so many tiles beyond its own half; not so far from a finger, which the eye follows */
 const LEASH = 6, FINGER_LEASH = 4;
 /** ms until a map that is not moved any more counts as at rest */
@@ -102,7 +102,7 @@ export class BuildingPlacement {
   waiting(): string[] {
     const list = [...this.ctx.finishedBuildings[PLAYER] ?? []];
     // Those with an order that is not carried out yet do not wait any more
-    const sent = this.ctx.orders.pending.flatMap(({ order }) => order.type === 'place' || order.type === 'wall' || order.type === 'giveBack' ? [order.name] : []);
+    const sent = this.ctx.orders.underway.flatMap(order => order.type === 'place' || order.type === 'wall' || order.type === 'giveBack' ? [order.name] : []);
     for (const name of [...sent, ...(this.hand && !this.hand.isUsed ? [this.hand.typeName] : [])]) {
       const at = list.indexOf(name);
       if (at >= 0) list.splice(at, 1);

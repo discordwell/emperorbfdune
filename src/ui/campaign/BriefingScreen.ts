@@ -46,7 +46,7 @@ export function brief(stage: CampaignStage, view: CampaignView, plan: BattlePlan
         options.defeats ? el('small', '', [`Lost ${options.defeats === 1 ? 'once' : `${options.defeats} times`}.`]) : null])]),
       story, facts(view, plan, enemy), news]);
 
-    const buttons = el('div', 'bottom',
+    const buttons = el('div', 'bottom', stage.guest ? stage.guestRow(stage.guest) :
       [options.back ? menuButton('fe-btn', 'Back', () => answer('back')) : menuButton('fe-btn', 'Main menu', () => answer('menu')),
       options.defeats ? sureButton('fe-btn', 'Give up campaign', 'It ends here. Really?', () => answer('give up')) : null,
       menuButton('btn go', 'Accept', () => answer('accept'))]);

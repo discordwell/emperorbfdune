@@ -1,6 +1,8 @@
 export const TILE_SIZE = 2; // World units per tile
 /** The game's models and ground share one measure: 32 units to a tile. */
 export const MODEL_SCALE = TILE_SIZE / 32;
+/** World units a second for each 1 of `Speed` in rules.txt: it is model units in each of the 25 steps of a second. Proof: docs/UNIT_SPEED.md */
+export const SPEED_SCALE = MODEL_SCALE * 25;
 /** How far the view is from the ground at the original's zoom factor 1.0 (Distance in its CAMERA.INI) */
 export const USUAL_DISTANCE = 1290 * MODEL_SCALE;
 

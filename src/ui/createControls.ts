@@ -1,6 +1,8 @@
 /** What the player sees and presses: the side bar, the panel of the selection, the mouse, keys and fingers. */
 import type { House } from '../campaign/Arrakis';
 import type { GameContext } from '../core/GameContext';
+import { Owner } from '../core/ECS';
+import { PLAYER } from '../core/Me';
 import { connectInput } from '../input/GameInputHandlers';
 import { InputManager } from '../input/InputManager';
 import { SelectionManager } from '../input/SelectionManager';
@@ -16,9 +18,12 @@ import { MissionReport } from './MissionReport';
 import { watchMissionFilms } from './MissionFilm';
 import { watchPlaces } from './PlaceMarks';
 import { watchRetreat } from './RetreatBanner';
+import { ownSide } from './Sides';
 
 /** What a battle of the campaign offers beside fighting it out */
 export interface CampaignControls {
+  /** False for a friend: what becomes of the campaign is not his to say. He only may leave. */
+  readonly isOwn: boolean;
   /** Null while it is not possible */
   readonly retreat: (() => void) | null;
   giveUp(): void;
@@ -44,7 +49,7 @@ export interface Controls {
 }
 
 export function createControls(ctx: GameContext): Controls {
-  const { scene, unitRenderer, game, orders, audioManager, house } = ctx;
+  const { scene, unitRenderer, game, orders, audioManager } = ctx;
   // Whom a mission calls by a name of his own, a general or a ghola, must be led by hand: the whole army took him into the fight
   const goesWithArmy = (eid: number): boolean => ctx.commands.goesWithArmy(eid) && !ctx.missionScriptRunner?.getTooltipForEntity(eid), getWorld = () => game.getWorld();
   const picker = new Picker(scene, unitRenderer, goesWithArmy, eid => ctx.commands.isHauled(eid), getWorld, ctx.crates);
@@ -53,11 +58,14 @@ export function createControls(ctx: GameContext): Controls {
   const controls: Controls = {
     input: new InputManager(scene, picker), selectionManager, commandManager, picker,
     buildingPlacement: new BuildingPlacement(ctx), selectionPanel: new SelectionPanel(ctx), sidebar: new Sidebar(ctx),
-    report: new MissionReport(ctx, key => audioManager.story.speak('MissionMessages', key), house.prefix as House), campaign: null,
-    askWhere: (eids, needs) => commandManager.aim({
-      label: needs === 'place' ? 'Teleport: choose where to' : 'Copy: choose the unit', cursor: needs === 'place' ? 'teleport' : 'aim',
-      act: at => orders.give({ type: 'use', eids, ...at, target: needs === 'unit' ? commandManager.unitNear(at) : undefined }),
-    }),
+    report: new MissionReport(ctx, key => audioManager.story.speak('MissionMessages', key), ownSide(ctx).prefix as House), campaign: null,
+    askWhere: (eids, needs) => {
+      // The rules ask for the units of everybody, and two people may lead this side
+      if (Owner.playerId[eids[0]] === PLAYER && !orders.isOfOther) commandManager.aim({
+        label: needs === 'place' ? 'Teleport: choose where to' : 'Copy: choose the unit', cursor: needs === 'place' ? 'teleport' : 'aim',
+        act: at => orders.give({ type: 'use', eids, ...at, target: needs === 'unit' ? commandManager.unitNear(at) : undefined }),
+      });
+    },
     pushGameEvent: () => {},
   };
   // From here on all of them are there, and may ask each other

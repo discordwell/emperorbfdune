@@ -15,8 +15,8 @@ import { askBaron, askReplay, showEnd } from '../ui/campaign/ChoiceScreens';
 import { askDefence, playerTurn, showEnemyBattle } from '../ui/campaign/MapScreen';
 import { showResults } from '../ui/campaign/ResultsScreen';
 
-/** What is kept: the rules' own state, and what only the screens need to know. */
-interface Progress {
+/** What is kept: the rules' own state, and what only the screens need to know. Friends who play along get the same. */
+export interface Progress {
   version: 2;
   rules: unknown;
   /** The battle that is being fought */
@@ -28,6 +28,15 @@ interface Progress {
   /** Units up to this level are no news */
   knownTech: number;
 }
+
+/**
+ * What the player has before him beside that, for the same friends: the battle he plans, and whether he reads its briefing.
+ * `duel`: the room into which he has led them out of the campaign, to fight each other there.
+ */
+export interface Look { plan: { territory: number; from: number; held: number[] } | null; isBriefing: boolean; duel?: string }
+
+const lookAt = (plan: BattlePlan | null, isBriefing = false): Look =>
+  ({ plan: plan && plan.territory !== null && plan.from !== null ? { territory: plan.territory, from: plan.from, held: plan.armies.filter(army => !army.committed).map(army => army.id) } : null, isBriefing });
 
 function read(): { game: CampaignGame; progress: Progress } | null {
   try {
@@ -41,6 +50,9 @@ function read(): { game: CampaignGame; progress: Progress } | null {
 function write(game: CampaignGame, progress: Progress): void {
   localStorage.setItem(CAMPAIGN_KEY, JSON.stringify({ ...progress, rules: game.save() }));
 }
+
+/** As the next page will find it */
+export const keptProgress = (): Progress | null => read()?.progress ?? null;
 
 /** The campaign that can be continued. */
 export function savedCampaign(): CampaignView | null {
@@ -65,15 +77,16 @@ export function campaignGoesOn(): boolean {
 export function finishCampaignBattle(result: BattleResult): void {
   const saved = read();
   if (!saved?.progress.plan) throw new Error('No battle of the campaign is being fought');
-  const { game, progress } = saved;
+  write(...withResult(saved.progress, result));
+}
+
+/** The campaign after its battle */
+export function withResult(before: Progress, result: BattleResult): [CampaignGame, Progress] {
+  const game = CampaignGame.load(before.rules), plan = before.plan!;
   // The missions of the story come again by themselves
-  if (!result.won && progress.plan!.territory !== null && game.canReplay(progress.plan!)) {
-    progress.lost = result;
-  } else {
-    game.finish(result);
-    progress.plan = null;
-  }
-  write(game, progress);
+  if (!result.won && plan.territory !== null && game.canReplay(plan)) return [game, { ...before, lost: result }];
+  game.finish(result);
+  return [game, { ...before, plan: null }];
 }
 
 /** The next page goes on with the campaign: with the results, or with the map when the battle was left. Then it begins anew from there. */
@@ -82,13 +95,18 @@ export function returnToCampaign(): void {
   window.location.replace('/');
 }
 
-/** Plays on from the storage until there is a battle to fight. Null: the player wants the main menu. */
-export async function playCampaign(stage: CampaignStage): Promise<CampaignBattle | null> {
+type Share = (progress: Progress, look: Look) => void;
+
+/** Plays on from the storage until there is a battle to fight. Null: the player wants the main menu. `share` hears of all that he sees. */
+export async function playCampaign(stage: CampaignStage, share: Share = () => {}): Promise<CampaignBattle | null> {
   const saved = read();
   if (!saved) return null;
   const { game, progress } = saved;
+  const tell = (look: Look): void => share({ ...progress, rules: game.save() }, look);
+  stage.onPlan = plan => tell(lookAt(plan));
 
   if (progress.lost && progress.plan) {
+    tell(lookAt(null));
     const again = await askReplay(stage, progress.plan, progress.lost.retreated);
     const { lost, plan } = progress;
     progress.lost = null;
@@ -101,7 +119,8 @@ export async function playCampaign(stage: CampaignStage): Promise<CampaignBattle
   progress.plan = null;
 
   for (;;) {
-    const next = await show(stage, game, progress, game.step());
+    tell(lookAt(null));
+    const next = await show(stage, game, progress, game.step(), tell);
     if (next === 'menu') return null;
     if (next === 'end') {
       localStorage.removeItem(CAMPAIGN_KEY);
@@ -120,7 +139,7 @@ function fight(game: CampaignGame, progress: Progress, plan: BattlePlan): Campai
 }
 
 /** Shows one step and answers it. A plan: to battle with it. */
-async function show(stage: CampaignStage, game: CampaignGame, progress: Progress, step: CampaignStep): Promise<BattlePlan | 'menu' | 'end' | null> {
+async function show(stage: CampaignStage, game: CampaignGame, progress: Progress, step: CampaignStep, tell: (look: Look) => void): Promise<BattlePlan | 'menu' | 'end' | null> {
   const consult = (plan: BattlePlan, back: boolean, defeats = 0): Promise<BriefingAnswer> =>
     brief(stage, game.view(), plan, { back, defeats, knownTech: progress.knownTech });
   switch (step.kind) {
@@ -144,6 +163,7 @@ async function show(stage: CampaignStage, game: CampaignGame, progress: Progress
         plan = await playerTurn(stage, game, plan);
         write(game, progress);
         if (!plan) return 'menu';
+        tell(lookAt(plan, true));
         if (await consult(plan, true) === 'accept') return plan;
       }
     }
@@ -162,7 +182,9 @@ async function show(stage: CampaignStage, game: CampaignGame, progress: Progress
           return null;
         }
         plan = answer.plan;
+        tell(lookAt(plan, true));
         if (await consult(plan, true) === 'accept') return plan;
+        tell(lookAt(null));
       }
     }
     case 'debriefing':

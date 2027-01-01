@@ -29,6 +29,18 @@ export interface RenderSystem {
   dispose?(): void;
 }
 
+/** Says which steps are due where several people fight the same battle: nobody has the clock for himself (net/Battle.ts). */
+export interface Conductor {
+  /** After so many ms: takes the steps that are due, and says how much of the next one has passed, 0 to 1. */
+  advance(elapsed: number, step: () => void): number;
+  /** The battle stands still for everybody. */
+  readonly isPaused: boolean;
+  /** One person's wish for all */
+  pause(isPaused: boolean): void;
+  readonly speed: number;
+  setSpeed(factor: number): void;
+}
+
 export class Game {
   static readonly state = ['tickCount', 'speedMultiplier', 'hasBegun'];
 
@@ -48,7 +60,9 @@ export class Game {
   private hasBegun = false;
   private accumulator = 0;
   private lastTime = 0;
+  private drawnAt = 0;
   private speedMultiplier = 1.0;
+  private conductor: Conductor | null = null;
   private headless = false; // Use setInterval instead of rAF (for background tabs)
 
   // FPS tracking
@@ -91,6 +105,11 @@ export class Game {
     this.renderSystems.push(system);
   }
 
+  conduct(conductor: Conductor): void { this.conductor = conductor; }
+
+  /** The game goes on although the browser draws no pictures: the tab is in the background, and others wait for it. */
+  beat(): void { if (this.running && this.conductor) this.advance(performance.now()); }
+
   /** Enable headless mode — uses setInterval instead of requestAnimationFrame.
    *  Call before start(). Allows game to tick in background tabs. */
   setHeadless(enabled: boolean): void {
@@ -100,7 +119,7 @@ export class Game {
   start(): void {
     if (this.running) return;
     this.running = true;
-    this.lastTime = performance.now();
+    this.lastTime = this.drawnAt = performance.now();
     this.fpsTime = this.lastTime;
     EventBus.emit('game:started', {});
     if (this.headless) {
@@ -116,6 +135,7 @@ export class Game {
   }
 
   pause(): void {
+    if (this.conductor) { this.conductor.pause(!this.conductor.isPaused); return; }
     this.paused = !this.paused;
     if (this.paused) {
       EventBus.emit('game:paused', {});
@@ -128,15 +148,16 @@ export class Game {
   }
 
   setSpeed(multiplier: number): void {
+    if (this.conductor) { this.conductor.setSpeed(multiplier); return; }
     this.speedMultiplier = Math.max(0.5, Math.min(3.0, multiplier));
   }
 
   getSpeed(): number {
-    return this.speedMultiplier;
+    return this.conductor?.speed ?? this.speedMultiplier;
   }
 
   isPaused(): boolean {
-    return this.paused;
+    return this.conductor?.isPaused ?? this.paused;
   }
 
   getWorld(): World {
@@ -152,25 +173,10 @@ export class Game {
     if (!this.headless) requestAnimationFrame(this.loop);
     const began = performance.now();
 
-    // The tab may have been in the background; and a picture has the time at which it began, which may be before the end of a pause
-    const elapsed = Math.max(0, Math.min(now - this.lastTime, 200));
-    this.lastTime = now;
-
-    let steps = 0;
-    if (!this.paused) {
-      this.accumulator += elapsed * this.speedMultiplier;
-      const start = performance.now();
-      while (this.accumulator >= TICK_INTERVAL && !this.paused) {
-        this.step();
-        steps++;
-        this.accumulator -= TICK_INTERVAL;
-        if (performance.now() - start > CATCH_UP) this.accumulator = Math.min(this.accumulator, TICK_INTERVAL * 0.99);
-      }
-      if (steps > 0) EventBus.emit('game:tick', { tick: this.tickCount, steps });
-    } else if (this.rules.isAsked()) this.begin();
-
-    const seconds = elapsed / 1000;
-    const gameSeconds = this.paused ? 0 : seconds * this.speedMultiplier;
+    this.advance(now);
+    const isPaused = this.isPaused(), seconds = Math.max(0, Math.min(now - this.drawnAt, 200)) / 1000;
+    this.drawnAt = now;
+    const gameSeconds = isPaused ? 0 : seconds * this.getSpeed();
     for (const rs of this.renderSystems) rs.render(this.accumulator / TICK_INTERVAL, seconds, gameSeconds, this.busy);
     this.busy = (performance.now() - began) / 1000;
 
@@ -194,6 +200,30 @@ export class Game {
       }
     }
   };
+
+  /** Takes the steps that are due now. */
+  private advance(now: number): void {
+    // The tab may have been in the background; and a picture has the time at which it began, which may be before the end of a pause
+    const elapsed = Math.max(0, Math.min(now - this.lastTime, 200));
+    // A beat between two pictures is later than the picture that follows it: no time may count twice
+    this.lastTime = this.conductor ? Math.max(this.lastTime, now) : now;
+
+    let steps = 0;
+    if (this.conductor) {
+      this.accumulator = TICK_INTERVAL * this.conductor.advance(elapsed, () => { this.step(); steps++; });
+      if (steps > 0) EventBus.emit('game:tick', { tick: this.tickCount, steps });
+    } else if (!this.paused) {
+      this.accumulator += elapsed * this.speedMultiplier;
+      const start = performance.now();
+      while (this.accumulator >= TICK_INTERVAL && !this.paused) {
+        this.step();
+        steps++;
+        this.accumulator -= TICK_INTERVAL;
+        if (performance.now() - start > CATCH_UP) this.accumulator = Math.min(this.accumulator, TICK_INTERVAL * 0.99);
+      }
+      if (steps > 0) EventBus.emit('game:tick', { tick: this.tickCount, steps });
+    } else if (this.rules.isAsked()) this.begin();
+  }
 
   /** One step by hand, with its picture: for tests and tools. */
   private tick(): void {

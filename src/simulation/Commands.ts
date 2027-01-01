@@ -42,7 +42,19 @@ export type BaseOrder =
   | { type: 'primary'; eids: number[] }
   | { type: 'palace'; x: number; z: number };
 
-export type Order = UnitOrder | BaseOrder;
+/** About a whole side, where several people play; see Leaders.ts. */
+export type SideOrder =
+  /** The computer takes over, as when the line to its person is gone, and hands the side back. */
+  | { type: 'computerLeads' | 'personLeads' }
+  /** The side is out of the battle. In a mission the battle is lost. */
+  | { type: 'giveUp' }
+  /** Out of a battle of the campaign, with who reaches the flare. */
+  | { type: 'retreat' }
+  /** Enough of this scene: the lesson ends its own, a mission plays it faster. */
+  | { type: 'hurry' }
+  | { type: 'gift'; to: number; money: number };
+
+export type Order = UnitOrder | BaseOrder | SideOrder;
 
 type Task =
   | { type: 'move' | 'attackMove' | 'patrol' | 'attackGround'; x: number; z: number }

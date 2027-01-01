@@ -1,0 +1,134 @@
+/* The room of several people. It stands on the page of the skirmish (.setup in menus.css): link above, Begin below, and only what is between them rolls. */
+.setup.room { grid-template: "title" auto "invite" auto "body" minmax(0, 1fr) "foot" auto / minmax(0, 1fr); overflow: hidden; }
+.room [hidden] { display: none; }
+.room-body { grid-area: body; min-height: 0; display: grid; grid-template: "parties map" minmax(0, 1fr) "parties rules" auto / 500px minmax(0, 1fr); gap: 12px 14px; transition: opacity .3s; }
+.room-body[inert] { opacity: .45; }
+.room .rules { grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr)); gap: 5px 22px; }
+
+/* --- The link ------------------------------------------------------------------------- */
+.invite { grid-area: invite; display: flex; align-items: center; gap: 14px; padding: 10px 30px 10px 18px; }
+.invite-says { flex: 0 0 300px; font-size: 17px; }
+.invite-says.trouble { color: var(--warn); }
+.glass.invite input { flex: 1; min-width: 0; user-select: all; -webkit-user-select: all; }
+.invite .btn { min-width: 170px; font-size: 18px; min-height: 48px; }
+.glass.invite .btn.copied { background: #2f7d3b; box-shadow: none; color: #fff; }
+.glass.invite .btn.copied::before { content: '✓'; }
+
+/* --- Who is there: a row for each place of the map ---------------------------------------- */
+.room .parties { gap: 8px; }
+.mode .side-text { margin: 5px 0 0 2px; }
+.mode { padding-bottom: 8px; border-bottom: 1px solid #e08a2c88; }
+.room .you { margin: 0; padding-bottom: 8px; }
+.room .you .party-who { width: auto; margin-left: auto; }
+.chip { width: 34px; height: 34px; flex: none; display: grid; place-items: center; background: var(--owner); box-shadow: inset 0 0 0 1px #0006, inset 0 0 0 2px #ffffff40; color: #05101c; font: inherit; font-size: 19px; }
+button.chip:not(:disabled) { box-shadow: 0 0 0 2px var(--amber); }
+button.chip:disabled { cursor: default; }
+.glass input.my-name { flex: 1; min-width: 0; max-width: 300px; font-size: 19px; }
+.my-team { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.room .btn.team { width: 36px; }
+.my-choices { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.my-choices .side-text { margin: 0 0 2px; min-height: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.my-choices[inert] .party-row { opacity: .35; }
+.houses-row { justify-content: space-between; }
+.room .btn.pick { width: 42px; min-height: 42px; }
+.room .colours-row { min-height: 40px; }
+.room .btn.colour { width: 36px; min-height: 36px; background: none; box-shadow: none; }
+.btn.colour i { width: 26px; height: 26px; box-shadow: inset 0 0 0 1px #0006; }
+.room .btn.colour.on { background: none; box-shadow: inset 0 0 0 2px #fff; }
+.room .btn.colour:disabled { opacity: .18; }
+.seats { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.seats .party-row { min-height: 46px; padding: 0 6px; background: #03122666; }
+.their-name { flex: 1; min-width: 0; font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.their-signs { display: flex; gap: 4px; }
+.their-signs .emblem { width: 36px; height: 36px; animation: arrived .3s; }
+.person { animation: arrived .4s; }
+.person.away > :not(.remove) { opacity: .35; filter: grayscale(1); }
+.no-place { color: var(--amber); }
+.free { color: #7f9cbd; }
+.free .chip { background: none; box-shadow: inset 0 0 0 1px #3b7fbd; }
+.awaited { color: var(--bone); }
+.awaited .chip { animation: awaited 1.6s ease-in-out infinite; }
+.computer .choice .btn:not(.pick) { padding: 0 9px; }
+.computer .btn.pick.on { background: #4a2b10; box-shadow: inset 0 0 0 2px var(--amber); }
+.room .adding { margin: 0; }
+.room .adding .btn { flex: 1; }
+@keyframes arrived { from { opacity: 0; background: #ffb07188; } }
+@keyframes awaited { 50% { background: #ffb07199; box-shadow: inset 0 0 0 1px var(--amber); } }
+
+/* --- What people say --------------------------------------------------------------------- */
+.room-talk { position: sticky; bottom: 0; display: grid; gap: 4px; margin-top: auto; padding-top: 6px; background: #07284a; }
+.said { max-height: 84px; overflow: auto; }
+.said p { margin: 0; font-size: 16px; line-height: 21px; overflow-wrap: anywhere; }
+.said b { margin-right: 7px; color: var(--c, var(--amber)); }
+.glass .room-talk input { width: 100%; min-height: 38px; font-size: 16px; }
+
+/* --- Map: who starts where ------------------------------------------------------------------ */
+/* Whose it is */
+.place.taken::before { content: attr(data-owner); position: absolute; top: 100%; left: 50%; translate: -50% 3px; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 1px 2px #000; }
+.place.taken { background: var(--owner); color: #05101c; box-shadow: 0 0 0 2px #0009; cursor: default; }
+.room .place.on { background: var(--owner); }
+.map-row:disabled { opacity: .35; cursor: default; }
+.map-row:disabled:hover { background: none; }
+
+/* --- Begin ------------------------------------------------------------------------------------- */
+.room .start { white-space: normal; line-height: 1.05; overflow-wrap: anywhere; }
+.room .start:disabled { font-size: 18px; background: #0a3a69; color: #a9c4e2; box-shadow: inset 0 0 0 1px #3b7fbd; opacity: 1; }
+.room .start.counting { animation: counting 1s ease-in-out infinite; }
+.room .stop { min-width: 150px; min-height: 52px; font-size: 18px; }
+@keyframes counting { 50% { filter: brightness(1.35); } }
+
+@media (max-width: 1200px) and (min-height: 520px) and (min-aspect-ratio: 1/1) { .room-body { grid-template-columns: 446px minmax(0, 1fr); } .room .map { grid-template-columns: 160px minmax(0, 1fr); } .invite-says { flex-basis: 250px; } }
+
+/* --- Upright phone: one below the other -------------------------------------------------------- */
+@media (max-aspect-ratio: 1/1) {
+  .setup.room { row-gap: 8px; padding-top: calc(8px + var(--safe-t)); }
+  .room > .title { display: none; }
+  .room-body { display: flex; flex-direction: column; overflow: auto; }
+  .room-body > * { flex: none; }
+  .glass.invite { display: grid; grid-template: "link" auto "send" auto / minmax(0, 1fr); gap: 8px; padding: 10px 12px 12px; clip-path: none; background-size: 0 0, auto; }
+  .glass.invite input { grid-area: link; min-height: 36px; text-align: center; }
+  .invite .btn { grid-area: send; }
+  .invite-says { display: none; }
+  .guest .glass.invite { grid-template: "says send" auto "link send" auto / minmax(0, 1fr) auto; gap: 4px 10px; padding: 8px 10px; }
+  .guest .invite-says { display: block; grid-area: says; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .guest .glass.invite input { min-height: 30px; padding: 0 8px; text-align: left; }
+  .guest .invite .btn { min-width: 104px; padding: 0 8px; font-size: 16px; align-self: stretch; }
+  .invite-says.trouble { display: grid; grid-area: link; z-index: 1; place-items: center; background: #031226; }
+  .guest .invite-says.trouble { display: block; grid-area: says; background: none; }
+  .houses-row { flex-wrap: wrap; gap: 4px 6px; }
+  .room .btn.pick { width: 44px; min-height: 44px; }
+  .room .btn.colour { width: 40px; min-height: 40px; }
+  .room .colours-row .choice { flex: 1; justify-content: space-between; gap: 0; }
+  .room .parties .mode .btn { padding: 0 8px; }
+  .my-team .party-who { display: none; }
+  .room .computer { gap: 5px; padding: 0 4px; }
+  .room .computer .btn.pick { width: 38px; }
+  .room .computer .btn:not(.pick) { padding: 0 6px; font-size: 15px; }
+  .room .btn.pick.remove { width: 40px; margin-right: -4px; }
+  .room .stop { min-width: 120px; }
+  /* The list is as long as it is and the map stays above it: a list that rolls by itself would catch every finger */
+  .room .map { order: 1; grid-template-rows: auto auto; }
+  .room .map-list { overflow: visible; }
+  .room .map-view { position: sticky; top: 0; z-index: 1; padding-bottom: 6px; background: #07284a; }
+}
+
+/* --- Phone on its side: the link stands beside Begin -------------------------------------------- */
+@media (max-height: 519px) and (min-aspect-ratio: 1/1) {
+  .room-talk { position: static; }
+  .setup.room { grid-template: "body body" minmax(0, 1fr) "invite foot" auto / minmax(0, 1fr) auto; gap: 8px; padding-bottom: calc(8px + var(--safe-b)); }
+  .room-body { grid-template: "parties map" auto "rules map" auto / 440px minmax(0, 1fr); overflow: auto; gap: 8px; align-content: start; }
+  .glass.invite { padding: 6px 8px; gap: 8px; clip-path: none; background-size: 0 0, auto; }
+  .invite-says { display: none; }
+  .invite-says.trouble { display: block; flex: none; }
+  .invite .btn { min-width: 120px; min-height: 44px; }
+  .setup.room footer { padding: 0; background: none; gap: 8px; }
+  .room footer .fe-btn { width: 110px; }
+  .room .start { min-width: 230px; }
+  .room .stop { min-width: 110px; }
+  .place.taken::before { max-width: 64px; font-size: 11px; translate: -50% 0; }
+}
+@media (max-width: 380px) and (max-aspect-ratio: 1/1) {
+  .room .computer .btn.pick { width: 34px; }
+  .room .computer .btn.pick.remove { width: 30px; min-width: 30px; }
+  .room .computer .btn:not(.pick) { padding: 0 4px; font-size: 14px; }
+}

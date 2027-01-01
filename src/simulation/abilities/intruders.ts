@@ -1,7 +1,7 @@
 import type { GameContext } from '../../core/GameContext';
 import { Health, Owner, Position, buildingQuery, unitQuery } from '../../core/ECS';
 import { TILE_SIZE } from '../../utils/MathUtils';
-import { computerPlayer } from '../Arrivals';
+import { leadingComputer } from '../Leaders';
 import { defOf } from './Specials';
 
 /** Steps between two looks, and how near to a building an engineer or saboteur has come for it */
@@ -15,7 +15,7 @@ export function interceptIntruders(ctx: GameContext, tick: number): void {
   if (intruders.length === 0) return;
   for (const building of buildingQuery(world)) {
     const owner = Owner.playerId[building];
-    if (Health.current[building] <= 0 || f.loadout[building] < 0 || f.of(building).building!.wall || computerPlayer(ctx, owner)) continue;
+    if (Health.current[building] <= 0 || f.loadout[building] < 0 || f.of(building).building!.wall || leadingComputer(ctx, owner)) continue;
     for (const eid of intruders) {
       if (Owner.playerId[eid] === owner || f.gapTo(Position.x[eid], Position.z[eid], building) > NEAR) continue;
       if (f.shownTo(eid, owner) && sight.sees(owner, Position.x[eid], Position.z[eid], f.onRock[eid] === 1)) combat.intercept(eid, building);

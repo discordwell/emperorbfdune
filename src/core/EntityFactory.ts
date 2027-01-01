@@ -5,7 +5,7 @@ import type { CombatSystem } from '../simulation/CombatSystem';
 import type { MovementSystem } from '../simulation/MovementSystem';
 import type { ProductionSystem } from '../simulation/ProductionSystem';
 import { GameConstants } from '../utils/Constants';
-import { TILE_SIZE } from '../utils/MathUtils';
+import { SPEED_SCALE, TILE_SIZE } from '../utils/MathUtils';
 import { footprintOf } from '../simulation/BuildingGrid';
 import type { UnitDef } from '../config/UnitDefs';
 import {
@@ -74,9 +74,9 @@ export function createEntityFactory(deps: EntityFactoryDeps) {
     AttackTarget.active[eid] = 0;
     AttackTarget.entityId[eid] = 0;
     Velocity.x[eid] = 0; Velocity.y[eid] = 0; Velocity.z[eid] = 0;
-    Speed.max[eid] = def.speed;
+    Speed.max[eid] = def.speed * SPEED_SCALE;
     Speed.turnRate[eid] = def.turnRate;
-    Speed.acceleration[eid] = def.acceleration;
+    Speed.acceleration[eid] = def.acceleration * SPEED_SCALE;
     Speed.current[eid] = 0;
     Renderable.modelId[eid] = unitTypeIdMap.get(typeName) ?? 0;
     Renderable.sceneIndex[eid] = -1;

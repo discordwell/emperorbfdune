@@ -87,6 +87,9 @@ function buildingAt({ game, gameRules, typeRegistry }: GameContext, x: number, z
   return name;
 }
 
+/** What allies point at just now, see MatesPointing.ts: shown as what a script points at. */
+export const called: Mark[] = [];
+
 export function watchPlaces(ctx: GameContext): void {
   const layer = document.getElementById('ui-overlay')!, arrows: { arrow: HTMLButtonElement; name: HTMLElement; to: Mark; at?: Spot; was?: Spot & { until: number } }[] = [], words = wordsOf(ctx);
   const add = (to: Mark): void => {
@@ -107,8 +110,8 @@ export function watchPlaces(ctx: GameContext): void {
   const draw = (): void => {
     requestAnimationFrame(draw);
     words.listen();
-    if (ctx.report.places.length === 0 && !ctx.mission?.goals.marks.length && arrows.length === 0) return;
-    const marks = marksOf(ctx, ctx.report.places = placesNow(ctx, ctx.report.places)), pointed = marks.filter(({ arrow }) => arrow !== null);
+    if (ctx.report.places.length === 0 && !ctx.mission?.goals.marks.length && arrows.length === 0 && called.length === 0) return;
+    const marks = [...marksOf(ctx, ctx.report.places = placesNow(ctx, ctx.report.places)), ...called], pointed = marks.filter(({ arrow }) => arrow !== null);
     ctx.minimapRenderer.places = marks.map(mark => ({ ...mark, calls: mark.calls !== null }));
     while (arrows.length > pointed.length) { const { arrow, name } = arrows.pop()!; arrow.remove(); name.remove(); }
     while (arrows.length < pointed.length) add(pointed[arrows.length]);

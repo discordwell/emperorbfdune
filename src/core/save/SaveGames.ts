@@ -26,10 +26,10 @@ export function isOver(ctx: GameContext): boolean {
   return ctx.victorySystem.getOutcome() !== 'playing' || !!ctx.mission?.end.decided;
 }
 
-export type SaveResult = 'saved' | 'over' | 'full' | 'failed';
+export type SaveResult = 'saved' | 'over' | 'full' | 'failed' | 'others';
 
 export const SAVE_SAYS: Record<SaveResult, string> = {
-  saved: 'Saved', over: 'The battle is over', full: 'No room: delete an old game first', failed: 'Saving failed',
+  saved: 'Saved', over: 'The battle is over', full: 'No room: delete an old game first', failed: 'Saving failed', others: 'A battle with others cannot be saved',
 };
 
 export function whyNot(error: unknown): SaveResult {
@@ -42,9 +42,13 @@ let writing: Promise<SaveResult> | null = null;
 /** The save that is on its way to the disk. A load waits for it. */
 export const saveUnderway = (): Promise<SaveResult> | null => writing;
 
+/** With others only the owner of a campaign may: alone he can go on from there, while a battle between people needs them all. */
+export const maySave = (ctx: GameContext): boolean => !ctx.together || ctx.campaign?.isOwn === true;
+
 /** The battle as it is when this is called. */
 export function saveBattle(ctx: GameContext, slot: string, name = ''): Promise<SaveResult> {
   if (isOver(ctx)) return Promise.resolve('over');
+  if (!maySave(ctx)) return Promise.resolve('others');
   const mine = writing = write(ctx, slot, name, writing);
   void mine.then(() => { if (writing === mine) writing = null; });
   return mine;

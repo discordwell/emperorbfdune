@@ -7,12 +7,12 @@ import { hasComponent } from 'bitecs';
 import { buildingQuery, BuildingType, Harvester, Health, Owner, Position, TurretRotation, UnitType, unitQuery } from '../core/ECS';
 import { EventBus, type DeathType, type SpecialEvent } from '../core/EventBus';
 import type { GameContext } from '../core/GameContext';
+import { PLAYER as ME } from '../core/Me';
 import { HarvesterState } from '../simulation/HarvestSystem';
+import { ownSide } from '../ui/Sides';
 import { worldToTile } from '../utils/MathUtils';
 import type { AudioManager } from './AudioManager';
 import { earAt } from './Loudness';
-
-const ME = 0;
 
 /** Guns the table has no entry for under their own name. */
 const GUN_SOUND: Record<string, string> = {
@@ -75,7 +75,7 @@ export function wireBattleSounds(ctx: GameContext, audio: AudioManager): void {
   audio.setUnitTypeResolver(eid => isBuilding(eid) ? '' : nameOf(eid));
 
   // What both sides can fire, build and drive loads while the battle opens.
-  const houses = new Set([ctx.house.prefix, ...ctx.opponents.map(opponent => opponent.prefix)]);
+  const houses = new Set(ctx.sides.map(({ prefix }) => prefix));
   const early: string[] = [];
   for (const [name, def] of [...gameRules.units, ...gameRules.buildings]) {
     if (!houses.has(name.slice(0, 2))) continue;
@@ -108,7 +108,7 @@ export function wireBattleSounds(ctx: GameContext, audio: AudioManager): void {
     const def = gameRules.units.get(name);
     if (!def) return;
     audio.playSoundAt(deathSound(name, def.infantry, def.explosionType, deathType, has), Position.x[entityId], Position.z[entityId]);
-    if (Owner.playerId[entityId] === ME && !consumed) say('unitLost');
+    if (Owner.playerId[entityId] === ME && !consumed && !ctx.victorySystem.isBeaten(ME)) say('unitLost');
   });
 
   EventBus.on('building:destroyed', ({ entityId, owner, x, z, taken }) => {
@@ -116,7 +116,7 @@ export function wireBattleSounds(ctx: GameContext, audio: AudioManager): void {
     if (taken) { audio.playSoundAt('mcvundeploy', x, z); return; }
     const own = `${nameOf(entityId).slice(0, 2).toLowerCase()}largebuildingbang`;
     audio.playSoundAt(has(own) ? own : 'largebuildingbang', x, z);
-    if (owner === ME) say('buildingLost');
+    if (owner === ME && !ctx.victorySystem.isBeaten(ME)) say('buildingLost');
   });
   EventBus.on('special', ({ what, eid, owner, victim, x, z }) => {
     if (what === 'captured') {
@@ -209,7 +209,7 @@ export function wireBattleSounds(ctx: GameContext, audio: AudioManager): void {
       const moving = Math.hypot(x - old.x, z - old.z) > 0.05;
       if (moving && !old.moving && isHeard(eid)) {
         const name = nameOf(eid).toLowerCase();
-        const engine = [name + 'movefxstart', ctx.house.prefix.toLowerCase() + name + 'movefxstart', TAKE_OFF[name]].find(n => n && has(n));
+        const engine = [name + 'movefxstart', ownSide(ctx).prefix.toLowerCase() + name + 'movefxstart', TAKE_OFF[name]].find(n => n && has(n));
         if (engine) audio.playSoundAt(engine, x, z);
       }
       if (!isHeard(eid)) { /* out of sight, out of hearing */ }

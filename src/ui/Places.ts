@@ -1,9 +1,9 @@
 import type { GameContext } from '../core/GameContext';
+import { PLAYER } from '../core/Me';
 import { Health, Owner, Position, buildingQuery } from '../core/ECS';
 import { directionOf } from '../utils/Compass';
 import { TILE_SIZE, worldToTile } from '../utils/MathUtils';
 
-const PLAYER = 0;
 /** World units round our own buildings that count as the base. */
 const AT_HOME = 24;
 

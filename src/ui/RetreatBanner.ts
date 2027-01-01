@@ -4,7 +4,7 @@ import type { GameContext } from '../core/GameContext';
 import { EventBus } from '../core/EventBus';
 import { Health, Owner, UnitType, unitQuery } from '../core/ECS';
 import { RETREAT_UNITS } from '../campaign/Retreat';
-import { PLAYER } from '../simulation/Diplomacy';
+import { PLAYER } from '../core/Me';
 import { button, el } from './dom';
 
 export function watchRetreat(ctx: GameContext): void {

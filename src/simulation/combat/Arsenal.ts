@@ -170,9 +170,9 @@ export class Arsenal {
     return this.byName.get(typeName) ?? -1;
   }
 
-  /** A mission may let some types take the whole of a hit, see `PACE`. */
-  takeWholeHits(concerns: (loadout: Loadout) => boolean): void {
-    for (const loadout of this.loadouts) if (concerns(loadout)) loadout.pace = 1;
+  /** A mission may let some types take the whole of a hit, or more, see `PACE`. */
+  takeWholeHits(concerns: (loadout: Loadout) => boolean, pace = 1): void {
+    for (const loadout of this.loadouts) if (concerns(loadout)) loadout.pace = pace;
   }
 
   /** Shots that an aircraft carries (`TurretBulletCount`); 0 = it never runs out. */

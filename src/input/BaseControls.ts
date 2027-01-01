@@ -1,11 +1,11 @@
 /** What the side bar and the panel want from the base becomes an order. They say at once why something cannot be had. */
 import type { GameContext } from '../core/GameContext';
+import { PLAYER } from '../core/Me';
 import { getDisplayName, getShortName } from '../config/DisplayNames';
 import { Health, Owner, Position, buildingQuery, unitQuery } from '../core/ECS';
 import { EventBus } from '../core/EventBus';
+import { ownSide } from '../ui/Sides';
 import { noRoom } from './BuildingPlacement';
-
-const PLAYER = 0;
 
 /** The construction yard, another building, or the first units of a mission */
 export function baseOf({ game, commands }: GameContext): { x: number; z: number } | null {
@@ -43,11 +43,11 @@ function chooseForUpgrade({ game, commands, selectionManager, selectionPanel, pr
 }
 
 /** In place of a price: "Needs Barracks"; empty when it can be ordered. */
-export function whatIsMissing({ productionSystem, house }: GameContext, name: string, isBuilding: boolean): string {
-  const block = productionSystem.getBuildBlockReason(PLAYER, name, isBuilding);
+export function whatIsMissing(ctx: GameContext, name: string, isBuilding: boolean): string {
+  const block = ctx.productionSystem.getBuildBlockReason(PLAYER, name, isBuilding);
   if (!block) return '';
   if (block.reason !== 'prereq' && block.reason !== 'upgrade') return block.detail;
-  const wanted = block.detail.split(','), own = wanted.find(type => type.startsWith(house.prefix));
+  const wanted = block.detail.split(','), own = wanted.find(type => type.startsWith(ownSide(ctx).prefix));
   // "Needs Infantry Barracks" would be wrong where the barracks of a side house are meant
   return `${block.reason === 'upgrade' ? 'Upgrade' : 'Needs'} ${own ? getShortName(own) : getDisplayName(wanted[0])}`;
 }

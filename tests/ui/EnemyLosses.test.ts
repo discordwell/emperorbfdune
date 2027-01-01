@@ -15,7 +15,7 @@ function battle(mission: { battle: { special: boolean; script: string } } | null
   const world = createWorld(), said: string[] = [], typeRegistry = { buildingTypeNames: BUILDINGS, unitTypeNames: UNITS };
   const minimapRenderer = { alwaysShown: new Set<number>() };
   const begin = () => setupEnemyLosses({
-    house: { gameMode: 'skirmish' }, mission, gameRules: getRealRules(), opponents: [{ prefix: 'HK' }, { prefix: 'HK' }], totalPlayers: 3, game: { getWorld: () => world },
+    house: { gameMode: 'skirmish' }, mission, gameRules: getRealRules(), sides: [{ prefix: 'AT' }, { prefix: 'HK' }, { prefix: 'HK' }], game: { getWorld: () => world },
     typeRegistry, gameStats: { buildingsLost: [0, 0, 1] }, victorySystem: new VictorySystem(getRealRules(), typeRegistry as never), minimapRenderer,
     diplomacy: { isUnled: () => false, isEnemy: () => true }, selectionPanel: { addMessage: (text: string) => said.push(text) }, fogOfWar: {}, remembered: { isInSight: () => true, forget: () => {} },
   } as never);

@@ -1,3 +1,4 @@
+import { PLAYER } from '../../core/Me';
 import { Body, Health, Position } from '../../core/ECS';
 import type { Commands, UnitOrder } from '../../simulation/Commands';
 import { sidePaint } from '../SideColors';
@@ -8,9 +9,11 @@ import type { BandLook, Ribbons } from './Ribbons';
  * each unit, the way of those that have several things to do, and a flag where new units gather. (The models of the
  * original's pointers, UI0001/CURSORS, only make sense to its interface.)
  */
-type Tone = readonly [number, number, number];
+export type Tone = readonly [number, number, number];
 interface Spot { x: number; z: number }
-interface Mark extends Spot { tone: Tone; /** Goes with it; -1 for a place */ target: number; isHostile: boolean; born: number }
+interface Mark extends Spot { tone: Tone; /** Goes with it; -1 for a place */ target: number; isHostile: boolean; born: number; /** Seconds */ lasts: number }
+/** Somebody else who leads the same side: his colour, and whom he has in hand */
+export interface Mate { tone: Tone; eids: readonly number[] }
 
 const GREEN: Tone = [0.35, 1, 0.42], RED: Tone = [1, 0.2, 0.12], ORANGE: Tone = [1, 0.6, 0.15], BLUE: Tone = [0.4, 0.65, 1], WHITE: Tone = [0.9, 0.92, 1];
 const TONES: Record<UnitOrder['type'], Tone> = {
@@ -18,11 +21,14 @@ const TONES: Record<UnitOrder['type'], Tone> = {
   attackMove: ORANGE, attack: RED, attackGround: RED,
 };
 /** Seconds. The hand gives orders while the battle stands still too, so this is not the time of the game. */
-const MARK_LASTS = 0.72, LINES_LAST = 0.9;
+const MARK_LASTS = 0.72, LINES_LAST = 0.9, MATES_MARK_LASTS = 1.2;
 /** So many units show their way. */
 const MOST_LINES = 60;
 /** A plain white piece of the picture with the trails. */
 const PLAIN: Pick<BandLook, 'band' | 'across' | 'along' | 'isGlow'> = { band: 'trail', across: [0.655, 0.69], along: [0.03, 0.03], isGlow: false };
+
+/** A ring of this size goes round a unit or a building. */
+const reachOf = (eid: number): number => Math.max(Body.radius[eid], Body.halfX[eid], Body.halfZ[eid]) * 1.1 + 0.4;
 
 export class Orders {
   private marks: Mark[] = [];
@@ -30,16 +36,24 @@ export class Orders {
   private pulses: { x: number; z: number; radius: number; age: number }[] = [];
   /** Whom the player has in hand */
   getSelected: () => readonly number[] = () => [];
+  getMates: () => readonly Mate[] = () => [];
 
   constructor(private readonly ribbons: Ribbons, private readonly ground: (x: number, z: number) => number, private readonly commands: Commands) {}
 
   /** The order was given. */
   show(order: UnitOrder): void {
-    const tone = TONES[order.type], born = performance.now() / 1000, isHostile = tone === RED;
+    this.point(order, TONES[order.type], MARK_LASTS);
+    this.given = { eids: order.eids.slice(0, MOST_LINES), tone: TONES[order.type], born: performance.now() / 1000 };
+  }
+
+  /** By somebody else who leads the same side */
+  showMates(order: UnitOrder, tone: Tone): void { this.point(order, tone, MATES_MARK_LASTS); }
+
+  private point(order: UnitOrder, tone: Tone, lasts: number): void {
+    const born = performance.now() / 1000, isHostile = TONES[order.type] === RED;
     const target = 'target' in order && order.target !== undefined ? order.target : -1;
-    if (target >= 0) this.marks.push({ x: Position.x[target], z: Position.z[target], tone, target, isHostile, born });
-    else if ('x' in order) this.marks.push({ x: order.x, z: order.z, tone, target, isHostile, born });
-    this.given = { eids: order.eids.slice(0, MOST_LINES), tone, born };
+    if (target >= 0) this.marks.push({ x: Position.x[target], z: Position.z[target], tone, target, isHostile, born, lasts });
+    else if ('x' in order) this.marks.push({ x: order.x, z: order.z, tone, target, isHostile, born, lasts });
   }
 
   pulse(x: number, z: number, radius: number): void { this.pulses.push({ x, z, radius, age: 0 }); }
@@ -50,8 +64,9 @@ export class Orders {
 
   frame(alpha: number): void {
     const now = performance.now() / 1000;
-    this.marks = this.marks.filter(mark => now - mark.born < MARK_LASTS);
-    for (const mark of this.marks) this.mark(mark, (now - mark.born) / MARK_LASTS);
+    this.marks = this.marks.filter(mark => now - mark.born < mark.lasts);
+    for (const mark of this.marks) this.mark(mark, (now - mark.born) / mark.lasts);
+    for (const { tone, eids } of this.getMates()) for (const eid of eids.slice(0, MOST_LINES)) this.ring(Position.x[eid], Position.z[eid], reachOf(eid), tone, 0.85, 0.09);
     for (const { x, z, radius, age } of this.pulses) for (const lag of [0, 6]) if (age > lag) this.ring(x, z, radius * Math.min(1, (age + alpha - lag) / 22), BLUE, 1 - age / 30, 0.25);
     this.drawGiven(now);
     this.drawWays(now * 25);
@@ -60,7 +75,7 @@ export class Orders {
   private mark({ x, z, tone, target, isHostile }: Mark, share: number): void {
     const seen = Math.min(1, (1 - share) * 2.6);
     if (target >= 0) {
-      const beat = 1 + 0.16 * Math.abs(Math.sin(share * Math.PI * 3)), radius = Math.max(Body.radius[target], Body.halfX[target], Body.halfZ[target]) * 1.1 + 0.4;
+      const beat = 1 + 0.16 * Math.abs(Math.sin(share * Math.PI * 3)), radius = reachOf(target);
       this.ring(Position.x[target], Position.z[target], radius * beat, tone, seen, 0.12);
       return;
     }
@@ -91,7 +106,7 @@ export class Orders {
     for (const eid of this.getSelected().slice(0, MOST_LINES)) {
       const here = { x: Position.x[eid], z: Position.z[eid] }, route = this.commands.routeOf(eid), rally = this.commands.rallyOf(eid);
       if (rally) {
-        this.flag(rally, sidePaint(0).toArray() as [number, number, number], time);
+        this.flag(rally, sidePaint(PLAYER).toArray() as [number, number, number], time);
         this.line([here, rally], GREEN, time);
       }
       if (!route || route.points.length < 2) continue;

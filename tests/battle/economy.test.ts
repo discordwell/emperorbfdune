@@ -46,7 +46,7 @@ describe.skipIf(!HAS_GAME)('a new tank', () => {
     for (let i = 0; i < 2000 && a.units(ctx, 'ATMongoose').length === 0; i++) a.step(ctx);
     const [tank] = a.units(ctx, 'ATMongoose');
     expect(far(at(a, tank), at(a, factory))).toBeLessThan(20);
-    for (let i = 0; i < 400; i++) a.step(ctx);
+    for (let i = 0; i < 650; i++) a.step(ctx);
     expect(far(at(a, tank), rally)).toBeLessThan(6);
   }, 60_000);
 

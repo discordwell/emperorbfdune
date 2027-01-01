@@ -5,24 +5,26 @@ import { TILE_SIZE } from '../utils/MathUtils';
 import { isForSale, type UnitDef } from '../config/UnitDefs';
 import type { MapPoint } from '../config/MapLoader';
 import { freeSpot, spawnCarryall } from '../simulation/Doors';
+import { isShared, type SideSetup } from '../config/sides';
 
 export function spawnFreshGame(ctx: GameContext): void {
   const {
-    terrain, aiPlayers, opponents, house,
+    terrain, aiPlayers, sides, house,
     totalPlayers, activeMapId, scene, mapMetadata,
   } = ctx;
 
   // Distribute spawn positions for all players
   const isObserver = house.gameMode === 'observer';
-  const spawnCount = isObserver ? aiPlayers.length : totalPlayers;
+  const spawnCount = isObserver ? totalPlayers - 1 : totalPlayers;
 
   let spawnPositions: { x: number; z: number }[];
 
   // Use real spawn points from map metadata when available
   if (mapMetadata && mapMetadata.spawnPoints.length >= spawnCount) {
-    const points = [...mapMetadata.spawnPoints];
+    let points = [...mapMetadata.spawnPoints];
+    if (isShared(sides)) points = placesFor(sides, points);
     // The place that the player chose comes first
-    if (house.startPlace && house.startPlace <= points.length) points.unshift(...points.splice(house.startPlace - 1, 1));
+    else if (house.startPlace && house.startPlace <= points.length) points.unshift(...points.splice(house.startPlace - 1, 1));
     spawnPositions = points.slice(0, spawnCount).map(pt => ({
       x: pt.x * TILE_SIZE,
       z: pt.z * TILE_SIZE,
@@ -36,20 +38,20 @@ export function spawnFreshGame(ctx: GameContext): void {
     }
     spawnPositions = getSpawnPositions(terrain.getMapWidth(), terrain.getMapHeight(), spawnCount, spawnRandom);
   }
-  const playerBase = spawnPositions[0];
-  const aiOffset = isObserver ? 0 : 1; // AI positions start at index 0 in observer, 1 otherwise
-
-  aiPlayers.forEach((ai, i) => {
-    const at = spawnPositions[i + aiOffset];
+  // In observer mode player 0 is only a spectator
+  const first = isObserver ? 1 : 0;
+  for (const ai of aiPlayers) {
+    const at = spawnPositions[ai.playerId - first];
     ai.setBasePosition(at.x, at.z);
-  });
-
-  // Bases (in observer mode player 0 is only a spectator)
-  if (!isObserver) placeStartBase(ctx, house.prefix, 0, playerBase);
-  for (let i = 0; i < opponents.length; i++) {
-    placeStartBase(ctx, opponents[i].prefix, i + 1, spawnPositions[i + aiOffset]);
   }
+  for (let side = first; side < totalPlayers; side++) placeStartBase(ctx, sides[side].prefix, side, spawnPositions[side - first]);
+}
 
+/** Where several people play: everybody has the place that was chosen for him, the others get one by chance. */
+function placesFor(sides: readonly SideSetup[], points: readonly MapPoint[]): MapPoint[] {
+  const free = points.map((_, i) => i + 1);
+  const chosen = sides.map(({ startPlace }) => (startPlace && free.includes(startPlace) ? free.splice(free.indexOf(startPlace), 1)[0] : 0));
+  return chosen.map(place => points[(place || free.splice(simRng.int(0, free.length - 1), 1)[0]) - 1]);
 }
 
 /** Yard, power, refinery, barracks and factory around the start point, and a few units before their doors. */
@@ -74,7 +76,7 @@ function placeStartBase(ctx: GameContext, prefix: string, owner: number, start: 
   build('Barracks', otherX + Math.sign(otherX - yard.x) * 14, yard.z);
   const behind = yard.z - 13;
   build('SmWindtrap', yard.x + 3, behind); // in the usual view beside the yard and not hidden by it
-  if (owner !== 0) build('SmWindtrap', yard.x - 3, behind);
+  if (!ctx.leaders.isPerson(owner)) build('SmWindtrap', yard.x - 3, behind);
 
   const starters = [...gameRules.units.values()].filter(def =>
     def.name.startsWith(prefix) && isForSale(def) && !def.canFly && def.techLevel <= 2);

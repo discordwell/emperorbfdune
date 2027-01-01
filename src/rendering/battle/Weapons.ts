@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { BulletDef } from '../../config/WeaponDefs';
 import type { EventMap } from '../../core/EventBus';
 import type { Ground, Rules } from '../../core/GameContext';
+import { PLAYER } from '../../core/Me';
 import { Combat, Health, Owner, Position } from '../../core/ECS';
 import { Flight, Stand, type Gun } from '../../simulation/combat/Arsenal';
 import type { Effects, Playing } from '../Effects';
@@ -175,7 +176,7 @@ export class Weapons {
     if (bullet) this.hit(this.weapons.get(weaponType) ?? this.weaponOf(this.ctx.combatSystem.arsenal.guns.find(gun => gun.bullet === bullet) ?? { bullet, flight: Flight.Straight }), new THREE.Vector3(x, y, z));
   }
 
-  private isSeen(owner: number, x: number, z: number): boolean { return owner === 0 || this.fog.sees(x, z); }
+  private isSeen(owner: number, x: number, z: number): boolean { return owner === PLAYER || this.fog.sees(x, z); }
 
   private later(ticks: number, run: () => void): void {
     if (ticks <= 0) run(); else this.waiting.push({ at: this.now + ticks, run });

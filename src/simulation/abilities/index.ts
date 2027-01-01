@@ -159,7 +159,7 @@ export function updateSpecials(ctx: GameContext, tick: number): void {
     const def = defOf(ctx, eid);
     if (!def) continue;
     if (def.kobra || def.deployInf) {
-      setUpOnTheWay(ctx, eid, tick);
+      setUpOnTheWay(ctx, eid);
       packWhenSent(ctx, eid);
       setUpUnled(ctx, eid);
       setUpAgain(ctx, eid);

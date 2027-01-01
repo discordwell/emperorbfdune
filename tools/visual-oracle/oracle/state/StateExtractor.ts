@@ -39,8 +39,8 @@ export async function installEventCollector(page: Page): Promise<void> {
       type: 'production_complete', typeName: d.unitType, owner: d.owner, isBuilding: d.isBuilding,
     }));
     EB.on('unit:damaged', (d: any) => {
-      // Only push under_attack for player 0's units/buildings
-      if (d.isBuilding || true) { // track all damage to player's entities
+      // The event tells of everybody's units and buildings: only those of player 0 count here
+      if ((window as any)._ecsRefs.Owner.playerId[d.entityId] === 0) {
         pushEvent({ type: 'under_attack', x: d.x ?? 0, z: d.z ?? 0, owner: 0 });
       }
     });

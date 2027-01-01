@@ -4,6 +4,7 @@ import { savedCampaign, startCampaign } from '../campaign/CampaignFlow';
 import { missionSetup } from '../campaign/CampaignSetup';
 import { runCampaign } from '../campaign/CampaignStart';
 import { HOUSE_FILM, INTRO_FILMS } from '../campaign/Films';
+import { forgetRoom } from '../campaign/Host';
 import { LESSON } from '../campaign/Lesson';
 import { HOUSES, STRENGTHS, skirmishSetup } from '../config/skirmish';
 import type { BattleSetup } from '../core/Session';
@@ -12,11 +13,14 @@ import { lastOpenBattle } from '../core/save/OpenBattles';
 import { copying, hasOwnCopy, onArrived, onCopying, showFiles } from '../import/ownCopy';
 import { whatIsMissing } from '../import/recognise';
 import { look } from '../import/storage';
+import { enterRoom, waitingCampaign } from '../net/enterRoom';
+import type { Begun } from '../net/Room';
 import { showFilmMenu } from './FilmMenu';
 import { isNew, loadFilms, playFilmsOnce } from './FilmPlayer';
 import { chooseHouse, type Difficulty } from './HouseSelect';
 import type { FrontEndScene } from './FrontEndScene';
 import { MenuStage } from './MenuStage';
+import { showRoom } from './RoomScreen';
 import { setUpSkirmish } from './SkirmishSetup';
 import { showOptions } from './Options';
 import { showSaves } from './SavePage';
@@ -43,7 +47,9 @@ const CAMPAIGN_RULES: Record<Difficulty, string> = {
 };
 
 interface Entry { label: string; note?: string; run: () => void }
-type Way = 'continue' | 'campaign' | 'training' | 'skirmish';
+/** A battle with others begins in their room. */
+export type Chosen = BattleSetup | { begun: Begun };
+type Way = 'continue' | 'campaign' | 'training' | 'together' | 'skirmish';
 
 /** From the title to the choice of a battle. The game takes over the canvas afterwards. */
 export class MainMenu {
@@ -59,15 +65,18 @@ export class MainMenu {
     this.stage = new MenuStage(renderer);
   }
 
-  /** The battle that the player has set up, or 'saved' when he wants the save for which he has asked. */
-  async run(): Promise<BattleSetup | 'saved'> {
+  /**
+   * The battle that the player has set up, or 'saved' when he wants the save for which he has asked. `room`: a friend
+   * waits there, so there is no film and no title before it.
+   */
+  async run(room: string | null = null): Promise<Chosen | 'saved'> {
     // Not after a battle, when the film was still on its way at the beginning
-    if (!sessionStorage.getItem(GREETED)) await playFilmsOnce('intro', INTRO_FILMS);
+    if (!room && !sessionStorage.getItem(GREETED)) await playFilmsOnce('intro', INTRO_FILMS);
     sessionStorage.setItem(GREETED, '1');
-    for (;;) {
+    for (let invited = room; ; invited = null) {
       this.audio.playMusic('title');
-      const next = await this.title();
-      const setup = next === 'saved' ? next : await this.follow(next);
+      const next = invited ? 'together' : await this.title();
+      const setup = next === 'saved' ? next : await this.follow(next, invited);
       if (!setup) continue;
       this.lastPicture = this.stage.snapshot();
       this.stage.dispose();
@@ -76,16 +85,31 @@ export class MainMenu {
   }
 
   /** Null: back to the title. */
-  private async follow(way: Way): Promise<BattleSetup | null> {
+  private async follow(way: Way, room: string | null): Promise<Chosen | null> {
     switch (way) {
       case 'continue': return this.campaign();
       case 'campaign': return await this.newCampaign() ? this.campaign() : null;
       case 'training': return missionSetup(LESSON, 'normal', Date.now() >>> 0);
+      case 'together': return this.together(room);
       case 'skirmish': {
         const battle = await setUpSkirmish(this.stage);
         return battle && skirmishSetup(battle);
       }
     }
+  }
+
+  /** Null for a new room. The address names it from then on, so that loading the page again leads back into it. */
+  private async together(code: string | null): Promise<Chosen | null> {
+    const room = await enterRoom(code);
+    Object.assign(window, { room }); // for scripts (tools/together)
+    if (!await showRoom(this.stage, room)) {
+      room.leave(true);
+      const campaign = waitingCampaign();
+      if (campaign) return new Promise(() => setTimeout(() => location.assign(`/?room=${campaign}`), 400)); // the others hear first that I go
+      history.replaceState(null, '', '/');
+      return null;
+    }
+    return { begun: await room.begun };
   }
 
   /** The planet with the game's name. */
@@ -114,8 +138,9 @@ export class MainMenu {
       const main: Entry[] = [
         ...(battle ? [{ label: 'Back to the battle', note: battle.note, run: () => load(battle.slot) }] : []),
         ...(running ? [{ label: 'Continue campaign', note: running, run: go('continue') }] : []),
-        { label: 'New campaign', run: go('campaign') },
+        { label: 'New campaign', note: 'Alone or with a friend', run: go('campaign') },
         { label: 'Training', run: go('training') },
+        { label: 'Play together', note: 'A battle with friends', run: go('together') },
         { label: 'Skirmish', run: go('skirmish') },
         { label: 'Load game', run: () => void showSaves({ onLoad: load }) },
       ];
@@ -169,7 +194,7 @@ export class MainMenu {
   }
 
   /** Its own screens stand on the page's sky, not on the original's scene. */
-  private campaign(): Promise<BattleSetup | null> {
+  private campaign(): Promise<Chosen | null> {
     this.stage.leave();
     return runCampaign(this.audio);
   }
@@ -181,6 +206,7 @@ export class MainMenu {
       if (!strength) return false;
       const house = await chooseHouse(this.stage);
       if (!house) continue;
+      forgetRoom();
       startCampaign(house, strength);
       await playFilmsOnce(`houseChosen:${house}`, [HOUSE_FILM[house]]);
       return true;

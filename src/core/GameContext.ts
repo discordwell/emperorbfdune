@@ -9,6 +9,7 @@ import type { GameRules } from '../config/RulesParser';
 import type { ArtEntry } from '../config/ArtIniParser';
 import type { MapMetadata } from '../config/MapLoader';
 import type { HouseChoice, OpponentConfig } from '../ui/HouseSelect';
+import type { SideSetup } from '../config/sides';
 import type { SceneManager } from '../rendering/SceneManager';
 import type { TerrainRenderer } from '../rendering/TerrainRenderer';
 import type { View } from '../rendering/createView';
@@ -27,8 +28,10 @@ import type { Sandstorm } from '../simulation/Sandstorm';
 import type { DeliverySystem } from '../simulation/DeliverySystem';
 import type { Crates } from '../simulation/Crates';
 import type { Diplomacy } from '../simulation/Diplomacy';
+import type { Leaders } from '../simulation/Leaders';
 import type { AIPlayer } from '../ai/AIPlayer';
 import type { VictorySystem, GameStats } from '../simulation/Victory';
+import type { Battle } from '../net/Battle';
 import type { CampaignMission } from '../campaign/CampaignMission';
 import type { SideOrders } from '../campaign/scripting/SideOrders';
 import type { TokInterpreter } from '../campaign/scripting/tok/TokInterpreter';
@@ -52,8 +55,10 @@ export interface Rules {
   /** How this battle was started; a save keeps it. */
   setup: BattleSetup;
   house: HouseChoice;
-  /** The computer's houses, players 1 and up */
+  /** Sides 1 and up: the computer's houses, and other people */
   opponents: OpponentConfig[];
+  /** All of them alike, side 0 too */
+  sides: SideSetup[];
   /** The person and the computer's houses. Mission scripts make further sides, see Diplomacy. */
   totalPlayers: number;
   activeMapId: string;
@@ -74,6 +79,8 @@ export interface Rules {
   sandstorm: Sandstorm;
   crates: Crates;
   diplomacy: Diplomacy;
+  leaders: Leaders;
+  /** One for each side that no person leads, and where several people play one for each side: it sleeps while a person leads. */
   aiPlayers: AIPlayer[];
   victorySystem: VictorySystem;
   gameStats: GameStats;
@@ -126,4 +133,7 @@ export interface Ground {
 }
 
 /** A battle with its picture and its controls. */
-export type GameContext = Rules & Ground & View & Controls;
+export type GameContext = Rules & Ground & View & Controls & {
+  /** The line to the others, where several people fight on machines of their own; else null. Nothing in the rules asks for it. */
+  together: Battle | null;
+};

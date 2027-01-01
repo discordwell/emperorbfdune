@@ -9,6 +9,7 @@ import { extname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { createGzip, gzip } from 'node:zlib';
+import { introduce } from './introduce.js';
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json',
@@ -39,6 +40,9 @@ export function serve(root, port, program) {
       else response.writeHead(500).end();
     });
   });
+
+  // People who play together meet here
+  introduce(server);
 
   async function answer(request, response) {
     const { pathname } = new URL(request.url, 'http://localhost');

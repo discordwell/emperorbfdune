@@ -228,7 +228,7 @@ export class CombatSystem implements GameSystem {
   // --- Orders and settings ---
 
   setTerrain(terrain: TerrainRenderer): void { this.terrain = terrain; }
-  setDiplomacy(diplomacy: Diplomacy): void { this.fighters.diplomacy = diplomacy; }
+  setDiplomacy(diplomacy: Diplomacy): void { this.fighters.diplomacy = this.sight.diplomacy = diplomacy; }
   /** Who is in the air now: also a harvester that hangs on a carryall. */
   setFlying(fn: (eid: number) => boolean): void { this.isFlying = fn; }
   private isFlying: ((eid: number) => boolean) | null = null;
@@ -498,8 +498,10 @@ export class CombatSystem implements GameSystem {
   private holdBackTheUnarmed(): void {
     for (const [eid, goal] of this.attackMoves) {
       if ((eid + this.step) % SEARCH !== 0 || hasComponent(this.world!, Combat, eid) || !this.fighters.lives(eid) || this.isSteppingAside(eid)) continue;
-      if (this.takeCover(eid, this.armedFriends(eid).filter(friend => this.attackMoves.has(friend)))) this.goToPost(eid);
-      else if (this.seesAFoe(eid)) this.halt(eid);
+      const friends = this.armedFriends(eid).filter(friend => this.attackMoves.has(friend)), toGo = (who: number) => this.away(who, goal.x, goal.z);
+      if (this.takeCover(eid, friends)) this.goToPost(eid);
+      // He does not run ahead of slow guns
+      else if (this.seesAFoe(eid) || (friends.length > 0 && friends.every(friend => toGo(friend) > toGo(eid)))) this.halt(eid);
       else if (MoveTarget.active[eid] === 0 || this.pursues[eid]) {
         this.pursues[eid] = this.hasPost[eid] = 0;
         MoveTarget.x[eid] = goal.x;

@@ -1,4 +1,5 @@
 import type { GameContext } from '../core/GameContext';
+import { PLAYER } from '../core/Me';
 import type { GameRules } from '../config/RulesParser';
 import { EventBus } from '../core/EventBus';
 import { Owner } from '../core/ECS';
@@ -17,7 +18,6 @@ export function weaponOfPalace(rules: GameRules, building: string): string {
   const weapon = [...rules.units.values()].filter(unit => unit.primaryBuilding === building).map(superweaponOf).find(one => one !== null);
   return weapon ? `${SUPERWEAPONS[weapon].name}: ${SUPERWEAPONS[weapon].does}` : '';
 }
-const PLAYER = 0;
 const clock = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
 /** The next click on the ground or the radar fires. Nothing happens while the weapon still loads. */

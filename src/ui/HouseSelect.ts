@@ -15,7 +15,19 @@ export interface SkirmishOptions {
   victoryCondition: 'annihilate' | 'conyard';
 }
 
-export interface OpponentConfig {
+/** What a side has where several people fight; a battle of one person alone leaves it all out. */
+export interface SharedSide {
+  /** Led by this person and not by the computer: the name that the others read. */
+  person?: string;
+  /** Sides with the same number are allies. Left out: an enemy of all. */
+  team?: number;
+  /** Index into PALETTE of src/rendering/SideColors.ts; left out: the colour of the house. */
+  colour?: number;
+  /** Number of the starting place on the map, from 1. */
+  startPlace?: number;
+}
+
+export interface OpponentConfig extends SharedSide {
   prefix: string;
   difficulty: Difficulty;
   /** Prefix of the allied sub-house, e.g. FR; chosen by the game when left out */
@@ -25,7 +37,7 @@ export interface OpponentConfig {
 }
 
 /** Everything the game needs to know to begin. */
-export interface HouseChoice {
+export interface HouseChoice extends SharedSide {
   id: string;
   name: string;
   prefix: string;
@@ -36,8 +48,6 @@ export interface HouseChoice {
   gameMode: GameMode;
   skirmishOptions?: SkirmishOptions;
   opponents?: OpponentConfig[];
-  /** Number of the player's starting place on the map, from 1. */
-  startPlace?: number;
 }
 
 /**

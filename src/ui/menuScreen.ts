@@ -24,7 +24,7 @@ export function goBack(): void {
 }
 
 /** What can be longer than its room */
-const ROLLS = '.scroll, .saves, .mission-notes, .mentat-list, .mentat-sheet, .map-list, .parties';
+const ROLLS = '.scroll, .saves, .mission-notes, .mentat-list, .mentat-sheet, .map-list, .parties, .room-body';
 
 /** What is longer than its room fades at its lower edge, as long as there is more below. A phone shows no bars. */
 export function tellMore(page: HTMLElement): void {
@@ -125,6 +125,15 @@ export function menuButton(className: string, content: string | Content, run: ()
 
 /** One of several. The buttons stay and only the mark moves, so that the keyboard keeps its place. */
 export function choice<T>(options: { value: T; label: string | Content; title?: string }[], chosen: T, onChoose: (value: T) => void, className = 'btn'): HTMLElement {
+  const { element, mark } = liveChoice(options, onChoose, className);
+  mark(chosen);
+  return element;
+}
+
+export interface LiveChoice<T> { element: HTMLElement; buttons: HTMLButtonElement[]; mark(value: T): void }
+
+/** One of several that somebody else may choose as well: `mark` shows it. */
+export function liveChoice<T>(options: { value: T; label: string | Content; title?: string }[], onChoose: (value: T) => void, className = 'btn'): LiveChoice<T> {
   const buttons = options.map(({ value, label, title }) => {
     const node = menuButton(className, label, () => { mark(value); onChoose(value); });
     if (title) { node.title = title; node.setAttribute('aria-label', title); }
@@ -134,8 +143,7 @@ export function choice<T>(options: { value: T; label: string | Content; title?: 
     buttons[i].classList.toggle('on', option.value === value);
     buttons[i].setAttribute('aria-pressed', String(option.value === value));
   });
-  mark(chosen);
-  return el('div', 'choice', buttons);
+  return { element: el('div', 'choice', buttons), buttons, mark };
 }
 
 /** Asks once more on the button itself. */

@@ -229,16 +229,16 @@ function standStill() {
         out.push(`buttons: ${buttons().filter(button => !page || page.contains(button)).map(labelOf).filter(Boolean).join(' / ').slice(0, 1500)}`);
       }
       if (!inBattle()) return out.join('\n');
-      const { Owner, unitQuery, buildingQuery, Position } = refs();
+      const { Owner, unitQuery, buildingQuery, Position } = refs(), me = window.debug.seat;
       const units = [...unitQuery(world())].filter(alive), buildings = [...buildingQuery(world())].filter(alive);
-      const { produced, consumed } = ctx.productionSystem.getPowerInfo(0);
+      const { produced, consumed } = ctx.productionSystem.getPowerInfo(me);
       const view = ctx.scene.getCameraTarget();
-      out.push(`BATTLE ${clock(ctx.game.getTickCount())} (${ctx.activeMapId}, ${ctx.terrain.getMapWidth() * 2} x ${ctx.terrain.getMapHeight() * 2}); money ${round(ctx.harvestSystem.getSolaris(0))}; power ${consumed} of ${produced} used; the view is at ${round(view.x)},${round(view.z)}`);
-      out.push(`own buildings: ${buildings.filter(eid => Owner.playerId[eid] === 0).map(line).join('; ') || 'none'}`);
-      const own = units.filter(eid => Owner.playerId[eid] === 0);
+      out.push(`BATTLE ${clock(ctx.game.getTickCount())} (${ctx.activeMapId}, ${ctx.terrain.getMapWidth() * 2} x ${ctx.terrain.getMapHeight() * 2}); money ${round(ctx.harvestSystem.getSolaris(me))}; power ${consumed} of ${produced} used; the view is at ${round(view.x)},${round(view.z)}`);
+      out.push(`own buildings: ${buildings.filter(eid => Owner.playerId[eid] === me).map(line).join('; ') || 'none'}`);
+      const own = units.filter(eid => Owner.playerId[eid] === me);
       out.push(`own units (${own.length}): ${own.slice(0, 60).map(line).join('; ')}`);
-      const others = [...buildings, ...units].filter(eid => Owner.playerId[eid] !== 0 && seen(eid) && Position.x[eid] >= 0);
-      out.push(`others in sight: ${others.slice(0, 50).map(eid => `side ${Owner.playerId[eid]}${ctx.diplomacy.isEnemy(0, Owner.playerId[eid]) ? '' : ' (no enemy)'} ${line(eid)}`).join('; ') || 'none'}`);
+      const others = [...buildings, ...units].filter(eid => Owner.playerId[eid] !== me && seen(eid) && Position.x[eid] >= 0);
+      out.push(`others in sight: ${others.slice(0, 50).map(eid => `side ${Owner.playerId[eid]}${ctx.diplomacy.isEnemy(me, Owner.playerId[eid]) ? '' : ' (no enemy)'} ${line(eid)}`).join('; ') || 'none'}`);
       const remembered = ctx.remembered?.outOfSight?.() ?? [];
       if (remembered.length) out.push(`remembered: ${remembered.slice(0, 30).map(({ seen: it }) => `side ${it.owner} ${it.type} at ${round(it.x)},${round(it.z)}`).join('; ')}`);
       const goals = [...document.querySelectorAll('#goals .goal')].filter(goal => goal.checkVisibility()).map(goal => `${goal.classList.contains('done') ? 'done: ' : ''}${shownText(goal)}`);

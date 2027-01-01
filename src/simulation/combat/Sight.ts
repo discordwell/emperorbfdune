@@ -1,5 +1,6 @@
 import { Body, Health, Owner, Position, ViewRange, type World, buildingQuery, unitQuery } from '../../core/ECS';
 import { TILE_SIZE } from '../../utils/MathUtils';
+import { Diplomacy } from '../Diplomacy';
 
 /** Side of a cell in world units. */
 const CELL = 2 * TILE_SIZE;
@@ -24,6 +25,8 @@ export class Sight {
   /** Places that a player sees with nobody there. */
   private revealed: { player: number; x: number; z: number; range: number; until: number }[] = [];
   private step = 0;
+  /** Who sees with whose eyes; everybody with his own until a battle brings its own. */
+  diplomacy = new Diplomacy(SIDES);
 
   /** For a map of so many tiles. */
   fit(mapWidth: number, mapHeight: number): void {
@@ -51,7 +54,7 @@ export class Sight {
     if (player >= SIDES || this.w === 0) return true;
     const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
     if (cx < 0 || cz < 0 || cx >= this.w || cz >= this.h) return false;
-    return (cells[cz * this.w + cx] & (1 << player)) !== 0;
+    return (cells[cz * this.w + cx] & this.diplomacy.eyesOf(player)) !== 0;
   }
 
   /** Lifts the shroud around a place, or from the whole map. */

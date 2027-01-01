@@ -1,6 +1,7 @@
 import type { GameContext } from '../core/GameContext';
 import { TILE_SIZE } from '../utils/MathUtils';
 import { deployMcv } from '../simulation/Arrivals';
+import { buildingsOfAllies } from './Allies';
 import type { Book } from './Book';
 import type { Point, Ways } from './Ground';
 import type { Hands } from './Hands';
@@ -54,9 +55,9 @@ export class Settlers {
   private findPlace(home: Point): Point | null {
     const yard = this.ctx.gameRules.buildings.get(`${this.house}ConYard`)!;
     const bases = [home, ...this.roster.buildings.filter(b => b.kind.name.endsWith('ConYard') || b.kind.building!.refinery)];
-    const enemies = this.sight.buildings();
+    const others = [...this.sight.buildings(), ...buildingsOfAllies(this.ctx, this.player)];
     const fields = spiceFields(this.ctx, this.player)
-      .filter(f => bases.every(b => Math.hypot(b.x - f.x, b.z - f.z) > FAR) && enemies.every(e => Math.hypot(e.x - f.x, e.z - f.z) > FAR))
+      .filter(f => bases.every(b => Math.hypot(b.x - f.x, b.z - f.z) > FAR) && others.every(e => Math.hypot(e.x - f.x, e.z - f.z) > FAR))
       .map(f => ({ ...f, score: f.amount / (60 + this.ways.costTo(f)) }))
       .filter(f => f.score > 0)
       .sort((a, b) => b.score - a.score);

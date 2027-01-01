@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { DeathType } from '../core/EventBus';
 import type { GameContext, Ground, Rules } from '../core/GameContext';
+import { PLAYER } from '../core/Me';
 import {
   Body, BuildingType, Combat, Harvester, Health, MoveTarget, Owner, Position, Rotation, Selectable, Shield, TurretRotation, UnitType, Veterancy, ViewRange,
   buildingQuery, hasComponent, renderEnter, renderExit, renderQuery, unitQuery, type World,
@@ -186,7 +187,7 @@ export class UnitRenderer {
 
   /** Everybody whom the first picture shows is there when this is over. Who is hidden comes after it. */
   async enterAll(world: World, onProgress: (done: number, total: number) => void): Promise<void> {
-    const isMine = (eid: number): boolean => Owner.playerId[eid] === 0 && Health.current[eid] > 0;
+    const isMine = (eid: number): boolean => Owner.playerId[eid] === PLAYER && Health.current[eid] > 0;
     this.fog.begin([...unitQuery(world), ...buildingQuery(world)].filter(isMine).map(eid => ({ x: Position.x[eid], z: Position.z[eid], range: ViewRange.range[eid] })));
     this.remembered.update(world);
     const seen: Promise<void>[] = [];
@@ -196,12 +197,27 @@ export class UnitRenderer {
       if (load) seen.push(load.then(() => onProgress(++done, seen.length)));
     }
     await Promise.all(seen);
-    for (const actor of this.actors.values()) {
-      if (!actor.figure) continue;
-      actor.figure.visible = this.isSeen(actor);
-      actor.figure.house.copy(sidePaint(Owner.playerId[actor.eid]));
-    }
+    for (const actor of this.actors.values()) this.appear(actor);
     await this.scene.warmUp();
+  }
+
+  /** Another state has taken the place of the one that was drawn: all numbers may belong to somebody else now. */
+  async beginAgain(world: World): Promise<void> {
+    const before = [...this.actors.values(), ...this.leaving];
+    this.actors.clear();
+    this.leaving.clear();
+    this.mended.clear();
+    await Promise.all(renderEnter(world).map(eid => this.enter(eid)));
+    // Nobody sees the change: who stood there stays until the others stand
+    for (const actor of this.actors.values()) this.appear(actor);
+    for (const actor of before) this.drop(actor);
+  }
+
+  /** Before the next step says who is to be seen */
+  private appear(actor: Actor): void {
+    if (!actor.figure) return;
+    actor.figure.visible = this.isSeen(actor);
+    actor.figure.house.copy(sidePaint(Owner.playerId[actor.eid]));
   }
 
   /** Begins to load what will soon be asked for. */
@@ -427,10 +443,10 @@ export class UnitRenderer {
     const x = Position.x[eid], z = Position.z[eid], owner = Owner.playerId[eid];
     // Who rides in a transport is kept far outside
     if (x < 0) return false;
-    if (owner === 0 || !this.fog.isEnabled()) return true;
+    if (owner === PLAYER || !this.fog.isEnabled()) return true;
     if (kind === 'building') return this.remembered.isInSight(eid);
     const { fighters: f } = this.ctx.combatSystem;
-    return f.shownTo(eid, 0) && this.fog.sees(x, z, f.onRock[eid] === 1);
+    return f.shownTo(eid, PLAYER) && this.fog.sees(x, z, f.onRock[eid] === 1);
   }
 
   private opacityOf(eid: number): number {
@@ -438,7 +454,7 @@ export class UnitRenderer {
     // The model of a ridden worm has its rider on it
     if (f.aboard[eid]) return 0;
     if (f.hidden[eid]) return VEILED;
-    return f.replica[eid] && Owner.playerId[eid] === 0 ? HOLOGRAM : 1;
+    return f.replica[eid] && Owner.playerId[eid] === PLAYER ? HOLOGRAM : 1;
   }
 
   /** Vehicles lie on the ground as it slopes, aircraft lean into a turn. */
@@ -489,9 +505,9 @@ export class UnitRenderer {
 
   /** The battle is decided: the men of whoever has won throw up their arms, not all in the same moment. */
   private cheers({ eid, kind, pose }: Actor): boolean {
-    const { mission, victorySystem } = this.ctx, outcome = mission ? mission.end.decided : victorySystem.getOutcome();
-    if (kind !== 'infantry' || outcome === null || outcome === 'playing') return false;
-    const isWinner = outcome === 'won' || outcome === 'victory' ? Owner.playerId[eid] === 0 : this.ctx.diplomacy.isEnemy(0, Owner.playerId[eid]);
+    if (kind !== 'infantry') return false;
+    const { mission, victorySystem, diplomacy } = this.ctx, side = Owner.playerId[eid];
+    const isWinner = !mission ? victorySystem.getOutcome(side) === 'victory' : mission.end.decided === 'won' ? side === 0 : mission.end.decided !== null && diplomacy.isEnemy(0, side);
     return isWinner && (pose === 'cheers' || Math.random() < 0.08);
   }
 

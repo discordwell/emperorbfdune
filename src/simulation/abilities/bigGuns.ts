@@ -1,6 +1,6 @@
 import type { GameContext } from '../../core/GameContext';
 import { AttackTarget, MoveTarget, Owner, Position } from '../../core/ECS';
-import { computerPlayer } from '../Arrivals';
+import { leadingComputer } from '../Leaders';
 import { TILE_SIZE } from '../../utils/MathUtils';
 import { Rest } from '../combat/Fighters';
 import { standsInPoison } from '../Footing';
@@ -10,8 +10,6 @@ import { defOf, tell } from './Specials';
 const SET_UP = 25;
 /** So long those whom nobody leads have to stand first, `NumTicksStandingStillUntilDeploy` in ai.ini: on the march they fight with the small gun. */
 const STANDS_FIRST = 160;
-/** Steps between two looks around for a target. */
-const LOOK = 5;
 
 export const hasBigGun = (ctx: GameContext, eid: number) => { const def = defOf(ctx, eid); return !!def && (def.kobra || def.deployInf); };
 
@@ -80,9 +78,10 @@ export function setUpUnled(ctx: GameContext, eid: number): void {
  * A person's gun stands up by itself: on an attack-move before something that it reaches, and sent at a target as soon as only the
  * big gun reaches that. Without a target the attack-move takes it on.
  */
-export function setUpOnTheWay(ctx: GameContext, eid: number, tick: number): void {
+export function setUpOnTheWay(ctx: GameContext, eid: number): void {
   const { combatSystem: combat } = ctx;
-  if ((tick + eid) % LOOK !== 0 || combat.isDeployed(eid) || combat.isRooted(eid) || computerPlayer(ctx, Owner.playerId[eid])) return;
+  // At every step: with a look at each fifth a third of the mortars walked into the reach of a flame turret first
+  if (combat.isDeployed(eid) || combat.isRooted(eid) || leadingComputer(ctx, Owner.playerId[eid])) return;
   const wants = AttackTarget.active[eid] === 1 ? needsBigGun(ctx, eid, AttackTarget.entityId[eid]) : combat.isAttackMove(eid) && combat.targetForBigGun(eid) >= 0;
   if (wants && (combat.getStance(eid) === 2 || !standsInPoison(ctx, eid))) setUp(ctx, eid, true, true);
 }

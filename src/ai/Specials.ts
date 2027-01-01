@@ -3,6 +3,7 @@ import type { UnitDef } from '../config/UnitDefs';
 import { Health, Position } from '../core/ECS';
 import { board, canUse, canWorkOn, use } from '../simulation/abilities';
 import { TILE_SIZE } from '../utils/MathUtils';
+import { buildingsOfAllies, unitsOfAllies } from './Allies';
 import type { Army } from './Army';
 import type { Book } from './Book';
 import type { Point, Ways } from './Ground';
@@ -85,6 +86,7 @@ export class Specials {
     const missile = palace.type === 'DeathHand';
     const known = missile ? this.sight.buildings() : this.visible().filter(e => e.kind.armed && e.kind.unit);
     const ours = [...this.roster.fighters, ...this.roster.harvesters].map(eid => ({ x: Position.x[eid], z: Position.z[eid] }));
+    ours.push(...unitsOfAllies(this.ctx, this.player), ...buildingsOfAllies(this.ctx, this.player));
     const target = bestStrike(known, ours, missile ? MISSILE : SPELL, missile ? 0 : WORTH_A_SPELL);
     if (!target || !superweaponSystem.fire(this.player, target.x, target.z)) return;
     this.note({ kind: 'special', text: `fires its ${palace.type} at ${target.name}` });

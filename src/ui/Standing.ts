@@ -1,4 +1,5 @@
 import type { GameContext } from '../core/GameContext';
+import { PLAYER } from '../core/Me';
 import { Harvester, Health, MoveTarget, Owner, Position, UnitType, buildingQuery, hasComponent, unitQuery } from '../core/ECS';
 import { EventBus } from '../core/EventBus';
 import { getShortName } from '../config/DisplayNames';
@@ -10,9 +11,8 @@ import type { Message } from './MessageFeed';
 import { hintedButton } from './FirstSteps';
 import { byFinger } from './hand';
 import { placesOf } from './Places';
-import { sideName } from './Sides';
+import { enemiesOf, ownSide, sideName } from './Sides';
 
-const PLAYER = 0;
 /** World units round the flying sand in which one should get out of its way */
 const STORM_COMES = HAZE + 16;
 /** Steps after which a harvester without work is a matter for the player */
@@ -42,7 +42,7 @@ export function inPoison(ctx: GameContext, units: number[]): number[] {
 
 /** How the player stands: lines that stay as long as something is wrong, each with what helps. A press on one leads there. */
 export function showStanding(ctx: GameContext): void {
-  const { game, terrain, fogOfWar, scene, harvestSystem, productionSystem, selectionManager, gameRules, commands, sidebar, minimapRenderer, repairingBuildings, house, combatSystem } = ctx;
+  const { game, terrain, fogOfWar, scene, harvestSystem, productionSystem, selectionManager, gameRules, commands, sidebar, minimapRenderer, repairingBuildings, combatSystem } = ctx, house = ownSide(ctx);
   const { feed } = ctx.selectionPanel, { lookAt } = placesOf(ctx);
   const own = (suffix: string): string => house.prefix + suffix;
   const nameOf = (eid: number): string => getShortName(commands.unitDef(eid)?.name ?? '');
@@ -179,7 +179,7 @@ export function showStanding(ctx: GameContext): void {
     if (rest.length === 0) return null;
     const sides = new Set(rest.map(eid => Owner.playerId[eid])), thing = `${isBuildings ? 'building' : 'unit'}${rest.length > 1 ? 's' : ''} left`;
     // Another enemy may still have his whole base
-    const what = ctx.opponents.length > 1 && sides.size === 1 ? `${sideName(ctx, [...sides][0])}: ${rest.length} ${thing}` : `${rest.length} enemy ${thing}`;
+    const what = enemiesOf(ctx).length > 1 && sides.size === 1 ? `${sideName(ctx, [...sides][0])}: ${rest.length} ${thing}` : `${rest.length} enemy ${thing}`;
     return {
       text: `${what}${minimapRenderer.isRadarActive() ? ', shown on the radar' : ''}`, weight: 'warning',
       go: () => { const eid = rest[looked++ % rest.length]; (lookAt({ x: Position.x[eid], z: Position.z[eid] }) ?? (() => minimapRenderer.flashPing(Position.x[eid], Position.z[eid], '#ff7a5c')))(); },

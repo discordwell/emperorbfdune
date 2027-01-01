@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Rules } from '../../core/GameContext';
+import { PLAYER } from '../../core/Me';
 import { Body as Size, Owner, Position, Rotation } from '../../core/ECS';
-import { PLAYER } from '../../simulation/Diplomacy';
 import { hunts, type Worm } from '../../simulation/SandwormSystem';
 import type { Effects, Playing } from '../Effects';
 import type { FogOfWar } from '../FogOfWar';
@@ -125,7 +125,7 @@ export class Worms {
       runner.turn += THREE.MathUtils.clamp(off, -0.12, 0.12);
     }
     runner.x = worm.x; runner.z = worm.z;
-    const isSeen = worm.kind === 'ridden' && Owner.playerId[worm.eid] === 0 || this.fog.sees(worm.x, worm.z);
+    const isSeen = worm.kind === 'ridden' && Owner.playerId[worm.eid] === PLAYER || this.fog.sees(worm.x, worm.z);
     const body = worm.state === 'sign' ? null : this.body(runner, worm.kind === 'ridden' || runner.body?.beast === 'ridden' ? 'ridden' : 'runner', worm.eid);
     if (body) this.crawl(worm, runner, body, isSeen, speed > 0.02);
     if (!isSeen) return;

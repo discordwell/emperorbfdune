@@ -4,6 +4,7 @@ import { opens, purposeOfBuilding, purposeOfUnit } from '../config/Purpose';
 import { armourInWords } from '../config/Words';
 import type { GameRules } from '../config/RulesParser';
 import type { GameContext } from '../core/GameContext';
+import { PLAYER } from '../core/Me';
 import type { UnitDef } from '../config/UnitDefs';
 import { mainWeapon } from '../simulation/combat/Arsenal';
 import { SIDE_IDS, HOUSE_IDS, type HouseId, type SideId } from '../config/skirmish';
@@ -11,6 +12,7 @@ import { el } from './dom';
 import { emblem } from './emblem';
 import { choice, menuButton, openPage } from './menuScreen';
 import { weaponOfPalace } from './PalaceWeapon';
+import { ownSide } from './Sides';
 
 type Kind = 'units' | 'buildings';
 /** Units of all three houses, without a house in their names */
@@ -18,8 +20,9 @@ const COMMON = ['Harvester', 'MCV', 'Carryall'];
 type Fact = [name: string, value: string | number];
 
 /** The mentat knows every unit and building, from the rules that the battle itself uses, at the prices that the player pays. */
-export function showMentat({ gameRules: rules, pictures, house, productionSystem }: GameContext): void {
-  let side = house.prefix as HouseId | SideId, kind: Kind = 'units';
+export function showMentat(ctx: GameContext): void {
+  const { gameRules: rules, pictures, productionSystem } = ctx;
+  let side = ownSide(ctx).prefix as HouseId | SideId, kind: Kind = 'units';
   const list = el('div', 'mentat-list'), sheet = el('div', 'mentat-sheet');
 
   const draw = (): void => {
@@ -50,7 +53,7 @@ export function showMentat({ gameRules: rules, pictures, house, productionSystem
     const title = el('h3');
     title.textContent = getDisplayName(name);
     const facts: Fact[] = [
-      ['Cost', productionSystem.getAdjustedCost(0, name, building !== undefined)], ['Health', def.health], ['Armour', armourInWords(def.armour)], ['Build time', `${Math.round(productionSystem.getBuildTime(0, def) / 25)} s`],
+      ['Cost', productionSystem.getAdjustedCost(PLAYER, name, building !== undefined)], ['Health', def.health], ['Armour', armourInWords(def.armour)], ['Build time', `${Math.round(productionSystem.getBuildTime(PLAYER, def) / 25)} s`],
       ...(unit ? [['Speed', unit.speed.toFixed(1)] as Fact] : []), ['Sight', `${def.viewRange} tiles`],
       ...(building && building.powerGenerated > 0 ? [['Power', `+${building.powerGenerated}`] as Fact] : []),
       ...(building && building.powerUsed > 0 ? [['Power', `−${building.powerUsed}`] as Fact] : []),

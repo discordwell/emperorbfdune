@@ -4,6 +4,7 @@ import {
 } from '../core/ECS';
 import type { SceneManager } from '../rendering/SceneManager';
 import type { UnitRenderer } from '../rendering/UnitRenderer';
+import { PLAYER } from '../core/Me';
 
 export interface ScreenPoint { x: number; y: number }
 export interface ScreenRect { x1: number; y1: number; x2: number; y2: number }
@@ -53,7 +54,7 @@ export class Picker {
       if (!middle) continue;
       const r = this.radiusOnScreen(eid), gap = Math.hypot(middle.x - x, middle.y - y) - r;
       if (gap > 2 * r + slack) continue;
-      if (Owner.playerId[eid] !== 0 && this.isHauled(eid)) {
+      if (Owner.playerId[eid] !== PLAYER && this.isHauled(eid)) {
         if (gap < slack) above = eid;
       } else if (this.isHitByRay(eid)) {
         if (Body.radius[eid] < hitSize) { hit = eid; hitSize = Body.radius[eid]; }

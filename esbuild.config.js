@@ -13,6 +13,8 @@ const shared = {
   minify: isProduction,
   define: {
     'process.env.NODE_ENV': isProduction ? '"production"' : '"development"',
+    // People who play together need the same program (src/net/sameGame.ts)
+    BUILT: String(Date.now()),
   },
 };
 

@@ -218,8 +218,9 @@ export function setUpSides(ctx: GameContext, battle: CampaignBattle): void {
   };
   allow(PLAYER, battle.player, battle.player.sideHouses);
   const { arsenal } = ctx.combatSystem;
-  // One touch of theirs kills. If they stood more than in the original, a handful would overrun every squad of a mission
-  arsenal.takeWholeHits(({ name }) => name === 'TLContaminator');
+  // One touch of theirs kills. If they stood more than in the original, a handful would overrun every squad of a mission.
+  // More than whole since they run at their true speed: otherwise the robot saves Duke Achillus in 3 battles of 25 and not in 11
+  arsenal.takeWholeHits(({ name }) => name === 'TLContaminator', 25 / 16);
   // Five scouts on wheels must be able to fell a base
   if (isLesson(battle)) arsenal.takeWholeHits(({ building, guns }) => building !== null && !building.wall && guns.length === 0);
   const ally = computersAlly(battle, termsOf(ctx));

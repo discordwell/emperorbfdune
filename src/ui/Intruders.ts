@@ -1,10 +1,10 @@
 import type { GameContext } from '../core/GameContext';
+import { PLAYER } from '../core/Me';
 import { getShortName } from '../config/DisplayNames';
 import { Health, Owner, Position, buildingQuery, unitQuery } from '../core/ECS';
 import { EventBus } from '../core/EventBus';
 import { TILE_SIZE } from '../utils/MathUtils';
 
-const PLAYER = 0;
 /** So near to a building he has come for it. From farther off he is told of when he comes nearer by so much a second. */
 const NEAR = 20 * TILE_SIZE, FAR = 45 * TILE_SIZE, COMES = TILE_SIZE;
 

@@ -1,0 +1,116 @@
+/* The others in a battle that several people fight, see Mates.ts. Looks like the rest of the display (hud.css). */
+#mates { position: absolute; z-index: 15; top: calc(42px + var(--safe-t)); right: calc(var(--edge) + var(--safe-r) + (var(--grid-w) + var(--dial)) / 2 + 13px); display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+.mates-names { display: flex; flex-direction: column; align-items: flex-end; }
+.mate { display: flex; align-items: center; gap: 6px; max-width: 220px; height: 18px; padding-left: 26px; font-size: 14px; background: linear-gradient(270deg, #08070dbf, #08070d8c 60%, #08070d00); text-shadow: 0 1px 2px #000; }
+.mate b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mate.friend b { color: var(--good); }
+.mate.enemy b { color: var(--bad); }
+.mate:not(.enemy) + .mate.enemy { margin-top: 6px; }
+.mates-names:hover .mate { background: linear-gradient(270deg, #2a1712, #2a171200); }
+.mate small { flex: none; font-size: 12px; color: var(--warn); }
+.mate small:empty { display: none; }
+.mate:is([data-sign="away"], [data-sign="computer"], [data-sign="out"]) b { opacity: .6; }
+.mate[data-sign="out"] b { text-decoration: line-through; }
+.pip { flex: none; width: 11px; height: 11px; background: var(--c); box-shadow: 0 0 0 1px #08070d; }
+.mates-acts { display: flex; gap: 6px; }
+/* Beside the clock: below it stand the names */
+.together #game-speed { display: inline; margin-left: 6px; }
+/* Below so many names stands the power already */
+#mates:has(.mate:nth-child(6)) { flex-direction: row-reverse; align-items: flex-start; gap: 0; }
+#mates:has(.mate:nth-child(6)) .mates-acts { flex-direction: column; }
+.mates-acts .cmd { width: 30px; height: 30px; }
+.mates-acts .cmd .glyph { width: 19px; height: 19px; }
+/* Somebody has said something: until one has opened it */
+.mates-acts .count { right: -6px; top: -7px; pointer-events: none; }
+.mates-acts .count[hidden] { display: none; }
+.mates-acts .heard { animation: call 1.1s ease-in-out 5; }
+
+/* Everybody, with what one can do for him */
+.mates-sheet { position: absolute; top: 24px; right: calc(100% + 6px); width: 330px; max-height: calc(100vh - 60px); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 8px 10px 10px; background: #0a0912f0; border: 2px solid; border-image: var(--metal) 1; }
+.mates-sheet[hidden] { display: none; }
+.mates-sheet h3 { margin: 8px 0 2px; font-size: 13px; color: var(--dim); }
+.mates-sheet .row { display: flex; align-items: center; gap: 8px; min-height: 38px; }
+.mates-sheet .who { flex: 1; min-width: 0; }
+.mates-sheet .who b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; }
+.mates-sheet small { font-size: 13px; color: var(--dim); }
+.mates-sheet .who small { display: block; }
+.mates-sheet .btn { min-height: 32px; padding: 0 10px; font-size: 15px; }
+.mates-sheet .away { float: right; width: 34px; height: 34px; margin: -4px -6px 0 0; display: grid; place-items: center; color: var(--dim); }
+.mates-sheet .away:hover { color: #fff; }
+.touch .mates-sheet .btn { min-height: 40px; }
+.touch .mates-sheet .away { width: 44px; height: 44px; }
+
+/* Why nothing moves */
+.mates-halt { position: absolute; z-index: 14; left: 50%; top: calc(10px + var(--safe-t)); translate: -50%; display: flex; align-items: center; gap: 14px; width: max-content; max-width: min(620px, calc(100vw - 16px)); min-height: 40px; padding: 4px 5px 4px 18px; font-size: 17px; line-height: 1.15; font-variant-numeric: tabular-nums; color: var(--sand); background: #0a0912e8; border: 2px solid; border-image: var(--metal) 1; }
+.mates-halt[hidden], .mates-halt .btn[hidden] { display: none; }
+.mates-halt:has(.btn[hidden]) { padding-right: 18px; }
+.mates-halt > span { flex: 0 1 auto; }
+.mates-halt .btn { flex-direction: column; gap: 0; min-height: 38px; padding: 3px 14px; line-height: 1.1; white-space: normal; }
+.mates-halt .btn small { font-size: 12px; font-weight: 400; color: var(--dim); }
+.mates-halt .btn small:empty { display: none; }
+.touch .mates-halt .btn { min-height: 44px; }
+/* The line of the next click stands there too */
+body:is(.aiming, .placing):not(.touch) .mates-halt { top: calc(50px + var(--safe-t)); }
+
+/* A narrow window has the news on the left and the names on the right up there */
+@media (max-width: 1200px) { .mates-halt { left: calc(50% - 60px); top: calc(118px + var(--safe-t)) !important; max-width: 420px; } }
+
+/* What people say. It lets every press through, but while one writes one can roll back in it */
+.mates-talk { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; width: max-content; max-width: min(460px, 100%); }
+.mates-talk .words { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; max-width: 100%; }
+.words p { max-width: 100%; padding: 2px 30px 3px 9px; font-size: 16px; line-height: 1.2; overflow-wrap: anywhere; unicode-bidi: isolate; background: var(--strip); border-left: 3px solid var(--c); text-shadow: 0 1px 2px #000; transition: opacity 1s; }
+.words b { margin-right: 8px; color: var(--c); }
+.words small { margin-right: 8px; font-size: 13px; color: var(--dim); }
+.words p.fades { opacity: 0; }
+.words p.old, body:not(.writing) .words p:nth-last-child(n+6) { display: none; }
+.writing .words { max-height: 30vh; overflow-y: auto; scrollbar-width: thin; pointer-events: auto; touch-action: pan-y; }
+.writing .words p { display: block; flex: none; opacity: 1; }
+.write { display: none; width: 440px; max-width: 100%; height: 36px; background: #0a0912f0; box-shadow: 0 0 0 1px var(--rim), var(--glow); }
+.writing .write { display: flex; }
+.write input { flex: 1; min-width: 0; padding: 0 10px; font-size: 16px; color: var(--bone); background: none; border: 0; outline: 0; pointer-events: auto; }
+.write input::placeholder { color: var(--dim); opacity: 1; }
+.write .to { min-width: 62px; color: var(--sand); background: #2a2654; }
+.write .to.on { color: #06382b; background: var(--ready); }
+.write .to[hidden] { display: none; }
+.write .send { padding: 0 12px; color: var(--sand); }
+.write .away { width: 34px; display: grid; place-items: center; color: var(--dim); }
+/* The keyboard of a phone covers the lower half: the line stands at the top */
+.touch.writing #lower { z-index: 30; }
+.touch.writing #feed { visibility: hidden; }
+.touch.writing .mates-talk { position: fixed; z-index: 30; left: calc(8px + var(--safe-l)); right: calc(8px + var(--safe-r)); top: calc(8px + var(--safe-t)); width: auto; max-width: 560px; margin: 0 auto; flex-direction: column-reverse; align-items: stretch; }
+.touch .write { width: 100%; height: 46px; }
+.touch .write .away, .touch .write .to { min-width: 46px; }
+.touch.writing .words { max-height: 96px; }
+
+/* A phone: their colours beside the menu, and the names on the sheet */
+@media (max-height: 520px) and (orientation: landscape), (orientation: portrait) and (max-width: 700px) {
+  #mates, #mates:has(.mate:nth-child(6)) { position: fixed; left: calc(var(--edge) + var(--safe-l) + 48px); right: auto; top: calc(var(--edge) + var(--safe-t)); flex-direction: row; align-items: flex-start; gap: 4px; }
+  .mates-names { flex-flow: row wrap; align-content: center; justify-content: center; gap: 4px; width: 44px; height: 44px; color: var(--lit); background: var(--well); border: 2px solid; border-image: var(--metal) 1; box-shadow: var(--glow); }
+  .mate { display: contents; }
+  .mate b, .mate small, .mate.me { display: none; }
+  .pip { width: 13px; height: 13px; }
+  .mates-names:has(.mate:nth-child(6)) { gap: 4px 3px; }
+  .mates-names:has(.mate:nth-child(6)) .pip { width: 7px; height: 7px; }
+  .mate[data-sign="slow"] .pip { box-shadow: 0 0 0 2px var(--warn); }
+  .mate:is([data-sign="away"], [data-sign="computer"]) .pip { background: none; box-shadow: inset 0 0 0 2px var(--c); }
+  .mate[data-sign="out"] .pip { background: none; box-shadow: inset 0 0 0 1px var(--dim); }
+  .mates-acts, #mates:has(.mate:nth-child(6)) .mates-acts { flex-direction: row; gap: 4px; }
+  .mates-acts .cmd, .touch .mates-acts .cmd { display: grid; width: 44px; height: 44px; }
+  .mates-acts .cmd .glyph { width: 24px; height: 24px; }
+  .mates-sheet { position: fixed; left: calc(8px + var(--safe-l)); right: auto; top: calc(56px + var(--safe-t)); width: min(350px, calc(100vw - 16px)); max-height: calc(100vh - 64px - var(--safe-t) - var(--safe-b)); }
+  .words p { font-size: 15px; }
+  body:not(.writing) .words p:nth-last-child(n+4) { display: none; }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .together #alerts { left: 196px; }
+  .mates-halt { left: 52%; top: calc(8px + var(--safe-t)) !important; max-width: 44vw; min-height: 44px; font-size: 15px; }
+  .mates-talk { max-width: 46vw; }
+}
+@media (orientation: portrait) and (max-width: 700px) {
+  /* Two and two: the menu and they */
+  #mates, #mates:has(.mate:nth-child(6)) { left: calc(var(--edge) + var(--safe-l)); display: grid; grid-template-columns: 44px 44px; }
+  .mates-names { grid-column: 2; }
+  .mates-acts { display: contents !important; }
+  .together #feed { top: calc(106px + var(--safe-t)); }
+  .mates-halt { left: 50%; top: 34vh !important; max-width: calc(100vw - 16px); font-size: 16px; }
+}

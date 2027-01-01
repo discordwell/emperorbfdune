@@ -150,6 +150,13 @@ export class FogOfWar {
     if (this.texture) this.texture.needsUpdate = true;
   }
 
+  /** Only what this side has explored is known from now on. */
+  learn(isExplored: (x: number, z: number) => boolean): void {
+    this.fit();
+    for (let z = 0, i = 0; z < this.height; z++) for (let x = 0; x < this.width; x++, i++) this.known[i] = isExplored((x + 0.5) * CELL, (z + 0.5) * CELL) ? 1 : 0;
+    this.sinceLook = LOOK_EVERY;
+  }
+
   // Missions and crates lift the shroud, or lay it again.
   revealAll(): void { this.fit(); this.known.fill(1); this.sinceLook = LOOK_EVERY; }
   revealWorldArea(x: number, z: number, radius: number): void { this.setKnown(x, z, radius, 1); }

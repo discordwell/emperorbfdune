@@ -26,6 +26,9 @@ export interface BattleSettings {
   setScrollSpeed(factor: number): void;
   setSpeed(factor: number): void;
   speed(): number;
+  /** Others fight in it too, and have the same speed. */
+  isForAll: boolean;
+  mayLiftFog: boolean;
   setFogEnabled(on: boolean): void;
   setRangeCircles(on: boolean): void;
   setLeftClickOrders(on: boolean): void;
@@ -102,10 +105,10 @@ export function showOptions(audio: AudioManager, battle?: BattleSettings): Promi
           slider('Voices', settings.voices, 1, value => { settings.voices = value; audio.setVolume('voices', value); }),
           byFinger() ? null : slider('Scroll speed', settings.scrollSpeed, 2, value => { settings.scrollSpeed = value; battle?.setScrollSpeed(value); }),
           byFinger() ? null : el('div', 'setting', [el('span', '', 'Orders'), choice<boolean>([{ value: false, label: 'Right button' }, { value: true, label: 'Left, as in 2001' }], settings.leftClickOrders, on => { settings.leftClickOrders = on; battle?.setLeftClickOrders(on); keep(); })]),
-          battle ? el('div', 'setting', [el('span', '', 'Game speed'), choice([{ value: 0.5, label: 'Slow' }, { value: 1, label: 'Normal' }, { value: 2, label: 'Fast' }], battle.speed(), value => battle.setSpeed(value))]) : null,
+          battle ? el('div', 'setting', [el('span', '', battle.isForAll ? 'Game speed, for all' : 'Game speed'), choice([{ value: 0.5, label: 'Slow' }, { value: 1, label: 'Normal' }, { value: 2, label: 'Fast' }], battle.speed(), value => battle.setSpeed(value))]) : null,
         ]),
         el('div', '', [
-          toggle('Fog of war', settings.fogEnabled, on => { settings.fogEnabled = on; battle?.setFogEnabled(on); }),
+          battle?.mayLiftFog === false ? null : toggle('Fog of war', settings.fogEnabled, on => { settings.fogEnabled = on; battle?.setFogEnabled(on); }),
           el('div', 'setting', [el('span', '', 'Graphics'), choice<Graphics>([{ value: 'auto', label: 'Automatic' }, { value: 'best', label: 'Fine' }, { value: 'fast', label: 'Fast' }], readGraphics(), mode => { keepGraphics(mode); battle?.setGraphics(mode); })]),
           toggle('Range circles', settings.rangeCircles, on => { settings.rangeCircles = on; battle?.setRangeCircles(on); }),
           toggle('Hints for beginners', hasHints(), setHints),

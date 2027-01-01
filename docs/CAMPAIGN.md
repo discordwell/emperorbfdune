@@ -100,6 +100,10 @@ Half of the battles for a territory have a second task, which does not decide th
 
 It is our own course and not the original's script: 18 steps, each of which stays until it is done. [LessonSteps.ts](../src/campaign/LessonSteps.ts) has the steps, [Teacher.ts](../src/campaign/Teacher.ts) leads through them. No storms and no worms come there. Whoever loses his soldiers in the defence finds the raiders gone back until five new ones stand at the ramp.
 
+## With friends
+
+The button "With a friend" stands over all screens of the campaign. How it works: [playing together](TOGETHER.md#a-campaign-together).
+
 ## Where it leaves the original
 
 - An enemy's temper is rolled once a turn: what the map shows is what one fights.

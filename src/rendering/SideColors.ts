@@ -1,8 +1,11 @@
 import * as THREE from 'three';
-import { HOSTILE, PLAYER } from '../simulation/Diplomacy';
+import { PLAYER } from '../core/Me';
+import { HOSTILE } from '../simulation/Diplomacy';
 
 /** The original's own colours, Side (0) to (10) in ArtIni.txt. Mission scripts name them by their number. */
 const COLORS = ['#0085e2', '#af2416', '#92fdca', '#ff7919', '#40ff00', '#7f48bd', '#fff06a', '#ffa3e0', '#0000ff', '#ff0000', '#00ff00'];
+/** What people can choose from; `SharedSide.colour` is a place in this list. The last three of the original are hardly different from others. */
+export const PALETTE: readonly string[] = COLORS.slice(0, 8);
 const HOUSES = ['AT', 'HK', 'OR', 'IX', 'TL', 'FR', 'IM', 'GU'];
 /** Villagers, wild garrisons, wrecks and worms belong to nobody. */
 const NOBODY = '#b9aa90';
@@ -20,10 +23,12 @@ function difference(a: string, b: string): number {
   return Math.hypot(1.6 * red, 2 * green, 1.5 * blue);
 }
 
-/** Each player gets the colour of the house; a second one of the same house gets the free colour that is least like all others. `scripts`: what missions give their sides. */
-export function setSideColors(housePrefixes: readonly string[], scripts: ReadonlyMap<number, number> = new Map()): void {
-  const own = housePrefixes.map(prefix => COLORS[HOUSES.indexOf(prefix)]);
-  const taken = own.filter((color, player) => color && own.indexOf(color) === player), nearest = (color: string): number => Math.min(...taken.map(other => difference(color, other)));
+/** Each player gets the colour of the house; a second one of the same house gets the free colour that is least like all others. `scripts`: what missions give their sides; `chosen`: what people chose, as places in PALETTE. */
+export function setSideColors(housePrefixes: readonly string[], scripts: ReadonlyMap<number, number> = new Map(), chosen: readonly (number | undefined)[] = []): void {
+  const wanted = housePrefixes.map((_, player) => PALETTE[chosen[player] ?? -1]);
+  // A house gives way to who has chosen its colour
+  const own = housePrefixes.map((prefix, player) => wanted[player] ?? (wanted.includes(COLORS[HOUSES.indexOf(prefix)]) ? undefined : COLORS[HOUSES.indexOf(prefix)]));
+  const taken = own.filter((color, player): color is string => color !== undefined && own.indexOf(color) === player), nearest = (color: string): number => Math.min(...taken.map(other => difference(color, other)));
   const free = (): string => {
     // The last three are for missions: hardly different from blue, red and green
     const color = COLORS.slice(0, HOUSES.length).filter(each => !taken.includes(each)).sort((a, b) => nearest(b) - nearest(a))[0] ?? '#ffffff';

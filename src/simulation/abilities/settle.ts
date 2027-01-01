@@ -4,7 +4,6 @@ import { Health, MoveTarget, Owner, Position, buildingQuery } from '../../core/E
 import { TILE_SIZE, worldToTile } from '../../utils/MathUtils';
 import { deployMcv, yardOf } from '../Arrivals';
 import { FREE, footprintOf, groundsFor, positionOf } from '../BuildingGrid';
-import { PLAYER } from '../Diplomacy';
 import { tell } from './Specials';
 
 /** So far it looks for rock, in tiles */
@@ -18,7 +17,7 @@ const THERE = 8;
 export function settle(ctx: GameContext, mcv: number): void {
   ctx.specials.settling.delete(mcv);
   if (deployMcv(ctx, mcv)) return;
-  const site = Owner.playerId[mcv] === PLAYER ? nearestRock(ctx, mcv) : null;
+  const site = ctx.leaders.isPerson(Owner.playerId[mcv]) ? nearestRock(ctx, mcv) : null;
   if (!site) { tell('noRoom', mcv); return; }
   ctx.commands.execute({ type: 'move', eids: [mcv], ...site });
   ctx.specials.settling.set(mcv, site);

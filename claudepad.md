@@ -2,6 +2,18 @@
 
 ## Session Summaries
 
+### 2027-01-01T22:35UTC - Playing together (branch love-link)
+- **From a link to victory**: "Play together" in the menu, one link, one room (`src/net/RoomState.ts`, `roomRules.ts` pure; `Room.ts` on the line; `src/ui/RoomScreen.ts`), a battle, back into the same room. Who comes late watches. How it works and what the server needs: `docs/TOGETHER.md`.
+- **The campaign for two**: "With a friend" on the map and in the briefing. Both lead side 0, one army and one purse; the friend's browser makes the owner's screens from his state (`src/campaign/Host.ts`, `Guest.ts`). Whom the other has in hand has thin rings, and a box does not take him (`src/ui/SameSide.ts`).
+- **One leads, nobody waits**: who leads gives each order its step (`Turns.ts`), the others follow (`Pace.ts`). Somebody else leads when he is gone (`Circle.ts`). `Line.ts` is one line to one person, over WebRTC or the server, whichever works. `Battle.ts` binds it all to `ctx.game` (`Game.conduct`) and `ctx.orders` (`Orders.connect`).
+- **A state can take the place of the running one** (`replaceBattle`): for who differs, comes back or comes late. Parts of `GameState.ts` that belong to one's own screen stay out (`Reader`). Who waits for a state must not lead, and who leads takes none (`tests/net/Battle.test.ts`).
+- **Who sits here** is `PLAYER` of `src/core/Me.ts`, a live binding, and only the picture, the sound and the controls may ask. `PLAYER` of `Diplomacy.ts` is side 0 of the campaign. `tools/together/twins.mjs` finds a rule that asks who sits here. After each merge look for new `=== 0` and `const PLAYER = 0` in ui, input and rendering.
+- **The pace of units is `Speed`/32 tiles in a step** (`SPEED_SCALE`), settled from the program, the models and two films: `docs/UNIT_SPEED.md`. Before, everything but bullets went 0.64 of its way.
+- **Learned by pulling plugs**: a browser does not see that its WebSocket is dead (ask back every second); who hears nobody and not the server either must not lead; a page that draws or loads may say nothing for seconds and is not gone; what has to arrive waits for who is silent; a tab in the background needs a clock in a worker; two clocks (picture and beat) must not count the same time twice; a new `picture` field of the context that is undefined broke every saved game.
+- **Learned on a starved machine** (five pairs of browsers on 8 cores, each page silent for seconds in turn): whoever takes the lead while another page still loads the battle must write that it is fought; whoever had to throw turns away and then leads goes on from the step he has played (`Turns.begin`), or his orders are over before they come; who is left in a battle that the others have seen the end of goes back into the room. Look for such faults with `campaign.mjs --bad --owner` several times at once (`NET=91` and so on), and not with one pair alone.
+- **Learned from four strangers**: what one types to a friend must never become keys of the game (nine MCVs); a button says what becomes of the friend ("Go on without Ben"); words stand longer than one thinks; a page that opens at the end of a battle must take no press in its first second.
+- **Tools**: `tools/together/*`, each browser in a network namespace with `tc netem`. Browsers there draw nothing (`drawNothing`), which makes eight of them possible on 8 cores.
+
 ### 2027-01-01T18:10UTC - The view of 2001, and the first hour of a newcomer (branch love-view)
 - **Half a turn.** Models and maps are mirrored alike (z), but every building got an extra half turn and a footprint to match. Now the front of a building looks towards **+z at turn 0** (`BuildingGrid.IN_RULES`), the usual camera stands at 0.25 pi, and every map, the radar and the shadows lie as in the original (checked at the same places of T9, T22, T23). `Footprint` has `body` and `apron` as rectangles; `wayOutOf(eid)` says where a door leads. Maps and scripts count their turns from a front that looks away from the view: `turnsFrom = 2 - clockwise` (89 fronts on 16 maps; painted plates on the Atreides homeworld).
 - **Saves:** version 6. `src/core/save/older.ts` brings skirmishes of version 4 and everything of version 5 up to date. A saved class that gets a new field needs a line there, or old battles stop at the first use of it. The small picture of a save is waited for, and added later on a slow machine.
@@ -202,41 +214,6 @@
 - Added 4 new UnitDef fields: viewRangeExtended, viewRangeExtendedTerrain, armourTerrainBonus, armourTerrainType
 - Source truth: 13,389 fields (up from 12,785), 0 mismatches
 - All 772 tests pass (6 new regression tests)
-
-### 2026-03-11T12:30UTC - Parity Verification System Implementation
-- Implemented 3-layer parity verification system (Zachathon pattern)
-- **Layer 1**: Source truth audit — independent raw INI parser + RulesParser cross-check → 12,785 fields, 0 mismatches
-- **Layer 2**: 11 new behavioral test files (345 total tests) covering GN/CB/WH/VT/PR/MV/HV/SM/WM/SW/BL codes
-- **Layer 3**: Documentation (PARITY_WORKFLOW.md, MISSING_FEATURES.md)
-- New files: `scripts/parity/rawIniParser.ts`, `scripts/parity/sourceTruth.ts`, `scripts/report-source-parity.ts`
-- Package.json: `parity:source`, `parity:source:strict`, `parity:tests` scripts added
-- Key findings during testing:
-  - ThumperDuration not in rules.txt (uses default 500)
-  - GUMaker has wormAttraction=-20 (repels worms)
-  - AntiPersonnel and Flare_W warheads declared but have no section definitions
-  - DeathHandSplat_B has damageFriendly=true but friendlyDamageAmount=0
-- All 766 tests pass across 55 files, zero regressions
-
-### 2026-03-10T06:30UTC - QEMU VNC Display + Click Input Investigation
-- **CRITICAL**: `-display none` breaks ALL input to VM. Must use `-vnc :0` for QMP input events to reach guest
-- Updated QemuController.ts: `-vnc :0`, network port forwarding, mouseClick uses HMP `mouse_button` instead of `input-send-event btn`
-- Updated qemu-config.ts: added `vncDisplay` and `portForwards` config
-- All 14 QemuController unit tests passing
-- **UNSOLVED**: Game title screen menu buttons resist ALL click methods:
-  - input-send-event btn (tablet) — NO
-  - HMP mouse_button (PS/2) — NO (but DID advance title intro animation once)
-  - VNC client click (vncdo) — NO
-  - PostMessage WM_LBUTTONDOWN — NO
-  - SendInput from within VM (siclick.exe) — NO
-  - mouse_event absolute — NO
-  - SendMessage WM_LBUTTONDOWN — NO
-  - DInput hook TCP buffer injection — command served but click didn't register
-  - QMP send-key keyboard — NO
-- **Cursor hover DOES work** via usb-tablet absolute positioning (proven by menu highlight effects)
-- Game window: `proc=Game.exe cls=DuneIII title='Dune'`
-- Deployed tools in VM: siclick.exe (SetCursorPos + SendInput + window activation), wmclick HTTP endpoint
-- VM snapshot `vnc-with-tools` saved with all tools + game running on title screen
-- **Next steps**: (1) Try hooking GetAsyncKeyState in DInput hook DLL, (2) Try game CLI args to skip menu, (3) Inject WndProc call from within DInput hook, (4) Use debugger to find menu click handler
 
 ## Key Findings
 

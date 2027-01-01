@@ -5,8 +5,8 @@ import {
 import { EventBus } from '../core/EventBus';
 import type { SceneManager } from '../rendering/SceneManager';
 import type { Boxed, Picker } from './Picker';
+import { PLAYER } from '../core/Me';
 
-const PLAYER = 0;
 /** Pressing the number of a group twice within this time goes there. */
 const TWICE = 400;
 /** World units within which units are seen in one view */
@@ -54,12 +54,23 @@ export class SelectionManager {
   }
 
   clear(): void { this.select([]); }
+  /** Another side sits here now: also the groups are gone. */
+  forgetAll(): void { this.groups.clear(); this.clear(); }
 
   /** Told of the units in a box that it did not take, or of all that do not belong to the whole army */
   onLeftOut: (eids: number[], isWholeArmy?: boolean) => void = () => {};
 
+  /** Two people may lead one army: does the other have him in hand now? */
+  isInOtherHand: (eid: number) => boolean = () => false;
+  /** Who means many gets those whom the other leaves him; all of them when there is no other. One alone can always be taken. */
+  private free(eids: number[]): number[] {
+    const free = eids.filter(eid => !this.isInOtherHand(eid));
+    return free.length > 0 ? free : eids;
+  }
+
   /** The army in the box; if there is none, the others. With Shift those who are not chosen yet, first of the army; if all are, they go out. */
-  selectBox({ army, others }: Boxed, add = false): void {
+  selectBox(box: Boxed, add = false): void {
+    const army = this.free(box.army), others = this.free(box.others);
     const now = add ? this.getSelectedEntities() : [], isNew = (eid: number) => !now.includes(eid);
     const newArmy = army.filter(isNew), newOthers = others.filter(isNew);
     if (newArmy.length > 0) this.select([...now, ...newArmy]);
@@ -78,7 +89,7 @@ export class SelectionManager {
   /** All of the kinds that are selected, on the screen or on the whole map; `adds`: to those who are chosen already. */
   selectKind(like: number[], everywhere: boolean, adds = false): void {
     const kinds = new Set(like.filter(eid => hasComponent(this.getWorld(), UnitType, eid)).map(eid => UnitType.id[eid]));
-    const same = this.units().filter(eid => kinds.has(UnitType.id[eid]) && (everywhere || this.picker.isOnScreen(eid)));
+    const same = this.free(this.units().filter(eid => kinds.has(UnitType.id[eid]) && (everywhere || this.picker.isOnScreen(eid))));
     if (same.length > 0) this.select(adds ? [...new Set([...this.getSelectedEntities(), ...same])] : same);
   }
 
@@ -86,7 +97,7 @@ export class SelectionManager {
 
   /** The whole army; when it is chosen already, the camera goes there. */
   selectArmy(): void {
-    const army = this.units().filter(eid => this.goesWithArmy(eid)), now = this.getSelectedEntities();
+    const army = this.free(this.units().filter(eid => this.goesWithArmy(eid))), now = this.getSelectedEntities();
     if (army.length === 0) return;
     if (army.length === now.length && army.every(eid => now.includes(eid))) this.lookAt(army);
     else {

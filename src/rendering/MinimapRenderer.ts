@@ -5,6 +5,7 @@ import type { FogOfWar } from './FogOfWar';
 import type { Remembered } from './Remembered';
 import type { UnitRenderer } from './UnitRenderer';
 import type { Ground, Rules } from '../core/GameContext';
+import { PLAYER, WATCHES } from '../core/Me';
 import { Position, Owner, Health, Harvester, Selectable, unitQuery, buildingQuery, type World, hasComponent } from '../core/ECS';
 import { sideColor } from './SideColors';
 import { HAZE } from '../simulation/Sandstorm';
@@ -95,10 +96,10 @@ export class MinimapRenderer {
     this.sceneManager = battle.scene;
   }
 
-  /** An Outpost is needed to see anything on the radar, or a mission gives it. */
+  /** An Outpost is needed to see anything on the radar, or a mission gives it. Who is out of the battle looks where he likes. */
   private hasRadar(world: World): boolean {
-    const { house, radarGiven, gameRules, rising } = this.battle;
-    return radarGiven || house.gameMode === 'observer' || buildingQuery(world).some(eid => Owner.playerId[eid] === 0 && Health.current[eid] > 0
+    const { house, radarGiven, gameRules, rising, victorySystem } = this.battle;
+    return radarGiven || WATCHES || house.gameMode === 'observer' || victorySystem.isBeaten(PLAYER) || buildingQuery(world).some(eid => Owner.playerId[eid] === PLAYER && Health.current[eid] > 0
       && !rising.has(eid) && gameRules.buildings.get(this.units.nameOf(eid))?.outpost);
   }
 
@@ -278,15 +279,15 @@ export class MinimapRenderer {
     for (const { seen } of this.remembered.outOfSight()) building(seen.type, seen.owner, seen.x, seen.z, 0.6);
     for (const eid of buildingQuery(world)) {
       const owner = Owner.playerId[eid];
-      if (Health.current[eid] <= 0 || (owner !== 0 && !this.remembered.isInSight(eid) && !this.alwaysShown.has(eid))) continue;
+      if (Health.current[eid] <= 0 || (owner !== PLAYER && !this.remembered.isInSight(eid) && !this.alwaysShown.has(eid))) continue;
       building(this.units.nameOf(eid), owner, Position.x[eid], Position.z[eid], 1);
     }
     for (const eid of unitQuery(world)) {
       const owner = Owner.playerId[eid];
       // Dead, aboard a transport, or an enemy under the shroud or a cloak
-      if (Health.current[eid] <= 0 || Position.x[eid] < 0 || (owner !== 0 && !this.units.isShown(eid) && !this.alwaysShown.has(eid))) continue;
+      if (Health.current[eid] <= 0 || Position.x[eid] < 0 || (owner !== PLAYER && !this.units.isShown(eid) && !this.alwaysShown.has(eid))) continue;
       const [x, y] = at(Position.x[eid], Position.z[eid]);
-      ctx.fillStyle = owner === 0 && hasComponent(world, Harvester, eid) ? '#ffd75e' : this.colourOf(owner);
+      ctx.fillStyle = owner === PLAYER && hasComponent(world, Harvester, eid) ? '#ffd75e' : this.colourOf(owner);
       const half = (this.battle.combatSystem.fighters.infantry[eid] ? 1 : 1.6) * dot;
       ctx.fillRect(x - half, y - half, half * 2, half * 2);
     }
@@ -374,8 +375,8 @@ export class MinimapRenderer {
   /** The colour of a side on the radar. */
   colourOf(owner: number): string {
     const { sideColours, diplomacy } = this.battle;
-    if (sideColours.get(owner) !== SCRIPT_RED || diplomacy.isEnemy(0, owner)) return dotColor(owner);
-    return diplomacy.isFriend(0, owner) ? FRIEND : BYSTANDER;
+    if (sideColours.get(owner) !== SCRIPT_RED || diplomacy.isEnemy(PLAYER, owner)) return dotColor(owner);
+    return diplomacy.isFriend(PLAYER, owner) ? FRIEND : BYSTANDER;
   }
 
   /** Where a mission sends the player: a point with a ring that grows, as long as the beacon burns. */

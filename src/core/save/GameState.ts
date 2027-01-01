@@ -52,10 +52,10 @@ type Kind =
 /** Every field of the context. A new one does not compile until it says here what it is. */
 const FIELDS: Record<keyof GameContext, Kind> = {
   game: 'state', gameRules: 'data', artMap: 'data', typeRegistry: 'data', setup: 'data',
-  house: 'data', opponents: 'data', totalPlayers: 'value', activeMapId: 'value', mapMetadata: 'data',
+  house: 'data', opponents: 'data', sides: 'data', totalPlayers: 'value', activeMapId: 'value', mapMetadata: 'data',
   orders: 'state', commands: 'state', buildingGrid: 'state', movement: 'state', combatSystem: 'state', harvestSystem: 'state',
   productionSystem: 'state', sandwormSystem: 'state', specials: 'state', superweaponSystem: 'state', deliverySystem: 'state',
-  sandstorm: 'state', crates: 'state', diplomacy: 'state', aiPlayers: 'each', victorySystem: 'state', gameStats: 'state',
+  sandstorm: 'state', crates: 'state', diplomacy: 'state', leaders: 'state', aiPlayers: 'each', victorySystem: 'state', gameStats: 'state',
   mission: 'state', missionScriptRunner: 'state', sideOrders: 'state', startPositions: 'state', sideColours: 'state',
   frozen: 'value', radarGiven: 'value',
   aircraftAmmo: 'state', rearmingAircraft: 'state', descendingUnits: 'state', processedDeaths: 'state', deferredActions: 'state',
@@ -70,7 +70,7 @@ const FIELDS: Record<keyof GameContext, Kind> = {
 
   input: 'picture', selectionManager: 'state', commandManager: 'picture', picker: 'picture', buildingPlacement: 'picture',
   selectionPanel: 'picture', sidebar: 'picture', report: 'state', campaign: 'picture',
-  askWhere: 'method', pushGameEvent: 'method',
+  askWhere: 'method', pushGameEvent: 'method', together: 'picture',
 };
 
 /** Classes whose objects occur inside the parts. */
@@ -82,11 +82,20 @@ const CLASSES = {
 
 const fields = Object.entries(FIELDS) as [keyof GameContext, Kind][];
 
-function partsOf(ctx: GameContext): Map<string, object> {
+/** What belongs to the one who sits at this screen: where he looks, whom he has chosen. */
+const OWN_LOOK: readonly (keyof GameContext)[] = ['scene', 'selectionManager'];
+/** And what he has seen so far: the same for everybody who leads the same side */
+const OWN_SIGHT: readonly (keyof GameContext)[] = ['fogOfWar', 'remembered', 'pipRenderer'];
+
+/** For whom a state is meant: for this page, or for somebody else who fights the same battle, at the same side or another. */
+export type Reader = 'self' | 'same side' | 'other side';
+
+function partsOf(ctx: GameContext, reader: Reader): Map<string, object> {
   const parts = new Map<string, object>([['random', simRng], ['aiGround', groundOf(ctx)]]);
   for (const [name, kind] of fields) {
     const value = ctx[name];
     if (typeof value !== 'object' || value === null) continue;
+    if (reader !== 'self' && OWN_LOOK.includes(name) || reader === 'other side' && OWN_SIGHT.includes(name)) continue;
     if (kind === 'state') parts.set(name, value);
     if (kind === 'each') (value as object[]).forEach((element, i) => parts.set(`${name}[${i}]`, element));
   }
@@ -120,27 +129,27 @@ function scopeOf(ctx: GameContext, parts: Map<string, object>): Scope {
   ctx.aiPlayers.forEach((ai, i) => names.set(ai.note, `aiPlayers[${i}].note`));
   for (const [name, kind] of fields) {
     const value = ctx[name] as object | null;
-    if (value !== null && (kind === 'picture' || kind === 'each')) names.set(value, name);
+    if (value && (kind === 'picture' || kind === 'each')) names.set(value, name);
   }
   return { names, data: pathsOf(ctx), classes: CLASSES };
 }
 
 /** The state at this moment. Changes nothing. Belongs between two ticks. */
-export function captureState(ctx: GameContext): StateImage {
+export function captureState(ctx: GameContext, reader: Reader = 'self'): StateImage {
   const values: Record<string, unknown> = {};
   for (const key of Object.keys(ctx) as (keyof GameContext)[]) {
     if (!(key in FIELDS)) throw new Error(`Cannot save context.${key}: say in core/save/GameState.ts what it is`);
     if (FIELDS[key] === 'value') values[key] = ctx[key];
   }
-  const parts = partsOf(ctx);
+  const parts = partsOf(ctx, reader);
   return writeState(scopeOf(ctx, parts), new Map([['world', captureWorld(ctx.game.getWorld())], ['values', values], ...parts]));
 }
 
 /** Puts a state into a battle that was just started with the same setup and has no entities yet. */
-export function restoreState(ctx: GameContext, image: StateImage): void {
+export function restoreState(ctx: GameContext, image: StateImage, reader: Reader = 'self'): void {
   const world = {} as ReturnType<typeof captureWorld>;
   const values = {};
-  const parts = partsOf(ctx);
+  const parts = partsOf(ctx, reader);
   readState(scopeOf(ctx, parts), new Map<string, object>([['world', world], ['values', values], ...parts]), image);
   restoreWorld(ctx.game.getWorld(), world);
   Object.assign(ctx, values);

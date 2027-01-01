@@ -1,5 +1,6 @@
 /** What the player reads of the battle: messages, the alarm, the list of events. What he hears is in audio/BattleSounds.ts. */
 import type { GameContext } from '../core/GameContext';
+import { PLAYER, WATCHES } from '../core/Me';
 import { BuildingType, Harvester, Health, MoveTarget, Owner, Position, buildingQuery, hasComponent, unitQuery } from '../core/ECS';
 import { EventBus, type SpecialEvent } from '../core/EventBus';
 import { getShortName } from '../config/DisplayNames';
@@ -19,12 +20,11 @@ import { SUPERWEAPONS } from './PalaceWeapon';
 import { reportOfStrike } from './StrikeReport';
 import { placesOf, type Place } from './Places';
 import { showResult } from './ResultPage';
-import { sideName } from './Sides';
+import { onlyWatches, ownSide, sideName } from './Sides';
 import { showStanding } from './Standing';
 import { watchTaken } from './TakenWatch';
 import { watchWorms } from './WormWatch';
 
-const PLAYER = 0;
 const GOOD = 'var(--good)', BAD = 'var(--bad)', WARN = 'var(--warn)';
 const RANKS = ['', 'Veteran', 'Elite', 'Heroic'];
 /** ms in which the last building is seen to fall before the result covers the picture */
@@ -63,11 +63,17 @@ function tellWinner(ctx: GameContext): void {
   });
 }
 
+/** For somebody who came too late to have a side */
+function tellWatched(ctx: GameContext): void {
+  ctx.selectionPanel.feed.hold('out', { text: 'The battle had begun. You may watch', weight: 'news' });
+  EventBus.on('game:decided', () => setTimeout(() => showResult(ctx, true), LAST_LOOK));
+}
 /** `advice` comes after the place */
 export type SayWhere = (what: string, at: Place, message: Omit<Message, 'text'> & { advice?: string }) => void;
 
 export function tellBattle(ctx: GameContext): void {
   if (ctx.house.gameMode === 'observer') return tellWinner(ctx);
+  if (WATCHES) return tellWatched(ctx);
   const { gameRules, game, minimapRenderer, selectionPanel, productionSystem, commands, audioManager } = ctx;
   const say = (text: string, color?: string): void => selectionPanel.addMessage(text, color);
   const { where, lookAt } = placesOf(ctx);
@@ -84,7 +90,7 @@ export function tellBattle(ctx: GameContext): void {
   /** What one can have for having taken this building */
   const madeIn = (building: string): string => {
     const tech = productionSystem.getPlayerTechLevel(PLAYER), names = [...gameRules.units.values(), ...gameRules.buildings.values()]
-      .filter(def => def.primaryBuilding === building && def.offered && def.cost > 0 && def.techLevel <= tech && !building.startsWith(ctx.house.prefix)).map(def => getShortName(def.name));
+      .filter(def => def.primaryBuilding === building && def.offered && def.cost > 0 && def.techLevel <= tech && !building.startsWith(ownSide(ctx).prefix)).map(def => getShortName(def.name));
     return names.length > 0 ? `. It makes ${list(names.length > 3 ? [...names.slice(0, 3), 'more'] : names)}` : '';
   };
   /** Who got away last, and when: a group gives up one after the other */
@@ -106,7 +112,8 @@ export function tellBattle(ctx: GameContext): void {
       if (isSeen(x, z)) minimapRenderer.flashPing(x, z, '#ff2222');
       return;
     }
-    if (consumed) return;
+    // When a side is out all it had blows up at once: no news any more
+    if (consumed || ctx.victorySystem.isBeaten(PLAYER)) return;
     ctx.pushGameEvent(x, z, 'death');
     minimapRenderer.flashPing(x, z, '#ff6600');
     const unit = commands.unitDef(entityId), what = `${nameOf(entityId)} destroyed`;
@@ -114,8 +121,13 @@ export function tellBattle(ctx: GameContext): void {
     else sayWhere(what, { x, z }, { weight: 'loss', key: what, isSame: false });
   });
 
-  const alarms = { base: new Alarm(), harvesters: new Alarm(), units: new Alarm() };
+  const alarms = { base: new Alarm(), harvesters: new Alarm(), units: new Alarm(), ally: new Alarm() };
   EventBus.on('unit:damaged', ({ entityId, attackerOwner, x, z, isBuilding }) => {
+    const side = Owner.playerId[entityId];
+    if (isBuilding && side !== PLAYER && ctx.sides[side] && ctx.diplomacy.isFriend(PLAYER, side) && ctx.diplomacy.isEnemy(attackerOwner, side) && alarms.ally.isNews(game.getTickCount())) {
+      sayWhere(`${sideName(ctx, side)} is under attack`, { x, z }, { weight: 'warning', key: 'ally attacked' });
+      minimapRenderer.flashPing(x, z, '#ff9a3c');
+    }
     if (!isMine(entityId) || attackerOwner === PLAYER || attackerOwner === DESERT) return; // the worm is told of by itself
     const what = isBuilding ? 'base' : hasComponent(game.getWorld(), Harvester, entityId) ? 'harvesters' : 'units';
     if (!alarms[what].isNews(game.getTickCount())) return;
@@ -142,6 +154,7 @@ export function tellBattle(ctx: GameContext): void {
   let isYardGone = false;
   EventBus.on('production:stopped', ({ owner, line, orders, refund }) => {
     if (owner !== PLAYER) return;
+    if (ctx.victorySystem.isBeaten(PLAYER)) return;
     isYardGone ||= line === 'building';
     if (orders.length === 0) return;
     const struck = orders.length === 1 ? getShortName(orders[0]) : `${orders.length} orders`;
@@ -205,12 +218,37 @@ export function tellBattle(ctx: GameContext): void {
 
   // --- The end ---
 
-  EventBus.on('game:decided', ({ won, isForced }) => {
+  EventBus.on('game:decided', ({ winners, isForced }) => {
+    const won = winners.includes(PLAYER);
     tellEnd(ctx, won);
     setTimeout(() => {
-      if (!game.isPaused()) game.pause();
+      // With others the battle ends by itself, for all at the same step
+      if (!ctx.together && !game.isPaused()) game.pause();
       showResult(ctx, won);
     }, isForced ? 0 : LAST_LOOK);
+  });
+
+  EventBus.on('side:beaten', ({ side, gaveUp }) => {
+    if (side === PLAYER) tellOut(ctx);
+    else {
+      const isAlly = ctx.diplomacy.isFriend(PLAYER, side);
+      selectionPanel.feed.tell({ text: `${sideName(ctx, side)} ${gaveUp ? 'has given up' : 'is beaten'}`, weight: isAlly ? 'loss' : 'news' });
+      // It may have been the last one who fought for him
+      if (onlyWatches(ctx)) ctx.fogOfWar.setEnabled(false);
+    }
+  });
+  // A saved battle may go on without him
+  EventBus.on('game:started', () => { if (ctx.victorySystem.isBeaten(PLAYER)) tellOut(ctx); });
+
+  // --- Together ---
+
+  EventBus.on('side:led', ({ side, byPerson }) => {
+    if (side !== PLAYER) say(byPerson ? `${sideName(ctx, side)} is back` : `The computer plays for ${sideName(ctx, side)}`, byPerson ? GOOD : WARN);
+    else if (byPerson) say('You lead again', GOOD);
+  });
+  EventBus.on('side:gift', ({ from, to, money }) => {
+    if (to === PLAYER) selectionPanel.feed.tell({ text: `${sideName(ctx, from)} sends you $${money}`, weight: 'warning', color: GOOD });
+    else if (from === PLAYER) say(`$${money} sent to ${sideName(ctx, to)}`, GOOD);
   });
 
   EventBus.on('sound:muted', ({ isMuted }) => say(isMuted ? 'Sound off. M turns it on again' : 'Sound on'));
@@ -269,7 +307,7 @@ export function tellBattle(ctx: GameContext): void {
       isOver = true;
       tellEnd(ctx, outcome === 'won');
     }
-    if (isYardGone) {
+    if (isYardGone && !ctx.victorySystem.isBeaten(PLAYER)) {
       isYardGone = false;
       if (!unitQuery(game.getWorld()).some(eid => isMine(eid) && Health.current[eid] > 0 && commands.unitDef(eid)?.mcv)) say('Without a yard you build nothing: an MCV sets one up', WARN);
     }
@@ -290,6 +328,14 @@ export function tellBattle(ctx: GameContext): void {
   });
 }
 
+
+/** He is out, and the battle goes on. With his allies he sees as before; without them there is nothing left to hide from him. */
+function tellOut(ctx: GameContext): void {
+  const isAlone = onlyWatches(ctx);
+  if (isAlone) ctx.fogOfWar.setEnabled(false);
+  document.body.classList.add('observing');
+  ctx.selectionPanel.feed.hold('out', { text: isAlone ? 'You are out. You may watch' : 'You are out. Your allies fight on', weight: 'news' });
+}
 
 /** The result of a campaign battle comes on a page of its own. */
 function tellEnd({ audioManager }: GameContext, won: boolean): void {

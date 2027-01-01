@@ -94,6 +94,12 @@ export class Finds {
 
   swell(x: number, z: number): void { this.bloom(x, z); }
 
+  /** Another state comes: what lies there is shown anew. */
+  clear(): void {
+    for (const id of [...this.crates.keys()]) this.removeCrate(id, false);
+    for (const { x, z } of [...this.stains.values()]) this.removeStain(x, z);
+  }
+
   tremble(x: number, z: number, intensity: number): void {
     const bloom = this.bloom(x, z);
     bloom.swell = Math.max(bloom.swell, intensity);

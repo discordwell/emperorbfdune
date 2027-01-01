@@ -2,7 +2,7 @@ import type { GameContext } from '../core/GameContext';
 import { Owner, Position, unitQuery } from '../core/ECS';
 import { EventBus } from '../core/EventBus';
 import { getShortName } from '../config/DisplayNames';
-import { PLAYER } from '../simulation/Diplomacy';
+import { PLAYER } from '../core/Me';
 import { hunts, type Worm } from '../simulation/SandwormSystem';
 import { TILE_SIZE } from '../utils/MathUtils';
 import type { SayWhere } from './tellBattle';

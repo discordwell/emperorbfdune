@@ -71,8 +71,15 @@ interface EventMap {
   'camera:moved': { x: number; z: number };
   /** The rules have run `steps` steps up to `tick`; only the picture and other onlookers hear it. */
   'game:tick': { tick: number; steps: number };
-  /** One side has nothing left, or the player gives up (`isForced`). */
-  'game:decided': { won: boolean; isForced: boolean };
+  /** One side, or one team, is left, or the only person gives up (`isForced`). `winners`: all sides of that team, also one that fell before. */
+  'game:decided': { winners: readonly number[]; isForced: boolean };
+  /** Where several people play: this side is out, and the battle goes on without it. */
+  'side:beaten': { side: number; gaveUp: boolean };
+  /** A person leaves his side to the computer, or has it back. */
+  'side:led': { side: number; byPerson: boolean };
+  'side:gift': { from: number; to: number; money: number };
+  /** Somebody has seen enough of the scene that a mission shows. */
+  'scene:hurried': {};
   'game:started': {};
   'game:paused': {};
   /** A finished building waits for its place: new, refused where it was put, or loaded. */

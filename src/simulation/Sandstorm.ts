@@ -3,13 +3,13 @@ import { BuildingType, Body, Health, Position, UnitType, buildingQuery, unitQuer
 import { EventBus, type DeathType } from '../core/EventBus';
 import { simRng } from '../utils/DeterministicRNG';
 import { GameConstants } from '../utils/Constants';
-import { TILE_SIZE } from '../utils/MathUtils';
+import { MODEL_SCALE, TILE_SIZE } from '../utils/MathUtils';
 import type { Peril } from './MovementSystem';
 
 /** How far the sand flies round it, in world units */
 export const HAZE = 14;
 /** `[StormUnit]` in rules.txt: three tiles wide, speed 3, on sand only */
-const REACH = 6, SPEED = 3 * 0.04;
+const REACH = 6, SPEED = 3 * MODEL_SCALE;
 /** Whoever drives by keeps so far from its middle. */
 const ROOM = 10;
 

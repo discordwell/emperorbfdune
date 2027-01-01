@@ -51,7 +51,7 @@ export function showResults(stage: CampaignStage, view: CampaignView, result: De
       numbers(house, enemy, score, minutes)]);
 
     const onMap = result.territory !== null;
-    const panel = el('section', 'talk', [lens(house, enemy, onMap), words, el('div', 'bottom', [
+    const panel = el('section', 'talk', [lens(house, enemy, onMap), words, el('div', 'bottom', stage.guest ? stage.guestRow(stage.guest) : [
       result.won || retreated ? null : menuButton('fe-btn', 'Load game', () => void showSaves({ onLoad: load, isAfterDefeat: true })), menuButton('btn go', 'Continue', done),
     ])]);
     if (onMap) {
@@ -68,7 +68,7 @@ export function showResults(stage: CampaignStage, view: CampaignView, result: De
       map.battleBegins(result.territory!, before);
       void settled.then(() => wait(350)).then(() => {
         // Whoever is quick is on the next screen by now, and the map is its own
-        if (over) return;
+        if (over || !panel.isConnected) return;
         map.battle(result.territory!, now);
         map.mark({ target: result.territory });
       });

@@ -2,34 +2,52 @@ import type { GameContext } from '../core/GameContext';
 import { Health, Owner, buildingQuery, unitQuery } from '../core/ECS';
 import { load, restart, toMainMenu } from '../core/KeepBattle';
 import { HOUSES, type HouseId } from '../config/skirmish';
-import { PLAYER } from '../simulation/Diplomacy';
+import { isShared, teamsOf } from '../config/sides';
+import { sideColor } from '../rendering/SideColors';
+import { PLAYER, WATCHES } from '../core/Me';
 import type { GameStats } from '../simulation/Victory';
 import { el, HOUSE_TINT } from './dom';
 import { emblem } from './emblem';
 import { menuButton, openPage } from './menuScreen';
 import { playedTime } from './playedTime';
 import { showSaves } from './SavePage';
+import { ownSide, sideName } from './Sides';
 
-interface Side { name: string; house: HouseId }
+/** ms */
+const FIRST_LOOK = 1200;
+
+interface Side { name: string; colour: string; /** From 1; 0 for who fights for himself */ team: number }
 
 /** Won or lost, with the numbers of every side, over the battlefield. Battles of the campaign have a page of their own. */
 export function showResult(ctx: GameContext, won: boolean): void {
   document.body.classList.add('menu-open');
-  const { house, opponents, gameStats: stats, game } = ctx;
-  const sides: Side[] = [house, ...opponents].map(({ prefix }, i) => ({ house: prefix as HouseId, name: i === PLAYER ? 'You' : HOUSES[prefix as HouseId]?.name ?? prefix }));
+  const { gameStats: stats, game } = ctx, together = isShared(ctx.sides), teams = teamsOf(ctx.sides);
+  const own = ownSide(ctx).prefix as HouseId, shared = [...new Set(teams.filter((team, i) => teams.indexOf(team) !== i))].sort((a, b) => teams.indexOf(a) - teams.indexOf(b));
+  const sides: Side[] = ctx.sides.map(({ prefix }, i) => ({
+    name: i === PLAYER && !WATCHES ? 'You' : together ? sideName(ctx, i) : HOUSES[prefix as HouseId]?.name ?? prefix, colour: together ? sideColor(i) : HOUSE_TINT[prefix as HouseId],
+    // Who has won or lost together stands together
+    team: together ? shared.indexOf(teams[i]) + 1 : 0,
+  }));
+  const buttons = el('div', 'row', ctx.together ? [menuButton('btn go', 'Back to the room', () => window.location.reload()), menuButton('btn', 'Main menu', toMainMenu)] : [
+    menuButton('btn go', 'Play again', () => restart(ctx)),
+    // Who has lost wants to go back to where it was not lost yet
+    won ? null : menuButton('btn', 'Load game', () => void showSaves({ onLoad: load })),
+    menuButton('btn', 'Main menu', toMainMenu),
+  ]);
+  // The battle ends in the middle of a click or of a word: neither shall press anything here
+  buttons.inert = true;
+  setTimeout(() => {
+    buttons.inert = false;
+    if (!document.body.classList.contains('writing')) buttons.querySelector<HTMLElement>('.go')?.focus({ preventScroll: true });
+  }, FIRST_LOOK);
   const page = openPage(el('div', 'screen over result', [el('div', `glass sheet ${won ? 'won' : 'lost'}`, [
     el('header', '', [
-      emblem(sides[0].house),
-      el('div', '', [el('h2', '', won ? 'Victory' : 'Defeat'), el('p', 'label', `House ${house.name}, ${playedTime(game.getTickCount())}`), won ? null : whyLost(ctx)]),
+      emblem(own),
+      el('div', '', [el('h2', '', WATCHES ? 'The battle is over' : won ? 'Victory' : 'Defeat'), el('p', 'label', `${WATCHES ? '' : `House ${HOUSES[own]?.name ?? own}, `}${playedTime(ctx.together?.decidedAt ?? game.getTickCount())}`), won ? null : whyLost(ctx)]),
     ]),
     table(sides, stats, standing(ctx)),
     stats.timestamps.length > 2 ? armies(sides, stats) : null,
-    el('div', 'row', [
-      menuButton('btn go', 'Play again', () => restart(ctx)),
-      // Who has lost wants to go back to where it was not lost yet
-      won ? null : menuButton('btn', 'Load game', () => void showSaves({ onLoad: load })),
-      menuButton('btn', 'Main menu', toMainMenu),
-    ]),
+    buttons,
   ])]));
   page.element.dataset.page = 'result';
 }
@@ -67,10 +85,10 @@ function table(sides: Side[], stats: GameStats, left: Standing): HTMLElement {
     return el('td', !isLoss && values[i] > 0 && values[i] === Math.max(...values) ? 'most' : '', Math.round(values[i] ?? 0).toLocaleString('en'));
   };
   const rows = sides.map((side, i) => {
-    const row = el('tr', '', [el('th', '', side.name), ...COLUMNS.map(column => number(column, i))]);
-    row.style.setProperty('--house', HOUSE_TINT[side.house]);
-    return row;
-  });
+    const row = el('tr', '', [el('th', '', side.name + (side.team ? ` <small>Team ${side.team}</small>` : '')), ...COLUMNS.map(column => number(column, i))]);
+    row.style.setProperty('--house', side.colour);
+    return { row, team: side.team };
+  }).sort((a, b) => (a.team || Infinity) - (b.team || Infinity) || 0).map(({ row }) => row);
   return el('div', 'result-table', [el('table', '', [
     el('thead', '', [el('tr', '', [el('td'), ...COLUMNS.map(column => el('th', '', column.name))])]), el('tbody', '', rows),
   ])]);
@@ -85,7 +103,7 @@ function armies(sides: Side[], stats: GameStats): HTMLElement {
   const lines = sides.map((side, i) => {
     const counts = stats.unitCountHistory[i] ?? [];
     const points = counts.map((count, t) => `${(t / last * WIDE).toFixed(1)},${(HIGH - count / most * (HIGH - 6)).toFixed(1)}`).join(' ');
-    return `<polyline points="${points}" style="stroke:${HOUSE_TINT[side.house]}" ${i ? '' : 'class="own"'}/>`;
+    return `<polyline points="${points}" style="stroke:${side.colour}" ${i === PLAYER ? 'class="own"' : ''}/>`;
   });
   return el('figure', 'armies', `<figcaption><span>Units</span><span>most: ${most}</span></figcaption><svg viewBox="0 0 ${WIDE} ${HIGH}" preserveAspectRatio="none" aria-hidden="true">${lines.join('')}</svg>`);
 }

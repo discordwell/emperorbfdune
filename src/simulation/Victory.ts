@@ -1,5 +1,5 @@
 /** When a skirmish is over, and the numbers of every player. Battles of the campaign end by their own rules, see campaign/BattleEnd.ts. */
-import { BuildingType, Health, Owner, UnitType, buildingQuery, unitQuery, type World } from '../core/ECS';
+import { BuildingType, Health, Owner, Position, UnitType, buildingQuery, unitQuery, type World } from '../core/ECS';
 import { EventBus } from '../core/EventBus';
 import type { TypeRegistry } from '../core/TypeRegistry';
 import type { GameRules } from '../config/RulesParser';
@@ -14,30 +14,56 @@ const GRACE = 250;
 const LOOK_EVERY = 50;
 
 export class VictorySystem {
-  private outcome: GameOutcome = 'playing';
+  /** All sides of the team that is left, once the battle is decided */
+  private winners: readonly number[] | null = null;
+  /** Where several people play: who is out of the battle */
+  private readonly beaten = new Set<number>();
   private ticks = 0;
   private enabled = true;
 
-  constructor(private rules: GameRules, private types: TypeRegistry, private condition: VictoryCondition = 'annihilate') {}
+  /** `teams`: a number for each side, the same for allies, and `people`, the sides of persons: where several people play. Else side 0 fights against all others. */
+  constructor(
+    private rules: GameRules, private types: TypeRegistry, private condition: VictoryCondition = 'annihilate',
+    private readonly teams: readonly number[] | null = null, private readonly people: readonly number[] = [PLAYER],
+  ) {}
 
   /** Who only watches, or fights in the campaign, neither wins nor loses here. */
   setEnabled(enabled: boolean): void { this.enabled = enabled; }
 
-  getOutcome(): GameOutcome { return this.outcome; }
+  getOutcome(side = PLAYER): GameOutcome { return !this.winners ? 'playing' : this.winners.includes(side) ? 'victory' : 'defeat'; }
+  isBeaten(side: number): boolean { return this.beaten.has(side); }
 
   update(world: World): void {
-    if (this.outcome !== 'playing' || !this.enabled) return;
+    for (const side of this.beaten) fall(world, side);
+    if (this.winners || !this.enabled) return;
     this.ticks++;
     if (this.ticks < GRACE || this.ticks % LOOK_EVERY !== 0) return;
     const alive = this.whoIsLeft(world);
-    if (!alive.has(PLAYER)) this.decide('defeat');
-    else if (alive.size === 1) this.decide('victory');
+    if (this.teams) this.lookAtTeams(alive, this.teams);
+    else if (!alive.has(PLAYER)) this.decide([...alive]);
+    else if (alive.size === 1) this.decide([PLAYER]);
   }
 
-  /** The player gives up. */
-  giveUp(): void { this.decide('defeat', true); }
+  /** Whoever has nothing left is out. It is over when one team is left, or no person. */
+  private lookAtTeams(alive: ReadonlySet<number>, teams: readonly number[]): void {
+    teams.forEach((_, side) => { if (!alive.has(side)) this.beat(side, false); });
+    const left = new Set(teams.filter((_, side) => !this.beaten.has(side)));
+    if (left.size <= 1 || !this.people.some(side => left.has(teams[side]))) this.decide(teams.flatMap((team, side) => left.has(team) ? [side] : []));
+  }
+
+  private beat(side: number, gaveUp: boolean): void {
+    if (this.beaten.has(side)) return;
+    this.beaten.add(side);
+    EventBus.emit('side:beaten', { side, gaveUp });
+  }
+
+  /** The person of this side gives up. Alone that ends the battle; else what he has blows up, so that nobody must search the map for it, and the others fight on. */
+  giveUp(side = PLAYER): void {
+    if (this.teams) this.beat(side, true);
+    else this.decide([], true);
+  }
   /** For tests and tools */
-  win(): void { this.decide('victory', true); }
+  win(): void { this.decide([PLAYER], true); }
 
   /** Does a building or unit keep its owner in the battle? Windtraps, walls, what stands about on a map, harvesters and aircraft do not. */
   counts(name: string): boolean {
@@ -61,10 +87,24 @@ export class VictorySystem {
     return new Set([...sides].filter(side => { const { buildings, units } = this.remainsOf(world, side); return buildings.length + units.length > 0; }));
   }
 
-  private decide(outcome: 'victory' | 'defeat', isForced = false): void {
-    if (this.outcome !== 'playing') return;
-    this.outcome = outcome;
-    EventBus.emit('game:decided', { won: outcome === 'victory', isForced });
+  private decide(winners: readonly number[], isForced = false): void {
+    if (this.winners) return;
+    this.winners = winners;
+    EventBus.emit('game:decided', { winners, isForced });
+  }
+}
+
+/** So much of a beaten side blows up in one step: a base is gone in two or three seconds. */
+const FALL_AT_ONCE = 2;
+
+function fall(world: World, side: number): void {
+  let count = 0;
+  for (const query of [buildingQuery, unitQuery]) for (const eid of [...query(world)]) {
+    // Who sits in a transport falls with it
+    if (Owner.playerId[eid] !== side || Health.current[eid] <= 0 || Position.x[eid] < 0) continue;
+    Health.current[eid] = 0;
+    EventBus.emit('unit:died', { entityId: eid, killerEntity: -1, isEnd: true });
+    if (++count === FALL_AT_ONCE) return;
   }
 }
 

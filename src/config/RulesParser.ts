@@ -262,6 +262,8 @@ function parseUnitDef(name: string, section: Section): UnitDef {
 
   // Track veterancy building
   let currentVet: VeterancyLevel | null = null;
+  /** How fast a machine on legs is. Its `Speed` counts for nothing in the original: its steps move it, and they come to this */
+  let walks = 0;
 
   for (const [key, value] of entries) {
     switch (key) {
@@ -279,6 +281,7 @@ function parseUnitDef(name: string, section: Section): UnitDef {
         if (currentVet) currentVet.speed = parseNum(value);
         else def.speed = parseNum(value);
         break;
+      case 'MechSpeed': walks = parseNum(value); break;
       case 'TurnRate': def.turnRate = parseNum(value); break;
       case 'Size': def.size = parseNum(value); break;
       case 'Armour': {
@@ -421,6 +424,7 @@ function parseUnitDef(name: string, section: Section): UnitDef {
   }
 
   if (currentVet) def.veterancy.push(currentVet);
+  if (walks) for (const rank of [def, ...def.veterancy]) rank.speed = walks;
 
   // Derive acceleration if not explicitly set in rules.txt.
   // The original game has no Acceleration field; we infer from unit characteristics.

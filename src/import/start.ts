@@ -167,6 +167,7 @@ function showPage(canKeep: boolean): void {
   }
   setUp();
   draw();
+  if (new URLSearchParams(location.search).get('room')) note('A friend waits for you. The game needs its files first.');
 }
 
 function setUp(): void {

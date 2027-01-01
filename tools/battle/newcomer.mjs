@@ -16,7 +16,7 @@ for (const map of options.maps.split(',')) for (const seed of options.seed.split
   const person = new Newcomer(ctx), lines = new Map(), tick = () => ctx.game.getTickCount(), pace = Math.round(+options.pace * 25);
   let won = null, last = '';
   const attacks = [], money = [];
-  EventBus.on('game:decided', event => { won ??= event.won; });
+  EventBus.on('game:decided', event => { won ??= event.winners.includes(0); });
   const clock = () => `${Math.floor(tick() / 1500)}:${String(Math.floor(tick() / 25) % 60).padStart(2, '0')}`;
   const state = () => {
     const { commands } = ctx, sides = [0, 1].map(player => ({ units: 0, worth: 0, guns: 0, buildings: 0 }));

@@ -5,11 +5,14 @@ import { CAMPAIGN_KEY } from '../../campaign/CampaignState';
 import type { GameContext } from '../GameContext';
 import type { Replay } from '../ReplaySystem';
 import type { BattleSetup } from '../Session';
-import { captureState, restoreState } from './GameState';
+import { HOUSES, type HouseId } from '../../config/skirmish';
+import { emptyWorld } from '../ECS';
+import { PLAYER } from '../Me';
+import { captureState, restoreState, type Reader } from './GameState';
 import { SaveMismatch, type StateImage } from './StateImage';
 
 /** Raise this when the state of the game changes its meaning. Other versions are refused. */
-export const SAVE_VERSION = 8;
+export const SAVE_VERSION = 9;
 
 /** What a list of saves shows. */
 export interface SaveInfo {
@@ -21,6 +24,8 @@ export interface SaveInfo {
   house: string;
   place: string;
   tick: number;
+  /** The side that sat at the screen where it was saved. Another one of the same battle may go on from it. */
+  seat: number;
   /** The battle as it was seen then, small */
   picture?: string;
   /** Where the campaign stood, as a check number */
@@ -45,6 +50,8 @@ export interface SavedBattle {
   orders: Replay['orders'];
   checks: Replay['checks'];
   state: StateImage;
+  /** Left out: for the page that saved it */
+  reader?: Reader;
 }
 
 const MAGIC = [0x45, 0x42, 0x46, 0x44]; // EBFD, then the version, then the gzip
@@ -52,9 +59,9 @@ const HEAD = MAGIC.length + 2;
 
 /** Takes the battle as it is between two ticks. Quick: the packing comes later and beside the game. */
 export function captureBattle(ctx: GameContext, name = '', picture?: string): SavedBattle {
-  const { setup } = ctx, campaign = setup.house.gameMode === 'campaign' ? campaignNow() : null;
+  const { setup } = ctx, house = PLAYER === 0 ? setup.house.name : HOUSES[ctx.sides[PLAYER].prefix as HouseId].name, campaign = setup.house.gameMode === 'campaign' ? campaignNow() : null;
   return {
-    info: { version: SAVE_VERSION, name, time: Date.now(), tick: ctx.game.getTickCount(), house: setup.house.name, place: battleTitle(setup), picture, ...campaign === null ? {} : { campaign: checkOf(campaign) } },
+    info: { version: SAVE_VERSION, name, time: Date.now(), tick: ctx.game.getTickCount(), seat: PLAYER, house, place: battleTitle(setup), picture, ...campaign === null ? {} : { campaign: checkOf(campaign) } },
     setup,
     campaign,
     // Nobody changes an order or a check once it is written: the lists alone are copied
@@ -64,11 +71,26 @@ export function captureBattle(ctx: GameContext, name = '', picture?: string): Sa
   };
 }
 
+/** For somebody else who fights the same battle (net/Battle.ts). */
+export function captureForOther(ctx: GameContext, reader: Reader): SavedBattle {
+  const { setup } = ctx;
+  return {
+    info: { version: SAVE_VERSION, name: '', time: Date.now(), tick: ctx.game.getTickCount(), seat: PLAYER, house: setup.house.name, place: '' },
+    setup, campaign: null, orders: [...ctx.orders.record], checks: [...ctx.checks], state: captureState(ctx, reader), reader,
+  };
+}
+
 /** Puts a saved battle into one that was just started with its setup and has no entities yet. */
 export function restoreBattle(ctx: GameContext, saved: SavedBattle): void {
-  restoreState(ctx, saved.state);
-  ctx.orders.record.push(...saved.orders);
-  ctx.checks.push(...saved.checks);
+  restoreState(ctx, saved.state, saved.reader);
+  ctx.orders.record.splice(0, Infinity, ...saved.orders);
+  ctx.checks.splice(0, Infinity, ...saved.checks);
+}
+
+/** And into one that is running. */
+export function replaceBattle(ctx: GameContext, saved: SavedBattle): void {
+  emptyWorld(ctx.game.getWorld());
+  restoreBattle(ctx, saved);
 }
 
 /** Puts the campaign back to where it stood when the battle was saved. */

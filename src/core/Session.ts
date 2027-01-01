@@ -95,7 +95,7 @@ export async function startSession(
 
   if (savedGame) {
     restoreBattle(ctx, savedGame);
-    showSaved(ctx);
+    showSaved(ctx, savedGame.info.seat, savedGame.reader !== undefined);
   } else if (battle) spawnCampaignBattle(ctx, battle, await loadBattlefield(battle.mapId));
   else if (start === 'bases') spawnFreshGame(ctx);
   return ctx;

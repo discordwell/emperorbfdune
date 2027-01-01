@@ -8,7 +8,8 @@ import { isLesson } from '../campaign/Lesson';
 import { battleBriefing } from '../campaign/Planning';
 import type { GameContext } from '../core/GameContext';
 import { Health, Owner, Position, buildingQuery, unitQuery } from '../core/ECS';
-import { NEUTRAL, PLAYER } from '../simulation/Diplomacy';
+import { PLAYER } from '../core/Me';
+import { NEUTRAL } from '../simulation/Diplomacy';
 import { worldToTile } from '../utils/MathUtils';
 import { el } from './dom';
 import { menuButton, openPage } from './menuScreen';
@@ -33,7 +34,7 @@ export function showMissionNotes(ctx: GameContext, battle: CampaignBattle): void
 }
 
 /** When the battle is won and lost. */
-function taskOf(ctx: GameContext, battle: CampaignBattle): string[] {
+export function taskOf(ctx: GameContext, battle: CampaignBattle): string[] {
   const { special, enemy, playerAttacks } = battle, story = storyOf(battle);
   if (isLesson(battle)) return ctx.report.task ? [ctx.report.task.text] : [];
   if (story) return [story.win, story.lose];

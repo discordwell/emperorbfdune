@@ -8,7 +8,8 @@ import { TerrainType } from '../rendering/TerrainRenderer';
 import type { SeenBuilding } from '../rendering/Remembered';
 import { sideColor } from '../rendering/SideColors';
 import { sellPrice } from '../simulation/Deaths';
-import { NEUTRAL, PLAYER } from '../simulation/Diplomacy';
+import { PLAYER } from '../core/Me';
+import { NEUTRAL } from '../simulation/Diplomacy';
 import { poolRadius } from '../simulation/Hazards';
 import { tileToWorld, worldToTile } from '../utils/MathUtils';
 import { actsOf, statusOf } from './acts';
@@ -88,8 +89,8 @@ export class Hover {
     const owner = Owner.playerId[eid], share = Health.max[eid] > 0 ? Health.current[eid] / Health.max[eid] : 1;
     const rank = hasComponent(game.getWorld(), Veterancy, eid) ? RANKS[Veterancy.rank[eid]] ?? '' : '';
     return line(getShortName(def.name), [
-      owner === 0 ? '' : this.side(owner), share < 0.995 ? `${percent(share)} health` : '', rank,
-      owner === 0 && unit ? inside(statusOf(this.ctx, eid)) : '', this.missionNote(eid), this.click(eid, intent), this.attacksAnyway(eid),
+      owner === PLAYER ? '' : this.side(owner), share < 0.995 ? `${percent(share)} health` : '', rank,
+      owner === PLAYER && unit ? inside(statusOf(this.ctx, eid)) : '', this.missionNote(eid), this.click(eid, intent), this.attacksAnyway(eid),
     ]);
   }
 
@@ -116,7 +117,7 @@ export class Hover {
   private side(owner: number): string {
     const relation = relationOf(this.ctx, owner);
     if (owner === NEUTRAL && relation === 'neutral') return '';
-    const name = this.ctx.opponents[owner - 1] ? sideName(this.ctx, owner) : sideLabel(this.ctx, owner);
+    const name = this.ctx.sides[owner] ? sideName(this.ctx, owner) : sideLabel(this.ctx, owner);
     // As on the field and on the radar, only lighter: dark red is hard to read
     return `<span style="color: color-mix(in srgb, ${sideColor(owner)} 70%, white)">${name}</span>`;
   }
@@ -136,7 +137,7 @@ export class Hover {
     if (pool) return line(POISON[pool.type], []);
     if (terrain.getSpice(tx, tz) > 0) return line('Spice', []);
     // Where one can build matters while a building waits for its place
-    return BUILDING_GROUND.includes(type) && !finishedBuildings[0]?.length || !GROUND[type] ? '' : line(GROUND[type], []);
+    return BUILDING_GROUND.includes(type) && !finishedBuildings[PLAYER]?.length || !GROUND[type] ? '' : line(GROUND[type], []);
   }
 }
 

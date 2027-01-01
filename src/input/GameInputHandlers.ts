@@ -2,14 +2,14 @@ import type { GameContext } from '../core/GameContext';
 import { EventBus } from '../core/EventBus';
 import { getShortName } from '../config/DisplayNames';
 import { count, list } from '../config/Words';
-import { quickLoad, toMainMenu } from '../core/KeepBattle';
-import { quickSave } from '../core/save/SaveGames';
+import { quickLoad } from '../core/KeepBattle';
+import { maySave, quickSave } from '../core/save/SaveGames';
 import { GroundRing } from '../rendering/GroundRing';
 import { Hover } from '../ui/Hover';
 import { goBack, topPage } from '../ui/menuScreen';
 import { byFinger } from '../ui/hand';
 import { readSettings } from '../ui/Options';
-import { PauseMenu } from '../ui/PauseMenu';
+import { leaveBattle, PauseMenu } from '../ui/PauseMenu';
 import { EventList } from './EventList';
 import { helpText, listenToKeys, toBase } from './Keys';
 import { MinimapControls } from './MinimapControls';
@@ -61,23 +61,25 @@ export function connectInput(ctx: GameContext, withMenu: (openMenu: () => void) 
       help.hidden = !help.hidden;
       help.innerHTML = `<div class="help">${helpText(readSettings().leftClickOrders)}</div>`;
     },
-    quickSave: () => void quickSave(ctx),
-    quickLoad: () => void quickLoad(ctx),
+    quickSave: () => { if (!maySave(ctx)) tellNoSaves(ctx); else void quickSave(ctx); },
+    quickLoad: () => { if (!maySave(ctx)) tellNoSaves(ctx); else void quickLoad(ctx); },
   });
-  followBackButton(openMenu);
+  followBackButton(ctx, openMenu);
   return (x, z, type) => events.add(x, z, type);
 }
+
+const tellNoSaves = ({ selectionPanel }: GameContext): void => selectionPanel.addMessage('A battle with others cannot be saved');
 
 /**
  * The browser's Back goes one step out, like Escape: to the menu, and from there to the main menu. For that the battle
  * has two entries in the browser's history, and the page stands on the second.
  */
-function followBackButton(openMenu: () => void): void {
+function followBackButton(ctx: GameContext, openMenu: () => void): void {
   const stepIn = (): void => history.pushState({ ...history.state, inside: true }, '');
   EventBus.on('game:started', () => { if (!history.state?.inside) stepIn(); });
   window.addEventListener('popstate', () => {
     const page = topPage();
-    if (page === 'pause' || page === 'result') { toMainMenu(); return; }
+    if (page === 'pause' || page === 'result') { void leaveBattle(ctx); return; }
     if (page === undefined) openMenu(); else goBack();
     stepIn();
   });

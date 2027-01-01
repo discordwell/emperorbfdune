@@ -5,7 +5,8 @@
  *   node tools/battle/same.mjs --saved [minutes] [battle ...]    saved at many moments; for each save a fresh process
  *                                                                loads it and plays ten minutes on
  * The first two compare the check number of every second (hashGame), the last one the whole state every ten seconds.
- * Battles: 0 to 6, or missions by their names; all skirmishes by default, all missions with --missions.
+ * Battles: 0 to 7, or missions by their names; all skirmishes by default, all missions with --missions. Two people fight in 7,
+ * and the browser sits at the side of the second: tools/together/twins.mjs has more of these.
  */
 import { loadBattleCode, root } from './bundle.mjs';
 import { fork } from 'node:child_process';
@@ -23,6 +24,8 @@ const BATTLES = [
   { map: 'M22', person: 'AT', seed: 15, players: [opponent('HK', 'hard'), opponent('HK', 'hard')], credits: 10000 },
   { map: 'M22', seed: 16, players: [opponent('AT', 'easy'), opponent('HK', 'normal'), opponent('OR', 'hard'), opponent('AT', 'hard')], credits: 10000 },
   { map: 'M25', person: 'AT', seed: 17, players: [opponent('HK', 'hard'), opponent('OR', 'normal'), opponent('AT', 'easy'), opponent('HK', 'hard')], credits: 20000 },
+  { map: 'M22', person: 'AT', subhouse: 'FR', shared: { person: 'Anna', team: 1 }, people: 2, seed: 18, credits: 10000,
+    players: [{ ...opponent('HK', 'normal'), person: 'Ben', team: 1, subhouse: 'IX' }, { ...opponent('OR', 'hard'), team: 2 }, { ...opponent('AT', 'normal'), team: 2 }] },
 ];
 /** For saves: steps between two looks at the whole state, steps that a loaded battle goes on, and steps between two saves at least */
 const LOOK = 250, GO_ON = 15000, APART = Number(process.env.APART ?? 500);
@@ -37,6 +40,7 @@ if (process.argv[2] === 'part') {
 const flags = process.argv.slice(2).filter(arg => arg.startsWith('--')), args = process.argv.slice(2).filter(arg => !arg.startsWith('--'));
 const how = ['browser', 'saved'].find(name => flags.includes(`--${name}`)) ?? 'replay';
 const minutes = args[0] > 0 ? Number(args.shift()) : how === 'saved' ? 30 : 20;
+if (how === 'saved' && minutes * 1500 <= 15000 + 250) { print('With --saved take more than ten minutes: so long each save goes on'); process.exit(1); }
 const chosen = flags.includes('--missions') ? (await loadBattleCode(resolve(root, 'tools/battle/person.ts'))).missionNames() : args;
 const dir = mkdtempSync(resolve(tmpdir(), 'same-'));
 const read = name => JSON.parse(readFileSync(resolve(dir, name)));
@@ -89,7 +93,10 @@ async function part(what, i, ...rest) {
   const code = await loadBattleCode(resolve(root, 'tools/battle/person.ts'));
   const { openBattle, startBattle, step, restlessPerson, replayOf, captureBattle, captureState, packBattle, unpackBattle, hashState, differences, sceneOf } = code;
   // A mission goes by its name
-  const setup = BATTLES[i] ?? i, seed = setup.seed ?? 1, personIn = ctx => setup.person || setup === i ? restlessPerson(ctx, seed) : () => {};
+  const setup = BATTLES[i] ?? i, seed = setup.seed ?? 1, personIn = ctx => {
+    const people = Array.from({ length: setup.people ?? (setup.person || setup === i ? 1 : 0) }, (_, side) => restlessPerson(ctx, seed + side, side));
+    return () => { for (const act of people) act(); };
+  };
   const load = async (dir, tick) => {
     const savedGame = await unpackBattle(new Uint8Array(readFileSync(resolve(dir, `${i}-${tick}.save`))));
     const ctx = await startBattle(root, { ...savedGame.setup, savedGame });
@@ -167,9 +174,9 @@ async function part(what, i, ...rest) {
 
 async function inBrowser(first, out) {
   const { chromium } = await import('@playwright/test');
-  const replay = JSON.parse(readFileSync(first)), { house: { prefix, opponents, skirmishOptions }, mapId, seed, battle } = replay.setup;
-  const address = battle ? `mission=${encodeURIComponent(battle.script)}&seed=${seed}`
-    : `skirmish=${prefix},${mapId},${opponents.map(o => `${o.prefix}:${o.difficulty}`)}&seed=${seed}&money=${skirmishOptions.startingCredits}&units=${skirmishOptions.unitCap}`;
+  const replay = JSON.parse(readFileSync(first)), { house, seed, battle } = replay.setup;
+  const { skirmishAddress, skirmishOf } = await loadBattleCode(resolve(root, 'tools/battle/person.ts'));
+  const address = battle ? `mission=${encodeURIComponent(battle.script)}&seed=${seed}` : skirmishAddress(skirmishOf(replay.setup), house.person === undefined ? 0 : 1).slice('/?'.length);
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'] });
   try {
     const page = await browser.newPage();

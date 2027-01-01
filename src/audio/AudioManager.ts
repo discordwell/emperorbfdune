@@ -28,6 +28,7 @@ const CUES: Record<string, string | null> = {
   place: 'buildingthud', build: null, buildingReady: 'newunitdraw',
   sell: 'mcvundeploy', powerlow: 'powerdown', powerup: 'powerup',
   radarOn: 'radaronline', radarOff: 'greentvscreenoff',
+  said: 'textdraw', shown: 'houseaffirmationwindowup',
   creditUp: 'moneyticking', creditDown: 'moneytickingnegative', slider: 'slidertick',
   stealth: 'stealth', unstealth: 'unstealth', sonicDeploy: 'atstdeploy', leechAttack: 'tlleechgun',
   repairSparks: 'atrepairbuzz', fleshBorn: 'fleshvat', veterancyUp: 'veteranupgrade',

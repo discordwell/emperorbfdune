@@ -1,7 +1,8 @@
 import type * as THREE from 'three';
 import type { GameRules } from '../config/RulesParser';
 import type { ArtEntry } from '../config/ArtIniParser';
-import type { OpponentConfig } from '../ui/HouseSelect';
+import { isShared, sidesOf, teamsOf, type SideSetup } from '../config/sides';
+import type { Difficulty } from '../ui/HouseSelect';
 import type { AudioManager } from '../audio/AudioManager';
 import type { BattleSetup } from './Session';
 import type { GameContext, Ground, Rules } from './GameContext';
@@ -28,6 +29,7 @@ import { DeliverySystem } from '../simulation/DeliverySystem';
 import { Sandstorm } from '../simulation/Sandstorm';
 import { Crates } from '../simulation/Crates';
 import { Diplomacy, HOSTILE, NEUTRAL } from '../simulation/Diplomacy';
+import { Leaders } from '../simulation/Leaders';
 import { padHeightAt } from '../simulation/Aircraft';
 import { sellBuilding } from '../simulation/Deaths';
 import { abilityOf, board, canGoInto, canUse, canWorkOn, primaryAction, turnGuns, use } from '../simulation/abilities';
@@ -53,7 +55,7 @@ export interface SystemInitConfig {
 export function initializeSystems(config: SystemInitConfig): GameContext {
   const scene = new SceneManager(config.sharedRenderer);
   const terrain = new TerrainRenderer(scene);
-  const ctx = { scene, terrain, audioManager: config.audioManager } as GameContext;
+  const ctx = { scene, terrain, audioManager: config.audioManager, together: null } as unknown as GameContext;
   Object.assign(ctx, createRules(ctx, config));
   ctx.superweaponSystem = new SuperweaponSystem(ctx);
   ctx.aiPlayers.push(...createComputerPlayers(ctx));
@@ -67,8 +69,8 @@ function createRules(ctx: GameContext, { gameRules, artMap, typeRegistry, setup 
   const { terrain }: Ground = ctx;
   const { house, battle } = setup;
   const { unitTypeNames, buildingTypeNames } = typeRegistry;
-  const opponents: OpponentConfig[] = house.opponents ?? [{ prefix: house.enemyPrefix, difficulty: house.difficulty }];
-  const totalPlayers = 1 + opponents.length;
+  const sides = sidesOf(house), [, ...opponents] = sides, totalPlayers = sides.length, teams = isShared(sides) ? teamsOf(sides) : null;
+  const leaders = new Leaders(sides.map(({ person }, side) => teams ? person !== undefined : side === 0 && house.gameMode !== 'observer'));
 
   const game = new Game();
   const buildingGrid = new BuildingGrid(gameRules, buildingTypeNames, terrain);
@@ -87,6 +89,7 @@ function createRules(ctx: GameContext, { gameRules, artMap, typeRegistry, setup 
     diplomacy.set(HOSTILE, side, 'enemy');
     diplomacy.set(side, HOSTILE, 'enemy');
     diplomacy.set(NEUTRAL, side, 'neutral');
+    for (let other = 0; other < side; other++) if (teams && teams[other] === teams[side]) diplomacy.ally(other, side);
   }
 
   combatSystem.setTerrain(terrain);
@@ -99,15 +102,15 @@ function createRules(ctx: GameContext, { gameRules, artMap, typeRegistry, setup 
   movement.setPads((x, z) => padHeightAt(ctx, x, z));
   movement.setPerils(() => [...sandstorm.perils(), ...sandwormSystem.perils()]);
   movement.setSpeedModifier(eid => combatSystem.speedFactor(eid) * (sandstorm.covers(Position.x[eid], Position.z[eid]) ? 0.5 : 1));
-  [house, ...opponents].forEach(({ prefix }, player) => combatSystem.setPlayerFaction(player, prefix));
+  sides.forEach(({ prefix }, player) => combatSystem.setPlayerFaction(player, prefix));
 
   // In the campaign the player always pays the normal price
-  productionSystem.setDifficulty(0, battle ? 'normal' : house.difficulty);
+  sides.forEach((_, side) => { if (leaders.isPerson(side)) productionSystem.setDifficulty(side, battle ? 'normal' : house.difficulty); });
   productionSystem.setUnitCountCallback(player =>
     unitQuery(game.getWorld()).filter(eid => Owner.playerId[eid] === player && Health.current[eid] > 0).length);
 
   const gameStats = new GameStats(totalPlayers);
-  const victorySystem = new VictorySystem(gameRules, typeRegistry, house.skirmishOptions?.victoryCondition);
+  const victorySystem = new VictorySystem(gameRules, typeRegistry, house.skirmishOptions?.victoryCondition, teams, sides.flatMap(({ person }, side) => person === undefined ? [] : [side]));
   victorySystem.setEnabled(!battle && house.gameMode !== 'observer');
 
   const aircraftAmmo = new Map<number, number>();
@@ -123,15 +126,15 @@ function createRules(ctx: GameContext, { gameRules, artMap, typeRegistry, setup 
       canGoInto: (man, place) => canGoInto(ctx, man, place),
       board: (man, carrier) => { board(ctx, [man], carrier); },
       canWorkOn: (eid, target) => canWorkOn(ctx, eid, target),
-      askWhere: (eids, needs) => { if (Owner.playerId[eids[0]] === 0) ctx.askWhere(eids, needs); },
+      askWhere: (eids, needs) => ctx.askWhere(eids, needs),
     },
     getWorld: () => game.getWorld(),
   });
 
   return {
-    game, gameRules, artMap, typeRegistry, setup, house, opponents, totalPlayers, activeMapId: setup.mapId, mapMetadata: null,
+    game, gameRules, artMap, typeRegistry, setup, house, opponents, sides, totalPlayers, activeMapId: setup.mapId, mapMetadata: null,
     orders, commands, buildingGrid, movement, combatSystem, harvestSystem, productionSystem, sandwormSystem, specials,
-    deliverySystem, sandstorm, crates: new Crates(), diplomacy, aiPlayers: [], victorySystem, gameStats,
+    deliverySystem, sandstorm, crates: new Crates(), diplomacy, leaders, aiPlayers: [], victorySystem, gameStats,
 
     mission: battle ? new CampaignMission(battle) : null,
     missionScriptRunner: null,
@@ -164,11 +167,14 @@ function allyPrefix(ctx: GameContext, battle: CampaignBattle): string {
 function createComputerPlayers(ctx: GameContext): AIPlayer[] {
   const { house, setup: { battle } } = ctx;
   const free = SIDE_HOUSES.filter(prefix => prefix !== house.subhouse?.prefix);
-  return ctx.opponents.map((opponent, i) => {
-    opponent.subhouse ??= battle ? allyPrefix(ctx, battle) : free[i % free.length];
-    return new AIPlayer(ctx, {
-      player: i + 1, house: opponent.prefix, subhouse: opponent.subhouse, strength: opponent.difficulty, opening: opponent.opening,
-      temper: battle?.enemy?.temper, tech: battle?.enemy?.tech, attacks: battle?.playerAttacks === false,
-    });
+  /** Who takes over from a person must make something of a grown base: Normal is made to be beaten and leaves most of the money lying. But no other person shall pay for it that somebody's line is gone. */
+  const standIn = (player: number): Difficulty => (ctx.sides.some(({ person }, other) => person !== undefined && ctx.diplomacy.isEnemy(other, player)) ? 'normal' : 'hard');
+  const create = (side: SideSetup, player: number): AIPlayer => new AIPlayer(ctx, {
+    player, house: side.prefix, subhouse: side.subhouse ?? '', strength: side.person === undefined ? side.difficulty : standIn(player), opening: side.opening,
+    temper: battle?.enemy?.temper, tech: battle?.enemy?.tech, attacks: battle?.playerAttacks === false,
   });
+  // Nobody chose the side house of a computer. A person without one has none
+  ctx.opponents.forEach((opponent, i) => { if (opponent.person === undefined) opponent.subhouse ??= battle ? allyPrefix(ctx, battle) : free[i % free.length]; });
+  // The only person needs nobody who stands in for him
+  return ctx.sides.flatMap((side, player) => player > 0 || isShared(ctx.sides) ? [create(side, player)] : []);
 }

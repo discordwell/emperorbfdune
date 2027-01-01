@@ -5,7 +5,7 @@ import type { Stance } from '../../campaign/MissionDeck';
 import { mapSign, type MapSign } from './ArrakisMap';
 import type { BattlePlan, CampaignRules, CampaignStep, CampaignView, TerritoryView } from '../../campaign/CampaignGame';
 import { storyText } from '../../campaign/StoryTexts';
-import type { CampaignStage } from './CampaignStage';
+import type { CampaignStage, Guest } from './CampaignStage';
 import { newNames } from './NewUnits';
 import { el, HOUSE_TINT } from '../dom';
 import { click, menuButton } from '../menuScreen';
@@ -23,12 +23,12 @@ class WarPanels {
   private seal = picture('');
   readonly element: HTMLElement;
 
-  constructor(view: CampaignView, leave: () => void) {
+  constructor(view: CampaignView, leave: () => void, private readonly guest: Guest | null = null) {
     this.element = el('section', 'war',
       [el('div', 'planet-slot'), el('div', 'map-slot'),
       el('header', 'commander glass', [el('div', 'seal', [picture(texture('logoring'), 'runes'), this.seal]), el('div', '', [this.heading, this.line, this.state])]),
       el('div', 'order glass', [this.text, this.actions]),
-      menuButton('fe-btn menu', 'Menu', leave)]);
+      guest ? menuButton('fe-btn menu', 'Leave', guest.leave) : menuButton('fe-btn menu', 'Menu', leave)]);
     this.showState(view);
   }
 
@@ -44,7 +44,7 @@ class WarPanels {
   }
 
   buttons(...buttons: HTMLButtonElement[]): void {
-    this.actions.replaceChildren(...buttons);
+    this.actions.replaceChildren(...this.guest ? buttons.length ? [this.guest.line] : [] : buttons);
   }
 
   private showState(view: CampaignView): void {
@@ -59,8 +59,8 @@ class WarPanels {
 /** The player moves his armies and chooses what to attack. Null: he goes to the menu. */
 export function playerTurn(stage: CampaignStage, rules: CampaignRules, before: BattlePlan | null): Promise<BattlePlan | null> {
   return new Promise(resolve => {
-    const panels = new WarPanels(rules.view(), () => finish(null));
-    const { map, sounds } = stage;
+    const { map, sounds, guest } = stage;
+    const panels = new WarPanels(rules.view(), () => finish(null), guest);
     const { house } = rules.view();
     let plan: BattlePlan | null = null;
     let moving: { id: number; at: number; to: number[] } | null = null;
@@ -77,7 +77,9 @@ export function playerTurn(stage: CampaignStage, rules: CampaignRules, before: B
       const armies = view.territories.filter(t => t.army && rules.armyMoves(t.army.id).length > 1);
       map.show(view);
       map.mark({ open: view.territories.filter(t => t.attackable).map(t => t.id), extra: armies.map(t => t.id) });
-      panels.title(house, `${HOUSE_NAMES[house]} commander`, storyText('ExtraFrontEnd', 'IssueOrders').text || 'Issue attack orders');
+      stage.onPlan(null);
+      if (guest) panels.title(house, guest.host, `${HOUSE_NAMES[house]} commander`);
+      else panels.title(house, `${HOUSE_NAMES[house]} commander`, storyText('ExtraFrontEnd', 'IssueOrders').text || 'Issue attack orders');
       panels.buttons();
       describe(null);
       void stage.turn({ map: {}, escape: undefined });
@@ -87,7 +89,7 @@ export function playerTurn(stage: CampaignStage, rules: CampaignRules, before: B
       if (plan || moving) return;
       if (id === null) {
         const armies = rules.view().territories.some(t => t.army);
-        panels.say('Choose a territory to attack', armies ? 'Before that, armies can move by one territory.' : null, signs(rules.view()));
+        panels.say(guest?.line ?? 'Choose a territory to attack', armies && !guest ? 'Before that, armies can move by one territory.' : null, signs(rules.view()));
       } else {
         const view = rules.view(), here = view.territories[id - 1];
         panels.say(here.name, ...about(here, view.house), gives(here, view));
@@ -108,13 +110,14 @@ export function playerTurn(stage: CampaignStage, rules: CampaignRules, before: B
     const aim = (next: BattlePlan) => {
       const first = !plan;
       plan = next;
+      stage.onPlan(next);
       const target = next.territory!;
       map.setArmies(new Map(rules.view().territories.filter(t => t.army).map(t => {
         const joins = next.armies.find(a => a.id === t.army!.id)?.committed ?? false;
         return [t.id, joins ? 'joins' : 'held'];
       })));
       map.mark({ target, launch: next.launchFrom!, from: next.from, extra: next.armies.map(a => a.at) });
-      panels.title(house, `${HOUSE_NAMES[house]} commander`, next.launchFrom!.length > 1 ? 'Choose where the attack starts' : `Attack from ${territory(next.from!).name}`);
+      panels.title(house, guest?.host ?? `${HOUSE_NAMES[house]} commander`, next.launchFrom!.length > 1 && !guest ? 'Choose where the attack starts' : `Attack from ${territory(next.from!).name}`);
       const enemies = neighbours(target).filter(t => territory(t).owner === next.defender).length;
       panels.say(next.title, ...about(territory(target), house),
         gives(territory(target), rules.view()),
@@ -128,7 +131,7 @@ export function playerTurn(stage: CampaignStage, rules: CampaignRules, before: B
     const attack = () => finish(plan);
 
     map.onPoint = describe;
-    map.onPick = id => {
+    map.onPick = guest ? describe : id => {
       const here = territory(id);
       if (plan) {
         const army = plan.armies.find(a => a.at === id);
@@ -246,7 +249,7 @@ export async function showEnemyBattle(stage: CampaignStage, rules: CampaignRules
   const view = rules.view();
   const { map, sounds } = stage;
   let left = false;
-  const panels = new WarPanels(view, () => { left = true; skip(); });
+  const panels = new WarPanels(view, () => { left = true; skip(); }, stage.guest);
   const name = view.territories[battle.territory - 1].name;
   let skip = () => {};
   const skipped = new Promise<void>(resolve => { skip = resolve; });
@@ -255,7 +258,7 @@ export async function showEnemyBattle(stage: CampaignStage, rules: CampaignRules
 
   panels.title(battle.attacker, HOUSE_NAMES[battle.attacker], `Attack on ${name}`);
   panels.say(versus(battle.attacker, battle.defender));
-  panels.buttons(menuButton('fe-btn', 'Skip', () => skip()));
+  panels.actions.replaceChildren(menuButton('fe-btn', 'Skip', () => skip()));
   map.show(view);
   void stage.show(panels.element, { map: { focus: battleground(battle.territory, battle.from) }, planet: 'Arrakis', escape: skip });
   map.mark({ target: battle.territory, from: battle.from, attacker: battle.attacker });
@@ -276,7 +279,7 @@ export async function showEnemyBattle(stage: CampaignStage, rules: CampaignRules
 /** An enemy attacks the player: he defends, or gives the territory up. Null: he goes to the menu. */
 export function askDefence(stage: CampaignStage, rules: CampaignRules, first: BattlePlan): Promise<{ plan: BattlePlan } | 'give up' | null> {
   return new Promise(resolve => {
-    const { map, sounds } = stage;
+    const { map, sounds, guest } = stage;
     const view = rules.view();
     const target = first.territory!;
     let plan = first;
@@ -285,7 +288,7 @@ export function askDefence(stage: CampaignStage, rules: CampaignRules, first: Ba
       map.onPick = map.onPoint = () => {};
       resolve(answer);
     };
-    const panels = new WarPanels(view, () => finish(null));
+    const panels = new WarPanels(view, () => finish(null), guest);
     const tell = () => {
       const enemies = neighbours(target).filter(t => view.territories[t - 1].owner === plan.attacker).length;
       const helpers = neighbours(target).filter(t => view.territories[t - 1].owner === view.house).length;
@@ -317,8 +320,9 @@ export function askDefence(stage: CampaignStage, rules: CampaignRules, first: Ba
     };
     map.onPick = id => {
       const army = plan.armies.find(a => a.at === id);
-      if (!army || army.bound) return look(id);
+      if (!army || army.bound || guest) return look(id);
       plan = rules.commitArmy(plan, army.id, !army.committed);
+      stage.onPlan(null);
       click();
       ask();
     };
@@ -327,7 +331,7 @@ export function askDefence(stage: CampaignStage, rules: CampaignRules, first: Ba
     map.show(view);
     void stage.show(panels.element, { map: { focus: battleground(target, plan.from) }, planet: 'Arrakis' });
     sounds.music('map');
-    void sounds.speak('CampaignMap', `${plan.attacker}Attack`);
+    if (!guest?.isSame) void sounds.speak('CampaignMap', `${plan.attacker}Attack`);
     ask();
   });
 }

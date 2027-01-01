@@ -1070,9 +1070,11 @@ export class MovementSystem implements GameSystem {
     const d = Math.sqrt(wx * wx + wz * wz) || 1;
     let vx = 0, vz = 0;
     if (circles && !hovers && speed > 0) {
-      let heading = Rotation.y[eid];
-      const want = Math.atan2(wx, wz), along = Math.cos(want - heading);
-      heading = stepAngle(heading, want, Speed.turnRate[eid] || 0.1);
+      // As in the original: in the air it turns twice as fast as `TurnRate` says, and nearer to its goal than its turning
+      // circle it slows down until it looks there. Otherwise a fast one flies round it for ever.
+      const want = Math.atan2(wx, wz), along = Math.cos(want - Rotation.y[eid]), turn = Speed.turnRate[eid] || 0.05, circle = most * STEP / turn;
+      const heading = stepAngle(Rotation.y[eid], want, turn * 2);
+      if (active && far < circle && heading !== want) speed *= far / circle;
       Rotation.y[eid] = heading;
       speed = Math.max(Math.min(speed, 4), speed * (0.35 + 0.65 * Math.max(0, along)));
       const now = Speed.current[eid];

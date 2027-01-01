@@ -1,4 +1,5 @@
 import type { GameContext } from '../core/GameContext';
+import { PLAYER } from '../core/Me';
 import { BuildingType, Harvester, Health, Owner, Shield, UnitType, Veterancy, hasComponent } from '../core/ECS';
 import { getShortName } from '../config/DisplayNames';
 import { opens } from '../config/Purpose';
@@ -23,7 +24,6 @@ const AT_WORK: Record<number, string> = {
   [HarvesterState.Unloading]: 'Unloading', [HarvesterState.Waiting]: 'Waiting for a pad', [HarvesterState.Leaving]: 'Leaving the pad', [HarvesterState.Fleeing]: 'Fleeing',
   [HarvesterState.Ordered]: 'Driving', [HarvesterState.Carried]: 'In the air', [HarvesterState.Mending]: 'Being repaired', [HarvesterState.Searching]: 'Looking for spice',
 };
-const PLAYER = 0;
 /** ms in which "Sure?" waits for the second press */
 const SURE = 3000;
 /** The orders that stand first, in this order, whoever is chosen */

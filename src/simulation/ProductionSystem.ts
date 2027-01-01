@@ -190,6 +190,9 @@ export class ProductionSystem {
     return true;
   }
 
+  /** Another one leads this side now and decides for himself. */
+  stopRepeating(playerId: number): void { this.repeatUnits.delete(playerId); }
+
   isOnRepeat(playerId: number, typeName: string): boolean {
     return this.repeatUnits.get(playerId)?.has(typeName) ?? false;
   }

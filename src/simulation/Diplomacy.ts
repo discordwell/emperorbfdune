@@ -24,6 +24,8 @@ const FRIEND = 0, BYSTANDER = 1, FOE = 2;
 export class Diplomacy {
   /** One cell per pair, [from * SIDES + to]. Whoever stands outside the table belongs to the desert. */
   private cells = new Uint8Array(SIDES * SIDES).fill(BYSTANDER);
+  /** For each side those with whose eyes it sees: a bit for itself and for each ally */
+  private readonly eyes = Uint16Array.from({ length: SIDES }, (_, side) => 1 << side);
   /** The player and the computer's houses */
   private readonly players: number;
 
@@ -50,6 +52,19 @@ export class Diplomacy {
   set(from: number, to: number, relation: Relation): void {
     if (from !== to && from < SIDES && to < SIDES) this.cells[from * SIDES + to] = CODES.indexOf(relation);
   }
+
+  /** Two sides of one team: friends who see what the other sees. In a mission a friend keeps his eyes to himself. */
+  ally(one: number, other: number): void {
+    this.set(one, other, 'friend');
+    this.set(other, one, 'friend');
+    this.eyes[one] |= 1 << other;
+    this.eyes[other] |= 1 << one;
+  }
+
+  isAlly(one: number, other: number): boolean { return one !== other && (this.eyesOf(one) & 1 << other) !== 0; }
+
+  /** A bit for each side whose sight `side` has */
+  eyesOf(side: number): number { return side < SIDES ? this.eyes[side] : 0; }
 
   private code(from: number, to: number): number {
     if (from < SIDES && to < SIDES) return this.cells[from * SIDES + to];

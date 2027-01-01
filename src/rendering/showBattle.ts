@@ -1,6 +1,7 @@
 /** The picture of what the rules did: after each step, and once for each picture. */
 import * as THREE from 'three';
 import type { GameContext } from '../core/GameContext';
+import { PLAYER } from '../core/Me';
 import { EventBus, type DeathType, type SpecialEvent } from '../core/EventBus';
 import { Body, BuildingType, Health, Owner, Position, buildingQuery, hasComponent, unitQuery } from '../core/ECS';
 import { ruinSize, type RuinSize } from '../simulation/Ruins';
@@ -62,8 +63,8 @@ export function showBattle(ctx: GameContext): void {
  * The whole base in the picture with the people before it, or what a mission gives instead of one. Who only watches begins
  * at the first of the others.
  */
-function showBase({ game, scene, house, setup }: GameContext): void {
-  const side = house.gameMode === 'observer' ? 1 : 0;
+export function showBase({ game, scene, house, setup }: GameContext): void {
+  const side = house.gameMode === 'observer' ? 1 : PLAYER;
   const world = game.getWorld(), area = new THREE.Box3(), at = new THREE.Vector3(), room = new THREE.Vector3();
   const isMine = (eid: number): boolean => Owner.playerId[eid] === side && Health.current[eid] > 0;
   for (const eid of [...buildingQuery(world), ...unitQuery(world)].filter(isMine)) {
@@ -92,7 +93,7 @@ function showDeaths(ctx: GameContext, shake: (x: number, z: number, strength: nu
   EventBus.on('unit:died', ({ entityId: eid, deathType, silent, consumed }) => {
     if (unitRenderer.isGone(eid)) return;
     const x = Position.x[eid], z = Position.z[eid], isBuilding = hasComponent(game.getWorld(), BuildingType, eid);
-    const isSeen = Owner.playerId[eid] === 0 || (isBuilding ? remembered.isInSight(eid) : fogOfWar.sees(x, z));
+    const isSeen = Owner.playerId[eid] === PLAYER || (isBuilding ? remembered.isInSight(eid) : fogOfWar.sees(x, z));
     // It became something else, went in somewhere or used itself up: nothing of it is left. Nor may fire give away a building that falls unseen
     if (silent || consumed || (isBuilding && !isSeen)) unitRenderer.takeAway(eid);
     else if (isBuilding) {
@@ -161,8 +162,8 @@ function showFights(ctx: GameContext): void {
   EventBus.on('ground:clean', ({ x, z }) => effectsManager.finds.removeStain(x, z));
   EventBus.on('crate:dropped', ({ id, x, z, type }) => effectsManager.finds.addCrate(id, x, z, type));
   EventBus.on('crate:collected', ({ id, x, z, type, owner }) => {
-    effectsManager.finds.removeCrate(id, owner === 0 || fogOfWar.sees(x, z));
-    if (type === 'map' && owner === 0) fogOfWar.revealAll();
+    effectsManager.finds.removeCrate(id, owner === PLAYER || fogOfWar.sees(x, z));
+    if (type === 'map' && (owner === PLAYER || ctx.diplomacy.isAlly(PLAYER, owner))) fogOfWar.revealAll();
   });
 }
 
@@ -171,7 +172,7 @@ function showSpecials(ctx: GameContext): (() => void)[] {
   const { game, specials, unitRenderer, effectsManager, fogOfWar } = ctx;
   const waiting: (() => void)[] = [];
   EventBus.on('special', ({ what, eid, owner, victim, x, z }) => {
-    if (owner !== 0 && victim !== 0 && !fogOfWar.sees(x, z)) return;
+    if (owner !== PLAYER && victim !== PLAYER && !fogOfWar.sees(x, z)) return;
     const bang = BANGS[what];
     if (bang) effectsManager.blast(x, z, bang);
     switch (what) {

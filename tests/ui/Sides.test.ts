@@ -19,7 +19,7 @@ function nameOf(...names: string[]): string {
     Health.current[eid] = Health.max[eid] = 100;
   }
   return sideName({
-    game: { getWorld: () => world }, gameRules: getRealRules(), typeRegistry: { buildingTypeNames: BUILDINGS, unitTypeNames: UNITS }, opponents: [], diplomacy: new Diplomacy(2),
+    game: { getWorld: () => world }, gameRules: getRealRules(), typeRegistry: { buildingTypeNames: BUILDINGS, unitTypeNames: UNITS }, opponents: [], sides: [], diplomacy: new Diplomacy(2),
   } as never, SIDE);
 }
 

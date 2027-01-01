@@ -76,6 +76,7 @@ export class AIPlayer implements GameSystem {
   // --- Thinking ---
 
   update(_world: World, _dt: number): void {
+    if (this.ctx.leaders.isPerson(this.playerId)) return;
     const step = this.ctx.game.getTickCount();
     if (this.ctx.missionScriptRunner && step < 2) return; // the script puts up its base at the end of the first step
     this.mind ??= this.wakeUp();
@@ -85,6 +86,9 @@ export class AIPlayer implements GameSystem {
     this.mind.update(step + this.playerId * 3);
     this.base = this.mind.army.home;
   }
+
+  /** A person leads from now on. What it knew and planned is gone: when it takes over again it begins with what it finds. */
+  letGo(): void { this.mind = null; }
 
   private wakeUp(): Mind {
     const { ctx, setup } = this;

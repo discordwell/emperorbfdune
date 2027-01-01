@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Ground, Rules } from '../../core/GameContext';
+import { PLAYER } from '../../core/Me';
 import { Health, Owner, Position, Rotation } from '../../core/ECS';
 import { portOf } from '../../simulation/Doors';
 import type { Ship } from '../../simulation/Starport';
@@ -50,7 +51,7 @@ export class GuildShips {
       if (!this.flights.has(ship)) this.begin(ship, owner);
     }
     for (const [ship, flight] of this.flights) {
-      flight.figure.visible = flight.owner === 0 || this.fog.sees(flight.pad.x, flight.pad.z);
+      flight.figure.visible = flight.owner === PLAYER || this.fog.sees(flight.pad.x, flight.pad.z);
       const hasPort = Health.current[flight.port] > 0 && Owner.playerId[flight.port] === flight.owner;
       if (hasPort && coming.has(ship) && flight.away === 0) this.come(flight, Math.max(0, ship.ticksLeft));
       else this.leave(flight);

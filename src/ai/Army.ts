@@ -2,6 +2,7 @@ import type { GameContext } from '../core/GameContext';
 import { AttackTarget, Body, Harvester, Health, MoveTarget, Position, hasComponent } from '../core/ECS';
 import { EventBus } from '../core/EventBus';
 import { TILE_SIZE } from '../utils/MathUtils';
+import { buildingsOfAllies } from './Allies';
 import type { Book, Kind } from './Book';
 import type { Point, Ways } from './Ground';
 import type { Hands } from './Hands';
@@ -375,9 +376,10 @@ export class Army {
     const { startPositions, mapMetadata, diplomacy } = this.ctx;
     // In the campaign everybody knows where the other one comes from
     if (startPositions.length > 0) return startPositions.filter((_p, side) => diplomacy.isEnemy(this.player, side));
+    const allies = buildingsOfAllies(this.ctx, this.player);
     return (mapMetadata?.spawnPoints ?? [])
       .map(p => ({ x: p.x * T, z: p.z * T }))
-      .filter(p => this.fromHome(p) > 30 * T);
+      .filter(p => this.fromHome(p) > 30 * T && !allies.some(ally => Math.hypot(ally.x - p.x, ally.z - p.z) < 30 * T));
   }
 
   /** The place it holds to be the enemy's: the nearest building it knows, or a start place nobody has looked at. */

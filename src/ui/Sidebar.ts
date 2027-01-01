@@ -1,4 +1,5 @@
 import type { GameContext } from '../core/GameContext';
+import { PLAYER } from '../core/Me';
 import { isForSale, type UnitDef } from '../config/UnitDefs';
 import type { BuildingDef } from '../config/BuildingDefs';
 import { getShortName } from '../config/DisplayNames';
@@ -8,6 +9,7 @@ import { EventBus } from '../core/EventBus';
 import { hasBase, orderBuild, orderFromGuild, orderUpgrade, whatIsMissing } from '../input/BaseControls';
 import { sideHousePrefixes } from '../core/CampaignSpawn';
 import { mainWeapon } from '../simulation/combat/Arsenal';
+import type { Order } from '../simulation/Commands';
 import type { Line } from '../simulation/ProductionSystem';
 import { TILE_SIZE } from '../utils/MathUtils';
 import { button, el, setText, shake } from './dom';
@@ -16,6 +18,7 @@ import { byFinger } from './hand';
 import { isCompact } from './layout';
 import { weaponOfPalace } from './PalaceWeapon';
 import { explain, keyLine, tooltip, whenHeld } from './Tooltip';
+import { ownSide } from './Sides';
 
 /** The five of the original, in its order; they are always there and never change their places. */
 const TABS = ['Infantry', 'Units', 'Buildings', 'Upgrades', 'Starport'] as const;
@@ -25,7 +28,6 @@ const TAB_LABEL: Record<Tab, string> = { Infantry: 'Infantry', Units: 'Vehicles 
 const TAB_EMPTY: Partial<Record<Tab, string>> = { Upgrades: 'Nothing to upgrade now', Starport: 'Needs a Starport' }, NO_BASE = 'Needs a base';
 /** The first buttons of a tab. Other letters are orders, see input/Keys.ts. */
 const LETTERS = ['q', 'w', 'e', 'r', 'y', 'u'];
-const PLAYER = 0;
 /** ms that the card of a button covers the field while the mouse rests there */
 const CARD_STAYS = 7000;
 /** Pixels between two buttons */
@@ -77,8 +79,8 @@ export class Sidebar {
   private backButton = button('btn wide', '', () => { if (this.hovered) this.takeBack(this.hovered); });
 
   constructor(private ctx: GameContext) {
-    const { house, setup: { battle } } = ctx;
-    this.houses = [house.prefix, ...(battle ? sideHousePrefixes(battle) : house.subhouse ? [house.subhouse.prefix] : [])];
+    const { prefix, subhouse } = ownSide(ctx), { battle } = ctx.setup;
+    this.houses = [prefix, ...(battle ? sideHousePrefixes(battle) : subhouse ? [subhouse] : [])];
     const container = document.getElementById('sidebar')!;
     const row = el('div');
     row.id = 'tabs';
@@ -304,13 +306,15 @@ export class Sidebar {
 
   private view(entry: Entry, offers: Offer[]): TileView {
     const view: TileView = { state: 'ok', note: '', price: '', progress: 0, queued: 0, marked: false };
-    const { productionSystem, buildingPlacement, harvestSystem } = this.ctx, { type, kind } = entry;
+    const { productionSystem, buildingPlacement, harvestSystem, orders } = this.ctx, { type, kind } = entry;
+    /** Pressed, and still on its way to who leads the battle */
+    const sent = (what: Order['type']): number => orders.underway.filter(order => order.type === what && 'name' in order && order.name === type).length;
     const money = Math.floor(harvestSystem.getSolaris(PLAYER));
     if (kind === 'upgrade') {
       const running = productionSystem.getUpgradeProgress(PLAYER, type), cost = productionSystem.getUpgradeCost(type);
       view.price = String(cost);
       view.marked = true;
-      if (running) { view.state = 'busy'; view.progress = running.progress; } else if (cost > money) view.state = 'poor';
+      if (running || sent('upgrade')) { view.state = 'busy'; view.progress = running?.progress ?? 0; } else if (cost > money) view.state = 'poor';
     } else if (kind === 'offer') {
       const offer = offers.find((o) => o.name === type);
       const coming = productionSystem.getShips(PLAYER).flatMap((ship) => ship.goods).filter((good) => good.name === type).length;
@@ -323,12 +327,13 @@ export class Sidebar {
       const waiting = kind === 'building' ? buildingPlacement.waiting().filter((name) => name === type).length : 0;
       const missing = whatIsMissing(this.ctx, type, kind === 'building'), cost = productionSystem.getAdjustedCost(PLAYER, type, kind === 'building');
       view.price = String(cost);
-      view.queued = line.filter((item) => item.typeName === type).length;
-      view.marked = kind !== 'building' && productionSystem.isOnRepeat(PLAYER, type);
+      view.queued = Math.max(0, line.filter((item) => item.typeName === type).length + sent('build') - sent('cancel'));
+      view.marked = kind !== 'building' && productionSystem.isOnRepeat(PLAYER, type) !== (sent('repeat') % 2 === 1);
       if (this.isInHand(entry)) { view.state = 'held'; view.price = 'PLACING'; }
       else if (waiting > 0) { view.state = 'ready'; view.price = waiting > 1 ? `PLACE ${waiting}` : 'PLACE'; }
       else if (line[0]?.typeName === type && line[0].waitsForMoney) { view.state = 'waits'; view.progress = line[0].progress; view.note = line[0].keptFor ? 'Waits its turn' : cost > money ? `${(cost - money).toLocaleString('en')} short` : 'Waits for money'; }
       else if (line[0]?.typeName === type) { view.state = 'busy'; view.progress = line[0].progress; }
+      else if (line.length === 0 && view.queued > 0) view.state = 'busy';
       else if (missing) { view.state = 'locked'; view.note = missing; }
       // It can be ordered all the same, and waits for the money
       else if (cost > money && view.queued === 0) view.state = 'poor';

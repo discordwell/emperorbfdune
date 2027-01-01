@@ -167,7 +167,7 @@ withFiles('the computer', () => {
     for (let i = 0; i < 400; i++) { step(1); farthest = Math.max(farthest, far(at(man), from)); }
     expect(farthest).toBeGreaterThan(8);
     worms.sendAway(ctx);
-    step(250); // later the troops of the player drive over him
+    step(150); // later the troops of the player drive over him
     expect(ecs.Health.current[man]).toBeGreaterThan(0);
     expect(far(at(man), from)).toBeLessThan(8);
   }, 60_000);

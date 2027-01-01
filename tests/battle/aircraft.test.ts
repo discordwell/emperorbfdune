@@ -46,15 +46,15 @@ describe.skipIf(!HAS_GAME)('aircraft on the attack', () => {
     const { fly, target, attack, go, pads, between, ammo, load, isRearming } = it_, foe = target('ATMongoose'), ships = fly('HKGunship', 3);
     for (const ship of ships) load(ship, 1);
     attack(ships, foe);
-    go(330);
+    const isHome = (ship: number, pad: number) => between(ship, pad) < 1;
+    // Until both pads are taken; then the third has all the time that two magazines and the way take
+    for (let i = 0; i < 400 && !pads.every(pad => ships.some(ship => isHome(ship, pad))); i++) go(1);
     expect(ships.every(isRearming)).toBe(true);
-    const standing = pads.map(pad => ships.filter(ship => between(ship, pad) < 1));
-    expect(standing.map(on => on.length)).toEqual([1, 1]);
-    const waiting = ships.find(ship => !standing.flat().includes(ship))!;
-    let least = Infinity;
-    go(20, () => { least = Math.min(least, ...pads.map(pad => between(waiting, pad))); });
+    expect(pads.map(pad => ships.filter(ship => isHome(ship, pad)).length)).toEqual([1, 1]);
+    const waiting = ships.find(ship => !pads.some(pad => isHome(ship, pad)))!;
     expect(ammo(waiting)).toBe(0);
-    go(400);
-    expect(ammo(waiting) > 0 || !isRearming(waiting)).toBe(true);
+    let loads = false;
+    go(600, () => { loads ||= ammo(waiting) > 0; });
+    expect(loads).toBe(true);
   }, 60_000);
 });

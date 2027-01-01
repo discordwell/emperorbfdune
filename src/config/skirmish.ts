@@ -1,20 +1,24 @@
 import type { BattleSetup } from '../core/Session';
-import type { Difficulty } from '../ui/HouseSelect';
+import type { Difficulty, SharedSide } from '../ui/HouseSelect';
 import { GameConstants } from '../utils/Constants';
 import { getSkirmishMaps, type MapManifest } from './MapLoader';
+import { isShared, sidesOf } from './sides';
 
 /**
  * What is chosen for a skirmish. It is remembered for the next time, and it is the page's address while the battle
  * runs, so that "again" is a reload and a script can start any battle:
  *   /?skirmish=AT&side=FR&map=M1&enemies=HK:hard,OR:easy&money=5000&units=50&win=conyard&place=2&seed=7
  * Everything but `skirmish` may be left out. `strength=easy` stands for all enemies that have none of their own.
+ * Several people: `people=Anna,Ben` lead the first sides, `teams=1,1,2` makes allies, `colours=` and `places=` are lists for
+ * all sides too, `enemies=HK:hard:FR` names a side house as well, and `sit=1` says at which side this screen sits.
  * Shorter, for tests: /?skirmish=AT,M29,HK:hard,OR names the house, the map and the enemies; without the house one watches.
  */
 export interface Skirmish {
   house: HouseId;
   side: SideId | '';
   map: string;
-  enemies: { house: HouseId; strength: Difficulty }[];
+  /** The other sides: computers, and people where `people` has more than one. */
+  enemies: { house: HouseId; strength: Difficulty; side?: SideId }[];
   money: number;
   units: number;
   win: 'annihilate' | 'conyard';
@@ -23,6 +27,12 @@ export interface Skirmish {
   /** The player only watches: the first of the enemies takes the first place. */
   watch: boolean;
   seed: number;
+  /** Several people: what they are called; they lead the first sides. */
+  people?: string[];
+  /** For each side, from the first on; 0 or left out: an enemy of all, the colour of the house, any place. Colours are counted from 1. */
+  teams?: number[];
+  colours?: number[];
+  places?: number[];
 }
 
 export type HouseId = 'AT' | 'HK' | 'OR';
@@ -121,31 +131,43 @@ function read(house: string, asked: URLSearchParams): Skirmish {
   const all = asked.get('strength') ?? '';
   const strength = isStrength(all) ? all : 'normal';
   const enemies = (asked.get('enemies') ?? '').split(',').flatMap(one => {
-    const [id, own = ''] = one.split(':');
-    const enemy = id.toUpperCase();
-    return isHouse(enemy) ? [{ house: enemy, strength: isStrength(own) ? own : strength }] : [];
+    const [id, own = '', ally = ''] = one.split(':');
+    const enemy = id.toUpperCase(), friend = ally.toUpperCase();
+    return isHouse(enemy) ? [{ house: enemy, strength: isStrength(own) ? own : strength, ...isSide(friend) ? { side: friend } : {} }] : [];
   });
-  const mine = isHouse(house) ? house : FIRST.house;
+  const mine = isHouse(house) ? house : FIRST.house, list = (name: string): string[] | undefined => asked.get(name)?.split(',');
+  const numbers = (name: string): number[] | undefined => list(name)?.map(one => Math.max(0, Math.floor(Number(one)) || 0));
   return {
     house: mine, side: isSide(side) ? side : '', map: asked.get('map')?.toUpperCase() ?? FIRST.map,
     enemies: enemies.length ? enemies : [{ house: mine === 'HK' ? 'AT' : 'HK', strength }],
     money: number('money', FIRST.money), units: number('units', FIRST.units),
     win: asked.get('win') === 'conyard' ? 'conyard' : 'annihilate',
     place: number('place', 0), watch: asked.has('watch'), seed: number('seed', 0),
+    people: list('people'), teams: numbers('teams'), colours: numbers('colours'), places: numbers('places'),
   };
 }
 
-export function skirmishAddress(battle: Skirmish): string {
+const LISTS = ['people', 'teams', 'colours', 'places'] as const;
+
+/** Which side sits at this screen, if the address says so. */
+export function askedSeat(query: string): number | null {
+  const seat = new URLSearchParams(query).get('sit');
+  return seat === null ? null : Math.max(0, Math.floor(Number(seat)) || 0);
+}
+
+export function skirmishAddress(battle: Skirmish, seat = 0): string {
   const query = new URLSearchParams({ skirmish: battle.house });
   if (battle.side) query.set('side', battle.side);
   query.set('map', battle.map);
-  query.set('enemies', battle.enemies.map(enemy => `${enemy.house}:${enemy.strength}`).join(','));
+  query.set('enemies', battle.enemies.map(enemy => `${enemy.house}:${enemy.strength}${enemy.side ? `:${enemy.side}` : ''}`).join(','));
   query.set('money', String(battle.money));
   query.set('units', String(battle.units));
   if (battle.win === 'conyard') query.set('win', 'conyard');
   if (battle.place) query.set('place', String(battle.place));
   if (battle.watch) query.set('watch', '1');
   if (battle.seed) query.set('seed', String(battle.seed));
+  for (const name of LISTS) if (battle[name]?.length) query.set(name, battle[name].join(','));
+  if (seat) query.set('sit', String(seat));
   return `/?${query.toString().replaceAll('%3A', ':').replaceAll('%2C', ',')}`;
 }
 
@@ -161,7 +183,12 @@ export function rememberSkirmish(battle: Skirmish): void {
 
 /** As the game itself wants it. Each battle without a seed of its own is a new one. */
 export function skirmishSetup(battle: Skirmish): BattleSetup {
-  const first = battle.enemies[0];
+  // Prices go by the first computer
+  const first = battle.enemies.slice((battle.people?.length ?? 1) - 1)[0] ?? { house: battle.enemies[0].house, strength: 'normal' };
+  const shared = (side: number): SharedSide => {
+    const colour = battle.colours?.[side];
+    return { person: battle.people?.[side], team: battle.teams?.[side] || undefined, colour: colour ? colour - 1 : undefined, startPlace: battle.places?.[side] || undefined };
+  };
   return {
     house: {
       id: battle.house.toLowerCase(), name: HOUSES[battle.house].name, prefix: battle.house,
@@ -170,8 +197,9 @@ export function skirmishSetup(battle: Skirmish): BattleSetup {
       difficulty: first.strength,
       gameMode: battle.watch ? 'observer' : 'skirmish',
       skirmishOptions: { startingCredits: battle.money, unitCap: battle.units, victoryCondition: battle.win },
-      opponents: battle.enemies.map(enemy => ({ prefix: enemy.house, difficulty: enemy.strength })),
-      startPlace: battle.watch ? 0 : battle.place,
+      opponents: battle.enemies.map((enemy, i) => ({ prefix: enemy.house, difficulty: enemy.strength, ...enemy.side ? { subhouse: enemy.side } : {}, ...shared(i + 1) })),
+      ...shared(0),
+      startPlace: battle.watch ? 0 : battle.places?.[0] || battle.place,
     },
     mapId: battle.map, seed: battle.seed || 1 + Math.floor(Math.random() * 1e6), battle: null,
   };
@@ -179,11 +207,14 @@ export function skirmishSetup(battle: Skirmish): BattleSetup {
 
 /** And back, for the address of a battle that runs. */
 export function skirmishOf({ house, mapId, seed }: BattleSetup): Skirmish {
-  const options = house.skirmishOptions;
+  const options = house.skirmishOptions, sides = sidesOf(house), together = isShared(sides);
+  const list = <T>(of: (side: SharedSide) => T): T[] | undefined => (together ? sides.map(of) : undefined);
   return {
     house: house.prefix as HouseId, side: (house.subhouse?.prefix ?? '') as SideId | '', map: mapId,
-    enemies: (house.opponents ?? []).map(one => ({ house: one.prefix as HouseId, strength: one.difficulty })),
+    enemies: (house.opponents ?? []).map(one => ({ house: one.prefix as HouseId, strength: one.difficulty, ...together && one.subhouse ? { side: one.subhouse as SideId } : {} })),
     money: options?.startingCredits ?? FIRST.money, units: options?.unitCap ?? FIRST.units, win: options?.victoryCondition ?? FIRST.win,
     place: house.startPlace ?? 0, watch: house.gameMode === 'observer', seed,
+    people: together ? sides.flatMap(({ person }) => (person === undefined ? [] : [person.replaceAll(',', ' ')])) : undefined,
+    teams: list(({ team }) => team ?? 0), colours: list(({ colour }) => (colour === undefined ? 0 : colour + 1)), places: list(({ startPlace }) => startPlace ?? 0),
   };
 }

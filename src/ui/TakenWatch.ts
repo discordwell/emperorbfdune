@@ -2,7 +2,7 @@ import type { GameContext } from '../core/GameContext';
 import { getShortName } from '../config/DisplayNames';
 import { Owner, Position } from '../core/ECS';
 import { EventBus } from '../core/EventBus';
-import { PLAYER } from '../simulation/Diplomacy';
+import { PLAYER } from '../core/Me';
 import type { SayWhere } from './tellBattle';
 
 /** Steps before a vehicle turns back at which its holder is told */

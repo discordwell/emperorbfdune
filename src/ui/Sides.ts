@@ -1,24 +1,42 @@
 /** Whose something is, in the player's words: "Harkonnen", "Fremen", and how they stand to him. */
 import type { GameContext } from '../core/GameContext';
 import { getFactionName } from '../config/DisplayNames';
+import type { SideSetup } from '../config/sides';
 import { BuildingType, Health, Owner, UnitType, buildingQuery, unitQuery } from '../core/ECS';
-import { NEUTRAL, PLAYER, type Relation } from '../simulation/Diplomacy';
+import { PLAYER, WATCHES } from '../core/Me';
+import { NEUTRAL, type Relation } from '../simulation/Diplomacy';
 
 /** Names in rules.txt that the player knows by another one */
 const IN_PLAIN_WORDS: Record<string, string> = { Imperial: 'Sardaukar', Incidental: 'Civilians', '': 'Strangers' };
+
+/** House, side house and colour of who sits at this screen */
+export const ownSide = ({ sides }: GameContext): SideSetup => sides[PLAYER];
+
+/** The houses against which he fights, people and computers, also those who are beaten */
+export const enemiesOf = ({ sides, diplomacy }: GameContext): number[] => sides.flatMap((_, side) => (side !== PLAYER && diplomacy.isEnemy(PLAYER, side) ? [side] : []));
+
+/** What people call themselves comes from other computers and is put between tags here and there. */
+export const plain = (name: string): string => name.replace(/[<>&"]/g, '').trim().slice(0, 24) || 'Player';
 
 export function relationOf({ diplomacy }: GameContext, side: number): Relation {
   return diplomacy.isEnemy(PLAYER, side) || diplomacy.isEnemy(side, PLAYER) ? 'enemy' : diplomacy.get(PLAYER, side);
 }
 
+/** Of a person what he calls himself, of a computer its house, with a number where two have the same. */
+export function nameIn(sides: readonly SideSetup[], side: number): string {
+  const one = sides[side];
+  if (one.person !== undefined) return plain(one.person);
+  const same = sides.slice(1).filter(({ prefix, person }) => prefix === one.prefix && person === undefined), name = getFactionName(one.prefix);
+  return same.length > 1 ? `${name} ${same.indexOf(one) + 1}` : name;
+}
+
+/** Nobody fights for him any more, neither he himself nor an ally: he sees the whole map and watches. */
+export const onlyWatches = ({ house, sides, diplomacy, victorySystem }: GameContext): boolean => WATCHES || house.gameMode === 'observer'
+  || victorySystem.isBeaten(PLAYER) && sides.every((_, side) => victorySystem.isBeaten(side) || !diplomacy.isFriend(PLAYER, side));
+
 export function sideName(ctx: GameContext, side: number): string {
-  if (side === PLAYER) return 'You';
-  const opponent = ctx.opponents[side - 1];
-  if (opponent) {
-    // With a number where two have the same house
-    const same = ctx.opponents.filter(other => other.prefix === opponent.prefix), name = getFactionName(opponent.prefix);
-    return same.length > 1 ? `${name} ${same.indexOf(opponent) + 1}` : name;
-  }
+  if (side === PLAYER && !WATCHES) return 'You';
+  if (ctx.sides[side]) return nameIn(ctx.sides, side);
   const house = mostOf(ctx, side);
   return IN_PLAIN_WORDS[house] ?? house;
 }

@@ -11,12 +11,12 @@ import { createBattle, resourcesOf, startBattle, type Skirmish } from './battle'
 export { createBattle, startBattle, step } from './battle';
 export { missionNames } from '../../src/campaign/SingleMission';
 export { sceneOf } from './moment';
+export { sitAt } from '../../src/core/Me';
+export { skirmishAddress, skirmishOf } from '../../src/config/skirmish';
 export { replayOf } from '../../src/core/ReplaySystem';
 export { captureState } from '../../src/core/save/GameState';
 export { captureBattle, packAtOnce, packBattle, unpackBattle } from '../../src/core/save/SaveFile';
 export { differences, hashState } from '../../src/core/save/StateImage';
-
-const PLAYER = 0;
 
 /** A skirmish, or a mission by its name. Whoever changes the game's data while it runs fails: a save would not keep that. */
 export async function openBattle(root: string, battle: Skirmish | string): Promise<GameContext> {
@@ -36,10 +36,10 @@ function freeze(value: unknown): void {
   inside.forEach(freeze);
 }
 
-/** Call the result before each step. */
-export function restlessPerson(ctx: GameContext, seed: number): () => void {
+/** Call the result before each step. `player`: the side that he leads. */
+export function restlessPerson(ctx: GameContext, seed: number, player = 0): () => void {
   const dice = new DeterministicRNG(seed), world = ctx.game.getWorld(), production = ctx.productionSystem;
-  const living = (eids: readonly number[], own: boolean) => eids.filter(eid => Health.current[eid] > 0 && (Owner.playerId[eid] === PLAYER) === own);
+  const living = (eids: readonly number[], own: boolean) => eids.filter(eid => Health.current[eid] > 0 && (Owner.playerId[eid] === player) === own);
   const some = (eids: number[]) => { const share = dice.random(); return eids.filter(() => dice.random() < share); };
   const place = () => ({ x: dice.random() * ctx.terrain.getMapWidth() * 2, z: dice.random() * ctx.terrain.getMapHeight() * 2 });
   const names = (own: number[]) => own.map(eid => ctx.typeRegistry.buildingTypeNames[BuildingType.id[eid]]);
@@ -48,9 +48,9 @@ export function restlessPerson(ctx: GameContext, seed: number): () => void {
     const units = living(unitQuery(world), true), yards = living(buildingQuery(world), true);
     const enemies = [...living(unitQuery(world), false), ...living(buildingQuery(world), false)];
     const eids = some(units), queue = dice.chance(0.3), home = yards[0];
-    const waits = ctx.finishedBuildings[PLAYER]?.[0];
+    const waits = ctx.finishedBuildings[player]?.[0];
     if (waits && home !== undefined && dice.chance(0.5)) {
-      const def = ctx.gameRules.buildings.get(waits)!, at = ctx.buildingGrid.findSite(def, Position.x[home], Position.z[home], PLAYER);
+      const def = ctx.gameRules.buildings.get(waits)!, at = ctx.buildingGrid.findSite(def, Position.x[home], Position.z[home], player);
       if (def.wall) return { type: 'wall', name: waits, tiles: Array.from({ length: 6 }, (_, i) => ({ tx: Math.floor(Position.x[home] / 2) + 8 + i, tz: Math.floor(Position.z[home] / 2) })) };
       return at && dice.chance(0.9) ? { type: 'place', name: waits, ...at } : { type: dice.chance(0.5) ? 'giveBack' : 'place', name: waits, ...place() } as Order;
     }
@@ -67,24 +67,24 @@ export function restlessPerson(ctx: GameContext, seed: number): () => void {
       case 12: return { type: 'repair', eids: some(yards) };
       case 13: return yards.length > 4 && dice.chance(0.15) ? { type: 'sell', eids: [dice.pick(yards)] } : null;
       case 14: {
-        const name = names(yards).find(n => production.canUpgrade(PLAYER, n));
+        const name = names(yards).find(n => production.canUpgrade(player, n));
         return name ? { type: 'upgrade', name } : null;
       }
       case 15: {
         const line = dice.pick(['building', 'infantry', 'vehicle'] as const);
-        const list = production.getQueue(PLAYER, line === 'building', line === 'building' ? undefined : line);
+        const list = production.getQueue(player, line === 'building', line === 'building' ? undefined : line);
         const index = dice.int(0, 2);
         return list[index] && dice.chance(0.3) ? { type: 'cancel', line, index, name: list[index].typeName } : null;
       }
       case 16: {
-        const offers = production.getStarportOffers(PLAYER);
+        const offers = production.getStarportOffers(player);
         return offers.length ? { type: 'starport', name: dice.pick(offers).name } : null;
       }
       case 17: return { type: 'use', eids, ...place(), target: units.length && dice.chance(0.5) ? dice.pick(units) : undefined };
       case 18: return { type: 'palace', ...(enemies.length ? { x: Position.x[enemies[0]], z: Position.z[enemies[0]] } : place()) };
       default: {
         const rules = dice.chance(0.5) ? ctx.gameRules.buildings : ctx.gameRules.units;
-        const can = [...rules.keys()].filter(n => production.canBuild(PLAYER, n, rules === ctx.gameRules.buildings));
+        const can = [...rules.keys()].filter(n => production.canBuild(player, n, rules === ctx.gameRules.buildings));
         return can.length ? { type: dice.chance(0.97) ? 'build' : 'repeat', name: dice.pick(can) } : null;
       }
     }
@@ -92,6 +92,6 @@ export function restlessPerson(ctx: GameContext, seed: number): () => void {
   return () => {
     if (!dice.chance(0.04)) return;
     const order = think();
-    if (order) ctx.orders.give(order, PLAYER);
+    if (order) ctx.orders.give(order, player);
   };
 }

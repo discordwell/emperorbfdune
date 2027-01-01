@@ -9,6 +9,7 @@ interface GameEvent { x: number; z: number; type: string; time: number; column: 
 const LOOK: Record<string, [GlyphName, string]> = {
   attack: ['alert', 'Under attack'], death: ['skull', 'Lost here'], worm: ['worm', 'Worm sign'], storm: ['storm', 'Sandstorm'],
   intruder: ['eye', 'Enemy engineer or saboteur'], taken: ['flag', 'Building taken'], strike: ['alert', 'The weapon of a palace'],
+  shown: ['point', 'An ally points here'],
 };
 const KEEP = 5;
 /** ms after which an event is over */

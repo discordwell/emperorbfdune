@@ -9,7 +9,7 @@ import { pressedAt } from './SelectionManager';
 /** ms after the last thing was let go or lost in which Esc opens no menu: it was meant for that thing. */
 const LET_GO = 1500;
 
-type Group = 'Orders' | 'Choosing units' | 'Building' | 'View' | 'Game';
+type Group = 'Orders' | 'Choosing units' | 'Building' | 'View' | 'Game' | 'Together';
 
 /** What the keys work on */
 export interface Hands {
@@ -22,7 +22,7 @@ export interface Hands {
   quickLoad: () => void;
 }
 
-interface Key {
+export interface Key {
   group: Group;
   /** As in "ctrl+a"; several with a space between */
   on: string;
@@ -92,7 +92,15 @@ const KEYS: Key[] = [
   },
 ];
 
-const BY_NAME = new Map(KEYS.flatMap(key => key.on.split(/ (?=.)/).map(name => [name, key] as const)));
+const namesOf = (keys: Key[]): (readonly [string, Key])[] => keys.flatMap(key => key.on.split(/ (?=.)/).map(name => [name, key] as const));
+const BY_NAME = new Map(namesOf(KEYS));
+
+/** What only some battles have. `fingers`: the same for the help on a phone. */
+export function addKeys(keys: Key[], fingers: [string, string][]): void {
+  KEYS.push(...keys);
+  for (const [name, key] of namesOf(keys)) BY_NAME.set(name, key);
+  TOUCH_ROWS.push(...fingers.map(([press, text]): Row => [keys[0].group, press, text]));
+}
 
 /** While a menu is open it takes all keys, see ui/menuScreen.ts. */
 export function listenToKeys(hands: Hands): void {
@@ -105,7 +113,7 @@ export function listenToKeys(hands: Hands): void {
     if (at.tagName === 'INPUT' || at.tagName === 'TEXTAREA' || e.altKey || document.body.classList.contains('menu-open')) return;
     const digit = /^Digit([1-9])$/.exec(e.code)?.[1];
     const plain = digit ?? e.key.toLowerCase(), isCtrl = e.ctrlKey || e.metaKey;
-    const key = BY_NAME.get((isCtrl ? 'ctrl+' : '') + (digit && e.shiftKey ? 'shift+' : '') + plain);
+    const key = BY_NAME.get((isCtrl ? 'ctrl+' : '') + ((digit || plain === 'enter') && e.shiftKey ? 'shift+' : '') + plain);
     // A plain letter that is no order is a button of the side bar
     if (!key && (e.repeat || !/^[a-z]$/.test(plain) || !ctx.sidebar.pressLetter(plain, e.shiftKey ? 5 : 1, isCtrl))) return;
     e.preventDefault();

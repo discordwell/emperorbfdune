@@ -21,10 +21,12 @@ export function watchMissionFilms(ctx: GameContext): void {
     if (event instanceof KeyboardEvent && !['Escape', ' ', 'Enter'].includes(event.key)) return;
     if (event.cancelable) event.preventDefault();
     if (event.type !== 'click' && event.type !== 'keydown') return;
-    // A script must run to its end, the lesson need not
-    if (ctx.mission?.teacher) ctx.mission.teacher.skip();
-    else game.setSpeed(FAST);
+    if (game.getSpeed() !== FAST) ctx.orders.give({ type: 'hurry' });
   };
+  /** The speed is the same for all who fight together: only one of them may set it. */
+  const setSpeed = (factor: number): void => { if (!ctx.together || ctx.together.leads) game.setSpeed(factor); };
+  // A script must run to its end, the lesson need not
+  EventBus.on('scene:hurried', () => { if (on) setSpeed(FAST); });
 
   // Until then the controls would show for a moment only. Whoever stops the game wants them
   let opens = true;
@@ -46,7 +48,7 @@ export function watchMissionFilms(ctx: GameContext): void {
     document.body.classList.toggle('lesson-film', begins && !!ctx.mission?.teacher);
     // A loaded battle may stand in the middle of a scene, and may have been saved while it ran fast
     if (begins) speed = game.getSpeed() === FAST ? 1 : game.getSpeed();
-    game.setSpeed(begins ? 1 : speed);
+    setSpeed(begins ? 1 : speed);
     for (const part of [input, selectionManager, commandManager]) part.setEnabled(!begins);
     if (begins) buildingPlacement.layAside();
     // Before everybody else who listens to the page

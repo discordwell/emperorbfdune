@@ -8,6 +8,7 @@ import { clearGround, doorFor, freeSpot, isHeldByEnemy, portOf, spawnFreeUnit, t
 import { footprintOf, positionOf, wayOutOf } from './BuildingGrid';
 import { waitForPlace } from './BaseOrders';
 import { takeDown } from './Deaths';
+import { leadingComputer } from './Leaders';
 
 /** From so high units sink to the ground. */
 const DROP_HEIGHT = 15;
@@ -25,7 +26,7 @@ export function registerArrivals(ctx: GameContext): void {
     const building = gameRules.buildings.get(unitType), unit = gameRules.units.get(unitType);
     if (building) {
       if (building.countsForStats !== false) gameStats.recordBuildingBuilt(owner);
-      const ai = computerPlayer(ctx, owner);
+      const ai = leadingComputer(ctx, owner);
       if (!ai) { // a person places it by hand
         waitForPlace(ctx, owner, unitType);
         return;
@@ -45,10 +46,6 @@ export function registerArrivals(ctx: GameContext): void {
     const port = portOf(ctx, owner), eid = port ? stepOut(ctx, gameRules.units.get(unit)!, owner, port, 0) : -1;
     if (eid >= 0) EventBus.emit('unit:delivered', { entityId: eid, owner });
   });
-}
-
-export function computerPlayer(ctx: GameContext, owner: number) {
-  return owner === 0 ? null : ctx.aiPlayers[owner - 1];
 }
 
 function stepOut(ctx: GameContext, def: UnitDef, owner: number, door: Door, rank: number): number {
@@ -72,7 +69,7 @@ function leaveDoor(ctx: GameContext, eid: number, def: UnitDef, door: Door): voi
 }
 
 function housePrefix(ctx: GameContext, owner: number): string {
-  return owner === 0 ? ctx.house.prefix : ctx.opponents[owner - 1]?.prefix ?? ctx.house.enemyPrefix;
+  return ctx.sides[owner]?.prefix ?? ctx.house.enemyPrefix;
 }
 
 export function yardOf(ctx: GameContext, owner: number): BuildingDef | undefined {

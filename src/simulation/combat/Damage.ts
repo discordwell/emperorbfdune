@@ -154,7 +154,7 @@ export class Damage {
     e.entityId = target; e.attackerEntity = by.eid; e.x = Position.x[target]; e.z = Position.z[target];
     e.damage = amount; e.targetOwner = owner; e.attackerOwner = by.owner;
     EventBus.emit('combat:hit', e);
-    if (owner === 0 && by.owner !== owner) {
+    if (by.owner !== owner) {
       EventBus.emit('unit:damaged', { entityId: target, attackerOwner: by.owner, x: e.x, z: e.z, isBuilding: f.building[target] === 1 });
     }
 

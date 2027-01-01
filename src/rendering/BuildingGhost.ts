@@ -1,3 +1,4 @@
+import { PLAYER } from '../core/Me';
 import type { ArtEntry } from '../config/ArtIniParser';
 import { loadModel } from './original/OriginalModel';
 import { shapesOf } from './Remembered';
@@ -17,7 +18,7 @@ export class BuildingGhost {
       if (!model || this.isGone) return;
       this.figure = new Figure(model);
       this.figure.frame = this.figure.nextFrame = model.clip('Stationary')?.start ?? 0;
-      this.figure.house.copy(sidePaint(0));
+      this.figure.house.copy(sidePaint(PLAYER));
       this.figure.opacity = 0.75;
       this.figure.isPlan = this.figure.aboveShroud = true;
       this.moveTo(this.at.x, this.at.y, this.at.z);

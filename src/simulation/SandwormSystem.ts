@@ -5,7 +5,7 @@ import {
 import { EventBus } from '../core/EventBus';
 import { GameConstants } from '../utils/Constants';
 import { simRng } from '../utils/DeterministicRNG';
-import { TILE_SIZE, stepAngle, worldToTile } from '../utils/MathUtils';
+import { MODEL_SCALE, TILE_SIZE, stepAngle, worldToTile } from '../utils/MathUtils';
 import { NOBODY } from './combat/Damage';
 import { DESERT } from './Diplomacy';
 import type { Peril } from './MovementSystem';
@@ -14,7 +14,7 @@ import type { Peril } from './MovementSystem';
 const CRAWLER_SIGN = 175, GREAT_SIGN = 150;
 const RISES = 25, STAYS_UP = 60, SINKS = 30;
 /** [SurfaceWorm] Speed = 5, in world units per step. Whoever is faster gets away. */
-const SPEED = 5 * 0.04;
+const SPEED = 5 * MODEL_SCALE;
 /** From the middle of a worm, in world units: what it swallows. */
 const MOUTH = 2.5, GREAT_MOUTH = 6, SENT_MOUTH = 12;
 /** Whoever drives by keeps so far from it. */

@@ -1,10 +1,13 @@
 import './menus.css';
+import { isShared, sidesOf, teamsOf, type SideSetup } from '../config/sides';
 import { HOUSES, SIDES, type HouseId, type SideId } from '../config/skirmish';
+import { PLAYER } from '../core/Me';
 import { battleTitle } from '../campaign/battleTitle';
 import type { BattleSetup } from '../core/Session';
 import { el, setHouseTint, setText } from './dom';
 import { emblem, wordmark } from './emblem';
 import { byFinger } from './hand';
+import { nameIn } from './Sides';
 
 const TIPS = [
   'Refineries are worth more than soldiers in the first minutes.',
@@ -43,20 +46,20 @@ export function hideLoading(): void {
 export function showBattleLoading(setup: BattleSetup, picture: string | null): void {
   const screen = root();
   if (!screen) return;
-  const { house } = setup;
-  setHouseTint(house.prefix);
+  const { house } = setup, all = sidesOf(house), own = all[PLAYER].prefix as HouseId;
+  setHouseTint(own);
   const enemies = (house.opponents ?? []).map(one => HOUSES[one.prefix as HouseId]?.name ?? one.prefix);
   const side = house.subhouse ? ` and ${SIDES[house.subhouse.prefix as SideId]?.name ?? house.subhouse.name}` : '';
   const against = enemies.length ? ` against ${listed(enemies)}` : '';
   const title = el('h2', 'title'), sides = el('p', 'loading-sides'), tips = [...TIPS, ...(byFinger() ? FINGER_TIPS : KEY_TIPS)];
   title.textContent = battleTitle(setup);
-  sides.textContent = house.gameMode === 'observer' ? enemies.join(' against ') : house.name + side + against;
+  sides.textContent = isShared(all) ? teamsIn(all) : house.gameMode === 'observer' ? enemies.join(' against ') : house.name + side + against;
   const back = el('div', 'loading-back');
   if (picture) back.style.backgroundImage = `url(${picture})`;
   screen.className = 'loading battle';
   screen.style.display = '';
   screen.replaceChildren(
-    back, wordmark(), el('div', 'loading-sign', [emblem(house.prefix as HouseId, true)]),
+    back, wordmark(), el('div', 'loading-sign', [emblem(own, true)]),
     el('div', 'loading-text', [
       title, sides,
       el('p', 'loading-tip', tips[Math.floor(Math.random() * tips.length)]),
@@ -78,6 +81,12 @@ export function endLoading(): void {
   updateLoading(100, '');
   screen.classList.add('gone');
   setTimeout(() => screen.remove(), 700);
+}
+
+/** "Anna and Ben against Harkonnen and Ordos" */
+function teamsIn(sides: readonly SideSetup[]): string {
+  const teams = teamsOf(sides);
+  return [...new Set(teams)].map(team => listed(sides.flatMap((_, side) => (teams[side] === team ? [nameIn(sides, side)] : [])))).join(' against ');
 }
 
 /** "Atreides, Atreides and Ordos" is "2 Atreides and Ordos". */

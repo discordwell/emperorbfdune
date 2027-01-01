@@ -1,11 +1,13 @@
 import { countsForBattle } from '../campaign/BattleEnd';
 import { isLesson } from '../campaign/Lesson';
 import type { GameContext } from '../core/GameContext';
+import { PLAYER, WATCHES } from '../core/Me';
+import { isShared } from '../config/sides';
 import { getShortName } from '../config/DisplayNames';
 import { count } from '../config/Words';
 import { BuildingType, Health, Owner, Position, buildingQuery, hasComponent } from '../core/ECS';
 import { EventBus } from '../core/EventBus';
-import { sideName } from './Sides';
+import { enemiesOf, sideName } from './Sides';
 
 /** So few buildings of an enemy show on the map wherever they stand, and when he has none his units, so that nobody has to search for the last one. */
 const LAST = 3;
@@ -17,7 +19,7 @@ const LAST_UNITS = 5;
  * In a mission its goals count and show what is left, see GoalList.ts: here one reads only what fell.
  */
 export function setupEnemyLosses(ctx: GameContext): void {
-  if (ctx.house.gameMode === 'observer') return;
+  if (WATCHES || ctx.house.gameMode === 'observer') return;
   const { gameRules, typeRegistry, selectionPanel, minimapRenderer, fogOfWar, remembered, gameStats, scene, victorySystem } = ctx;
   const nameOf = (eid: number) => typeRegistry.buildingTypeNames[BuildingType.id[eid]] ?? '';
   const hasGoals = !!ctx.mission && !isLesson(ctx.mission.battle);
@@ -31,7 +33,7 @@ export function setupEnemyLosses(ctx: GameContext): void {
   const counts = (name: string) => hasScript ? isBuilding(name) : ctx.mission ? countsForBattle(ctx, name) : victorySystem.counts(name);
   const standing = (side: number, isMeant: (name: string) => boolean) => buildingQuery(ctx.game.getWorld())
     .filter(eid => Owner.playerId[eid] === side && Health.current[eid] > 0 && isMeant(nameOf(eid)));
-  const standingOfEnemies = () => buildingQuery(ctx.game.getWorld()).filter(eid => Health.current[eid] > 0 && ctx.diplomacy.isEnemy(0, Owner.playerId[eid]) && isBuilding(nameOf(eid))).length;
+  const standingOfEnemies = () => buildingQuery(ctx.game.getWorld()).filter(eid => Health.current[eid] > 0 && ctx.diplomacy.isEnemy(PLAYER, Owner.playerId[eid]) && isBuilding(nameOf(eid))).length;
   // A skirmish goes on until the units are gone too; the campaign asks for buildings only
   const remainsOf = (side: number) => ({
     buildings: standing(side, counts),
@@ -46,8 +48,8 @@ export function setupEnemyLosses(ctx: GameContext): void {
   const update = (isFirst: boolean) => {
     if (hasGoals) return;
     const shown = new Set<number>();
-    for (let side = 1; side < ctx.totalPlayers; side++) {
-      if (gameStats.buildingsLost[side] === 0) continue;
+    for (const side of enemiesOf(ctx)) {
+      if (gameStats.buildingsLost[side] === 0 || victorySystem.isBeaten(side)) continue;
       const { buildings, units } = remainsOf(side);
       if (buildings.length > LAST) continue;
       for (const eid of buildings.length > 0 ? buildings : units) shown.add(eid);
@@ -55,14 +57,15 @@ export function setupEnemyLosses(ctx: GameContext): void {
       if (ctx.mission || buildings.length > 0 || units.length >= last) continue;
       if (units.length > LAST_UNITS && last < Infinity) continue;
       told.set(side, units.length);
-      if (!isFirst) say(units.length === 0 ? `${sideName(ctx, side)} is beaten` : `${sideName(ctx, side)}: ${count(units.length, 'unit')} left to destroy${last === Infinity ? ', windtraps do not count' : ''}`);
+      // Where several people play the rules say who is out, see tellBattle.ts
+      if (!isFirst && !(units.length === 0 && isShared(ctx.sides))) say(units.length === 0 ? `${sideName(ctx, side)} is beaten` : `${sideName(ctx, side)}: ${count(units.length, 'unit')} left to destroy${last === Infinity ? ', windtraps do not count' : ''}`);
     }
     minimapRenderer.alwaysShown = shown;
   };
 
   EventBus.on('unit:died', ({ entityId, silent }) => {
     const side = Owner.playerId[entityId], x = Position.x[entityId], z = Position.z[entityId];
-    if (silent || side === 0 || !ctx.diplomacy.isEnemy(0, side)) return;
+    if (silent || side === PLAYER || !ctx.diplomacy.isEnemy(PLAYER, side) || victorySystem.isBeaten(side)) return;
     lastFall = { x, z };
     if (!hasComponent(ctx.game.getWorld(), BuildingType, entityId) || !counts(nameOf(entityId))) return;
     const left = remainsOf(side).buildings.length, isLast = left <= LAST;
@@ -83,8 +86,8 @@ export function setupEnemyLosses(ctx: GameContext): void {
     update(isFirst);
     isFirst = false;
   });
-  EventBus.on('game:decided', ({ won }) => {
-    if (!won || !lastFall) return;
+  EventBus.on('game:decided', ({ winners }) => {
+    if (!winners.includes(PLAYER) || !lastFall) return;
     fogOfWar.setEnabled(false); // it may have fallen where nobody of his looked
     scene.panTo(lastFall.x, lastFall.z);
   });

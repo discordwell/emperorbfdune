@@ -82,7 +82,7 @@ export class Fighters {
   }
 
   shownTo(eid: number, player: number): boolean {
-    return this.hidden[eid] === 0 || (this.foundBy[eid] & (1 << player)) !== 0 || (Owner.playerId[eid] !== player && this.isFriend(player, eid));
+    return this.hidden[eid] === 0 || (this.foundBy[eid] & this.diplomacy.eyesOf(player)) !== 0 || (Owner.playerId[eid] !== player && this.isFriend(player, eid));
   }
 
   /** Damage per step to be expected against a target. */

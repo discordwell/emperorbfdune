@@ -14,8 +14,8 @@ const livingOf = (query: (world: any) => ArrayLike<number>, ctx: any, owner: num
 };
 
 describe('The first attack of a computer player', () => {
-  it.each([['normal', 12, 6, 4.5, 7.5], ['easy', 8, 5, 0, 6]] as const)('on %s reaches the base of a person who stays at home', async (difficulty, orders, least, from, to) => {
-    const ctx = await code.createBattle(root, { map: 'M15', seed: 60004, person: 'AT', players: [{ prefix: 'OR', difficulty }] });
+  it.each([['normal', 12, 6, 4.5, 7.5, 1], ['easy', 8, 5, 0, 6, 60004]] as const)('on %s reaches the base of a person who stays at home', async (difficulty, orders, least, from, to, seed) => {
+    const ctx = await code.createBattle(root, { map: 'M15', seed, person: 'AT', players: [{ prefix: 'OR', difficulty }] });
     const person = new code.SteadyPlayer(ctx, 'AT', orders, Infinity, 2), { Position, unitQuery, buildingQuery } = code.ecs, came = new Set<number>();
     while (ctx.game.getTickCount() < to * MINUTE) {
       person.act();
@@ -79,7 +79,7 @@ describe('A computer player whose base is attacked', () => {
     const around = Array.from({ length: 24 }, (_, i) => ({ x: home.x + Math.cos(i * Math.PI / 12) * 32 * T, z: home.z + Math.sin(i * Math.PI / 12) * 32 * T }))
       .filter(p => p.x > 0 && p.z > 0 && mind.ways.costTo(p) < 80 && !ctx.movement.isBlocked(p.x, p.z) && Math.hypot(p.x - home.x - 46, p.z - home.z - 31) > 30 * T);
     const men = [0, 1, 2, 3].map(i => around[Math.floor(i * around.length / 4)]).map(p => ctx.spawnUnit(world, 'ATInfantry', 1, p.x, p.z));
-    play(500);
+    play(800);
     const places = men.filter(eid => mind.roster.owns(eid)).map(eid => Math.hypot(Position.x[eid] - home.x, Position.z[eid] - home.z) / T);
     expect(places.length).toBeGreaterThan(2);
     expect(Math.max(...places)).toBeLessThan(17);

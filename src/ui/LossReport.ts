@@ -8,10 +8,12 @@ import { BuildingType, Owner, Position, UnitType, hasComponent, unitQuery } from
 import type { DeathType } from '../core/EventBus';
 import { getShortName } from '../config/DisplayNames';
 import { answerTo, plural } from '../config/Matchups';
-import { NEUTRAL, PLAYER } from '../simulation/Diplomacy';
+import { PLAYER } from '../core/Me';
+import { NEUTRAL } from '../simulation/Diplomacy';
 import { TILE_SIZE } from '../utils/MathUtils';
 import { poolRadius } from '../simulation/Hazards';
 import { placesOf, type Place } from './Places';
+import { ownSide } from './Sides';
 
 /** So many are an army */
 const MANY = 5;

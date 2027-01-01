@@ -21,6 +21,9 @@ const PATHS = {
   storm: '<path d="M4 5h16M6 9h11M9 13h8M10 17h4M12 21h1"/>',
   skull: '<path d="M7 20v-4l-2-2V9l4-5h6l4 5v5l-2 2v4zM9 11h1m4 0h1"/>',
   alert: '<path d="M12 4 2 20h20zM12 10v5m0 2v1"/>',
+  talk: '<path d="M4 5h16v11h-8l-5 4v-4H4z"/>',
+  line: '<path d="M5 20v-4M11 20v-8M17 20V7"/>',
+  point: '<path d="M12 2v11m-4-4 4 4 4-4M7 13c-7 3-3 8 5 8s12-5 5-8"/>',
 } as const;
 
 /** Solid signs that glow in the black wells of the side bar, on the same grid. */

@@ -18,6 +18,8 @@ export function portrait(address: string, face: Face): Promise<Blob> {
 }
 
 async function findOnce(key: string, decode: () => Promise<Still>): Promise<Still> {
+  // A browser has no store for a page from another machine at home, without https
+  if (!isSecureContext) return decode();
   const kept = await caches.open(STILLS);
   const known = await kept.match(key);
   if (known) return { picture: await known.blob(), seconds: Number(known.headers.get(SECONDS)) };

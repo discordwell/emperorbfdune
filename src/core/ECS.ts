@@ -9,6 +9,7 @@ import {
   commitRemovals,
   entityExists,
   resetGlobals,
+  resetWorld,
   defineComponent,
   Types,
   defineQuery,
@@ -140,10 +141,11 @@ export const Veterancy = component('Veterancy', {
   rank: Types.ui8, // 0-3
 });
 
+/** World units a second, not the numbers of rules.txt (`SPEED_SCALE`) */
 export const Speed = component('Speed', {
   max: Types.f32,
   turnRate: Types.f32,
-  acceleration: Types.f32, // Speed units gained per tick toward max (0 = instant)
+  acceleration: Types.f32, // What a step adds to `current` (0 = instant)
   current: Types.f32, // Current speed magnitude (ramps toward max or 0)
 });
 
@@ -181,13 +183,23 @@ let world: World;
 
 /** A new game starts from nothing: entity numbers from 0 and every value 0, whatever was played on this page before. */
 export function createGameWorld(): World {
+  return beginWorld(createWorld());
+}
+
+/** Everybody is gone at once: another state comes in the place of this one. The world stays the same object, for many hold on to it. */
+export function emptyWorld(w: World): void {
+  resetWorld(w);
+  beginWorld(w);
+}
+
+function beginWorld(w: World): World {
   resetGlobals();
   freedIds.length = 0;
   idCount = 0;
   for (const store of Object.values(COMPONENTS)) {
     for (const column of Object.values(store)) (column as Float32Array).fill(0);
   }
-  world = createWorld();
+  world = w;
   // A query orders its entities from the first time it is asked: ask all of them now
   for (const ask of Object.values(QUERIES)) ask(world);
   return world;

@@ -44,6 +44,8 @@ export function spiceNear(ctx: GameContext, player: number, bases: readonly Poin
 const REACH = 48;
 /** So many tiles further away is as good as leaving no lane between two buildings. */
 const NO_LANE = 24;
+/** So many tiles from the buildings of an ally it does not build, unless there is no other place */
+const AWAY = 5, LAST_CHOICE = 1000;
 
 /** Counts of a property of tiles, so that any rectangle is counted with four looks. */
 class Counts {
@@ -78,7 +80,7 @@ export function siteFor(ctx: GameContext, def: BuildingDef, wish: Point, home: P
   const unfit = count((x, z) => !grid.tileFits(def, SOLID, x, z));
   const blocked = count((x, z) => !grid.tileFits(def, APRON, x, z));
   const solid = count((x, z) => grid.isSolid(x, z));
-  const own = count((x, z) => grid.ownerAt(x, z) === player);
+  const own = count((x, z) => grid.ownerAt(x, z) === player), allies = count((x, z) => ctx.diplomacy.isAlly(player, grid.ownerAt(x, z)));
   const at = originOf(fp, wish.x, wish.z), { body, apron } = fp;
   const on = (counts: Counts, tx: number, tz: number, plot: Plot): number => counts.in(tx + plot.x, tz + plot.z, plot.w, plot.h);
 
@@ -90,6 +92,7 @@ export function siteFor(ctx: GameContext, def: BuildingDef, wish: Point, home: P
       if (dist >= bestDist || on(unfit, tx, tz, body) > 0 || on(blocked, tx, tz, apron) > 0) continue;
       if (own.in(tx - near, tz - near, fp.w + 2 * near, fp.h + 2 * near) === 0) continue;
       if (solid.in(tx - 3, tz - 3, fp.w + 6, fp.h + 6) > 0) dist += NO_LANE;
+      if (allies.in(tx - AWAY, tz - AWAY, fp.w + 2 * AWAY, fp.h + 2 * AWAY) > 0) dist += LAST_CHOICE;
       if (dist < bestDist && isGood(positionOf(fp, tx, tz))) { best = z * side + x; bestDist = dist; }
     }
   }

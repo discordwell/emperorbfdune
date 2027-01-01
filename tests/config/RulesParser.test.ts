@@ -430,3 +430,27 @@ Damage=200
     expect(rules.bullets.get(turret!.bullet)?.damage).toBe(200);
   });
 });
+
+describe('machines on legs', () => {
+  // A Devastator ran eight times as fast as in the original, faster than any tank, and levelled two bases in a minute
+  it('walk as fast as their steps carry them, whatever their Speed says, and no faster with a higher rank', () => {
+    const { units } = parseRules(`
+[UnitTypes]
+Walker
+Tank
+
+[Walker]
+Speed = 8.0
+MechSpeed = 1
+Mech = 1
+VeterancyLevel = 13
+ExtraDamage = 25
+
+[Tank]
+Speed = 5.0
+`);
+    const { speed, veterancy } = units.get('Walker')!;
+    expect([speed, veterancy[0].speed]).toEqual([1, 1]);
+    expect(units.get('Tank')!.speed).toBe(5);
+  });
+});

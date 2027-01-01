@@ -1,6 +1,7 @@
 import { Body, Harvester, Health, Owner, Position, UnitType, buildingQuery, hasComponent, unitQuery, type World } from '../core/ECS';
 import { EventBus } from '../core/EventBus';
 import type { GameContext } from '../core/GameContext';
+import { PLAYER } from '../core/Me';
 import type { Commands, Point, UnitOrder } from '../simulation/Commands';
 import { actsOf, whoActs } from '../ui/acts';
 import { TILE_SIZE, worldToTile } from '../utils/MathUtils';
@@ -19,7 +20,7 @@ const CALL = 40;
 
 /** Turns clicks, keys and touches into orders, and answers each one with a voice and a mark. */
 export class CommandManager implements Field {
-  readonly player = 0;
+  readonly player = PLAYER;
   private enabled = true;
   /** As in Emperor of 2001: the left button orders as well, the right one lets go. */
   leftOrders = false;

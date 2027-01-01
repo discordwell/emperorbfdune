@@ -85,13 +85,15 @@ function markSeen(occasion: Occasion): void {
   localStorage.setItem(SEEN_KEY, JSON.stringify([...new Set([...seen(), occasion])]));
 }
 
-export async function playFilms(ids: readonly string[]): Promise<void> {
+/** `signal`: something else begins, and the film ends at once. */
+export async function playFilms(ids: readonly string[], signal?: AbortSignal): Promise<void> {
   const films = await loadFilms();
   const present = ids.filter((id) => films[id]);
-  if (present.length === 0) return;
+  if (present.length === 0 || signal?.aborted) return;
 
   const resumeSound = audio?.holdForFilm();
   const stage = new Stage();
+  signal?.addEventListener('abort', () => stage.end());
   try {
     for (let i = 0; i < present.length; i++) {
       const result = await stage.play(present[i], films[present[i]], i < present.length - 1);
@@ -131,6 +133,9 @@ class Stage {
     window.addEventListener('keydown', this.onKey, true);
     document.body.appendChild(this.root);
   }
+
+  /** From outside */
+  end(): void { this.finish('skipAll'); }
 
   remove(): void {
     window.removeEventListener('keydown', this.onKey, true);

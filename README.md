@@ -13,6 +13,8 @@ npm start
 
 Open http://localhost:8080 and choose your files. `PORT=8000 npm start` takes another port. Only this computer reaches it; `HOST=0.0.0.0 npm start` lets a phone in the same network play too.
 
+With friends: press `Play together` and send them the link. It works on one machine at once, over the net as soon as they can reach your server ([how](docs/TOGETHER.md)). A campaign has a button of its own for that, `With a friend`: both lead the same army.
+
 The menu has the campaign of each house, the lesson, skirmish against one or more computer players, saved games and the films. `?` in a battle lists the keys.
 
 ## Your own files
@@ -35,7 +37,7 @@ It needs a browser from 2023 or later, in a normal window, not a private one. Ch
 
 ## Put it on a web server
 
-`npm run build` writes `dist/`. The server hands out `index.html`, `start.css`, `sw.js`, `manifest.json`, `icons/`, `dist/` and `assets/maps/`, at the top of an address with https. Nothing runs on the server.
+`npm run build` writes `dist/`. The server hands out `index.html`, `start.css`, `sw.js`, `manifest.json`, `icons/`, `dist/` and `assets/maps/`, at the top of an address with https. Nothing else runs on the server but one small program for playing together, [`server/introduce.js`](docs/TOGETHER.md#on-the-server).
 
 ### Files for yourself on your server
 
@@ -71,6 +73,7 @@ Any battle has an address, and loading the page again fights it again:
 | Address | |
 |---|---|
 | `/?skirmish=AT,M29,HK:hard,OR&seed=7` | house, map, enemies. `/?skirmish=,M29,HK,OR` only watches. All that can be set: `src/config/skirmish.ts` |
+| `/?skirmish=AT&map=M1&enemies=HK:hard,OR&people=Anna,Ben&teams=1,1,2&sit=1` | several people lead the first sides, and this screen sits at side 1. Without a network the others stand still |
 | `/?mission=ATP1M1FR&strength=hard` | one mission of the campaign alone, names in `decompiled_missions/` |
 | `/?fakebattle=1` | the campaign without its battles: it asks who wins |
 
@@ -79,9 +82,10 @@ Without a browser, for `extracted/` from your own copy. Each tool says at its to
 | | |
 |---|---|
 | `tools/battle/*.mjs` | skirmishes of computer players, orders, income, speed: `node tools/battle/diary.mjs M22 AT:hard HK` |
+| `tools/together/twins.mjs` | the same battle from the seat of each of its people: it must come to the same state everywhere |
 | `tools/missions/*.ts` | missions and whole campaigns, played by a robot: `npx tsx tools/missions/play.ts ATP1M6FR --verbose` |
 | `tools/play/*.mjs` | the page itself with mouse, keys and fingers: `PORT=8080 node tools/play/commanding.mjs` |
 
-More to read: [the campaign](docs/CAMPAIGN.md), [its original files](docs/ORIGINAL_CAMPAIGN_FORMAT.md), [how the numbers are checked against rules.txt](PARITY_WORKFLOW.md), and `claudepad.md` with the formats and the rules of the game (`Key Findings`).
+More to read: [playing together](docs/TOGETHER.md), [the campaign](docs/CAMPAIGN.md), [its original files](docs/ORIGINAL_CAMPAIGN_FORMAT.md), [how the numbers are checked against rules.txt](PARITY_WORKFLOW.md), and `claudepad.md` with the formats and the rules of the game (`Key Findings`).
 
 The films are played as they are on the discs, in Bink. `src/import/formats/bink.ts` and `binkdata.ts` decode them; they are a translation of the decoder of [FFmpeg](https://ffmpeg.org) and stand under its licence, the LGPL 2.1 or later.

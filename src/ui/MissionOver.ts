@@ -12,7 +12,7 @@ export function showMissionOver(ctx: GameContext, { won, why }: BattleResult): v
   const { game, setup } = ctx, lesson = isLesson(setup.battle);
   // A film would hide the page and swallow every click on it
   ctx.report.setFilm(false);
-  if (!game.isPaused()) game.pause();
+  if (!ctx.together && !game.isPaused()) game.pause();
   ctx.report.setFilm(false); // many scripts end in the middle of a scene, and a scene hides every page
   document.body.classList.add('menu-open');
   const title = lesson ? (won ? 'Training complete' : 'Training failed') : won ? 'Victory' : 'Defeat';

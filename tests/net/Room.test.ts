@@ -1,0 +1,74 @@
+/** Who leads a room when nobody is heard. The lines to the others are played here by the test. */
+import { beforeEach, expect, it, vi } from 'vitest';
+import { Room } from '../../src/net/Room';
+
+interface Events { note(note: string | null, isAlone: boolean): void; leader(): void; sure(from: number, content: unknown): void }
+const line = vi.hoisted(() => ({ events: null as Events | null, canLead: false, leaderlessFor: 0, leader: 0, written: '' }));
+
+vi.mock('../../src/net/Circle', () => ({
+  Circle: class {
+    me = 2; others = [1]; lines = new Map(); isCutOff = false;
+    get leader() { return line.leader; }
+    get leads() { return line.leader === 2; }
+    constructor(_room: string, _key: string, events: Events) { line.events = events; }
+    get canLead() { return line.canLead; }
+    set canLead(can: boolean) { line.canLead = can; }
+    get leaderlessFor() { return line.leaderlessFor; }
+    isHere() { return true; }
+    write(note: string) { line.written = note; }
+    sure() {} quick() {} tellAll() {} raise() {}
+  },
+}));
+vi.mock('../../src/net/ownCopy', () => ({ ownCopyOf: async () => null }));
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  Object.assign(line, { canLead: false, leaderlessFor: 0, leader: 0, written: '' });
+  const kept = new Map<string, string>(), storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } };
+  vi.stubGlobal('localStorage', storage);
+  vi.stubGlobal('sessionStorage', storage);
+  vi.stubGlobal('window', { addEventListener() {} });
+  vi.stubGlobal('navigator', {});
+});
+
+it('a page that stood still while it loaded listens first, and does not take a running battle away from the others', async () => {
+  await Room.join('a-room', []);
+  line.events!.note(JSON.stringify({ room: { people: [] }, battle: { id: 'theirs' } }), false);
+  // The clock went on, but nothing could be heard meanwhile
+  line.leaderlessFor = 20_000;
+  await vi.advanceTimersByTimeAsync(500);
+  expect(line.canLead).toBe(false);
+  // Really nobody there
+  await vi.advanceTimersByTimeAsync(7000);
+  expect(line.canLead).toBe(true);
+});
+
+const battle = { id: 'hers', setup: { house: { gameMode: 'campaign' }, battle: {} }, seats: [[1, 0], [2, 0]], names: [] };
+const campaignRoom = (begins: number | null) => ({ version: 5, people: [], mode: 'together', sides: [], begins, campaign: { owner: 1, stamp: 1, progress: null, look: { plan: null, isBriefing: false }, fight: null, result: null } });
+
+it('who took the lead while another one began a battle writes that it is fought: she lost it when she loaded her page anew', async () => {
+  await Room.join('campaign-of-hers', []);
+  line.events!.sure(1, { say: 'room', room: campaignRoom(null), heard: [] });
+  // She is silent for some seconds, for her page loads the battle
+  line.leader = 2;
+  line.events!.leader();
+  line.events!.sure(1, { say: 'begin', battle, isRunning: false });
+  const { room, battle: fought } = JSON.parse(line.written);
+  expect(room.begins).toBe(0);
+  expect(room.campaign.fight.id).toBe('hers');
+  expect(fought.id).toBe('hers');
+});
+
+it('whoever missed the end of a battle that the others have left comes back into the room', async () => {
+  const reload = vi.fn();
+  vi.stubGlobal('location', { reload });
+  await Room.join('campaign-of-hers', []);
+  line.leader = 1;
+  line.events!.sure(1, { say: 'room', room: campaignRoom(0), heard: [] });
+  line.events!.sure(1, { say: 'begin', battle, isRunning: false });
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(reload).not.toHaveBeenCalled();
+  line.events!.sure(1, { say: 'room', room: campaignRoom(null), heard: [] });
+  await vi.advanceTimersByTimeAsync(8000);
+  expect(reload).toHaveBeenCalledOnce();
+});

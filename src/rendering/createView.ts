@@ -1,6 +1,7 @@
 /** The picture of a battle: it reads the rules and never changes them. */
 import { worldToTile } from '../utils/MathUtils';
 import type { GameContext } from '../core/GameContext';
+import { PLAYER, WATCHES } from '../core/Me';
 import { Pictures } from '../ui/Pictures';
 import { Effects } from './Effects';
 import { EffectsManager } from './EffectsManager';
@@ -27,20 +28,20 @@ export interface View {
 }
 
 export function createView(ctx: GameContext): View {
-  const { scene, terrain, audioManager, gameRules, artMap, typeRegistry, combatSystem, house, opponents } = ctx;
+  const { scene, terrain, audioManager, gameRules, artMap, typeRegistry, combatSystem, house, sides } = ctx;
   scene.setGround((x, z) => terrain.getHeightAt(x, z));
-  setSideColors([house, ...opponents].map(({ prefix }) => prefix), ctx.sideColours);
+  setSideColors(sides.map(({ prefix }) => prefix), ctx.sideColours, sides.map(({ colour }) => colour));
 
   const effects = new Effects(scene, artMap);
   effects.onSound = (name, x, z) => audioManager.playSoundAt(name, x, z);
   // What the page has handed over to the graphics card is read again when that has lost it
   scene.canvas.addEventListener('webglcontextrestored', () => void Promise.all([terrain.refill(), refillModels(), refillShelves(), effects.sprites.refill()]));
 
-  const fogOfWar = new FogOfWar(terrain, combatSystem.sight);
+  const fogOfWar = new FogOfWar(terrain, combatSystem.sight, PLAYER);
   fogOfWar.keepsSight = ctx.setup.battle !== null;
   // Who only watches sees everything
-  if (house.gameMode === 'observer') fogOfWar.setEnabled(false);
-  const remembered = new Remembered(fogOfWar, gameRules, typeRegistry.buildingTypeNames);
+  if (WATCHES || house.gameMode === 'observer') fogOfWar.setEnabled(false);
+  const remembered = new Remembered(fogOfWar, gameRules, typeRegistry.buildingTypeNames, PLAYER);
   const unitRenderer = new UnitRenderer(ctx, effects, fogOfWar, remembered);
   const effectsManager = new EffectsManager(ctx, effects, unitRenderer, fogOfWar);
   const minimapRenderer = new MinimapRenderer(ctx, unitRenderer, fogOfWar, remembered);

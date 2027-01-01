@@ -1,14 +1,14 @@
 import {
-  HOUSES, HOUSE_IDS, MONEY, MONEY_WITHOUT_SPICE, SIDES, SIDE_IDS, STRENGTHS, UNIT_LIMITS,
+  HOUSES, HOUSE_IDS, MONEY_WITHOUT_SPICE, SIDES, SIDE_IDS, STRENGTHS,
   mostComputers, pricesAgainst, rememberSkirmish, rememberedSkirmish, skirmishMaps, whatIsMissingFor, type Skirmish, type SkirmishMap,
 } from '../config/skirmish';
-import { loadMap, loadMapManifest } from '../config/MapLoader';
+import { loadMapManifest } from '../config/MapLoader';
 import type { MenuStage } from './MenuStage';
 import { el, setHouseTint } from './dom';
 import { glyph } from './glyphs';
 import { emblem } from './emblem';
 import { choice, menuButton, openPage } from './menuScreen';
-import { hasSpice, paintMap } from './mapPicture';
+import { mapPanel, rulesPanel, showSetupScene } from './setupParts';
 
 /** Everything about a skirmish on one page, as it was the last time. Null when the player goes back. */
 export async function setUpSkirmish(stage: MenuStage): Promise<Skirmish | null> {
@@ -16,18 +16,11 @@ export async function setUpSkirmish(stage: MenuStage): Promise<Skirmish | null> 
   const maps = skirmishMaps(await loadMapManifest());
   let map = maps.find(one => one.id === battle.map) ?? maps[0];
   setHouseTint(battle.house);
-  await stage.show('Wol_SetupSkirmish.XBF', 'centre', scene => {
-    // Only the sky and the ring: the makers' frames for lists and sliders give way to ours
-    for (const node of scene.root.children) node.visible = /ring|^box|horzion|nebula/i.test(node.name) && !node.name.startsWith('~~');
-  });
+  await showSetupScene(stage);
 
   return new Promise(resolve => {
     const you = el('div', 'party you');
     const enemies = el('div', 'enemies');
-    const places = el('div', 'places');
-    const canvas = el('canvas');
-    const about = el('div', 'map-about');
-    const list = el('div', 'map-list');
     const add = menuButton('btn add', '', () => {
       const used = battle.enemies.map(enemy => enemy.house);
       const house = HOUSE_IDS.find(id => (battle.watch || id !== battle.house) && !used.includes(id)) ?? HOUSE_IDS[battle.enemies.length % 3];
@@ -93,69 +86,26 @@ export async function setUpSkirmish(stage: MenuStage): Promise<Skirmish | null> 
       add.disabled = isFull;
     };
 
-    const drawPlaces = (): void => {
-      places.style.aspectRatio = `${map.width} / ${map.height}`;
-      places.style.setProperty('--shape', String(map.width / map.height));
-      places.replaceChildren(canvas, ...map.places.map(([x, z], i) => {
-        const node = menuButton('place', String(i + 1), () => { battle.place = battle.place === i + 1 ? 0 : i + 1; drawPlaces(); });
-        node.classList.toggle('on', battle.place === i + 1);
-        node.setAttribute('aria-label', `Start at ${i + 1}`);
-        node.style.left = `${x / map.width * 100}%`;
-        node.style.top = `${z / map.height * 100}%`;
-        return node;
-      }));
-      about.replaceChildren(
-        el('b', '', map.name), el('span', '', `${map.width} × ${map.height}`),
-        el('span', '', map.players > 2 ? `2 to ${map.players} players` : '2 players'),
-        el('span', '', battle.watch ? 'You only watch' : battle.place ? `You start at ${battle.place}` : 'Any starting place'), noSpice,
-      );
-    };
-
-    const noSpice = el('b', 'no-spice', 'No spice on this map: start with more money');
-    noSpice.hidden = true;
-    const money = el('div');
     /** What the player had chosen before a map without spice asked for more. */
     let usual: number | null = null;
-    const drawMoney = (): void => money.replaceChildren(
-      choice(MONEY.map(value => ({ value, label: value.toLocaleString('en') })), battle.money, value => { battle.money = value; usual = null; }),
-    );
-    const suggestMoney = (): void => {
-      if (!noSpice.hidden && battle.money < MONEY_WITHOUT_SPICE) { usual = battle.money; battle.money = MONEY_WITHOUT_SPICE; }
-      else if (noSpice.hidden && usual !== null) { battle.money = usual; usual = null; }
-      drawMoney();
+    const rules = rulesPanel(to => { Object.assign(battle, to); if (to.money) usual = null; });
+    const suggestMoney = (hasSpice: boolean): void => {
+      if (!hasSpice && battle.money < MONEY_WITHOUT_SPICE) { usual = battle.money; battle.money = MONEY_WITHOUT_SPICE; }
+      else if (hasSpice && usual !== null) { battle.money = usual; usual = null; }
+      rules.draw(battle);
     };
-
-    const drawMap = async (isNew = false): Promise<void> => {
-      drawPlaces();
-      const wanted = map;
-      const data = await loadMap(map.id);
-      if (!data || wanted !== map) return;
-      paintMap(canvas, data);
-      noSpice.hidden = hasSpice(data);
-      if (isNew) suggestMoney();
-    };
-
     const chooseMap = (one: SkirmishMap): void => {
       map = one;
       battle.map = one.id;
       battle.place = 0;
-      for (const row of list.children) row.classList.toggle('on', (row as HTMLElement).dataset.map === one.id);
       drawEnemies();
-      void drawMap(true);
+      drawPlaces(suggestMoney);
     };
-    list.replaceChildren(...maps.map(one => {
-      const row = menuButton('map-row', [el('span', '', one.name), el('i', '', one.players > 2 ? `2–${one.players}` : '2')], () => chooseMap(one));
-      row.dataset.map = one.id;
-      row.classList.toggle('on', one === map);
-      return row;
-    }));
-
-    const setting = (label: string, control: HTMLElement): HTMLElement => el('div', 'rule', [el('span', '', label), control]);
-    const rules = el('div', 'glass rules', [
-      setting('Money', money),
-      setting('Units', choice(UNIT_LIMITS.map(value => ({ value, label: value === 999 ? 'No limit' : String(value) })), battle.units, value => { battle.units = value; })),
-      setting('Win by', choice([{ value: 'annihilate' as const, label: 'Destroying all' }, { value: 'conyard' as const, label: 'Construction Yards' }], battle.win, value => { battle.win = value; })),
-    ]);
+    const ground = mapPanel(maps, chooseMap, place => { battle.place = battle.place === place ? 0 : place; drawPlaces(); });
+    const drawPlaces = (whenRead?: (hasSpice: boolean) => void): void => ground.draw({
+      map, marks: battle.place ? [{ place: battle.place, isMine: true }] : [],
+      words: battle.watch ? 'You only watch' : battle.place ? `You start at ${battle.place}` : 'Any starting place', whenRead,
+    });
 
     const finish = (start: boolean): void => {
       rememberSkirmish(battle);
@@ -167,8 +117,8 @@ export async function setUpSkirmish(stage: MenuStage): Promise<Skirmish | null> 
     const page = openPage(el('div', 'screen setup', [
       el('h1', 'title', 'Skirmish'),
       el('div', 'glass parties', [you, enemies, el('div', 'adding', [add, prices])]),
-      el('div', 'glass map', [list, el('div', 'map-view', [places, about])]),
-      rules,
+      ground.element,
+      rules.element,
       el('footer', '', [menuButton('fe-btn', 'Back', () => finish(false)), start]),
     ]), () => finish(false), start);
     page.element.dataset.page = 'skirmish';
@@ -177,9 +127,8 @@ export async function setUpSkirmish(stage: MenuStage): Promise<Skirmish | null> 
     if (battle.place > map.places.length) battle.place = 0;
     drawYou();
     drawEnemies();
-    drawMoney();
-    void drawMap();
-    const row = list.querySelector<HTMLElement>('.on');
-    if (row) list.scrollTop = row.offsetTop - list.offsetTop - list.clientHeight / 2;
+    rules.draw(battle);
+    drawPlaces();
+    ground.findChosen();
   });
 }

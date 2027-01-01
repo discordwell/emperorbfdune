@@ -9,12 +9,14 @@ import { startSession, type BattleSetup, type SessionResources, type SessionSetu
 import { EventBus } from '../../src/core/EventBus';
 import { CORRECTIONS, RANKS, type Correction } from '../../src/simulation/combat/Damage';
 import type { GameContext } from '../../src/core/GameContext';
-import type { OpponentConfig } from '../../src/ui/HouseSelect';
+import type { OpponentConfig, SharedSide } from '../../src/ui/HouseSelect';
 import { AudioManager } from './view-stubs';
 
 export interface Skirmish {
   /** The person's house; without one the computer players fight among themselves. */
   person?: string;
+  /** What side 0 has where several people play: its person's name, team, colour and place. The other sides have it in `players`. */
+  shared?: SharedSide;
   map: string;
   /** One computer player each, e.g. { prefix: 'AT', difficulty: 'hard' }, from player 1 on. */
   players: OpponentConfig[];
@@ -30,16 +32,17 @@ export interface Skirmish {
   start?: 'bases' | 'empty';
 }
 
-export function setupOf({ person, map, players, seed, credits = 5000, unitCap = 200, subhouse, victoryCondition = 'annihilate', swapPlaces }: Skirmish): BattleSetup {
+export function setupOf({ person, map, players, seed, credits = 5000, unitCap = 200, subhouse, victoryCondition = 'annihilate', swapPlaces, shared }: Skirmish): BattleSetup {
   const nameOf = (prefix: string) => HOUSES[prefix as HouseId]?.name ?? prefix;
   const prefix = person ?? players[0].prefix, enemyPrefix = players[person ? 0 : 1]?.prefix ?? prefix;
   return {
     house: {
       id: prefix.toLowerCase(), name: nameOf(prefix), prefix, enemyPrefix, enemyName: nameOf(enemyPrefix),
-      difficulty: players[0].difficulty, gameMode: person ? 'skirmish' : 'observer', opponents: players,
+      difficulty: (shared ? players.find(one => one.person === undefined) : players[0])?.difficulty ?? 'normal', gameMode: person ? 'skirmish' : 'observer', opponents: players,
       skirmishOptions: { startingCredits: credits, unitCap, victoryCondition },
       subhouse: subhouse ? { prefix: subhouse, name: subhouse } : undefined,
       startPlace: swapPlaces ? 2 : undefined,
+      ...shared,
     },
     mapId: map, seed, battle: null,
   };
