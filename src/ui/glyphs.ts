@@ -9,7 +9,6 @@ const PATHS = {
   stance: '<path d="M5 19 19 5m-4 0h4v4M5 5l5 5m4 4 5 5"/>',
   pause: '<path d="M8 5v14M16 5v14"/>',
   up: '<path d="M5 15l7-7 7 7"/>',
-  north: '<path d="M12 3l6 17-6-4-6 4z"/>',
   check: '<path d="M5 13l5 5L20 7"/>',
   gun: '<path d="M4 20h12M6 20l3-7h4l1 7M10 13l9-8m-3-1 4 4"/>',
   unload: '<path d="M3 7h10v8H3zM5 18h.1m6 0h.1M15 11h6m-3-3 3 3-3 3"/>',

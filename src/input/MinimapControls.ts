@@ -2,13 +2,14 @@ import type { MinimapRenderer } from '../rendering/MinimapRenderer';
 import type { SceneManager } from '../rendering/SceneManager';
 import type { CommandManager, Held } from './CommandManager';
 import { CURSORS } from './Cursors';
+import { byFinger } from '../ui/hand';
 import { tooltip } from '../ui/Tooltip';
 
-const BLIND = '<b>Radar</b><div class="no">Needs an Outpost</div>';
+const blind = (): string => `<b>Radar</b><div class="no">Needs an Outpost</div><div class="row"><span>${byFinger() ? 'Tap' : 'Click'}: to your base</span></div>`;
 
-/** Left click or drag on the minimap looks there, right click orders the chosen units there. An order that waits for its place takes a click here too. */
+/** Left click or drag on the minimap looks there, or home while it shows nothing; right click orders the chosen units there. An order that waits for its place takes a click here too. */
 export class MinimapControls {
-  constructor(canvas: HTMLCanvasElement, map: MinimapRenderer, scene: SceneManager, command: CommandManager) {
+  constructor(canvas: HTMLCanvasElement, map: MinimapRenderer, scene: SceneManager, command: CommandManager, goHome: () => void) {
     const heldIn = (e: MouseEvent): Held => ({ shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, alt: e.altKey });
     const order = (e: PointerEvent) => {
       const at = map.worldAt(e.clientX, e.clientY);
@@ -24,9 +25,9 @@ export class MinimapControls {
       if (e.button === 2 && command.getMode()) command.setMode(null);
       else if (!map.isRadarActive()) {
         tooltip.get().isHeld = e.pointerType === 'touch';
-        tooltip.get().show(BLIND, e.clientX, e.clientY, 'left');
-      }
-      else if (e.button === 2) order(e);
+        tooltip.get().show(blind(), e.clientX, e.clientY, 'left');
+        if (e.button === 0) goHome();
+      } else if (e.button === 2) order(e);
       else if (e.pointerType === 'touch' && command.pointAt(map.worldAt(e.clientX, e.clientY))) return;
       else if (e.button === 0 && command.getMode()) order(e);
       else if (e.button === 0) {
@@ -38,7 +39,7 @@ export class MinimapControls {
     canvas.addEventListener('pointermove', e => {
       if (!map.isRadarActive()) {
         canvas.style.cursor = '';
-        if (e.pointerType === 'mouse') tooltip.get().show(BLIND, e.clientX, e.clientY, 'left');
+        if (e.pointerType === 'mouse') tooltip.get().show(blind(), e.clientX, e.clientY, 'left');
         return;
       }
       if (looking) look(e);

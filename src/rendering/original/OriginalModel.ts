@@ -451,8 +451,8 @@ function localMatrix(node: XbfNode, frame: number, out: THREE.Matrix4): THREE.Ma
 /** '#' marks helpers: places for smoke and lamps. Only birds on strings are both helper and picture. */
 function isDrawn(node: XbfNode, textures: string[]): boolean {
   if (!node.faceCount || node.name.startsWith('SLCT') || (node.name.includes('{') && !flagOf(node.name))) return false;
-  // Two of the five bolts of the worm sign have lost their shape in the original's file.
-  if (node.vertices.some(number => !(Math.abs(number) < 1e5))) return false;
+  // Two of the five bolts of each worm sign have lost their shape in the original's file. No whole model reaches 3000
+  if (node.vertices.some(number => !(Math.abs(number) < 1e4))) return false;
   // Storm.ts has a softer skin for the whirlwind.
   if (/^\?(tornado|skirt02)$/.test(node.name) && textures.some(texture => texture.startsWith('@Tornado'))) return false;
   let hasTexture = false, isSprite = false;

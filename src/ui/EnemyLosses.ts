@@ -1,4 +1,5 @@
 import { countsForBattle } from '../campaign/BattleEnd';
+import { isLesson } from '../campaign/Lesson';
 import type { GameContext } from '../core/GameContext';
 import { getShortName } from '../config/DisplayNames';
 import { BuildingType, Health, Owner, Position, buildingQuery, hasComponent } from '../core/ECS';
@@ -10,11 +11,15 @@ const LAST = 3;
 /** So few units are counted down one by one. */
 const LAST_UNITS = 5;
 
-/** Tells what the enemies lose and what each still has to lose before he is beaten, and shows where the battle was decided. */
+/**
+ * Tells what the enemies lose and what each still has to lose before he is beaten, and shows where the battle was decided.
+ * In a mission its goals count and show what is left, see GoalList.ts: here one reads only what fell.
+ */
 export function setupEnemyLosses(ctx: GameContext): void {
   if (ctx.house.gameMode === 'observer') return;
   const { gameRules, typeRegistry, selectionPanel, minimapRenderer, fogOfWar, remembered, gameStats, scene, victorySystem } = ctx;
   const nameOf = (eid: number) => typeRegistry.buildingTypeNames[BuildingType.id[eid]] ?? '';
+  const hasGoals = !!ctx.mission && !isLesson(ctx.mission.battle);
   /** What the player sees as a building, a windtrap too */
   const isBuilding = (name: string) => {
     const def = gameRules.buildings.get(name);
@@ -38,6 +43,7 @@ export function setupEnemyLosses(ctx: GameContext): void {
 
   /** Silent at first: a saved battle may begin with somebody who is beaten already. */
   const update = (isFirst: boolean) => {
+    if (hasGoals) return;
     const shown = new Set<number>();
     for (let side = 1; side < ctx.totalPlayers; side++) {
       if (gameStats.buildingsLost[side] === 0) continue;
@@ -63,10 +69,10 @@ export function setupEnemyLosses(ctx: GameContext): void {
     remembered.forget(entityId);
     // In a mission of the story several sides are one enemy for the player
     const others = (hasScript ? standingOfEnemies() : standing(side, isBuilding).length) - left;
-    const rest = !isLast ? '' : left > 0 ? `, ${count(left, 'building')} left` : others === 0 ? ', the last building' : '';
+    const rest = !isLast || hasGoals ? '' : left > 0 ? `, ${count(left, 'building')} left` : others === 0 ? ', the last building' : '';
     // The sides of a mission are made of people and buildings of several houses, now and then the player's own
     say(`${ctx.diplomacy.isUnled(side) ? 'Enemy' : sideName(ctx, side)}: ${getShortName(nameOf(entityId))} destroyed${rest}`);
-    if (!isLast || left === 0 || others === 0 || hasScript || hasExplained) return;
+    if (!isLast || left === 0 || others === 0 || ctx.mission || hasExplained) return;
     hasExplained = true;
     say('His Windtraps need not fall');
   });

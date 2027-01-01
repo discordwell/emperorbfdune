@@ -253,6 +253,18 @@ describe('ProductionSystem', () => {
       expect(production.getQueueProgress(0, false, 'vehicle')).toMatchObject({ waitsForMoney: true, keptFor: null });
     });
 
+    // With 1,722 in hand and a tank for 1,750 in the line nothing was ever bought again: no refinery, no money, no refinery
+    it('pays the only refinery before a tank that waits for its money', () => {
+      rules.units.get('ATCombatTank')!.cost = 1750;
+      harvest.spendSolaris(0, 10000 - 1722);
+      production.addPlayerBuilding(0, 'ATFactory');
+      production.startProduction(0, 'ATCombatTank', false);
+      for (let i = 0; i < 200; i++) production.update();
+      production.startProduction(0, 'ATRefinery', true);
+      production.update();
+      expect(production.getQueueProgress(0, true)).toMatchObject({ waitsForMoney: false });
+    });
+
     it('emits production:started event', () => {
       const handler = vi.fn();
       EventBus.on('production:started', handler);

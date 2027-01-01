@@ -3,7 +3,7 @@ import type { GameContext } from '../core/GameContext';
 import type { World } from '../core/ECS';
 import {
   Body, Combat, Harvester, Health, MoveTarget, Owner, Position, Rotation, Speed,
-  buildingQuery, harvestQuery, hasComponent,
+  buildingQuery, harvestQuery, hasComponent, unitQuery,
 } from '../core/ECS';
 import type { TerrainRenderer } from '../rendering/TerrainRenderer';
 import { EventBus } from '../core/EventBus';
@@ -166,8 +166,15 @@ export class HarvestSystem implements GameSystem {
     this.carryalls.update(world, this.tick);
     this.replaceLost(world);
     this.spice.update(world, this.playerCount, amount => {
-      for (let i = 0; i < this.playerCount; i++) this.addSolaris(i, amount);
+      // On a ship where nothing can be bought nobody needs it, and the result praised him for having earned it
+      for (let i = 0; i < this.playerCount; i++) if (this.canBuy(world, i)) this.addSolaris(i, amount);
     });
+  }
+
+  private canBuy(world: World, player: number): boolean {
+    const commands = this.ctx?.commands, isHis = (eid: number): boolean => Owner.playerId[eid] === player && Health.current[eid] > 0;
+    return !commands || buildingQuery(world).some(eid => isHis(eid) && (commands.isYard(eid) || commands.makesUnits(eid)))
+      || unitQuery(world).some(eid => isHis(eid) && commands.unitDef(eid)?.mcv === true);
   }
 
   // --- Orders of the player, as in Red Alert 2 ---

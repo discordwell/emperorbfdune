@@ -199,4 +199,13 @@ describeWithRules('Combat', () => {
       expect([foes, friends.some(eid => combat.targetOf(eid) >= 0)]).toEqual([foes, helps]);
     }
   });
+
+  // An engineer went past three idle tanks through the whole base and took the construction yard
+  it('idle tanks go for an engineer who comes near a building', () => {
+    const { combat, spawn, step } = arena();
+    spawn('ATConYard', 1, 100, 100);
+    const tank = spawn('ATMongoose', 1, 100, 134), engineer = spawn('OREngineer', 2, 100, 84);
+    step(60);
+    expect(combat.targetOf(tank)).toBe(engineer);
+  });
 });

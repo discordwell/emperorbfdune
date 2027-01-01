@@ -1,15 +1,18 @@
 import { button, el, setText } from './dom';
-import { glyph } from './glyphs';
+import { glyph, type GlyphName } from './glyphs';
+import { isCompact } from './layout';
 
 /** How much it matters: what hurts stays longest, small talk is gone at once. */
 export type Weight = 'loss' | 'warning' | 'news' | 'refusal' | 'talk';
+const SIGNS: Record<Weight, GlyphName> = { loss: 'skull', warning: 'alert', news: 'eye', refusal: 'eye', talk: 'eye' };
 const STAYS: Record<Weight, number> = { loss: 15000, warning: 9000, news: 5000, refusal: 3500, talk: 2500 };
-const COLORS: Record<Weight, string> = { loss: 'var(--bad)', warning: 'var(--warn)', news: 'var(--good)', refusal: 'var(--bad)', talk: 'var(--line)' };
+const COLORS: Record<Weight, string> = { loss: 'var(--bad)', warning: 'var(--warn)', news: 'var(--good)', refusal: 'var(--bad)', talk: 'var(--sand)' };
 const ORDER: Weight[] = ['talk', 'refusal', 'news', 'warning', 'loss'];
 /** Nobody reads faster; the texts of a mission are whole sentences. */
 const READING = 55;
 const FADES = 1200;
-const MOST = 5;
+/** So many lines at once; a phone has room for fewer */
+const MOST = 5, MOST_COMPACT = 2;
 /** ms: nobody who has begun to press sees sooner that a line has moved */
 const SETTLES = 500;
 
@@ -23,6 +26,8 @@ export interface Message {
   isSame?: boolean;
   /** What a press on the line does: show the place, or open what helps. */
   go?: () => void;
+  /** Stands before a line that leads somewhere; without it the weight says which. */
+  sign?: GlyphName;
 }
 
 type Timer = ReturnType<typeof setTimeout> | undefined;
@@ -32,13 +37,14 @@ class Line {
   readonly node: HTMLElement;
   private readonly label = el('span');
   private readonly count = el('span', 'times');
+  private readonly sign = el('i');
   private times = 1;
   private go: (() => void) | undefined;
   fade: Timer;
   end: Timer;
 
   constructor(readonly key: string, message: Message) {
-    this.node = button('msg', [this.label, this.count, el('i', 'show', glyph('eye', 16))], () => this.go?.());
+    this.node = button('msg', [this.sign, this.label, this.count], () => this.go?.());
     this.say(message);
   }
 
@@ -48,6 +54,7 @@ class Line {
     this.weight = message.weight ?? 'talk';
     this.go = message.go;
     setText(this.label, message.text);
+    this.sign.innerHTML = glyph(message.sign ?? SIGNS[this.weight], 18);
     this.node.style.setProperty('--c', message.color ?? COLORS[this.weight]);
     this.node.classList.toggle('live', message.go !== undefined);
     this.node.classList.remove('old');
@@ -80,12 +87,14 @@ export class MessageFeed {
       line = new Line(key, message);
       this.lines.push(line);
       this.events.appendChild(line.node);
-      if (this.lines.length > MOST) this.drop(this.lightest(line));
+      if (this.lines.length > this.room()) this.drop(this.lightest(line));
     }
     const { node } = line, stays = Math.max(STAYS[line.weight], message.text.length * READING);
     line.fade = setTimeout(() => node.classList.add('old'), stays);
     line.end = setTimeout(() => this.drop(line), stays + FADES);
   }
+
+  private room(): number { return !isCompact() ? MOST : this.held.size > 0 ? MOST_COMPACT - 1 : MOST_COMPACT; }
 
   /** The line that is missed least: the oldest of the lightest, and not the one that just came. */
   private lightest(fresh: Line): Line {
@@ -128,5 +137,5 @@ export class MessageFeed {
 /** For those who only give a colour: red warns, grey is small talk, all others are news. */
 export function weightOf(color: string): Weight {
   if (['var(--bad)', '#ff4444', '#f44', '#ff6600'].includes(color)) return 'warning';
-  return ['var(--line)', '#666', '#888', '#aaa', '#aaaaaa', '#ccc', '#88f'].includes(color) ? 'talk' : 'news';
+  return ['var(--sand)', 'var(--line)', '#666', '#888', '#aaa', '#aaaaaa', '#ccc', '#88f'].includes(color) ? 'talk' : 'news';
 }

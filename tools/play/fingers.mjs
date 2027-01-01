@@ -47,6 +47,15 @@ await wait(1200);
 await shot(p, `${name}-start`);
 // The list is open at the beginning; the map is wanted now
 await p.locator('.tab.on').tap(); await wait(100);
+// In the view that a battle begins with, and turned a little: the ground goes where the finger goes
+const grip = [Math.round(width * 0.45), Math.round(height * 0.55)];
+for (const turn of [0, 0.8]) for (const [way, dx, dy] of [['right', 80, 0], ['left', -80, 0], ['down', 0, 80], ['up', 0, -80]]) {
+  const ground = await T(([x, y, turn]) => { ctx.scene.straighten(); ctx.scene.rotateCamera(turn); ctx.scene.snapTo(HOME.x - 20, HOME.z + 10); const g = ctx.scene.screenToWorld(x, y); return { x: g.x, z: g.z }; }, [...grip, turn]);
+  await drag(grip, [grip[0] + dx, grip[1] + dy]); await wait(700);
+  const q = await T(g => T.ground(g.x, g.z), ground), went = [q.x - grip[0], q.y - grip[1]].map(Math.round);
+  check(`the ground goes with the finger to the ${way}${turn ? ', turned' : ''}`, Math.hypot(went[0] - dx, went[1] - dy) < 4, went);
+}
+await T(() => { ctx.scene.straighten(); ctx.scene.setRotation(0); ctx.scene.setZoom(62); ctx.scene.snapTo(HOME.x, HOME.z); }); await wait(150);
 let at = await view();
 await drag([190, 330], [130, 230]); await wait(700);
 let now = await view();
@@ -109,8 +118,9 @@ const stance = await stances(), many = (await T(() => T.sel())).length;
 await press('More'); await p.locator('#selection-info [data-act="stance"]').tap(); await wait(200);
 check('a tap on the stance gives all of them the next one', await stances() === String((Number(stance) + 1) % 3) && (await T(() => T.sel())).length === many, [stance, await stances()]);
 // Beside the small pictures: a tap next to one would count for it
-const text = await p.locator('#selection-info .sel-line').boundingBox(); await tap(text.x + text.width / 2, text.y + text.height / 2);
-check('a tap on the panel does not reach the map behind it', (await T(() => T.sel())).length === many, await T(() => T.sel()));
+const chosen = await T(() => [...ctx.selectionManager.getSelectedEntities()]), text = await p.locator('#selection-info .sel-line').boundingBox(); await tap(text.x + text.width / 2, text.y + text.height / 2);
+// Who has fallen meanwhile does not count
+check('a tap on the panel does not reach the map behind it', await T(chosen => chosen.filter(e => _ecsRefs.Health.current[e] > 0).join() === ctx.selectionManager.getSelectedEntities().join(), chosen), await T(() => T.sel()));
 await press('Let go');
 
 // Two fingers anywhere but on the map do nothing: a page that is zoomed has no way back
@@ -121,7 +131,7 @@ for (const part of ['#sidebar', '#control-groups', '#minimap-container']) {
   check(`two fingers on ${part} do not zoom the page`, await scale() === 1, await scale());
 }
 await T(() => { ctx.selectionManager.selectArmy(); ctx.selectionManager.setGroup(1); ctx.selectionManager.clear(); ctx.scene.snapTo(HOME.x, HOME.z - 60); }); await wait(250);
-q = await p.locator('#control-groups .group:not(.all)').first().boundingBox();
+q = await p.locator('#control-groups [data-act="group 1"]').boundingBox();
 // Both at once: a busy page would answer the first one too late for the second
 await Promise.all([0, 1].map(() => p.touchscreen.tap(q.x + q.width / 2, q.y + q.height / 2)));
 await wait(1200);

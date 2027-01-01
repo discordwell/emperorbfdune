@@ -43,6 +43,8 @@ const fragmentShader = /* glsl */ `
     vec4 color = texture(pictures, vPicture) * vTint;
     if (color.a < 0.01) discard;
     vec3 light = lightUp(groundAmbient + groundSun * 0.8 * sunlit(vWorld, vec3(0.0, 1.0, 0.0)), vWorld, vec3(0.0, 1.0, 0.0));
+    // As in the original no light falls on craters: their brown rims are all that one sees of them on the dark rock of a night
+    if (vPicture.z < ${Stain.Crater4}.5) light = vec3(1.0);
     // Fallout shines by itself: on the dark worlds too one sees where it lies
     if (abs(vPicture.z - ${Stain.Fallout}.0) < 0.5) light = max(light, vec3(1.0)) * 1.35;
     gl_FragColor = vec4(color.rgb * light * seen(vWorld), color.a);

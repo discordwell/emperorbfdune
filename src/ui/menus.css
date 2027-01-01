@@ -191,7 +191,10 @@ body:has(.houses.plain) .sky-planet { display: none; }
 .options .setting { font-size: 16px; }
 .options .setting:first-child { border-top: 0; }
 .options input[type="range"] { width: min(190px, 40vw); accent-color: var(--amber); }
+.options input[type="range"] { touch-action: pan-y; }
+.touch .options input[type="range"] { height: 44px; }
 .options input[type="checkbox"] { accent-color: var(--amber); }
+.touch .options input[type="checkbox"] { width: 30px; height: 30px; }
 .options output { width: 44px; text-align: right; color: #a9c4e2; }
 .saves { display: grid; gap: 8px; max-height: min(52vh, 460px); overflow: auto; }
 .save-card { display: grid; grid-template-columns: 112px 1fr auto auto; align-items: center; gap: 8px 12px; padding: 6px; background: #03122699; }
@@ -259,6 +262,10 @@ body:has(.houses.plain) .sky-planet { display: none; }
 @media (min-width: 1600px) and (min-height: 880px) { .setup, .sheet, .house-card, .home-list, .home .corner-left, .home .corner-right, .houses .corner-left, .loading-text { zoom: 1.35; } }
 @media (min-width: 2300px) and (min-height: 1250px) { .setup, .sheet, .house-card, .home-list, .home .corner-left, .home .corner-right, .houses .corner-left, .loading-text { zoom: 1.8; } }
 
+/* More below, see menuScreen.ts. Before the buttons that stay in sight the words sink */
+.screen.more-below .sheet > .row:last-child::before { content: ''; position: absolute; left: 2px; right: 2px; bottom: 100%; height: 34px; background: linear-gradient(transparent, #061c37); pointer-events: none; }
+.more-below:not(.screen) { -webkit-mask-image: linear-gradient(#000 calc(100% - 64px), #0002); mask-image: linear-gradient(#000 calc(100% - 64px), #0002); }
+
 /* --- Phones: the way out of a page that is longer than the screen stays in sight --- */
 @media (max-height: 519px), (max-aspect-ratio: 1/1) {
   .sheet > .row:last-child { position: sticky; bottom: 0; z-index: 1; margin: 0 -18px -16px; padding: 8px 18px calc(14px + var(--safe-b)); background: #061c37; box-shadow: inset 1.5px -1.5px var(--hairline), inset -1.5px 0 var(--hairline); }
@@ -276,9 +283,9 @@ body:has(.houses.plain) .sky-planet { display: none; }
   .setup { grid-template: "title" auto "parties" auto "map" auto "rules" auto "foot" auto / minmax(0, 1fr); align-content: start; padding-inline: calc(8px + var(--safe-l)); padding-bottom: 0; }
   .setup .glass { padding: 12px 10px; }
   .parties { overflow: visible; }
-  .map { grid-template: "view" auto "list" 212px / minmax(0, 1fr); min-height: auto; }
+  .map { grid-template: "view" auto "list" 308px / minmax(0, 1fr); min-height: auto; }
   .map-view { grid-area: view; grid-template-rows: auto auto; container-type: inline-size; min-height: auto; }
-  .places { width: min(100cqw, 46vh * var(--shape)); }
+  .places { width: min(100cqw, 34vh * var(--shape)); }
   .map-list { grid-area: list; }
   .map-row { min-height: 44px; }
   .party-who, .rule > span { width: 48px; }
@@ -347,6 +354,11 @@ body:has(.houses.plain) .sky-planet { display: none; }
   .sheet { gap: 10px; }
   .armies { display: none; }
   .result td { padding-block: 6px; }
+}
+/* A small one: the map gives way to the list of all maps */
+@media (max-height: 519px) and (min-aspect-ratio: 1/1) and (max-width: 779px) {
+  .places { width: min(100cqw, 30vh * var(--shape)); }
+  .map-about > :nth-child(n+2):not(.no-spice) { display: none; }
 }
 @media (max-height: 519px) and (min-width: 780px) {
   .map { grid-template: "view list" minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); }

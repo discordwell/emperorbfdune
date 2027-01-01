@@ -1,8 +1,8 @@
 import type { SceneManager } from './SceneManager';
 
 const WIDTH = 240, HEIGHT = 135;
-/** Milliseconds between two questions whether the graphics card is done, and how long it has at most */
-const ASK_EVERY = 15, PATIENCE = 3000;
+/** Milliseconds between two questions whether the graphics card is done, how long a save waits for that, and how long it has at most */
+const ASK_EVERY = 15, PATIENCE = 3000, LONGEST = 60000;
 
 /** The last one that was made in this page: for a save that cannot wait */
 let last: string | undefined;
@@ -13,9 +13,13 @@ export function beginWithPicture(picture: string | undefined): void { last ??= p
 /**
  * The battle as it is seen now, small, for the list of saved games. Call it right after a picture was drawn. The
  * graphics card makes it small and hands it over when it gets round to it: to wait for that would stop the game, on a
- * slow machine for seconds.
+ * slow machine for ten seconds and more. Then a save has the last one that is ready, and this one is there for the next.
  */
-export async function smallPicture({ renderer }: SceneManager): Promise<string | undefined> {
+export function smallPicture(scene: SceneManager): Promise<string | undefined> {
+  return Promise.race([takePicture(scene), new Promise<string | undefined>(done => setTimeout(() => done(last), PATIENCE))]);
+}
+
+async function takePicture({ renderer }: SceneManager): Promise<string | undefined> {
   const gl = renderer.getContext() as WebGL2RenderingContext;
   const width = gl.drawingBufferWidth, height = gl.drawingBufferHeight;
   // The middle of it, filled from edge to edge
@@ -49,7 +53,7 @@ export async function smallPicture({ renderer }: SceneManager): Promise<string |
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
   }
   gl.deleteBuffer(buffer);
-  return isDone ? last = asFile(pixels) : undefined;
+  return isDone ? last = asFile(pixels) : last;
 }
 
 function makeRoom(gl: WebGL2RenderingContext, width: number, height: number): { frame: WebGLFramebuffer; room: WebGLRenderbuffer } {
@@ -66,7 +70,7 @@ async function whenDone(gl: WebGL2RenderingContext): Promise<boolean> {
   const mark = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
   gl.flush();
   if (!mark) return false;
-  for (let waited = 0; waited < PATIENCE; waited += ASK_EVERY) {
+  for (let waited = 0; waited < LONGEST; waited += ASK_EVERY) {
     await new Promise(done => setTimeout(done, ASK_EVERY));
     const answer = gl.clientWaitSync(mark, 0, 0);
     if (answer === gl.TIMEOUT_EXPIRED) continue;

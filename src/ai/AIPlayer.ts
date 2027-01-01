@@ -16,7 +16,7 @@ import { Roster } from './Roster';
 import { Settlers } from './Settlers';
 import { Sight } from './Sight';
 import { Specials } from './Specials';
-import { SKILLS, tempered, type Skill, type Strength } from './Skill';
+import { SKILLS, SKIRMISH_NORMAL, tempered, type Skill, type Strength } from './Skill';
 
 export interface AISetup {
   player: number;
@@ -27,6 +27,8 @@ export interface AISetup {
   /** How the computer fights this battle of the campaign, and the tech level of its chapter */
   temper?: Temper;
   tech?: number;
+  /** The territory belongs to the player, and the computer has come to take it */
+  attacks?: boolean;
 }
 
 /** The steps between two looks at the ways through the map. */
@@ -48,7 +50,7 @@ export class AIPlayer implements GameSystem {
 
   constructor(private ctx: GameContext, private setup: AISetup) {
     this.playerId = setup.player;
-    this.skill = setup.temper ? tempered(SKILLS[setup.strength], setup.temper, setup.tech ?? 1) : SKILLS[setup.strength];
+    this.skill = setup.temper ? tempered(SKILLS[setup.strength], setup.temper, setup.tech ?? 1, setup.attacks === true) : !ctx.setup.battle && setup.strength === 'normal' ? SKIRMISH_NORMAL : SKILLS[setup.strength];
     EventBus.on('combat:hit', ({ entityId, targetOwner, attackerOwner, attackerEntity, x, z }) => {
       if (targetOwner === this.playerId && attackerOwner !== targetOwner) this.mind?.hitAt(entityId, x, z, attackerEntity);
     });

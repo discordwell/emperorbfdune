@@ -83,13 +83,13 @@ export class Particles {
     }
   }
 
+  /** The sand under the walkers' feet and round a new Construction Yard: one lump that neither grows nor fades, which on today's sharp screens looks cut out. */
   private soften(given: Emitter): Emitter {
-    let emitter = given;
-    // The sand under the walkers' feet and round a new Construction Yard: one lump that neither grows nor fades, which on today's sharp screens looks cut out.
-    if (given.pictures === 1 && given.growAfter < 0 && given.colorAfter < 0 && /sandy?$/i.test(given.texture)) emitter = { ...given, ...DUST, count: Math.min(5, given.count), size: given.size * 1.3 };
+    const isLump = given.pictures === 1 && given.growAfter < 0 && given.colorAfter < 0 && /sandy?$/i.test(given.texture);
     // The vapour of a carryall, which circles over its refinery all day, and smoke that stands over a vent for eight seconds: clouds
     // that add their light. At full strength a carryall drags a string of bright pearls behind it, and a whole hall turned white.
-    else if (given.texture === '!sm' && (given.color[0] === 177 || given.life >= VENT)) emitter = shareLight(given, given.color[0] === 177 ? VAPOUR_LIGHT : VENT_LIGHT);
+    const isBright = given.texture === '!sm' && (given.color[0] === 177 || given.life >= VENT);
+    const emitter: Emitter = isBright ? shareLight(given, given.color[0] === 177 ? VAPOUR_LIGHT : VENT_LIGHT) : isLump ? { ...given, ...DUST, count: Math.min(5, given.count), size: given.size * 1.3 } : given;
     this.soft.set(given, emitter);
     return emitter;
   }
@@ -98,8 +98,7 @@ export class Particles {
     const { numbers: n, emitters, pictures, follows } = this;
     let kept = 0;
     for (let i = 0; i < emitters.length; i++) {
-      const at = i * At.Count, emitter = emitters[i], follow = follows[i];
-      const age = ++n[at + At.Age];
+      const at = i * At.Count, emitter = emitters[i], follow = follows[i], age = ++n[at + At.Age];
       if (age >= n[at + At.Life]) continue;
       if (follow) {
         if (!follow(spot)) continue;
@@ -109,15 +108,12 @@ export class Particles {
         n[at + At.Vx] -= n[at + At.Bx]; n[at + At.Vy] -= n[at + At.By]; n[at + At.Vz] -= n[at + At.Bz];
         if (n[at + At.Ground] !== NO_GROUND && age % 4 === 0) n[at + At.Ground] = this.groundAt(n[at + At.X], n[at + At.Z]);
       }
-      const { colorAfter, growAfter } = emitter;
-      if (colorAfter >= 0 && age > colorAfter) {
-        const step = emitter.colorStep;
-        const r = n[at + At.R] = fade(n[at + At.R], step[0]), g = n[at + At.G] = fade(n[at + At.G], step[1]), b = n[at + At.B] = fade(n[at + At.B], step[2]);
-        const a = n[at + At.A] = fade(n[at + At.A], step[3]);
+      if (emitter.colorAfter >= 0 && age > emitter.colorAfter) {
+        for (let c = 0; c < 4; c++) n[at + At.R + c] = fade(n[at + At.R + c], emitter.colorStep[c]);
         // A light that has gone out, or a cloud of which nothing is left
-        if (a <= 0 || pictures[i]?.isGlow && r + g + b <= 0) continue;
+        if (n[at + At.A] <= 0 || pictures[i]?.isGlow && n[at + At.R] + n[at + At.G] + n[at + At.B] <= 0) continue;
       }
-      if (growAfter >= 0 && age > growAfter) n[at + At.Size] *= emitter.grow;
+      if (emitter.growAfter >= 0 && age > emitter.growAfter) n[at + At.Size] *= emitter.grow;
       if (kept !== i) {
         n.copyWithin(kept * At.Count, at, at + At.Count);
         emitters[kept] = emitter; pictures[kept] = pictures[i]; follows[kept] = follow;
@@ -129,30 +125,23 @@ export class Particles {
 
   /** alpha: how far the time is into the next frame. */
   draw(alpha: number): void {
-    const { numbers: n, emitters, pictures, follows, sprites } = this;
+    const { numbers: n, emitters, follows, sprites } = this;
     for (let i = 0; i < emitters.length; i++) {
-      const at = i * At.Count, emitter = emitters[i], follow = follows[i], size = n[at + At.Size], { pictures: row, pictureTime } = emitter;
-      const picture = pictures[i] ??= sprites.picture(emitter.texture, row);
-      if (!picture || !sprites.isInView(n[at], n[at + At.Y], n[at + At.Z], size * 1.5 + 4)) continue;
-      const age = n[at + At.Age] + alpha, a = n[at + At.A], rise = emitter.rise ?? (picture.isSand ? DUST_RISES : 0);
-      const index = row === 1 ? 0 : pictureTime > 0 ? Math.floor(Math.max(0, n[at + At.Age] - 1) / pictureTime) % row : Math.min(row - 1, Math.floor(age / n[at + At.Life] * row));
+      const at = i * At.Count, emitter = emitters[i], follow = follows[i], { pictures, pictureTime } = emitter, size = n[at + At.Size], age = n[at + At.Age], a = n[at + At.A];
+      const picture = this.pictures[i] ??= sprites.picture(emitter.texture, pictures);
+      if (!picture || !sprites.isInView(n[at + At.X], n[at + At.Y], n[at + At.Z], size * 1.5 + 4)) continue;
+      const rise = emitter.rise ?? (picture.isSand ? DUST_RISES : 0);
+      const index = pictures === 1 ? 0 : pictureTime > 0 ? Math.floor(Math.max(0, age - 1) / pictureTime) % pictures : Math.min(pictures - 1, Math.floor((age + alpha) / n[at + At.Life] * pictures));
       const on = follow ? 0 : alpha;
       if (follow?.(spot)) { n[at + At.X] = spot.x; n[at + At.Y] = spot.y; n[at + At.Z] = spot.z; }
       sprites.addCloud(
         n[at + At.X] + n[at + At.Vx] * on, n[at + At.Y] + n[at + At.Vy] * on, n[at + At.Z] + n[at + At.Vz] * on, size,
-        n[at + At.R], n[at + At.G], n[at + At.B], rise ? a * Math.min(1, age / rise) : a, picture, index, emitter.shines, n[at + At.Ground],
+        n[at + At.R], n[at + At.G], n[at + At.B], rise ? a * Math.min(1, (age + alpha) / rise) : a, picture, index, emitter.shines, n[at + At.Ground],
       );
     }
   }
 
   clear(): void { this.emitters.length = this.pictures.length = this.follows.length = 0; }
-}
-
-/** Light-adding pictures take their strength from their colour alone: each cloud gets its part of the light, and fades to nothing. */
-function shareLight(given: Emitter, all: number): Emitter {
-  const life = given.life + given.lifeMore / 2, overlap = given.count * life / (given.wait + 1), light = Math.min(1, all / overlap);
-  const [r, g, b] = given.color.map(part => part * light);
-  return { ...given, color: [r, g, b], colorStep: [-r / life, -g / life, -b / life, 0], colorAfter: 0 };
 }
 
 /** Puts into `way` where the next particle goes. */
@@ -168,6 +157,13 @@ function setOff({ mode, cone, count }: Emitter): void {
     // Up; several at once would lie on top of each other
     else { const out = count > 1 ? (1 - 1 / count) * Math.random() : 0; way.set(c * out, 1, s * out); }
   }
+}
+
+/** Light-adding pictures take their strength from their colour alone: each cloud gets its part of the light, and fades to nothing. */
+function shareLight(given: Emitter, all: number): Emitter {
+  const life = given.life + given.lifeMore / 2, overlap = given.count * life / (given.wait + 1), light = Math.min(1, all / overlap);
+  const [r, g, b] = given.color.map(part => part * light);
+  return { ...given, color: [r, g, b], colorStep: [-r / life, -g / life, -b / life, 0], colorAfter: 0 };
 }
 
 /** What was made brighter than full fades from there. */

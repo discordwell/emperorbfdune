@@ -72,7 +72,8 @@ function leaveDoor(ctx: GameContext, eid: number, def: UnitDef, door: Door): voi
   // What has no pad and no harvester to go to hung over the roof of the Hangar, where nobody found it
   const isCalled = def.canFly && !def.eyeInTheSky && !def.airborneMine;
   if (commands.sendToRally(eid, door.eid) || isCalled || hasComponent(ctx.game.getWorld(), Harvester, eid)) return;
-  const out = freeSpot(ctx, door.x, door.z - WALK_ON * TILE_SIZE, def.infantry, def.size * TILE_SIZE * 0.5);
+  // A tank is half as long again as it is wide: three of them stood in one lump before the factory
+  const out = freeSpot(ctx, door.x, door.z - WALK_ON * TILE_SIZE, def.infantry, def.size * TILE_SIZE * (def.infantry ? 0.5 : 2));
   if (commands.canReach([eid], out)) commands.execute({ type: 'move', eids: [eid], ...out });
 }
 

@@ -9,7 +9,7 @@ import { ArrakisMap } from './ArrakisMap';
 import { Space, type Planet } from './Space';
 import './campaign.css';
 import { el } from '../dom';
-import { openPage, type MenuPage } from '../menuScreen';
+import { openPage, tellMore, type MenuPage } from '../menuScreen';
 
 export interface Sounds {
   /** Speaks the recording of a text; null when there is none */
@@ -55,6 +55,7 @@ export class CampaignStage {
   show(panel: HTMLElement, look: Look): Promise<void> {
     this.look = look;
     this.panels.replaceChildren(panel);
+    tellMore(panel);
     panel.querySelector<HTMLElement>('.go')?.focus({ preventScroll: true });
     return this.arrange();
   }

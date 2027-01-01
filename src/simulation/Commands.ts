@@ -319,6 +319,8 @@ export class Commands {
     }
     const { target } = task;
     const x = Position.x[target], z = Position.z[target];
+    // He who is called to somebody does not first walk his old way to its end
+    if (task.type === 'escort') this.deps.movement.orderStop(eids);
     if (task.type === 'enter') return; // `enter` sends each on its way
     for (const eid of eids) {
       if (task.type === 'attack') combat.attack(eid, target, task.force);

@@ -18,12 +18,12 @@
 #ui-overlay button, #ui-overlay .live { pointer-events: auto; }
 
 /* A black well in a metal frame with a sign that glows in it */
-.cmd, .tab, .act, .group, #place-bar button, #palace-weapon {
+.cmd, .tab, .act, .group, .jump, #place-bar button, #palace-weapon {
   position: relative; display: grid; place-items: center; color: var(--lit); background: var(--well);
   border: 2px solid; border-image: var(--metal) 1; box-shadow: var(--glow);
 }
 .cmd .glyph, .tab .glyph, .act .glyph { filter: drop-shadow(0 0 4px #ff5a2c90); }
-.cmd:hover, .tab:hover, .act:hover, .group:hover { background: #2a1712; }
+.cmd:hover, .tab:hover, .act:hover, .group:hover, .jump:hover { background: #2a1712; }
 .cmd.on, .tab.on, .act.on, #place-bar .go { color: #3d0f03; background: linear-gradient(125deg, #ffe0a0, #ff9a35 48%, #e8541a); box-shadow: 0 0 14px #ff9a3a8c; }
 .cmd.on .glyph, .tab.on .glyph, .act.on .glyph { filter: none; }
 .cmd:disabled, .tab.off, .act.off { color: var(--unlit); background: #08070da6; border-image: none; border-color: #2e2c55; box-shadow: none; cursor: default; }
@@ -44,6 +44,7 @@
 #clock { position: absolute; left: 0; top: 3px; font-size: 15px; letter-spacing: .04em; color: var(--sand); font-variant-numeric: tabular-nums; }
 #game-speed { display: block; color: var(--amber); }
 #power-status { white-space: nowrap; position: absolute; left: 0; top: calc(20px + var(--dial)); display: flex; align-items: center; gap: 1px; font-size: 14px; color: var(--sand); font-variant-numeric: tabular-nums; }
+#power-status { padding: 1px 5px 1px 2px; background: #08070d8c; }
 #power-status.short { color: var(--bad); animation: blink 1.2s steps(2, jump-none) infinite; }
 @keyframes blink { 50% { opacity: .5; } }
 
@@ -58,13 +59,17 @@
 #power-ring .top { fill: #f6e2bb; stroke: #08070d; stroke-width: 1; }
 #power-ring .arc { stroke: url(#power-colours); stroke-width: 9; filter: drop-shadow(0 0 1px #000); }
 #power-ring .arc.thin { stroke-width: 4; opacity: .75; }
+#power-ring .touchable { stroke: #0000; stroke-width: 20; pointer-events: stroke; }
 #power-ring.dead .arc { opacity: .25; }
 #power-hand { fill: #fff04a; stroke: #2a1a00; stroke-width: 1; }
-/* Only while the view is turned: it stands where north is, and turns the view back */
-#compass { position: absolute; left: 50%; top: 50%; width: 42px; height: 42px; margin: -21px; display: grid; place-items: center; color: #2a1206; }
-#compass .glyph { width: 26px; height: 26px; padding: 4px; border-radius: 50%; background: var(--amber); fill: currentColor; stroke-width: 1; }
+#north { stroke: #2a1a00; stroke-width: 2; }
 #minimap-container.under-attack::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 4px solid var(--bad); animation: alarm .8s ease-in-out 4; opacity: 0; pointer-events: none; }
 @keyframes alarm { 50% { opacity: 1; } }
+
+/* Where north is while the view is turned; the letter stays upright for who looks along the ring */
+#compass { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px; display: grid; place-items: center; }
+#compass b { width: 25px; height: 25px; border-radius: 50%; font-size: 16px; line-height: 23px; text-align: center; color: #2a1a00; background: #f6e2bb; border: 1px solid #08070d; box-shadow: 0 0 8px #ffb84da6; }
+#compass:hover b { background: #fff; }
 
 #commands { display: flex; align-items: center; justify-content: space-between; width: var(--grid-w); height: 48px; margin-top: 4px; }
 .cmd { width: 33px; height: 33px; }
@@ -92,8 +97,8 @@
 .count { position: absolute; right: 1px; top: 1px; min-width: 18px; height: 18px; padding: 0 4px; background: var(--sand); color: #1a1009; font-size: 13px; line-height: 18px; text-align: center; }
 .stack { display: flex; flex-direction: column; min-height: 0; height: 100%; width: calc(var(--grid-w) + 2 * var(--gap)); margin: 0 calc(-1 * var(--gap)); }
 /* The traces of the original's board, where no picture stands */
-.stack::after { content: ""; flex: 1; min-height: 0; margin: 2px var(--gap) 0; opacity: .55;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='250' height='300' fill='none' stroke='%236a66ff' stroke-width='1.2'%3E%3Cpath d='M58 0v60l30 34v206M78 0v48l26 30v222M120 0v300M130 0v300M172 0v48l-26 30v222M192 0v60l-30 34v206' stroke-opacity='.8'/%3E%3Cg fill='%23ff8d40' stroke='none' fill-opacity='.45'%3E%3Cpath d='M36 32h8v8h-8zM121 32h8v8h-8zM206 32h8v8h-8zM36 107h8v8h-8zM206 107h8v8h-8z'/%3E%3C/g%3E%3C/svg%3E") top center no-repeat; }
+.stack::after { content: ""; flex: 1; min-height: 0; margin: 2px var(--gap) 0; opacity: .7;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='250' height='300' fill='none' stroke='%236a66ff' stroke-width='1.2'%3E%3Cpath d='M58 0v60l30 34v206M78 0v48l26 30v222M120 0v300M130 0v300M172 0v48l-26 30v222M192 0v60l-30 34v206' stroke-opacity='.8'/%3E%3Cg fill='%23ff8d40' stroke='none' fill-opacity='.45'%3E%3Cpath d='M36 32h8v8h-8zM121 32h8v8h-8zM206 32h8v8h-8zM36 107h8v8h-8zM206 107h8v8h-8z'/%3E%3C/g%3E%3C/svg%3E") top center no-repeat, linear-gradient(#08070dcc 40%, #08070d00); }
 .more { height: 24px; flex: none; width: 110px; margin: 2px auto 0; font-size: 14px; line-height: 24px; color: var(--sand); background: #ff5a2c59; }
 .more:hover { background: #ff5a2c99; }
 #grid { display: grid; grid-template-columns: repeat(3, var(--tile-w)); gap: var(--gap); padding: var(--gap); align-content: start; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; flex: none; pointer-events: auto; }
@@ -126,14 +131,14 @@
 .tile.ready .pic:not(.done) { background-color: #2fdcae; background-blend-mode: luminosity; filter: brightness(1.15); animation: ready 1.1s ease-in-out infinite; }
 @keyframes ready { 50% { filter: brightness(1.55); } }
 .tile.ready .price { right: auto; left: 0; background: none; color: #fff; font-size: 15px; padding: 3px 5px; text-shadow: 0 0 3px #044, 0 1px 2px #022; }
+/* While it hangs on the pointer */
 .tile.held { box-shadow: 0 0 0 2px var(--amber), 0 0 12px #ff9a3a8c; }
 .tile.held .price { right: auto; left: 0; background: var(--amber); color: #1a1009; }
+/* The button that leads on, in the side bar or the panel, or the tab in which it is */
+.tile.here::after, .tab.here::after, .act.here::after { content: ""; position: absolute; z-index: 3; inset: -3px; border: 3px solid var(--amber); box-shadow: 0 0 10px #ffb84da6; animation: here 1.4s ease-in-out infinite; pointer-events: none; }
+@keyframes here { 50% { opacity: .25; } }
 .tile.denied { animation: shake .25s; }
 @keyframes shake { 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
-
-/* The button that leads on, in the side bar or the panel, or the tab in which it is */
-.tile.here::after, .tab.here::after, .act.here::after { content: ""; position: absolute; z-index: 3; inset: -2px; box-shadow: inset 0 0 0 3px var(--amber); animation: here 1.4s ease-in-out infinite; pointer-events: none; }
-@keyframes here { 50% { opacity: .25; } }
 
 /* The weapon of the palace, whatever tab is open */
 #palace-weapon { flex: none; width: var(--grid-w); height: 36px; margin-top: 6px; padding: 0 10px; display: flex; justify-content: space-between; align-items: center; color: var(--sand); overflow: hidden; }
@@ -147,37 +152,47 @@
 #feed { position: absolute; z-index: 12; left: calc(var(--edge) + var(--safe-l)); top: calc(10px + var(--safe-t)); max-width: min(420px, 46vw); display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 /* Where a line was a moment ago, see MessageFeed.ts */
 .shield { position: fixed; z-index: -1; pointer-events: auto; }
-#states, #messages { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
-.msg { display: flex; align-items: center; gap: 7px; min-height: 26px; padding: 2px 26px 3px 9px; text-align: left; color: var(--c, var(--sand)); background: var(--strip); border-left: 3px solid var(--c, var(--rim)); font-size: 16px; text-shadow: 0 1px 2px #000; transition: opacity 1.2s; }
-#ui-overlay .msg:not(.live) { pointer-events: none; }
-:where(body:not(.touch)) .msg.live:hover { background: #2a1712; }
-.msg .show { display: none; }
-.msg.live .show { display: block; }
-.touch .msg.live { min-height: 44px; }
-/* What is wrong as long as it stands there, and the next step for beginners: on darker ground, in the colour of plain words */
-#states .msg, .step { background: #08070df0; color: var(--bone); padding-right: 9px; box-shadow: inset 0 0 0 1px var(--c); }
-#states .msg .show { color: var(--c); }
-#ui-overlay .step { --c: var(--house); padding: 0 2px 0 0; gap: 0; }
-.step[hidden] { display: none; }
-.step button { padding: 5px 6px 6px 10px; text-align: left; }
-.step .end { padding: 8px; color: var(--dim); align-self: stretch; }
-:where(body:not(.touch)) .step .end:hover { color: var(--bone); }
-.touch .step button { min-height: 44px; }
-.touch .step .end { min-width: 44px; display: grid; place-items: center; }
-.msg.old { opacity: 0; }
-.msg .times { opacity: .8; }
-.msg .times:empty { display: none; }
-#objective { background: var(--strip); padding: 3px 30px 5px 10px; color: var(--sand); font-size: 21px; font-variant-numeric: tabular-nums; }
-#command-mode { position: fixed; left: 50%; top: calc(10px + var(--safe-t)); transform: translateX(-50%); display: none; background: linear-gradient(90deg, #08070d00, #08070de0 12%, #08070de0 88%, #08070d00); color: var(--sand); padding: 5px 34px 6px; font-size: 16px; white-space: nowrap; }
-#command-mode.no { color: #ff8d72; }
-/* Above the lines, which come and go, and it takes what goes between two signs: a tap beside one is no order */
-#alerts { --sign: 32px; display: grid; grid-template-columns: repeat(5, var(--sign)); grid-template-rows: var(--sign); gap: 4px; }
+/* Signs of a fight: above the lines, which come and go, each the same button in its place until it is over. What lies between two of them is no order either */
+#alerts { --sign: 34px; display: grid; grid-template-columns: repeat(5, var(--sign)); grid-template-rows: var(--sign); gap: 5px; }
 #alerts[hidden] { display: none; }
 #alerts:not(:empty) { pointer-events: auto; }
-.touch #alerts { --sign: 44px; }
-.jump { grid-row: 1; background: var(--glass); display: grid; place-items: center; color: var(--bad); }
-.jump:hover { background: #2a1712; }
-#attack-flash { position: absolute; inset: 0; z-index: 5; opacity: 0; box-shadow: inset 0 0 70px 14px #ff3b1c80; }
+.jump { grid-row: 1; }
+.jump .glyph { filter: drop-shadow(0 0 4px #ff5a2c90); }
+#states, #messages { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.msg { display: flex; align-items: center; min-height: 26px; padding: 2px 34px 3px 10px; text-align: left; color: var(--c); background: var(--strip); font-size: 16px; text-shadow: 0 1px 2px #000; cursor: default; transition: opacity 1.2s; }
+#ui-overlay .msg:not(.live) { pointer-events: none; }
+.msg.live { cursor: pointer; }
+:where(body:not(.touch)) .msg.live:hover { background: #2a1712; }
+.msg i { display: none; margin-right: 7px; }
+.msg.live i { display: block; }
+.msg.old { opacity: 0; }
+.msg .times:not(:empty) { margin-left: 8px; opacity: .8; }
+/* What stays as long as something is so */
+#states .msg { background: linear-gradient(90deg, #2a1712f0, #1a1110d9 78%, #1a111000); border-left: 3px solid var(--c); }
+/* The quiet line for beginners */
+.step { padding: 0; color: var(--sand); background: linear-gradient(90deg, #0a0912e6, #0a0912b8); border-left: 3px solid var(--house); }
+.step[hidden] { display: none; }
+.step button { padding: 5px 6px 6px 10px; text-align: left; }
+.step .end { align-self: stretch; padding: 0 9px; color: var(--dim); }
+.step .end .glyph { width: 13px; height: 13px; }
+:where(body:not(.touch)) .step .end:hover { color: var(--bone); }
+.touch .step .end { min-width: 44px; display: grid; place-items: center; }
+#objective { background: var(--strip); padding: 3px 30px 5px 10px; color: var(--sand); font-size: 21px; font-variant-numeric: tabular-nums; }
+/* What is to be done in a mission, see GoalList.ts */
+#goals { display: flex; flex-direction: column; gap: 2px; width: max-content; max-width: min(330px, 100%); }
+#goals:empty { display: none; }
+.goal { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 28px; padding: 3px 10px 4px 7px; text-align: left; font-size: 15px; line-height: 1.15; color: var(--bone); background: #08070dc9; border-left: 3px solid var(--c); text-shadow: 0 1px 2px #000; }
+:where(body:not(.touch)) .goal:hover { background: #2a1712; }
+.goal .glyph { display: block; color: var(--c); }
+.goal b { color: var(--c); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.goal b:empty { display: none; }
+.goal.extra { color: var(--dim); font-size: 14px; }
+.goal.done { color: var(--good); }
+.goal.fresh { animation: fresh 2.4s ease-out; }
+@keyframes fresh { 0%, 40% { box-shadow: inset 0 0 0 2px var(--c); } 100% { box-shadow: inset 0 0 0 2px transparent; } }
+#command-mode { position: fixed; left: 50%; top: calc(10px + var(--safe-t)); transform: translateX(-50%); display: none; background: linear-gradient(90deg, #08070d00, #08070de0 12%, #08070de0 88%, #08070d00); color: var(--sand); padding: 5px 34px 6px; font-size: 16px; white-space: nowrap; }
+#command-mode.no { color: #ff8d72; }
+#attack-flash { position: absolute; inset: 0; z-index: 5; opacity: 0; box-shadow: inset 0 0 30px 5px #ff3b1c70; }
 #attack-flash.active { animation: hurt 1.4s ease-out forwards; }
 @keyframes hurt { from { opacity: .8; } to { opacity: 0; } }
 
@@ -187,7 +202,10 @@
 
 /* Where a mission points at, see PlaceMarks.ts */
 .place-mark { position: absolute; left: 0; top: 0; z-index: 11; width: 48px; height: 48px; margin: -24px 0 0 -24px; animation: call 1.1s ease-in-out infinite; }
-.place-mark svg { display: block; width: 100%; height: 100%; filter: drop-shadow(0 0 3px #000); fill: #ffd040; stroke: #3a1c00; stroke-width: 1.5; }
+.place-mark:not(.calls) { animation: none; }
+.place-mark svg { display: block; width: 100%; height: 100%; filter: drop-shadow(0 0 3px #000); fill: currentColor; stroke: #1a0c00; stroke-width: 1.5; }
+.place-name { position: absolute; left: 0; top: 0; z-index: 11; padding: 0 6px 1px; background: #08070dbf; font-size: 14px; line-height: 19px; white-space: nowrap; text-shadow: 0 1px 2px #000; }
+.place-mark[hidden], .place-name[hidden] { display: none; }
 /* It stands over the very place that one shall click: in the training it took the taps meant for the ground */
 #ui-overlay .place-mark.here { pointer-events: none; }
 
@@ -206,6 +224,8 @@
 .report-task .count i { position: absolute; left: 0; top: 0; bottom: 0; background: #2f7d3a; }
 .report-task .count span { position: relative; color: #fff; text-shadow: 0 1px 2px #000; }
 .report-line { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 6px 38px 7px 10px; text-align: left; background: var(--glass); border-left: 4px solid var(--c); font-size: 16px; line-height: 1.25; }
+/* What passes by: one slim line, which covers little of what it tells of */
+.passing .report-line { min-height: 0; padding-block: 3px 4px; }
 .report-line b, .report-history b { margin-right: 8px; }
 .report-line .face { display: block; width: 52px; height: 52px; border-radius: 50%; overflow: hidden; background: #0a0603; box-shadow: 0 0 0 1.5px var(--c); }
 .report-line .face img { display: block; width: 100%; height: 100%; object-fit: contain; }
@@ -221,11 +241,13 @@
 .touch.mission-film #ui-overlay::after { content: 'Tap: faster'; }
 .lesson-film #ui-overlay::after { content: 'Click or Esc: skip'; }
 .touch.lesson-film #ui-overlay::after { content: 'Tap: skip'; }
-.mission-film #ui-overlay > *:not(#lower, #pip-viewport), .mission-film #lower > *:not(#mission-report), .mission-film > .screen { display: none !important; }
+.mission-opens #ui-overlay::after { display: none; }
+.mission-film #ui-overlay > *:not(#lower, #pip-viewport), .mission-film #lower > *:not(#mission-report), .mission-film:not(.mission-opens) > .screen { display: none !important; }
 .mission-film #lower { left: 50%; bottom: 11%; translate: -50%; width: min(640px, 94vw); max-width: none; align-items: center; z-index: 15; }
 
 /* --- Who is chosen, and the groups ------------------------------------------------------- */
 #lower { position: absolute; z-index: 10; left: calc(var(--edge) + var(--safe-l)); bottom: calc(10px + var(--safe-b)); display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-width: calc(100vw - var(--grid-w) - 110px); }
+/* They stand under what opens for the chosen: the second of two presses finds the same button */
 #control-groups { display: flex; gap: 5px; flex-wrap: wrap; }
 .group { width: 46px; height: 46px; }
 .group b { position: absolute; left: 3px; top: 0; font-size: 17px; color: #fff; text-shadow: 0 0 2px #000, 0 0 4px #000, 0 1px 3px #000; }
@@ -250,29 +272,36 @@
 .small { position: relative; width: 34px; height: 34px; box-shadow: 0 0 0 1px var(--rim); }
 .small .pic:not(.done) { background-blend-mode: luminosity; filter: brightness(.66); }
 .sel-acts { display: flex; gap: 5px; flex-wrap: wrap; }
-.act { display: flex; align-items: center; gap: 6px; height: 38px; padding: 0 9px 0 6px; white-space: nowrap; }
+.act { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 9px 0 6px; white-space: nowrap; }
 .act span { color: var(--bone); }
 .act.on span { color: inherit; }
 .act.off span { color: #a7a6c9; }
+/* A mouse reads what they are at the pointer: so the panel covers less of the field */
+body:not(.touch) .act.brief span { display: none; }
+body:not(.touch) .act.brief { padding: 0 6px; }
 .act.sure { background: var(--bad); color: #1a0703; }
 .act.sure span { color: inherit; }
 .kinds { display: flex; gap: 5px; flex-wrap: wrap; }
-.kind { position: relative; width: 54px; height: 54px; background: #2a2654 center 30% / cover no-repeat; box-shadow: 0 0 0 1px var(--rim); display: grid; place-items: center; }
+.kind { position: relative; width: 48px; height: 48px; background: #2a2654 center 30% / cover no-repeat; box-shadow: 0 0 0 1px var(--rim); display: grid; place-items: center; }
 .kind .n { position: absolute; right: 4px; top: 1px; font-size: 18px; text-shadow: 0 0 2px #000, 0 0 4px #000, 0 1px 3px #000; }
 .kind .who { display: none; padding: 12px 2px 4px; font-size: 12px; line-height: 12px; overflow-wrap: anywhere; }
 .kind.no-picture .who { display: block; }
 .kind .meter { position: absolute; left: 0; right: 0; bottom: 0; width: auto; margin: 0; height: 5px; }
 
 #tooltip { position: absolute; z-index: 100; display: none; background: #08070de8; box-shadow: 0 0 0 1px var(--rim); padding: 7px 11px 9px; font-size: 14px; max-width: 260px; }
-#tooltip.held { pointer-events: auto; }
-#tooltip .btn { margin-top: 9px; }
 #tooltip b { font-size: 16px; display: block; color: var(--sand); }
+/* At the pointer: one small line */
+#tooltip:has(.line) { padding: 3px 8px 4px; max-width: 380px; font-size: 13px; }
+#tooltip .line b { display: inline; font-size: inherit; margin-right: 7px; }
+#tooltip .line .no { margin: 0; }
 #tooltip .row { display: flex; gap: 14px; margin-top: 3px; color: var(--dim); }
 #tooltip .row span:first-child:last-child { color: var(--bone); }
 #tooltip .row span.no:first-child:last-child { color: var(--bad); }
 #tooltip .row span.yes:first-child:last-child { color: var(--good); }
 #tooltip .no { color: var(--bad); margin-top: 3px; }
 #tooltip .yes { color: var(--good); }
+#tooltip .maybe { color: var(--amber); }
+#tooltip > div > :is(.no, .maybe):only-child { margin: 0; font-size: 15px; }
 #tooltip .use { margin-top: 3px; color: var(--bone); }
 #tooltip .row span:empty { display: none; }
 #tooltip .note { margin-top: 6px; padding-top: 6px; border-top: 1px solid #ffffff22; color: var(--amber); }
@@ -285,6 +314,7 @@
 #place-bar button { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 112px; height: 48px; padding: 0 16px; font-size: 17px; color: var(--bone); }
 #place-bar .go { color: #3d0f03; }
 #place-bar .go:disabled { color: var(--unlit); background: #08070da6; border-image: none; border-color: #2e2c55; box-shadow: none; }
+/* With a mouse, too, there must be a way out for what fits nowhere */
 .touch #place-bar.open, #place-bar.refund { display: flex; }
 /* While an order waits for its place a tap is meant for the ground */
 .aiming #feed, .aiming #feed * { pointer-events: none !important; }
@@ -298,6 +328,8 @@
 .touch .tile:hover .pic { filter: none; }
 /* Only what a finger rests on says what it is */
 .touch #tooltip:not(.held) { display: none !important; }
+#tooltip.held { pointer-events: auto; }
+#tooltip .btn { margin-top: 9px; }
 .touch { --tile-w: 90px; --dial: 200px; }
 .touch .cmd { width: 44px; height: 44px; }
 .touch .cmd[aria-label^="Repair"], .touch .cmd[aria-label^="Sell"] { display: none; }
@@ -305,6 +337,8 @@
 .touch .act, .touch .more { height: 44px; line-height: 44px; }
 .touch #sidebar { padding-top: 48px; }
 .touch .tab[data-tab="Upgrades"], .touch .tab[data-tab="Starport"] { height: 44px; }
+.touch #alerts { --sign: 44px; gap: 4px; }
+.touch .msg.live { min-height: 36px; }
 
 @media (min-width: 1600px) and (min-height: 900px) {
   :root { --tile-w: 98px; --tile-h: 84px; --dial: 236px; --edge: 18px; }
@@ -326,11 +360,21 @@
   #commands { display: contents; }
   .touch .cmd.menu, .cmd.menu { position: fixed; z-index: 12; left: calc(var(--edge) + var(--safe-l)); top: calc(var(--edge) + var(--safe-t)); width: 44px; height: 44px; }
   .cmd:not(.menu) { display: none; }
-  #feed { left: calc(60px + var(--safe-l)); top: calc(8px + var(--safe-t)); max-width: 38vw; gap: 4px; }
+  #feed { left: calc(8px + var(--safe-l)); top: calc(8px + var(--safe-t)); max-width: 42vw; gap: 4px; }
+  /* Beside the menu, and the lines below both */
+  #feed::before { content: ""; height: 44px; }
+  #alerts { position: absolute; left: 52px; top: 0; }
   .msg { font-size: 15px; padding-right: 24px; }
-  #messages .msg:nth-last-child(n+3) { display: none; }
+  .msg:not(.step).live { min-height: 44px; }
+  /* One line for all of them, until a finger opens it */
+  #goals:not(.open) .goal:not(.first) { display: none; }
+  .goal { min-height: 44px; font-size: 14px; }
+  #goals:not(.open) .goal > span:nth-child(2) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  #goals:not(.open) .goal { grid-template-columns: 18px minmax(0, 1fr) auto auto; }
+  #goals:not(.open) .goal::after { content: attr(data-more); color: var(--dim); }
   #solaris-count { font-size: 21px; padding: 0 6px 1px; }
   #income-rate { display: none; }
+  #objective { padding-right: 12px; font-size: 17px; }
   #clock { font-size: 14px; }
   #game-speed { display: inline; margin-left: 5px; }
   .stack::after, .more { display: none !important; }
@@ -345,8 +389,9 @@
 
   #lower { gap: 5px; max-width: none; align-items: flex-start; }
   /* From above: seldom orders, orders, groups. The lower two never move */
-  #selection-info { gap: 5px; }
-  .sel-row { display: flex; gap: 6px; max-width: 100%; }
+  #selection-info.open { display: contents; }
+  /* A tap beside a button is no order for the ground below */
+  .sel-row { display: flex; gap: 6px; max-width: 100%; pointer-events: auto; }
   .sel-row .sel-who { flex: 0 1 auto; gap: 5px; overflow: hidden; height: 50px; padding: 2px; }
   .sel-one { height: 46px; min-width: 0; padding-right: 10px; gap: 8px; max-width: 220px; border: 0; }
   .sel-pic { width: 46px; height: 46px; }
@@ -391,7 +436,8 @@
   #lower { max-width: calc(100vw - 80px - var(--safe-l) - var(--safe-r)); }
   .list-open:not(.placing) #lower { max-width: calc(100vw - var(--grid-w) - 92px - var(--safe-l) - var(--safe-r)); }
   .retreat-banner { top: calc(60px + var(--safe-t)); left: 60px; translate: none; }
-  #palace-weapon { position: fixed; left: calc(var(--edge) + var(--safe-l)); top: calc(106px + var(--safe-t)); }
+  /* Under the clock: on the left the lines lay over it, and the first tap sent a line away instead of taking aim */
+  #palace-weapon { position: fixed; right: calc(128px + var(--safe-r)); top: calc(72px + var(--safe-t)); height: 44px; }
 }
 /* A small one has no room for everything beside the open list */
 @media (max-width: 760px) and (max-height: 520px) and (orientation: landscape) {
@@ -408,7 +454,11 @@
   #purse { position: absolute; z-index: 10; right: calc(142px + var(--safe-r)); top: calc(10px + var(--safe-t)); width: auto; }
   #power-status { z-index: 10; left: auto; right: calc(146px + var(--safe-r)); top: calc(38px + var(--safe-t)); }
   #clock { z-index: 10; left: auto; right: calc(150px + var(--safe-r)); top: calc(58px + var(--safe-t)); }
-  #feed { left: calc(8px + var(--safe-l)); top: calc(82px + var(--safe-t)); max-width: calc(100vw - 150px); }
+  /* Below the clock, which stands beside the radar */
+  #feed { top: calc(80px + var(--safe-t)); max-width: calc(100vw - 142px); }
+  #feed::before { display: none; }
+  #alerts { position: static; }
+  .no-base #lower { bottom: calc(10px + var(--safe-b)); }
   #sidebar { position: absolute; z-index: 10; left: 0; right: 0; bottom: calc(6px + var(--safe-b)); width: auto; flex-direction: column-reverse; gap: 2px; padding: 0 6px !important; pointer-events: none; }
   #tabs { flex-direction: row; gap: 4px; padding: 0; }
   .touch .tab[data-tab], .tab[data-tab] { flex: 1; width: auto; height: 52px; }
@@ -418,9 +468,11 @@
   #grid.goes-on { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 34px), #0005); mask-image: linear-gradient(90deg, #000 calc(100% - 34px), #0005); }
   #lower { left: 6px; right: 6px; bottom: calc(66px + var(--safe-b)); }
   .list-open:not(.placing) #lower { bottom: calc(150px + var(--safe-b)); }
+  /* Who is chosen stands over the orders, which so keep their places */
   .sel-row { flex-direction: column-reverse; }
+  .sel-rest { flex-wrap: wrap; }
   .retreat-banner { top: calc(150px + var(--safe-t)); }
-  #palace-weapon { position: absolute; z-index: 10; right: calc(12px + var(--safe-r)); top: calc(136px + var(--safe-t)); }
+  #palace-weapon { position: absolute; z-index: 10; right: calc(12px + var(--safe-r)); top: calc(138px + var(--safe-t)); }
 }
 
 .no-base #purse { visibility: hidden; }

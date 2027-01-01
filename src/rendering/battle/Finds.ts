@@ -22,10 +22,9 @@ const PUFF: Emitter = own({ mode: 'cone', cone: 40, count: 1, life: 30, lifeMore
 const BURST: Emitter = own({ ...PUFF, count: 2, life: 40, lifeMore: 30, speed: 9, speedMore: 9, gravity: 0.26, size: 38, color: [190, 118, 66], colorStep: [-4, -3, -2, 0] });
 /** Low clouds that the wind drives over ground that is poisoned. They shine a little, so that one sees them at night. */
 const FALLOUT: Emitter = own({ mode: 'node', count: 1, life: 90, lifeMore: 50, rise: 24, shines: true, speed: 0.5, speedMore: 0.5, size: 92, color: [215, 420, 130], alpha: 390, texture: '!@sm', pictures: 11, colorStep: [0, 0, 0, -6], colorAfter: 40, grow: 1.004, growAfter: 0 });
-const FUMES: Emitter = own({ ...FALLOUT, life: 50, lifeMore: 30, rise: 14, size: 46, color: [420, 330, 90], alpha: 420, colorAfter: 14 });
+const FUMES: Emitter = own({ ...FALLOUT, life: 50, lifeMore: 30, rise: 14, size: 46, color: [290, 420, 80], alpha: 420, colorAfter: 14 });
 /** Of a world unit squared, in each tick */
-const CLOUDS = 0.00042, MANY_FUMES = 0.0022;
-const VINE_FIRE: Emitter = own({ mode: 'up', count: 1, life: 18, lifeMore: 12, speed: 0.8, speedMore: 0.8, gravity: -0.03, size: 26, texture: '!%01fire', pictures: 12, grow: 0.99, growAfter: 0 });
+const CLOUDS = 0.00042, MANY_FUMES = 0.006;
 const FOLD: Emitter = own({ mode: 'up', count: 1, life: 14, lifeMore: 10, size: 62, texture: '!pl', pictures: 10, colorStep: [-6, -12, -8, 0], colorAfter: 0, grow: 0.97, growAfter: 0 });
 const SPARKS: Emitter = own({ mode: 'cone', cone: 55, count: 2, life: 12, lifeMore: 8, speed: 2.4, speedMore: 2, gravity: 0.25, size: 3.5, color: [255, 235, 190], texture: '!%FFlash', pictures: 1 });
 const FALLS = 26;
@@ -123,7 +122,7 @@ export class Finds {
   /** Ink vine that lies on the ground, the same on fire, or fallout. `left`: seconds until it is gone. */
   addStain(x: number, z: number, type: StainKind, radius: number, left: number): void {
     this.removeStain(x, z);
-    const isFallout = type === 'fallout', width = radius * (isFallout ? 2.1 : 1.65);
+    const isFallout = type === 'fallout', width = radius * 2.1;
     const away = this.marks.lay(isFallout ? Stain.Fallout : Stain.Inkvine, x, z, width, { turn: Math.random() * Math.PI * 2, seconds: left + 2, fadesFrom: 0.12, alpha: isFallout ? 0.9 : 0.85 });
     this.stains.set(placeOf(x, z), { away, fire: isFallout ? null : this.vine(x, z, type === 'burning'), type, x, z, radius });
   }
@@ -189,12 +188,11 @@ export class Finds {
       if (Math.random() < 0.05 + grown * grown * 0.3) this.effects.particles.burst({ ...PUFF, size: 12 + grown * 14, speed: 1.5 + grown * 2.5 }, matrix.makeRotationX(Math.PI / 2).setPosition(bloom.x, this.ground(bloom.x, bloom.z) + 0.6 + grown, bloom.z));
     }
     for (const { type, x, z, radius } of this.stains.values()) {
-      const isBurning = type === 'burning';
-      if (Math.random() > (isBurning ? 0.8 : radius * radius * Math.PI * (type === 'fallout' ? CLOUDS : MANY_FUMES))) continue;
+      // The makers' fire in the middle is all that burns of ink vine; it has no light of its own
+      if (type === 'burning') { if (Math.random() < 0.1) this.effects.flash(x, this.ground(x, z) + 1, z, '#ff7028', 12, 9); continue; }
+      if (Math.random() > radius * radius * Math.PI * (type === 'fallout' ? CLOUDS : MANY_FUMES)) continue;
       const angle = Math.random() * Math.PI * 2, out = Math.sqrt(Math.random()) * radius * 0.88, px = x + Math.cos(angle) * out, pz = z + Math.sin(angle) * out;
-      if (isBurning) this.effects.particles.burst(VINE_FIRE, matrix.makeTranslation(px, this.ground(px, pz) + 0.5, pz));
-      else this.effects.particles.burst(type === 'fallout' ? FALLOUT : FUMES, aimed(at.set(px, this.ground(px, pz) + (type === 'fallout' ? 1.1 : 0.7), pz), WIND, matrix));
-      if (isBurning && Math.random() < 0.1) this.effects.flash(px, this.ground(px, pz) + 1, pz, '#ff7028', 12, 9);
+      this.effects.particles.burst(type === 'fallout' ? FALLOUT : FUMES, aimed(at.set(px, this.ground(px, pz) + (type === 'fallout' ? 1.1 : 0.7), pz), WIND, matrix));
     }
   }
 }

@@ -134,7 +134,10 @@ function against(commands: Commands, units: number[], target: number, queue?: bo
   // Behind the slowest vehicle, not behind a scout that runs ahead
   const [patient] = shoot.filter(eid => commands.unitDef(eid)?.infantry === false).sort((a, b) => commands.unitDef(a)!.speed - commands.unitDef(b)!.speed);
   if (menders.length > 0 && patient !== undefined) orders.push({ type: 'escort', eids: menders, target: patient, queue });
-  return { cursor: shoot.length > 0 ? 'attack' : enter.length > 0 ? 'capture' : 'cantAttack', orders };
+  // The Eye in the Sky has no gun, and a building is what it is sent to
+  const flyers = units.filter(eid => !enter.includes(eid) && !shoot.includes(eid) && commands.unitDef(eid)?.eyeInTheSky);
+  if (flyers.length > 0) orders.push({ type: 'move', eids: flyers, x: Position.x[target], z: Position.z[target], queue });
+  return { cursor: shoot.length > 0 ? 'attack' : enter.length > 0 ? 'capture' : flyers.length > 0 ? 'move' : 'cantAttack', orders };
 }
 
 /** Ctrl: at whatever is there, be it one's own or bare ground. */

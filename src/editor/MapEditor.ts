@@ -424,6 +424,7 @@ export class MapEditor {
         <button id="ed-new" style="${ED_BTN_STYLE}">New Map</button>
         <button id="ed-save-local" style="${ED_BTN_STYLE}">Quick Save</button>
       </div>
+      <select id="ed-saved" title="Maps saved in this browser" style="width:100%; margin-top:4px; background:#222; color:#ccc; border:1px solid #555; padding:4px;"></select>
 
       <input id="ed-file-json" type="file" accept=".json,.ebfd-map.json" style="display:none;">
       <input id="ed-file-bin" type="file" accept=".bin" style="display:none;">
@@ -638,6 +639,8 @@ export class MapEditor {
     this.container.querySelector('#ed-redo')?.addEventListener('click', () => this.redo());
     this.container.querySelector('#ed-new')?.addEventListener('click', () => this.newMap());
     this.container.querySelector('#ed-save-local')?.addEventListener('click', () => this.saveLocal());
+    this.container.querySelector<HTMLSelectElement>('#ed-saved')?.addEventListener('change', event => { const select = event.target as HTMLSelectElement; if (select.value) this.loadSavedMap(select.value); });
+    this.listSavedMaps();
 
     // File inputs
     const fileJson = this.container.querySelector('#ed-file-json') as HTMLInputElement;
@@ -717,7 +720,8 @@ export class MapEditor {
 
   private onMouseDown(e: MouseEvent): void {
     if (!this.container.parentElement) return;
-    if (e.target && this.container.contains(e.target as Node)) return;
+    // A press on "Back to Game" drew on the map under it
+    if (!(e.target instanceof HTMLCanvasElement) || this.container.contains(e.target)) return;
     if (e.button !== 0) return;
 
     this.painting = true;
@@ -1329,7 +1333,11 @@ export class MapEditor {
     this.updateMinimap();
   }
 
+  /** Something was drawn since the last save */
+  isChanged = false;
+
   private pushUndoState(): void {
+    this.isChanged = true;
     this.undoStack.push(this.captureSnapshot());
     if (this.undoStack.length > this.maxUndo) this.undoStack.shift();
     // Clear redo on new action
@@ -1655,7 +1663,21 @@ export class MapEditor {
       localStorage.setItem('ebfd_editor_maps', JSON.stringify(index));
     }
 
+    this.isChanged = false;
+    this.listSavedMaps();
     this.showToast(`Quick-saved "${data.name}"`);
+  }
+
+  private listSavedMaps(): void {
+    const select = this.container.querySelector<HTMLSelectElement>('#ed-saved')!, maps = MapEditor.getSavedMaps();
+    select.hidden = maps.length === 0;
+    select.replaceChildren(new Option('Open a saved map', ''), ...maps.map(({ key, name }) => new Option(name, key)));
+  }
+
+  /** Whoever comes back finds the map he saved last. */
+  openLastSaved(): void {
+    const last = MapEditor.getSavedMaps().at(-1);
+    if (last) this.loadSavedMap(last.key);
   }
 
   /** Load a saved map by localStorage key */
@@ -1665,6 +1687,7 @@ export class MapEditor {
     try {
       const data = JSON.parse(json) as EditorMapData;
       this.loadEditorMapData(data);
+      this.isChanged = false;
     } catch {
       this.showToast('Failed to load saved map');
     }

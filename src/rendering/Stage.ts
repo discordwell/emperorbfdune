@@ -34,9 +34,16 @@ export class Figure {
   paint = 1;
   /** Drawn though it is not on the ground, so nothing of the shroud falls on it. */
   aboveShroud = false;
+  /** How much the edges shine in the colour of the side by day from afar: for units on rock, which is dark on most maps. At night they do anyhow. */
+  edge = 0;
 
   constructor(public model: OriginalModel) {}
 }
+
+/** World units to the eye between which the edges of units on rock begin to shine by day. */
+const AFAR = [60, 120] as const;
+/** Of the light's tint the paint of a house loses so much, and the edges are so much in its colour. */
+const TRUE_PAINT = '0.8', RIM_PAINT = '0.5';
 
 const FLOATS = 28;
 const PLACES = ['place0', 'place1', 'place2', 'time', 'house', 'paint', 'extra'];
@@ -47,7 +54,7 @@ const attributes = /* glsl */ `
   attribute vec4 time;
   attribute vec4 house;
   attribute vec4 paint;
-  attribute vec4 extra; // second turret, larva
+  attribute vec4 extra; // second turret, larva, edge
   uniform sampler2D movement;
   uniform int partCount, texels;
   #ifdef SHAPES
@@ -121,8 +128,10 @@ const attributes = /* glsl */ `
 
 const vertexShader = /* glsl */ `
   ${attributes}
+  uniform float paintGlow;
   varying vec3 vWorld, vNormal, vPicture;
   varying vec4 vHouse, vPaint;
+  varying float vEdge;
   flat varying int vFlags;
 
   void main() {
@@ -131,6 +140,7 @@ const vertexShader = /* glsl */ `
     vPicture = vec3(uv + picture.yz, picture.x >= 0.0 ? picture.x : part.y);
     vHouse = house;
     vPaint = paint;
+    vEdge = max(paintGlow, extra.z * smoothstep(${AFAR[0]}.0, ${AFAR[1]}.0, distance(cameraPosition, vWorld)));
     vFlags = int(part.w);
     gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
   }
@@ -146,12 +156,14 @@ const fragmentShader = /* glsl */ `
   #endif
   varying vec3 vWorld, vNormal, vPicture;
   varying vec4 vHouse, vPaint;
+  varying float vEdge;
   flat varying int vFlags;
-  uniform float outline;
+  uniform float outline, paintGlow;
 
   void main() {
     vec4 color = texture(pictures, vPicture);
-    if ((vFlags & ${FLAG_HOUSE}) != 0) color = vec4(color.rgb + vHouse.rgb * max(color.a * 2.0 - 1.004, 0.0), min(color.a * 2.0, 1.0));
+    vec3 housePaint = vec3(0.0);
+    if ((vFlags & ${FLAG_HOUSE}) != 0) { housePaint = vHouse.rgb * max(color.a * 2.0 - 1.004, 0.0); color.a = min(color.a * 2.0, 1.0); }
     #if BLEND == 0
       if (color.a < 0.5) discard;
     #endif
@@ -166,10 +178,17 @@ const fragmentShader = /* glsl */ `
       vec3 toViewer = normalize(cameraPosition - vWorld);
       vec3 halfway = normalize(sunDirection + toViewer);
       float gloss = lit > 0.0 ? 0.4 * pow(max(dot(normal, halfway), 0.0), 24.0) * lit / max(angle, 0.05) : 0.0;
-      color.rgb *= lightUp(abs(vPaint.w) * (shade + sun * (lit + gloss)), vWorld, normal);
-      float turned = 1.0 - abs(dot(normal, toViewer));
-      color.rgb += outline * (0.06 + 0.5 * turned * turned) * vec3(0.8, 0.9, 1.0);
-    }
+      // No card of 2001 lit a picture brighter than it was painted, in any of the three colours. On moonlit maps shade and sun
+      // together hold 1.4 times the full blue: without this limit grey steel and the mint of the Ordos turn blue.
+      vec3 day = min(shade + sun * lit, vec3(1.0)) + sun * gloss;
+      vec3 light = lightUp(abs(vPaint.w) * day, vWorld, normal);
+      // Whose it is must be seen under a blue moon and a red sun too: the paint of the house takes the strength of the light and
+      // hardly its tint, and on dark maps it shines a little by itself.
+      float even = dot(light, vec3(1.0 / 3.0));
+      color.rgb = color.rgb * light + housePaint * mix(light, vec3(even + (1.0 - even) * paintGlow), ${TRUE_PAINT});
+      float turned = 1.0 - abs(dot(normal, toViewer)), rim = turned * turned;
+      color.rgb += (outline * (0.06 + 0.5 * rim) + vEdge * (0.1 + 0.6 * rim)) * mix(vec3(1.0), vHouse.rgb, min(${RIM_PAINT} + paintGlow, 1.0));
+    } else color.rgb += housePaint;
     #if BLEND == 0
       color.rgb += vPaint.rgb;
     #endif
@@ -268,6 +287,7 @@ class Roll {
     out[at + 15] = hasPads ? padFrame(figure.pads[0]) : figure.turret;
     out[at + 24] = hasPads ? padFrame(figure.pads[1]) : figure.turret2;
     out[at + 25] = figure.hasLarva ? 1 : 0;
+    out[at + 26] = figure.edge;
     out[at + 16] = figure.house.r;
     out[at + 17] = figure.house.g;
     out[at + 18] = figure.house.b;

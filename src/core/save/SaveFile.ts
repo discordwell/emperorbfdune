@@ -9,7 +9,7 @@ import { captureState, restoreState } from './GameState';
 import { SaveMismatch, type StateImage } from './StateImage';
 
 /** Raise this when the state of the game changes its meaning. Other versions are refused. */
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 
 /** What a list of saves shows. */
 export interface SaveInfo {

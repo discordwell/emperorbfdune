@@ -61,7 +61,7 @@ export async function setUpSkirmish(stage: MenuStage): Promise<Skirmish | null> 
       tellWatch();
       you.replaceChildren(
         el('div', 'party-row', [el('span', 'party-who', 'You'), houses, name, watch]), strengths,
-        el('div', 'party-row', [el('span', 'party-who', 'Ally'), sides]), side,
+        el('div', 'party-row', [el('span', 'party-who', 'Side house'), sides]), side,
       );
     };
 
@@ -71,7 +71,8 @@ export async function setUpSkirmish(stage: MenuStage): Promise<Skirmish | null> 
       battle.enemies.length = Math.min(battle.enemies.length, mostComputers(battle, map.players));
       const who = battle.watch ? 'Player' : 'Enemy', missing = whatIsMissingFor(battle);
       tellPrices();
-      add.textContent = `+ ${who}`;
+      const isFull = battle.enemies.length >= mostComputers(battle, map.players);
+      add.textContent = isFull ? `Room for ${map.players} players` : `+ ${who}`;
       start.textContent = missing || 'Start';
       start.disabled = missing !== '';
       enemies.replaceChildren(...battle.enemies.map((enemy, i) => {
@@ -85,7 +86,7 @@ export async function setUpSkirmish(stage: MenuStage): Promise<Skirmish | null> 
           remove,
         ]);
       }));
-      add.disabled = battle.enemies.length >= mostComputers(battle, map.players);
+      add.disabled = isFull;
     };
 
     const drawPlaces = (): void => {

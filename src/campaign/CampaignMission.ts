@@ -8,6 +8,7 @@ import { ComputerSide } from './ComputerSide';
 import { Teacher } from './Teacher';
 import { FirstMission } from './FirstMission';
 import { isLesson } from './Lesson';
+import { MissionGoals } from './goals/MissionGoals';
 import { NoWayBack } from './NoWayBack';
 import { FUNC } from './scripting/tok/TokTypes';
 import { termsOf } from '../ai/Skill';
@@ -25,6 +26,7 @@ export class CampaignMission {
   readonly teacher: Teacher | null;
   private readonly noWayBack: NoWayBack;
   readonly end: BattleEnd;
+  readonly goals: MissionGoals;
   /** The winner's buildings are counted before the loser's burn down */
   private result: BattleResult | null = null;
   /** Kinds of units the player has had here */
@@ -33,6 +35,7 @@ export class CampaignMission {
   constructor(readonly battle: CampaignBattle) {
     this.reinforcements = new Reinforcements(battle);
     this.end = new BattleEnd(battle);
+    this.goals = new MissionGoals(battle);
     this.computer = new ComputerSide(battle);
     this.first = FirstMission.of(battle);
     this.teacher = isLesson(battle) ? new Teacher() : null;
@@ -43,6 +46,7 @@ export class CampaignMission {
   update(ctx: GameContext, tick: number): BattleResult | null {
     const over = this.end.decided !== null;
     if (!over) {
+      this.goals.update(ctx, tick);
       if (tick % 25 === 0) {
         this.mendPlayer(ctx);
         for (const eid of unitQuery(ctx.game.getWorld())) if (Owner.playerId[eid] === PLAYER) this.commanded.add(ctx.typeRegistry.unitTypeNames[UnitType.id[eid]] ?? '');
@@ -57,6 +61,7 @@ export class CampaignMission {
     const show = this.end.update(ctx);
     if (this.end.decided && !this.result) {
       this.result = this.take(ctx);
+      if (this.result.won) this.goals.finish();
       ctx.report.setClock(null);
     }
     return show ? this.result : null;

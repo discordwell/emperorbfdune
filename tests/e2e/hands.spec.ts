@@ -20,6 +20,8 @@ test.beforeAll(async ({ browser }) => {
   await page.goto('/?ui=2d&skirmish=AT,M25,HK:easy&seed=7');
   await page.waitForFunction(() => (window as any).game?.getTickCount() > 5, null, { timeout: 250_000 });
   await page.locator('#loading-screen').waitFor({ state: 'hidden' });
+  // The view comes down from above first, and on a busy machine it takes its time
+  await page.waitForFunction(() => !(window as any).ctx.scene.swoop);
 });
 test.afterAll(() => page.close());
 
@@ -70,12 +72,37 @@ test('a right click on the side bar takes back what is being built, then what is
   await expect.poll(money).toBeGreaterThan(before);
 });
 
-test('the dark radar takes no click', async () => {
+// The building hung in the middle of the screen until the mouse moved, and the name of what the pointer had rested on stayed on the picture
+test('a building that is taken with its key hangs under the pointer at once, and no name stays there', async () => {
+  const yard = await inGame(ctx => {
+    ctx.game.pause();
+    const { buildingQuery, Owner, Position } = (window as any)._ecsRefs, c = ctx.scene, at = c.cameraTarget.clone();
+    const eid = [...buildingQuery(ctx.game.getWorld())].find(e => Owner.playerId[e] === 0 && ctx.commands.isYard(e));
+    c.snapTo(Position.x[eid] + 8, Position.z[eid]);
+    at.set(Position.x[eid], ctx.terrain.getHeightAt(Position.x[eid], Position.z[eid]), Position.z[eid]).project(c.camera);
+    return { x: (at.x + 1) / 2 * innerWidth, y: (1 - at.y) / 2 * innerHeight, wx: Position.x[eid], wz: Position.z[eid] };
+  });
+  const tip = page.locator('#tooltip .line b', { hasText: 'Con. Yard' });
+  // A busy machine draws a picture in seconds, and a pointer must rest before it is told a name
+  await expect(async () => { await page.mouse.move(yard.x + 1, yard.y); await page.mouse.move(yard.x, yard.y); await expect(tip).toBeVisible({ timeout: 6000 }); }).toPass({ timeout: 40_000 });
+  await inGame(ctx => { ctx.finishedBuildings[0].push('ATBarracks'); });
+  await page.keyboard.press('b');
+  const { x, z } = await inGame(ctx => ctx.buildingPlacement.held);
+  expect(Math.hypot(x - yard.wx, z - yard.wz)).toBeLessThan(3);
+  await expect(tip).toBeHidden({ timeout: 20_000 });
+  await page.keyboard.press('Escape');
+  await inGame(ctx => { ctx.finishedBuildings[0].length = 0; ctx.game.pause(); });
+});
+
+test('the dark radar leads home and nowhere else', async () => {
   const view = () => inGame(ctx => { const { x, z } = ctx.scene.getCameraTarget(); return [x, z]; });
+  await page.keyboard.press('h');
+  await page.waitForTimeout(1200);
   const before = await view(), radar = (await page.locator('#minimap-canvas').boundingBox())!;
   await page.mouse.click(radar.x + radar.width * 0.35, radar.y + radar.height * 0.35);
-  await page.waitForTimeout(800);
-  expect(await view()).toEqual(before);
+  await page.waitForTimeout(1200);
+  const after = await view();
+  expect(Math.hypot(after[0] - before[0], after[1] - before[1])).toBeLessThan(3);
 });
 
 test('the hint of a button goes with the pointer, also when the side bar was drawn anew meanwhile', async () => {

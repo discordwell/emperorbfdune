@@ -44,10 +44,10 @@ export class Palace {
     if (type === 'DeathHand') {
       this.effects.playArt('DHBigExplosion', x, y + 0.5, z, { rotation: this.scene.getCameraRotation() });
       this.effects.flash(x, y + 5, z, '#ffd090', 40, 26);
-      this.wounds.debris('DebrisLarge', here.set(x, y + 1, z), 12, { speed: 15, spread: 5 });
+      this.wounds.debris('DebrisLarge', here.set(x, y + 1, z), 12, { force: 1.2, spread: 5 });
       this.marks.lay(Stain.Burnt, x, z, 20, { turn: Math.random() * 6, seconds: 200 });
       this.craters(x, z, 16, 9, 100);
-      this.wounds.blaze(x, z, 11, 11, 320, 1.1);
+      for (let i = 0; i < 9; i++) { const angle = Math.random() * Math.PI * 2, out = Math.random() * 6; this.wounds.smoulder(x + Math.cos(angle) * out, z + Math.sin(angle) * out, 1.3, 200 + i * 20); }
       this.ring(x, z, 9, 40);
       this.scene.shake(1.6);
     } else if (type === 'HawkStrike') {

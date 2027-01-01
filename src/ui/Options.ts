@@ -59,7 +59,12 @@ export function showOptions(audio: AudioManager, battle?: BattleSettings): Promi
       input.value = String(value);
       const shown = el('output', '', `${Math.round(value * 100)}%`);
       input.setAttribute('aria-label', label);
-      input.oninput = () => { shown.textContent = `${Math.round(Number(input.value) * 100)}%`; onChange(Number(input.value)); keep(); };
+      const take = (): void => { shown.textContent = `${Math.round(Number(input.value) * 100)}%`; onChange(Number(input.value)); keep(); };
+      input.oninput = take;
+      // A swipe that begins here and rolls the page is no wish for another number
+      let before = input.value;
+      input.addEventListener('pointerdown', () => { before = input.value; }, true);
+      input.addEventListener('pointercancel', () => { input.value = before; take(); });
       return el('label', 'setting', [el('span', '', label), el('span', 'row', [input, shown])]);
     };
     const toggle = (label: string, value: boolean, onChange: (value: boolean) => void): HTMLElement => {

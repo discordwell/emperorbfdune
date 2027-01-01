@@ -3,9 +3,13 @@ import { gameText } from '../campaign/GameTexts';
 
 const FACTION_PREFIX = /^(AT|HK|OR|GU|IX|FR|IM|TL)/;
 
+/** Doubles that the missions use, and a mark of the story */
+const DOUBLE = /^(?:Story|Stunt|Fake|IN)(?=[A-Z])/;
+
 /** Get a human-friendly display name for an internal unit/building name */
 export function getDisplayName(internalName: string): string {
-  const stripped = internalName.replace(FACTION_PREFIX, '');
+  if (internalName.startsWith('GPSFX')) return 'Smoke';
+  const stripped = internalName.replace(DOUBLE, '').replace(FACTION_PREFIX, '');
   return gameText('ObjectTips', internalName) ?? gameText('ObjectTips', stripped) ?? stripped.replace(/([a-z])([A-Z])/g, '$1 $2');
 }
 

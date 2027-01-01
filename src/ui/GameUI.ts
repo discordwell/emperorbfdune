@@ -23,13 +23,15 @@ export function setupGameUI(ctx: GameContext, openMenu: () => void): void {
   fillScreen();
 
   const updates = [commandRow(ctx, openMenu), purse(ctx), powerRing(ctx), groups(ctx), modeLine(ctx), placeBar(ctx), palaceButton(ctx), guideFirstBattle(ctx)];
+  // In one go with the groups: the same units have the same number on both
+  updates.push(() => ctx.selectionPanel.refresh());
   guardPresses(byId('ui-overlay'));
   const speed = byId('game-speed');
   updates.push(() => setText(speed, ctx.game.isPaused() ? 'paused' : ctx.game.getSpeed() === 1 ? '' : `x${ctx.game.getSpeed()}`));
   // The radar is drawn with each step of the game; while that stands still one may look around all the same
   updates.push(() => { if (ctx.game.isPaused()) ctx.minimapRenderer.update(ctx.game.getWorld()); });
   setInterval(() => { for (const update of updates) update(); }, 100);
-  setInterval(() => { ctx.sidebar.refresh(); ctx.selectionPanel.refresh(); }, 200);
+  setInterval(() => ctx.sidebar.refresh(), 200);
 }
 
 function hasUnits({ selectionManager, commands }: GameContext): boolean {
@@ -126,14 +128,20 @@ function powerRing(ctx: GameContext): () => void {
     <g class="wires"><path d="M84-12V7M91-12V5M109-12V5M116-12V7M84 193v14M116 193v14M100 195v12"/></g>
     <circle class="band" cx="100" cy="100" r="90"/><circle class="outer" cx="100" cy="100" r="97"/><circle class="inner" cx="100" cy="100" r="83"/>
     <g class="runes">${runes}</g>
-    <path class="arc" d="M${onRing(ARC.low, 103)}A103 103 0 0 1 ${onRing(ARC.high, 103)}"/><path class="arc thin" d="M${onRing(ARC.low, 94)}A94 94 0 0 1 ${onRing(ARC.high, 94)}"/>
-    <path id="power-hand" d="M0-7 13 0 0 7z"/><path class="top" d="M87-5h26l-13 21z"/></svg>`);
-  const ring = holder.querySelector('svg')!, hand = ring.querySelector<SVGPathElement>('#power-hand')!;
+    <path class="arc" d="M${onRing(ARC.low, 103)}A103 103 0 0 1 ${onRing(ARC.high, 103)}"/><path class="touchable" d="M${onRing(ARC.low, 101)}A101 101 0 0 1 ${onRing(ARC.high, 101)}"/><path class="arc thin" d="M${onRing(ARC.low, 94)}A94 94 0 0 1 ${onRing(ARC.high, 94)}"/>
+    <path id="power-hand" d="M0-7 13 0 0 7z"/><path class="top" d="M85-7h30l-15 25z"/><path id="north" d="M96.5 5v-9l7 9v-9"/></svg>`);
+  const ring = holder.querySelector('svg')!, hand = ring.querySelector<SVGPathElement>('#power-hand')!, north = ring.querySelector<SVGPathElement>('#north')!;
   const number = el('span');
   text.innerHTML = glyph('power', 17);
   text.append(number);
-  // While north is up the mark at the top says so, and the radar keeps its presses
-  const compass = button('live', glyph('north', 20), () => { click(); ctx.scene.turnBack(); });
+  text.classList.add('live');
+  const tellPower = (): string => {
+    const { produced, consumed } = ctx.productionSystem.getPowerInfo(0);
+    return `<b>Power</b><div class="row"><span>${consumed} used of ${produced} made</span></div>${consumed > produced ? '<div class="no">Too little: building is slow, turrets are off</div>' : ''}<div class="row"><span>Windtraps make it</span></div>`;
+  };
+  for (const node of [text, ring.querySelector<HTMLElement>('.touchable')!]) explain(node, tellPower, 'column');
+  // While north is up its letter stands in the mark at the top and leaves the radar its presses; else it is a button on the ring
+  const compass = button('live', '<b>N</b>', () => { click(); ctx.scene.turnBack(); });
   compass.id = 'compass';
   compass.setAttribute('aria-label', 'North up again');
   explain(compass, () => '<b>North up again</b>', 'column');
@@ -149,6 +157,7 @@ function powerRing(ctx: GameContext): () => void {
     text.classList.toggle('short', consumed > produced);
     setText(number, `${consumed} / ${produced}`);
     const turn = ctx.scene.offNorth();
+    north.style.display = turn === 0 ? '' : 'none';
     compass.style.display = turn === 0 ? 'none' : '';
     compass.style.transform = `rotate(${turn}rad) translateY(calc(var(--dial) * -.42))`;
   };
@@ -206,10 +215,11 @@ function modeLine(ctx: GameContext): () => void {
     const text = !hand ? ctx.commandManager.getMode()?.label ?? ''
       : hand.line !== null ? `Wall: ${hand.line} pieces, $${hand.line * hand.cost}. Choose the end`
       : hand.hasNoRoom ? hand.problem
-      : hand.problem || hand.note ? `${getShortName(hand.typeName)}: ${(hand.problem || hand.note).toLowerCase()}`
+      // A mouse has it at the pointer
+      : byFinger() && (hand.problem || hand.note) ? `${getShortName(hand.typeName)}: ${(hand.problem || hand.note).toLowerCase()}`
       : hand.isWall ? 'Wall: choose the start' : `Place the ${getShortName(hand.typeName)}`;
     line.style.display = text ? 'block' : 'none';
-    line.classList.toggle('no', Boolean(hand?.problem) && hand?.line === null);
+    line.classList.toggle('no', Boolean(hand?.problem) && hand?.line === null && (byFinger() || hand.hasNoRoom));
     setText(line, text);
   };
 }

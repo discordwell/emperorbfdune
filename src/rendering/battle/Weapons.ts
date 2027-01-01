@@ -314,7 +314,7 @@ export class Weapons {
       if (!isGas) this.wounds.crater(at.x, at.z, 30);
       if (look !== 'laser') this.wounds.puff(at, 1 + Math.min(1.5, bullet.blastRadius / 64));
     }
-    if (bullet.debris && Math.random() < 0.35) this.wounds.debris(bullet.debris, at, 1 + Math.floor(Math.random() * 2), { speed: 5 });
+    if (bullet.debris && Math.random() < 0.35) this.wounds.debris(bullet.debris, at, 1 + Math.floor(Math.random() * 2), { force: 0.3 });
   }
 
   // --- Flame and gas ----------------------------------------------------------

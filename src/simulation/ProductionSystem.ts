@@ -388,11 +388,16 @@ export class ProductionSystem {
     return true;
   }
 
+  /** The only refinery: without it no money comes in, and a tank for which there is not enough would wait for ever and keep what there is. */
+  private bringsMoney(playerId: number, item: QueueItem): boolean {
+    return this.rules.buildings.get(item.typeName)?.refinery === true && !this.ownsAnyBuildingSuffix(playerId, 'Refinery');
+  }
+
   /** What stands unpaid at the front of its line, who has waited longest first. */
   private unpaidFronts(playerId: number): { line: Line; item: QueueItem }[] {
     return LINES.map(line => ({ line, item: this.queues[line].get(playerId)?.[0] }))
       .filter((front): front is { line: Line; item: QueueItem } => front.item?.paid === false && this.speedOf(playerId, front.line) > 0)
-      .sort((a, b) => b.item.waited - a.item.waited);
+      .sort((a, b) => Number(this.bringsMoney(playerId, b.item)) - Number(this.bringsMoney(playerId, a.item)) || b.item.waited - a.item.waited);
   }
 
   /**

@@ -295,7 +295,8 @@ export class CampaignGame implements CampaignRules {
     const { people = {}, friends } = missionScript(script);
     const known = this.state.friends;
     return {
-      people: SIDE_HOUSES.flatMap(house => (people[house] ? [{ house, stance: people[house], isAlly: known.includes(house) }] : [])),
+      // Who is to be fought here is no stranger any more, whatever he thinks of it himself
+      people: SIDE_HOUSES.flatMap(house => (people[house] ? [{ house, stance: people[house] === 'neutral' && friends[house] === -1 ? 'enemy' as const : people[house], isAlly: known.includes(house) }] : [])),
       friendsGained: SIDE_HOUSES.filter(house => friends[house] === 1 && !known.includes(house)),
       friendsLost: SIDE_HOUSES.filter(house => friends[house] === -1 && known.includes(house)),
     };

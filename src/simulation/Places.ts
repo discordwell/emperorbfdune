@@ -4,7 +4,7 @@ import { INFANTRY, OPEN, type Mover, type Navigation } from './Navigation';
 
 /** Free ground between two units that stand side by side */
 const GAP_MEN = 0.5;
-const GAP_VEHICLES = 0.9;
+const GAP_VEHICLES = 2.8;
 /** From this reach on (world units) a gun stands behind the infantry. */
 const LONG_REACH = 21;
 

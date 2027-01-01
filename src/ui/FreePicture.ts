@@ -2,7 +2,7 @@
 export interface Box { left: number; top: number; right: number; bottom: number }
 export interface Spot { x: number; y: number }
 
-const PANELS = ['clock', 'purse', 'minimap-container', 'palace-weapon', 'commands', 'sidebar', 'feed', 'command-mode', 'pip-viewport', 'lower'];
+const PANELS = ['clock', 'purse', 'minimap-container', 'power-status', 'palace-weapon', 'commands', 'sidebar', 'feed', 'command-mode', 'pip-viewport', 'lower'];
 
 export function panelsNow(): Box[] {
   return PANELS.map(id => document.getElementById(id)?.getBoundingClientRect()).filter(box => box !== undefined && box.width > 0 && box.height > 0) as Box[];

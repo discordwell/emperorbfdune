@@ -122,7 +122,7 @@ function countingBuildings(ctx: GameContext, side: number): number[] {
     && countsForBattle(ctx, ctx.typeRegistry.buildingTypeNames[BuildingType.id[eid]] ?? ''));
 }
 
-function hasMcv(ctx: GameContext, side: number): boolean {
+export function hasMcv(ctx: GameContext, side: number): boolean {
   return [...unitQuery(ctx.game.getWorld())].some(eid => Owner.playerId[eid] === side && Health.current[eid] > 0 && ctx.typeRegistry.unitTypeNames[UnitType.id[eid]] === 'MCV');
 }
 

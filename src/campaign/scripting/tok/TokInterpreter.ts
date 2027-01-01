@@ -16,7 +16,7 @@ import { ScriptEvents } from './ScriptEvents';
 import { SCRIPT_FUNCTIONS, clock, type ScriptValue } from './ScriptFunctions';
 import { ScriptState } from './ScriptState';
 import { thinRaids } from '../Raids';
-import { clockMeaning, sayFirstTask } from '../../MissionHelp';
+import { clockMeaning } from '../../MissionHelp';
 import { causesOf, failuresOf, fatalCounters, vitalObjects, type Failure } from './Outlook';
 import { TOK_TYPE_NAMES } from './TokNames';
 import { NO_BASE_LEFT } from '../../BattleEnd';
@@ -97,6 +97,17 @@ export class TokInterpreter {
     return tip === undefined ? undefined : getObjectTip(tip);
   }
 
+  /** What stands in a variable of the script: a number, a side, a flag or a place. */
+  variable(slot: number): ScriptValue {
+    return this.vars[slot] ?? 0;
+  }
+
+  /** The living object in a variable of the script, or -1. */
+  objectIn(ctx: GameContext, slot: number): number {
+    const handle = this.vars[slot];
+    return typeof handle === 'number' ? this.objects.entity(ctx.game.getWorld(), handle) : -1;
+  }
+
   dispose(): void {
     for (const stop of this.listeners) stop();
     this.listeners = [];
@@ -112,7 +123,6 @@ export class TokInterpreter {
     if (tick > 0) thinRaids(ctx, this.nameless.map(handle => this.objects.entity(ctx.game.getWorld(), handle)));
     this.nameless = [];
     if (tick % 25 === 0) this.lookAhead(ctx, tick);
-    sayFirstTask(ctx, this.scriptId, tick);
     this.events.clear();
   }
 
@@ -132,7 +142,10 @@ export class TokInterpreter {
   /** Says while there is still time that what everything depends on is being destroyed: the Great Hall of the Ordos fell to a single leech that nobody saw. */
   private watchOver(ctx: GameContext, handle: number, tick: number): void {
     const eid = this.objects.entity(ctx.game.getWorld(), handle);
-    if (eid < 0 || Health.current[eid] <= 0 || ctx.diplomacy.isEnemy(PLAYER, Owner.playerId[eid])) return;
+    if (eid < 0 || Health.current[eid] <= 0) return;
+    // The plant that the engineers have to take: idle men shot it to pieces
+    if (ctx.diplomacy.isEnemy(PLAYER, Owner.playerId[eid])) { ctx.combatSystem.spared.add(eid); return; }
+    ctx.combatSystem.spared.delete(eid);
     const known = this.watched.get(handle) ?? { most: 0, told: 1 };
     this.watched.set(handle, known);
     known.most = Math.max(known.most, Health.current[eid]);
@@ -141,7 +154,7 @@ export class TokInterpreter {
     if (next === undefined) return;
     known.told = Math.min(...ALARMS.filter(alarm => share <= alarm));
     ctx.report.pointAt({ x: Position.x[eid], z: Position.z[eid], side: Owner.playerId[eid], until: tick + 250 });
-    ctx.report.say({ key: 'Vital', silent: true, text: `Mentat : ${this.nameOf(ctx, eid)} is under attack, ${Math.max(1, Math.round(share * 100))}% is left. Without that the battle is lost.` });
+    ctx.report.say({ key: 'Vital', silent: true, text: `Mentat : ${this.nameOf(ctx, eid)} is under attack, ${Math.max(1, Math.round(share * 100))}% is left. That loss would be our defeat.` });
   }
 
   private pointAtFugitive(ctx: GameContext, { funcId, args }: TokFuncCallExpr, tick: number): void {

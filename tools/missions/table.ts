@@ -1,8 +1,8 @@
 /**
  * Plays many missions side by side and lists how they went:
  *   npx tsx tools/missions/table.ts [name part ...] [--minutes=40] [--passive] [--jobs=6] [--out=file.json] [--lands: no missions of the story] [--exact: whole names]
- * or writes docs/MISSIONS.md from tables that were played before, with --passive, and with --slow on easy and normal:
- *   npx tsx tools/missions/table.ts --markdown=docs/MISSIONS.md --played=a.json --idle=b.json --slow-easy=c.json --slow-normal=d.json
+ * or writes docs/MISSIONS.md from a table that was played before, and from one with --passive --minutes=60 if there is one:
+ *   npx tsx tools/missions/table.ts --markdown=docs/MISSIONS.md --played=a.json [--idle=b.json]
  */
 import { execFile } from 'node:child_process';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,7 +17,7 @@ const parts = args.filter(a => !a.startsWith('--')).map(a => a.toLowerCase());
 const option = (name: string) => args.find(a => a.startsWith(`--${name}=`))?.split('=')[1];
 if (option('markdown')) {
   const read = (name: string) => JSON.parse(readFileSync(option(name)!, 'utf8')) as Report[];
-  writeMissionsDoc(option('markdown')!, { played: read('played'), idle: read('idle'), slowEasy: read('slow-easy'), slowNormal: read('slow-normal') });
+  writeMissionsDoc(option('markdown')!, read('played'), option('idle') ? read('idle') : null);
   process.exit(0);
 }
 const passOn = args.filter(a => a.startsWith('--') && !/^--(jobs=|out=|lands$|exact$)/.test(a));

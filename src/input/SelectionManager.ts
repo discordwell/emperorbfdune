@@ -12,6 +12,9 @@ const TWICE = 400;
 /** World units within which units are seen in one view */
 const TOGETHER = 20;
 
+/** When the hand pressed what is being answered now. A slow page hears of two presses late, and of the second still later: by its own clock they were never one after the other. */
+export const pressedAt = (): number => (globalThis as { event?: Event }).event?.timeStamp ?? performance.now();
+
 /** Which units and buildings the player has in hand, and the numbered groups. */
 export class SelectionManager {
   static readonly state = ['enabled', 'selected', 'groups'];
@@ -117,7 +120,7 @@ export class SelectionManager {
   recallGroup(key: number): void {
     const members = this.membersOf(key);
     if (members.length === 0) return;
-    const now = performance.now();
+    const now = pressedAt();
     const twice = this.lastGroup.key === key && now - this.lastGroup.time < TWICE;
     this.lastGroup = { key, time: now };
     if (twice) this.lookAt(members);

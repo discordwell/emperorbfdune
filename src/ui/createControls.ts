@@ -10,6 +10,7 @@ import { BuildingPlacement } from '../input/BuildingPlacement';
 import { setupGameUI } from './GameUI';
 import { SelectionPanel } from './SelectionPanel';
 import { Sidebar } from './Sidebar';
+import { watchGoals } from './GoalList';
 import { watchLesson } from './LessonHint';
 import { MissionReport } from './MissionReport';
 import { watchMissionFilms } from './MissionFilm';
@@ -44,12 +45,13 @@ export interface Controls {
 
 export function createControls(ctx: GameContext): Controls {
   const { scene, unitRenderer, game, orders, audioManager, house } = ctx;
-  const goesWithArmy = (eid: number): boolean => ctx.commands.goesWithArmy(eid), getWorld = () => game.getWorld();
+  // Whom a mission calls by a name of his own, a general or a ghola, must be led by hand: the whole army took him into the fight
+  const goesWithArmy = (eid: number): boolean => ctx.commands.goesWithArmy(eid) && !ctx.missionScriptRunner?.getTooltipForEntity(eid), getWorld = () => game.getWorld();
   const picker = new Picker(scene, unitRenderer, goesWithArmy, getWorld);
   const selectionManager = new SelectionManager(scene, picker, goesWithArmy, getWorld);
   const commandManager = new CommandManager(ctx, selectionManager, picker);
   const controls: Controls = {
-    input: new InputManager(scene), selectionManager, commandManager, picker,
+    input: new InputManager(scene, picker), selectionManager, commandManager, picker,
     buildingPlacement: new BuildingPlacement(ctx), selectionPanel: new SelectionPanel(ctx), sidebar: new Sidebar(ctx),
     report: new MissionReport(ctx, key => audioManager.story.speak('MissionMessages', key), house.prefix as House), campaign: null,
     askWhere: (eids, needs) => commandManager.aim({
@@ -64,6 +66,7 @@ export function createControls(ctx: GameContext): Controls {
   if (ctx.mission) {
     watchMissionFilms(ctx);
     watchRetreat(ctx);
+    watchGoals(ctx);
     watchPlaces(ctx);
     watchLesson(ctx);
   }

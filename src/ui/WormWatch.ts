@@ -26,7 +26,7 @@ export function watchWorms(ctx: GameContext, sayWhere: (what: string, at: Place,
     if (!isNew && (!prey || tick - last < AGAIN)) return;
     told.set(worm, tick);
     const concerns = prey !== null || unitQuery(ctx.game.getWorld()).some(eid => Owner.playerId[eid] === PLAYER && isNear(worm, eid));
-    sayWhere(prey ? `${isNew ? 'Worm sign near' : 'The worm is after'} your ${prey}` : `Worm sign${concerns ? ' near your units' : ''}`, worm, { weight: 'warning', key: 'worm sign' });
+    sayWhere(prey ? `${isNew ? 'Worm sign near' : 'The worm is after'} your ${prey}` : `Worm sign${concerns ? ' near your units' : ''}`, worm, { weight: 'warning', sign: 'worm', key: 'worm sign' });
     if (!taught && concerns) {
       taught = true;
       selectionPanel.addMessage('Worms eat what is on sand. Rock is safe', 'var(--warn)');

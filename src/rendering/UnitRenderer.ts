@@ -10,6 +10,7 @@ import { padHeightAt } from '../simulation/Aircraft';
 import { riseTicks } from '../simulation/Arrivals';
 import { HarvesterState } from '../simulation/HarvestSystem';
 import { later } from '../utils/Later';
+import { TILE_SIZE } from '../utils/MathUtils';
 import type { Effects } from './Effects';
 import type { FogOfWar } from './FogOfWar';
 import { RememberedFigures, shapesOf, type Remembered, type SeenBuilding } from './Remembered';
@@ -55,6 +56,8 @@ const SET_UP = 25;
 const ARMS_OUT = 30;
 /** Of a hidden unit of one's own, and of a hologram */
 const VEILED = 0.35, HOLOGRAM = 0.6;
+/** On rock the edges of units shine so much, those of men, whom one loses sooner, more. */
+const EDGE = 0.45, EDGE_OF_MEN = 1.1;
 /** Steps in which a refinery pad slides out. */
 const SLIDE = 40;
 
@@ -306,6 +309,7 @@ export class UnitRenderer {
           this.choose(actor, world);
         }
         figure.house.copy(sidePaint(Owner.playerId[eid]));
+        if (actor.kind !== 'building') figure.edge = this.isOnRock(actor.now) ? actor.kind === 'infantry' ? EDGE_OF_MEN : EDGE : 0;
         figure.glow.copy(this.ctx.specials.deviated.has(eid) ? MIND_GLOW : NO_GLOW);
       }
       figure.visible = this.isSeen(actor) && actor.opacity > 0;
@@ -328,6 +332,8 @@ export class UnitRenderer {
     }
     this.drawRanges(world);
   }
+
+  private isOnRock({ x, z }: Pose3): boolean { return !this.ctx.terrain.isSand(Math.floor(x / TILE_SIZE), Math.floor(z / TILE_SIZE)); }
 
   private poseOf(eid: number, kind: Kind, out: Pose3): Pose3 {
     const x = Position.x[eid], z = Position.z[eid];

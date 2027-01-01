@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import type { GameContext } from '../core/GameContext';
 import type { BuildingDef } from '../config/BuildingDefs';
 import { getShortName } from '../config/DisplayNames';
@@ -52,10 +53,14 @@ export class BuildingPlacement {
   /** Where the player holds it, which is not always where it fits; and whether that is some way off */
   private held = { x: 0, z: 0 };
   private isAside = false;
+  /** It stands just where the player points */
+  private isWanted = false;
   /** Are its marks on the ground those of `at` and of the buildings that stand now? */
   private isDrawn = false;
-  /** The mouse, as soon as it has moved */
+  /** The mouse while it is over the map */
   private pointer: { x: number; y: number } | null = null;
+  /** Where it stood in the last picture that the player saw */
+  private seen = { tx: NaN, tz: NaN };
   /** From the finger that holds the building to its middle */
   private grip = { x: 0, z: 0 };
   private isOverUnit = false;
@@ -102,8 +107,8 @@ export class BuildingPlacement {
     const ghost = def.wall || def.dockable ? null : new BuildingGhost(scene.stage, artMap.get(typeName));
     this.hand = { typeName, def, footprint: def.wall ? ONE_TILE : footprintOf(def), ghost, sites: this.sitesFor(def), isUsed: false };
     this.grip = { x: 0, z: 0 };
-    if (byFinger()) this.bringIntoView();
-    else this.move(this.pointer?.x ?? innerWidth / 2, this.pointer?.y ?? innerHeight / 2);
+    if (this.pointer) this.move(this.pointer.x, this.pointer.y);
+    if (!this.pointer || !this.hand.sites.all.some(tile => this.isInPicture(tile))) this.bringIntoView();
   }
 
   private search(def: BuildingDef): Sites {
@@ -114,34 +119,52 @@ export class BuildingPlacement {
   }
 
   private sitesFor(def: BuildingDef): Sites {
-    const sites = this.search(def), ground = sites.ground(), { fogOfWar, combatSystem: { sight } } = this.ctx;
-    // Under the shroud nobody knows of rocks
-    const isKnown = ({ tx, tz }: Tile): boolean => !fogOfWar.isEnabled() || sight.hasExplored(PLAYER, (tx + 0.5) * TILE_SIZE, (tz + 0.5) * TILE_SIZE);
-    this.marks.showLand(ground, sites.rocks().filter(isKnown));
+    const sites = this.search(def), ground = sites.ground().filter(tile => this.isKnown(tile));
+    this.marks.showLand(ground, sites.rocks().filter(tile => this.isKnown(tile)));
     this.ctx.minimapRenderer.land = ground;
     return sites;
   }
 
+  /** Under the shroud nobody knows of rocks, nor of free ground. */
+  private isKnown({ tx, tz }: Tile): boolean {
+    const { fogOfWar, combatSystem: { sight } } = this.ctx;
+    return !fogOfWar.isEnabled() || sight.hasExplored(PLAYER, (tx + 0.5) * TILE_SIZE, (tz + 0.5) * TILE_SIZE);
+  }
+
+  /** The middle of the building with this first tile: on ground that the player has seen, and no panel lies over it. */
+  private isInPicture(tile: Tile): boolean {
+    const { scene, terrain } = this.ctx, { x, z } = this.middleOf(tile), at = new THREE.Vector3(x, terrain.getHeightAt(x, z), z).project(scene.camera);
+    return this.isKnownSite(tile) && at.z < 1 && document.elementFromPoint((at.x + 1) / 2 * innerWidth, (1 - at.y) / 2 * innerHeight) === scene.canvas;
+  }
+
+  private isKnownSite(tile: Tile): boolean {
+    const { x, z } = this.middleOf(tile);
+    return this.isKnown({ tx: Math.floor(x / TILE_SIZE), tz: Math.floor(z / TILE_SIZE) });
+  }
+
+  private middleOf({ tx, tz }: Tile): { x: number; z: number } { return positionOf(this.hand!.footprint, tx, tz); }
+
   /** Could it stand anywhere now? */
   hasRoomFor(def: BuildingDef): boolean { return this.search(def).all.length > 0; }
 
-  /** A finger has no pointer: begin at the place nearest to what is on the screen. */
+  /** Begin at the place nearest to what is on the screen. Where nothing on it has room, the view goes to where there is some. */
   private bringIntoView(): void {
-    const { sites, footprint: fp } = this.hand!, { scene } = this.ctx, middle = scene.getCameraTarget(), site = sites.nearest(...this.firstTileFor(middle), Infinity);
-    const at = site ? positionOf(fp, site.tx, site.tz) : middle;
-    if (Math.hypot(at.x - middle.x, at.z - middle.z) > 4 * TILE_SIZE) scene.panTo(at.x, at.z);
-    this.hangOver(at);
+    const { sites } = this.hand!, { scene } = this.ctx, middle = scene.getCameraTarget(), site = sites.nearest(...this.firstTileFor(middle), Infinity, tile => this.isKnownSite(tile));
+    const at = site ? this.middleOf(site) : middle;
+    if (site && !this.isInPicture(site) || byFinger() && Math.hypot(at.x - middle.x, at.z - middle.z) > 4 * TILE_SIZE) scene.panTo(at.x, at.z);
+    if (!this.pointer) this.hangOver(at);
   }
 
   /** Once a picture: the map may have moved under the pointer, and other buildings may have come or gone. */
   render(): void {
     if (!this.hand) return;
+    this.seen = this.at;
     if (this.hand.sites.version !== this.ctx.buildingGrid.version) {
       this.hand.sites = this.sitesFor(this.hand.def);
       this.isDrawn = false;
       this.hangOver(this.held);
     }
-    if (!byFinger() && this.pointer) this.move(this.pointer.x, this.pointer.y);
+    if (this.pointer) this.move(this.pointer.x, this.pointer.y);
   }
 
   /** The money for it comes back. */
@@ -151,8 +174,13 @@ export class BuildingPlacement {
     this.ctx.orders.give({ type: 'giveBack', name: typeName });
   }
 
+  /** The mouse is at this point of the window, or not over the map: then the building stays where it is. */
+  point(at: { x: number; y: number } | null): void {
+    this.pointer = at;
+    if (at) this.move(at.x, at.y);
+  }
+
   move(x: number, y: number): void {
-    if (!byFinger()) this.pointer = { x, y };
     const at = this.hand && this.ctx.scene.screenToWorld(x, y);
     if (at) this.hangOver({ x: at.x + this.grip.x, z: at.z + this.grip.z });
   }
@@ -160,11 +188,14 @@ export class BuildingPlacement {
   private hangOver(held: { x: number; z: number }): void {
     const { sites, def, footprint: fp } = this.hand!, [x, z] = this.firstTileFor(held), { at: was, isAside: wasAside } = this;
     this.held = { x: held.x, z: held.z };
-    const site = def.wall ? null : sites.nearest(x, z, (byFinger() ? FINGER_LEASH : LEASH) + Math.max(fp.w, fp.h) / 2);
-    const { tx, tz } = site ?? { tx: Math.round(x), tz: Math.round(z) };
-    this.at = { tx, tz, fits: site !== null || this.isFree({ tx, tz }), shutsIn: site?.shutsIn === true };
+    const wanted = { tx: Math.round(x), tz: Math.round(z) };
+    this.isWanted = def.wall || this.isFree(wanted);
+    // Where it fits under the pointer it stays, whoever points there may know why. To another place it goes only where he sees it
+    const site = this.isWanted ? null : sites.nearest(x, z, (byFinger() ? FINGER_LEASH : LEASH) + Math.max(fp.w, fp.h) / 2, tile => this.isInPicture(tile));
+    const { tx, tz } = site ?? wanted;
+    this.at = { tx, tz, fits: site !== null || this.isFree(wanted), shutsIn: site ? site.shutsIn : this.isWanted && !def.wall && sites.shutsIn(wanted) };
     this.isAside = site !== null && Math.hypot(tx - x, tz - z) > ASIDE;
-    this.marks.showLead(this.isAside && !this.isOverUnit ? this.held : null, positionOf(fp, tx, tz));
+    this.marks.showLead(this.isAside && !this.isOverUnit ? this.held : null, this.middleOf(this.at));
     if (tx !== was.tx || tz !== was.tz || this.at.fits !== was.fits || this.at.shutsIn !== was.shutsIn || this.isAside !== wasAside || !this.isDrawn) this.draw();
   }
 
@@ -177,7 +208,7 @@ export class BuildingPlacement {
   press(x: number, y: number): void {
     this.move(x, y);
     if (!this.hand) return;
-    if (!this.hand.def.wall) this.place();
+    if (!this.hand.def.wall) { if (this.isWanted || !this.at.fits || isSame(this.at, this.seen)) this.place(); }
     else if (this.lineFrom) this.layLine();
     else {
       this.lineFrom = this.at;
@@ -195,12 +226,14 @@ export class BuildingPlacement {
   /** The button for fingers */
   confirm(): void {
     if (!this.hand) return;
-    if (!this.hand.def.wall) this.place();
-    else if (this.lineFrom) this.layLine();
-    else {
-      this.lineFrom = this.at;
-      this.draw();
-    }
+    if (this.hand.def.wall) {
+      if (this.lineFrom) this.layLine();
+      else {
+        this.lineFrom = this.at;
+        this.draw();
+      }
+    } else if (!this.at.fits || this.isInPicture(this.at)) this.place();
+    else this.ctx.scene.panTo(this.middleOf(this.at).x, this.middleOf(this.at).z); // The map has been moved away from it: first look
   }
 
   /** Does the building in the hand hang over this point of the window? */
@@ -215,7 +248,7 @@ export class BuildingPlacement {
   grab(x: number, y: number): boolean {
     const at = this.hand && !this.hand.def.wall && this.isUnder(x, y) && this.ctx.scene.screenToWorld(x, y);
     if (!at) return false;
-    const middle = positionOf(this.hand!.footprint, this.at.tx, this.at.tz);
+    const middle = this.middleOf(this.at);
     this.grip = { x: middle.x - at.x, z: middle.z - at.z };
     return true;
   }
@@ -276,8 +309,7 @@ export class BuildingPlacement {
 
   private place(): void {
     if (!this.at.fits) return this.refuse();
-    const { typeName, footprint } = this.hand!;
-    const { x, z } = positionOf(footprint, this.at.tx, this.at.tz);
+    const { typeName } = this.hand!, { x, z } = this.middleOf(this.at);
     this.layAside();
     this.send(typeName);
     this.ctx.orders.give({ type: 'place', name: typeName, x, z });
@@ -325,13 +357,15 @@ export class BuildingPlacement {
     });
     if (this.isOverUnit) marks.hideTiles();
     else marks.showTiles(walls, apron, bad);
-    const middle = positionOf(fp, at.tx, at.tz), reach = combatSystem.arsenal.reachOf(typeName);
+    const middle = this.middleOf(at), reach = combatSystem.arsenal.reachOf(typeName);
     if (reach > 0 && !this.isOverUnit) this.reach.show(middle.x, middle.z, reach);
     else this.reach.hide();
     ghost?.moveTo(middle.x, terrain.getHeightAt(middle.x, middle.z), middle.z);
     ghost?.show(!this.isOverUnit);
   }
 }
+
+const isSame = (a: Tile, b: Tile): boolean => a.tx === b.tx && a.tz === b.tz;
 
 /** What a player reads when a building fits nowhere. A yard from an MCV makes room on other rock. */
 export function noRoom(def: BuildingDef): string {

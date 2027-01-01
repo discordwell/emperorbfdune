@@ -13,11 +13,24 @@ const paints = new Map<string, THREE.Color>();
 /** The last answers of sidePaint, which is asked for every unit in every step */
 const lastPaints: { given: number | undefined; paint: THREE.Color }[] = [];
 
-/** Each player gets the colour of the house; a second one of the same house gets a free colour. `scripts`: what missions give their sides. */
+const channels = (color: string): number[] => [1, 3, 5].map(at => parseInt(color.slice(at, at + 2), 16));
+/** How different two colours look. The eye sees green best, and red better than blue. */
+function difference(a: string, b: string): number {
+  const other = channels(b), [red, green, blue] = channels(a).map((value, i) => value - other[i]);
+  return Math.hypot(1.6 * red, 2 * green, 1.5 * blue);
+}
+
+/** Each player gets the colour of the house; a second one of the same house gets the free colour that is least like all others. `scripts`: what missions give their sides. */
 export function setSideColors(housePrefixes: readonly string[], scripts: ReadonlyMap<number, number> = new Map()): void {
   const own = housePrefixes.map(prefix => COLORS[HOUSES.indexOf(prefix)]);
-  const spare = COLORS.filter(color => !own.includes(color));
-  ofPlayer = own.map((color, player) => (color && own.indexOf(color) === player ? color : spare.shift() ?? '#ffffff'));
+  const taken = own.filter((color, player) => color && own.indexOf(color) === player), nearest = (color: string): number => Math.min(...taken.map(other => difference(color, other)));
+  const free = (): string => {
+    // The last three are for missions: hardly different from blue, red and green
+    const color = COLORS.slice(0, HOUSES.length).filter(each => !taken.includes(each)).sort((a, b) => nearest(b) - nearest(a))[0] ?? '#ffffff';
+    taken.push(color);
+    return color;
+  };
+  ofPlayer = own.map((color, player) => (color && own.indexOf(color) === player ? color : free()));
   ofScript = scripts;
   lastPaints.length = 0;
 }

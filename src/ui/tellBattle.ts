@@ -215,14 +215,14 @@ export function tellBattle(ctx: GameContext): void {
   watchWorms(ctx, sayWhere);
   EventBus.on('worm:flight', ({ owner, count }) => { if (owner === PLAYER) say(`${count} ${count > 1 ? 'units take' : 'unit takes'} cover from a worm`, WARN); });
   EventBus.on('storm:began', ({ x, z }) => {
-    sayWhere('Sandstorm', { x, z }, { weight: 'warning', key: 'storm' });
+    sayWhere('Sandstorm', { x, z }, { weight: 'warning', sign: 'storm', key: 'storm' });
     minimapRenderer.flashPing(x, z, '#ffc65a');
     ctx.pushGameEvent(x, z, 'storm');
   });
   EventBus.on('storm:ended', () => say('The sandstorm is over'));
-  EventBus.on('bloom:warning', ({ x, z }) => { if (isSeen(x, z)) sayWhere('The ground swells', { x, z }, { weight: 'news', key: 'spice' }); });
+  EventBus.on('bloom:warning', ({ x, z }) => { if (isSeen(x, z)) sayWhere('The ground swells', { x, z }, { weight: 'news', sign: 'coin', key: 'spice' }); });
   EventBus.on('bloom:eruption', ({ x, z }) => {
-    sayWhere('New spice', { x, z }, { weight: 'news', key: 'spice' });
+    sayWhere('New spice', { x, z }, { weight: 'news', sign: 'coin', key: 'spice' });
     minimapRenderer.flashPing(x, z, '#ffc65a');
   });
   EventBus.on('spice:cashFallback', ({ amount }) => {

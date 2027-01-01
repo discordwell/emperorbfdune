@@ -1,6 +1,7 @@
 /** The places that a mission points at, for as long as the player is shown them. What moves (a convoy, a patrol) is followed. */
 import type { GameContext } from '../core/GameContext';
 import { Health, Owner, Position, unitQuery } from '../core/ECS';
+import { spotOf } from './goals/Look';
 import { HOSTILE, PLAYER } from '../simulation/Diplomacy';
 import { TILE_SIZE } from '../utils/MathUtils';
 
@@ -22,6 +23,8 @@ const MOST = 3;
 export function pointAt(ctx: GameContext, at: { x: number; z: number }): void {
   // Nobody is left of the side whose place was asked for
   if (at.x <= 0 && at.z <= 0) return;
+  // A goal has its own mark, which goes along with whoever is meant: an arrow stayed where the Duke had stood
+  if (ctx.mission?.goals.marks.some(({ target }) => { const { x, z } = spotOf(target); return Math.hypot(x - at.x, z - at.z) < TILE_SIZE; })) return;
   const meant = [...unitQuery(ctx.game.getWorld())].find(eid => isStranger(ctx, Owner.playerId[eid]) && Health.current[eid] > 0
     && Math.hypot(Position.x[eid] - at.x, Position.z[eid] - at.z) < TILE_SIZE);
   ctx.report.pointAt({ x: at.x, z: at.z, side: meant === undefined ? null : Owner.playerId[meant], until: ctx.game.getTickCount() + SHOWN_STEPS });

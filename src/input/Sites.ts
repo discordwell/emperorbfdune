@@ -57,19 +57,22 @@ export class Sites {
 
   private readonly nameOf: (building: number) => string | undefined;
 
-  /** The place nearest to where the pointer wants the first tile (in parts of tiles), rather one that shuts nobody in. */
-  nearest(x: number, z: number, reach: number): Site | null {
+  /** The place nearest to where the pointer wants the first tile (in parts of tiles) among those that are good, rather one that shuts nobody in. */
+  nearest(x: number, z: number, reach: number, isGood: (tile: Tile) => boolean = () => true): Site | null {
     const near: { tile: Tile; far: number }[] = [];
     for (const tile of this.all) {
       const far = Math.hypot(tile.tx - x, tile.tz - z);
       if (far <= reach) near.push({ tile, far });
     }
     near.sort((a, b) => a.far - b.far);
-    for (const { tile, far } of near) {
-      if (far > near[0].far + DETOUR) break;
-      if (!this.shutsIn(tile)) return { ...tile, shutsIn: false };
+    let first: { tile: Tile; far: number } | null = null;
+    for (const one of near) {
+      if (first && one.far > first.far + DETOUR) break;
+      if (!isGood(one.tile)) continue;
+      if (!this.shutsIn(one.tile)) return { ...one.tile, shutsIn: false };
+      first ??= one;
     }
-    return near.length > 0 ? { ...near[0].tile, shutsIn: true } : null;
+    return first && { ...first.tile, shutsIn: true };
   }
 
   /** What is in the way when its first tile lies here */
@@ -116,16 +119,21 @@ export class Sites {
     return tiles;
   }
 
-  /** Rocks in and around the base that look like the ground beside them, but nothing is built on them */
+  /** Rocks in and around the base that look like the ground beside them, but nothing is built on them. Not the foot of a cliff: there red squares lay strewn over the sand. */
   rocks(): Tile[] {
     const tiles: Tile[] = [];
     for (let tz = this.z0; tz < this.z0 + this.h; tz++) {
       for (let tx = this.x0; tx < this.x0 + this.w; tx++) {
         const ground = this.terrain.getTerrainType(tx, tz);
-        if ((ground === TerrainType.InfantryRock || ground === TerrainType.NBRock) && this.ownWithin(tx, tz, 1, 1, ROCKS_SHOWN)) tiles.push({ tx, tz });
+        if ((ground === TerrainType.InfantryRock || ground === TerrainType.NBRock) && this.ownWithin(tx, tz, 1, 1, ROCKS_SHOWN) && !this.isBySand(tx, tz)) tiles.push({ tx, tz });
       }
     }
     return tiles;
+  }
+
+  private isBySand(tx: number, tz: number): boolean {
+    for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) if (this.terrain.isSand(tx + dx, tz + dz)) return true;
+    return false;
   }
 
   private frame(): boolean {
@@ -214,7 +222,7 @@ export class Sites {
     return squares;
   }
 
-  private shutsIn(tile: Tile): boolean {
+  shutsIn(tile: Tile): boolean {
     if (this.open.length === 0) return false;
     const key = tile.tz * 65536 + tile.tx;
     let shut = this.shut.get(key);

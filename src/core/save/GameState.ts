@@ -11,12 +11,13 @@ import { OPENINGS } from '../../ai/Openings';
 import { Roster } from '../../ai/Roster';
 import { Settlers } from '../../ai/Settlers';
 import { Sight } from '../../ai/Sight';
-import { SKILLS } from '../../ai/Skill';
+import { SKILLS, SKIRMISH_NORMAL } from '../../ai/Skill';
 import { Specials } from '../../ai/Specials';
 import { BattleEnd } from '../../campaign/BattleEnd';
 import { ComputerSide } from '../../campaign/ComputerSide';
 import { FirstMission } from '../../campaign/FirstMission';
 import { Classroom } from '../../campaign/LessonSteps';
+import { MissionGoals } from '../../campaign/goals/MissionGoals';
 import { NoWayBack } from '../../campaign/NoWayBack';
 import { Reinforcements } from '../../campaign/Reinforcements';
 import { Retreat } from '../../campaign/Retreat';
@@ -76,7 +77,7 @@ const FIELDS: Record<keyof GameContext, Kind> = {
 const CLASSES = {
   Navigation, AttackRuns, Fighters, Nearby, CombatSight, Shots, Damage, Spice, Refineries, Carryalls, Starport,
   Mind, Army, Economy, Ways, Hands, Roster, Settlers, Sight, Specials,
-  BattleEnd, ComputerSide, FirstMission, NoWayBack, Teacher, Classroom, Reinforcements, Retreat, ScriptCamera, ScriptEvents, ScriptObjects, ScriptState, Vector3,
+  BattleEnd, ComputerSide, FirstMission, MissionGoals, NoWayBack, Teacher, Classroom, Reinforcements, Retreat, ScriptCamera, ScriptEvents, ScriptObjects, ScriptState, Vector3,
 };
 
 const fields = Object.entries(FIELDS) as [keyof GameContext, Kind][];
@@ -97,7 +98,7 @@ export function dataOf(ctx: GameContext): Record<string, object | null> {
   const { loadouts, bombs, pools } = ctx.combatSystem.arsenal;
   return {
     ...Object.fromEntries(fields.filter(([, kind]) => kind === 'data').map(([name]) => [name, ctx[name] as object | null])),
-    loadouts, bombs, pools, kinds: bookOf(ctx).kinds, openings: OPENINGS, skills: SKILLS,
+    loadouts, bombs, pools, kinds: bookOf(ctx).kinds, openings: OPENINGS, skills: SKILLS, skirmishNormal: SKIRMISH_NORMAL,
   };
 }
 

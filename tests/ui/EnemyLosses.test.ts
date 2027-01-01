@@ -3,13 +3,14 @@ import { addComponent, addEntity, createWorld } from 'bitecs';
 import { BuildingType, Health, Owner, Position, UnitType } from '../../src/core/ECS';
 import { EventBus } from '../../src/core/EventBus';
 import { VictorySystem } from '../../src/simulation/Victory';
+import { LESSON } from '../../src/campaign/Lesson';
 import { setupEnemyLosses } from '../../src/ui/EnemyLosses';
 import { getRealRules } from '../parity/rulesOracle';
 
 const BUILDINGS = ['HKConYard', 'HKBarracks', 'HKSmWindtrap'], UNITS = ['HKBuzzsaw', 'Harvester'];
 
 /** Two Harkonnen players, of whom the second loses everything; a skirmish, or a battle of the campaign with a script of its own or without */
-function battle(mission: { battle: { special: boolean } } | null = null) {
+function battle(mission: { battle: { special: boolean; script: string } } | null = null) {
   EventBus.clear();
   const world = createWorld(), said: string[] = [], typeRegistry = { buildingTypeNames: BUILDINGS, unitTypeNames: UNITS };
   const minimapRenderer = { alwaysShown: new Set<number>() };
@@ -69,15 +70,22 @@ describe('the end of an enemy', () => {
 
   // In the lesson one read "it was their last building" while a windtrap stood, and that had to fall too
   it('does not speak of the last building while a windtrap stands', () => {
-    for (const mission of [null, { battle: { special: false } }, { battle: { special: true } }]) {
+    for (const mission of [null, { battle: LESSON }]) {
       const b = battle(mission);
       const trap = b.put('HKSmWindtrap', 2);
       const said = b.fall(b.put('HKBarracks', 2)).join();
       expect(said).not.toContain('last building');
-      if (!mission?.battle.special) continue;
+      if (!mission) continue;
       expect(said).toContain('1 building left');
       expect(b.shown()).toEqual([trap]);
       expect(b.fall(trap).join()).toContain('the last building');
     }
+  });
+
+  it('is told once in a mission: its list of goals counts what is left', () => {
+    const b = battle({ battle: { special: true, script: 'HHK Heighliner Mission' } });
+    b.put('HKConYard', 2);
+    expect(b.fall(b.put('HKBarracks', 2))).toEqual(['Harkonnen 2: Barracks destroyed']);
+    expect(b.shown()).toEqual([]);
   });
 });

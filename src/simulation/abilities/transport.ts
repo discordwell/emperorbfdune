@@ -28,7 +28,8 @@ export function board(ctx: GameContext, men: readonly number[], carrier: number)
 
 export function updateBoarding(ctx: GameContext): void {
   for (const [man, { eid: carrier }] of ctx.specials.boarding) {
-    if (!canBoard(ctx, man, carrier) || ctx.combatSystem.wasSentAway(man)) { ctx.specials.boarding.delete(man); continue; }
+    // Sent away, or onto a building or an enemy: five saboteurs climbed in who should have blown up a yard
+    if (!canBoard(ctx, man, carrier) || ctx.combatSystem.wasSentAway(man) || AttackTarget.active[man] === 1) { ctx.specials.boarding.delete(man); continue; }
     if (!ctx.combatSystem.approach(man, carrier, TOUCH)) continue;
     ctx.specials.boarding.delete(man);
     putInside(ctx, man, carrier);

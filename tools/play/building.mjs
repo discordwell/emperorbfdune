@@ -28,7 +28,7 @@ check('right click lays it aside, it is not lost', (await shelf()).length === 1 
 await p.keyboard.press('b'); await wait(50);
 await T(() => ctx.scene.snapTo(ctx.scene.cameraTarget.x - 70, ctx.scene.cameraTarget.z)); await wait(80);
 await p.mouse.move(500, 300); await wait(150); await p.mouse.click(500, 300); await wait(60); await shot(p, 'place-far');
-check('too far away it says so and stays in the hand', /too far from your base/.test(await label()) && await inHand() === 'ATBarracks' && await count('ATBarracks') === had, await label());
+check('too far away it says so and stays in the hand', /too far from your base/i.test(await T(() => document.getElementById('tooltip').textContent)) && await inHand() === 'ATBarracks' && await count('ATBarracks') === had, await T(() => document.getElementById('tooltip').textContent));
 await T(() => ctx.scene.snapTo(ctx.scene.cameraTarget.x + 70, ctx.scene.cameraTarget.z)); await wait(80);
 
 // Where it cannot stand a click is for the unit

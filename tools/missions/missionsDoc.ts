@@ -1,7 +1,8 @@
-/** Writes docs/MISSIONS.md from tables: one played by the robot, one with an idle player, and two samples of a slow one. */
+/** Writes docs/MISSIONS.md from a table played by the robot, and one with an idle player when there is one. */
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { battleOf } from '../../src/campaign/SingleMission';
+import { battleOf, isStory } from '../../src/campaign/SingleMission';
+import { isLesson } from '../../src/campaign/Lesson';
 import type { Report } from './code/play';
 
 const SHORT = 4;
@@ -26,29 +27,31 @@ function remark(r: Report): string {
   return [r.outcome === 'won' && r.minutes < SHORT ? 'short' : '', all > 1 && heard <= 1 ? `story: ${heard} of ${all} lines heard` : ''].filter(Boolean).join('; ');
 }
 
-export function writeMissionsDoc(file: string, { played, idle, slowEasy, slowNormal }: Record<'played' | 'idle' | 'slowEasy' | 'slowNormal', Report[]>): void {
-  const idleBy = new Map(idle.map(r => [r.mission, r]));
-  const times = played.filter(r => r.outcome === 'won').map(r => r.minutes).sort((a, b) => a - b);
-  const middle = (at: number) => times[Math.floor(times.length * at)]?.toFixed(0) ?? '-';
-  const defences = idle.filter(r => !battleOf(r.mission).playerAttacks);
-  const rows = played.map(r => `| ${r.mission} | ${battleOf(r.mission).mapId} | ${won(r)} | ${lostWhenIdle(idleBy.get(r.mission))} | ${r.objectiveMet ? 'yes' : ''} | ${remark(r)} |`);
-  const line = (name: string, list: Report[]) => `| ${name} | ${[1, 2, 3].map(chapter => share(inChapter(list, chapter))).join(' | ')} | ${share(list)} |`;
-  writeFileSync(file, `# The missions for the territories
+export function writeMissionsDoc(file: string, all: Report[], idle: Report[] | null): void {
+  const stories = all.filter(r => isStory(r.mission) && !isLesson(battleOf(r.mission))), played = all.filter(r => !isStory(r.mission));
+  const idleBy = new Map(idle?.map(r => [r.mission, r])), columns = ['Mission', 'Map', 'Won after', ...idle ? ['Lost when idle'] : [], 'Goal met', 'Remark'];
+  const row = (cells: string[]) => `| ${cells.join(' | ')} |`, head = `${row(columns)}\n|${'---|'.repeat(columns.length)}`;
+  const line = (r: Report) => row([r.mission, battleOf(r.mission).mapId, won(r), ...idle ? [lostWhenIdle(idleBy.get(r.mission))] : [], r.objectiveMet ? 'yes' : '', remark(r)]);
+  const times = played.filter(r => r.outcome === 'won').map(r => r.minutes).sort((a, b) => a - b), middle = (at: number) => times[Math.floor(times.length * at)]?.toFixed(0) ?? '-';
+  const lost = (list: Report[]) => `${list.filter(r => r.outcome === 'lost').length} of ${list.length}`, lands = idle?.filter(r => !isStory(r.mission));
+  writeFileSync(file, `# The missions
 
-Written by \`tools/missions/table.ts --markdown\`; do not edit. One game of each mission, so a single result may be luck.
+Written by \`tools/missions/table.ts --markdown\`; do not edit. One game of each mission on normal, so a single result may be luck.
 
-| Won | Chapter 1 | Chapter 2 | Chapter 3 | All |
-|---|---|---|---|---|
-${line('The robot, normal', played)}
-${line('A slow person, normal (sample)', slowNormal)}
-${line('A slow person, easy (sample)', slowEasy)}
+| Won by the robot | Chapter 1 | Chapter 2 | Chapter 3 | All | The story |
+|---|---|---|---|---|---|
+| | ${[1, 2, 3].map(chapter => share(inChapter(played, chapter))).join(' | ')} | ${share(played)} | ${share(stories)} |
 
 The robot plays with plain good sense and never sleeps; half of its wins come between minute ${middle(0.25)} and ${middle(0.75)}.
-The slow person (\`--slow\`) has his barracks at about minute 4, his factory at 8 and his first tank at 9, and builds before he attacks.
-A player who gives no orders at all loses ${defences.filter(r => r.outcome === 'lost').length} of ${defences.length} defences and ${idle.filter(r => r.outcome === 'lost').length} of ${idle.length} missions in all within an hour.
+${lands ? `A player who gives no orders at all loses ${lost(lands.filter(r => !battleOf(r.mission).playerAttacks))} defences and ${lost(lands)} missions in all within an hour.\n` : ''}
+## The missions of the story
 
-| Mission | Map | Won after | Lost when idle | Goal met | Remark |
-|---|---|---|---|---|---|
-${rows.join('\n')}
+${head}
+${stories.map(line).join('\n')}
+
+## The missions for the territories
+
+${head}
+${played.map(line).join('\n')}
 `);
 }

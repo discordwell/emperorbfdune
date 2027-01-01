@@ -8,7 +8,7 @@ import { goBack, topPage } from '../ui/menuScreen';
 import { readSettings } from '../ui/Options';
 import { PauseMenu } from '../ui/PauseMenu';
 import { EventList } from './EventList';
-import { helpText, listenToKeys } from './Keys';
+import { helpText, listenToKeys, toBase } from './Keys';
 import { MinimapControls } from './MinimapControls';
 import { MouseControls } from './MouseControls';
 import { TouchControls } from './TouchControls';
@@ -28,7 +28,7 @@ export function connectInput(ctx: GameContext, withMenu: (openMenu: () => void) 
   game.addRenderSystem(new MouseControls(canvas, selectionManager, commandManager, picker, input, buildingPlacement, new Hover(ctx)));
   game.addRenderSystem(buildingPlacement);
   game.addRenderSystem(new TouchControls(canvas, selectionManager, commandManager, picker, input, buildingPlacement));
-  new MinimapControls(document.getElementById('minimap-canvas') as HTMLCanvasElement, minimapRenderer, scene, commandManager);
+  new MinimapControls(document.getElementById('minimap-canvas') as HTMLCanvasElement, minimapRenderer, scene, commandManager, () => toBase(ctx));
 
   const circle = new GroundRing(scene.scene, (x, z) => terrain.getHeightAt(x, z), 0xff6a4a);
   game.addRenderSystem({

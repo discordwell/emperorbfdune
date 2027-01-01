@@ -5,7 +5,7 @@ export { destroyAll, isBeaten } from '../../../src/campaign/BattleEnd';
 export { place, unitsWorth } from '../../../src/core/CampaignSpawn';
 export { EventBus } from '../../../src/core/EventBus';
 export * as ecs from '../../../src/core/ECS';
-export { footprintOf, originOf, turnsOf, SOLID } from '../../../src/simulation/BuildingGrid';
+export { footprintOf, originOf, turnsOf, APRON, SOLID } from '../../../src/simulation/BuildingGrid';
 export { canWorkOn } from '../../../src/simulation/abilities';
 export { intentOf } from '../../../src/input/Intent';
 export { scriptPoint } from '../../../src/campaign/scripting/tok/ScriptPlaces';

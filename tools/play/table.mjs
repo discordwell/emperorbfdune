@@ -241,6 +241,8 @@ function standStill() {
       out.push(`others in sight: ${others.slice(0, 50).map(eid => `side ${Owner.playerId[eid]}${ctx.diplomacy.isEnemy(0, Owner.playerId[eid]) ? '' : ' (no enemy)'} ${line(eid)}`).join('; ') || 'none'}`);
       const remembered = ctx.remembered?.outOfSight?.() ?? [];
       if (remembered.length) out.push(`remembered: ${remembered.slice(0, 30).map(({ seen: it }) => `side ${it.owner} ${it.type} at ${round(it.x)},${round(it.z)}`).join('; ')}`);
+      const goals = [...document.querySelectorAll('#goals .goal')].filter(goal => goal.checkVisibility()).map(goal => `${goal.classList.contains('done') ? 'done: ' : ''}${shownText(goal)}`);
+      if (goals.length) out.push(`to do: ${goals.join('; ')}`);
       const selected = ctx.selectionManager.getSelectedEntities();
       out.push(`selected: ${selected.join(' ') || 'nothing'}; panel: ${shownText(document.getElementById('selection-info')) || '-'}`);
       const mode = shownText(document.getElementById('command-mode'));

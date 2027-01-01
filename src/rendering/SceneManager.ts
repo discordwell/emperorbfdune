@@ -29,6 +29,8 @@ const SWOOP_DISTANCE = USUAL_DISTANCE / 0.35, SWOOP_TURN = radians(45), SWOOP_SE
 const EDGE = 12;
 /** World units over the ground within which things throw their shadow into the picture. */
 const TALLEST = 14;
+/** No ground is higher, and lines of sight flatter than this (direction.y) meet none. */
+const HIGHEST = 40, FLATTEST = -0.02;
 
 /** The original's lens: 45 degrees across a screen of 4:3. Wider screens see more at the sides, upright ones a little more above and below. */
 export function setLens(camera: THREE.PerspectiveCamera, aspect: number): void {
@@ -67,6 +69,8 @@ export class SceneManager implements RenderSystem {
   private panTarget: THREE.Vector3 | null = null;
   /** On its way back to north up */
   private isTurningBack = false;
+  /** A place in the world that stays under a point of the window until the view has come to rest */
+  private held: { place: THREE.Vector3; x: number; y: number } | null = null;
   private shakeStrength = 0;
   /** Right and lower end of the free picture, -1 to 1. */
   private readonly free = new THREE.Vector2(1, 1);
@@ -136,7 +140,7 @@ export class SceneManager implements RenderSystem {
 
   /** Radians between the view and north up; the opening swoop does not count */
   offNorth(): number {
-    const turn = (this.swoop?.rotation ?? this.rotation) - USUAL_ROTATION, off = turn > Math.PI ? turn - TWO_PI : turn;
+    const turn = (this.swoop?.rotation ?? this.rotation) - USUAL_ROTATION, off = Math.atan2(Math.sin(turn), Math.cos(turn));
     return Math.abs(off) < 1e-6 ? 0 : off;
   }
 
@@ -171,7 +175,7 @@ export class SceneManager implements RenderSystem {
   /** Puts this part of the ground into the free picture, as large as it fits. */
   showArea(area: THREE.Box3): void {
     this.fitFreePicture();
-    this.panTarget = null;
+    this.panTarget = this.held = null;
     area.getCenter(this.cameraTarget);
     [this.cameraTarget.x, this.cameraTarget.z] = this.offTheEdge(this.cameraTarget.x, this.cameraTarget.z);
     const point = new THREE.Vector3();
@@ -218,9 +222,7 @@ export class SceneManager implements RenderSystem {
       if (Math.hypot(this.panTarget.x - this.cameraTarget.x, this.panTarget.z - this.cameraTarget.z) < 0.3) this.panTarget = null;
     }
     this.followSwoop(seconds);
-    const ground = Math.max(0, this.groundHeight(this.cameraTarget.x, this.cameraTarget.z));
-    this.cameraTarget.y += (ground - this.cameraTarget.y) * (1 - Math.exp(-4 * seconds));
-    this.updateCameraPosition();
+    this.updateCameraPosition(1 - Math.exp(-4 * seconds));
     if (this.shakeStrength > 0.01) {
       const s = this.shakeStrength;
       this.camera.position.add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(s));
@@ -318,6 +320,7 @@ export class SceneManager implements RenderSystem {
   panTo(x: number, z: number): void {
     const { x: dx, z: dz } = this.besideThePanel();
     const [cx, cz] = this.clampToMap(x + dx, z + dz);
+    this.held = null;
     this.panTarget = new THREE.Vector3(cx, 0, cz);
   }
 
@@ -342,7 +345,7 @@ export class SceneManager implements RenderSystem {
   }
 
   snapTo(x: number, z: number): void {
-    this.panTarget = null;
+    this.panTarget = this.held = null;
     [x, z] = this.offTheEdge(x, z);
     this.cameraTarget.set(x, Math.max(0, this.groundHeight(x, z)), z);
     this.updateCameraPosition();
@@ -356,7 +359,7 @@ export class SceneManager implements RenderSystem {
 
   /** Moves the view by a distance in the world. */
   moveCamera(dx: number, dz: number): void {
-    this.panTarget = null;
+    this.panTarget = this.held = null;
     [this.cameraTarget.x, this.cameraTarget.z] = this.clampToMap(this.cameraTarget.x + dx, this.cameraTarget.z + dz);
     this.updateCameraPosition();
   }
@@ -385,20 +388,31 @@ export class SceneManager implements RenderSystem {
     this.updateCameraPosition();
   }
 
+  /** Moves the view until this place lies under this point of the window. There it stays while the view zooms, turns, and rises or sinks with the ground. */
+  hold(place: THREE.Vector3, screenX: number, screenY: number): void {
+    this.panTarget = null;
+    this.held = { place, x: screenX, y: screenY };
+    this.updateCameraPosition();
+  }
+
   isPanning(): boolean { return this.panTarget !== null; }
 
   /** The point on the ground under a point of the screen. */
   screenToWorld(screenX: number, screenY: number): THREE.Vector3 | null {
     this.aim(screenX, screenY);
     const { origin, direction } = this.raycaster.ray;
-    if (direction.y > -0.02) return null;
-    // Down the ray in steps of half a tile until it is under the ground, then the middle between the last two again and again
+    return direction.y > FLATTEST ? null : this.meetGround(origin, direction, Math.max(0, (origin.y - HIGHEST) / -direction.y));
+  }
+
+  /** Where a line that goes down meets the ground first */
+  private meetGround(origin: THREE.Vector3, direction: THREE.Vector3, start: number): THREE.Vector3 {
+    // In steps of half a tile until it is under the ground, then the middle between the last two again and again
     const at = new THREE.Vector3();
     const over = (far: number): boolean => {
       at.copy(direction).multiplyScalar(far).add(origin);
       return at.y > this.groundHeight(at.x, at.z);
     };
-    let near = Math.max(0, (origin.y - 40) / -direction.y), far = near;
+    let near = start, far = near;
     const end = (origin.y + 10) / -direction.y;
     while (far < end && over(far)) { near = far; far += 1; }
     for (let i = 0; i < 8; i++) {
@@ -416,8 +430,28 @@ export class SceneManager implements RenderSystem {
 
   shake(strength: number): void { this.shakeStrength = Math.max(this.shakeStrength, strength); }
 
-  updateCameraPosition(): void {
-    placeCamera(this.camera, this.cameraTarget, this.distance, this.rotation, this.tilt);
+  /** `settling`: the share of its way up or down to the ground that the middle of the view goes now. */
+  updateCameraPosition(settling = 0): void {
+    const middle = this.cameraTarget;
+    if (this.held) this.followHeld(settling);
+    else if (settling > 0) middle.y += (Math.max(0, this.groundHeight(middle.x, middle.z)) - middle.y) * settling;
+    placeCamera(this.camera, middle, this.distance, this.rotation, this.tilt);
+  }
+
+  /** The view moves along the line of sight through the held place only, so that this does not move in the picture. */
+  private followHeld(settling: number): void {
+    const { place, x, y } = this.held!, middle = this.cameraTarget;
+    placeCamera(this.camera, middle, this.distance, this.rotation, this.tilt);
+    const { origin, direction } = this.aim(x, y);
+    if (direction.y > FLATTEST) { this.held = null; return; }
+    const along = direction.clone().divideScalar(direction.y);
+    const wanted = place.clone().addScaledVector(along, origin.y - place.y).sub(origin).add(middle);
+    const rest = Math.max(0, this.meetGround(wanted, direction, (wanted.y - HIGHEST) / -direction.y).y);
+    wanted.addScaledVector(along, (rest - wanted.y) * settling);
+    const [cx, cz] = this.clampToMap(wanted.x, wanted.z);
+    // At rest: on the ground, and nothing turns the view any more
+    if (settling > 0 && Math.abs(rest - wanted.y) < 0.002 && Math.hypot(cx - middle.x, cz - middle.z) < 0.002) this.held = null;
+    middle.set(cx, wanted.y, cz);
   }
 
   private onResize = (): void => {

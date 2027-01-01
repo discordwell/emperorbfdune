@@ -84,7 +84,8 @@ export class PIPRenderer {
       const box = document.getElementById(id)?.getBoundingClientRect();
       return box && box.width > 0 ? box : null;
     };
-    const column = of('sidebar'), radar = of('minimap-container');
+    // Without a base the list is away, and the rest of the column is not
+    const column = of('hud'), radar = of('minimap-container');
     let right = MARGIN * 2, top = MARGIN, width = WIDTH;
     if (column && column.left > innerWidth / 3) {
       right += innerWidth - Math.min(...['sidebar', 'grid', 'minimap-container', 'purse', 'power-status', 'clock'].map(id => of(id)?.left ?? Infinity).filter(left => left > innerWidth / 3));

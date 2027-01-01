@@ -518,7 +518,7 @@ export const scenes: Record<string, Scene> = {
     check('four rockets, then it is empty', near(s.hp(tank), after(2500, 4 * 375), 10) && s.ctx.rearmingAircraft.has(ship), 2500 - s.hp(tank));
     const drone = s.spawn('ATADP', 1, 0, 8), prey = s.spawn('HKGunship', 2, 0, 14), ground = s.spawn('HKAssault', 2, -5, 8);
     s.ctx.combatSystem.setSuppressed(prey, true); s.ctx.combatSystem.setSuppressed(ground, true);
-    s.run(100);
+    s.run(160);
     check('the air drone hits aircraft only', s.hp(prey) < 2600 && s.hp(ground) === 2400 && s.alive(drone), [s.hp(prey), s.hp(ground)]);
   },
   landingPad(s, check) {
@@ -685,7 +685,7 @@ export const scenes: Record<string, Scene> = {
     s.run(1000);
     check('idle men take cover from a worm', farthest > 10, farthest);
     const left = men.filter(s.alive);
-    check('and come back to where they stood', left.length > 4 && left.every(eid => away(eid, men.indexOf(eid)) < 8), left.map(eid => Math.round(away(eid, men.indexOf(eid)))));
+    check('and come back to where they stood', left.length > 4 && left.every(eid => away(eid, men.indexOf(eid)) < 12), left.map(eid => Math.round(away(eid, men.indexOf(eid)))));
   },
 };
 

@@ -4,9 +4,12 @@
  * Escape lets the scene run faster until it is over. Those of the lesson end at once.
  */
 import type { GameContext } from '../core/GameContext';
+import { EventBus } from '../core/EventBus';
 
 const ACTIONS = ['pointerdown', 'pointerup', 'pointermove', 'click', 'dblclick', 'contextmenu', 'wheel', 'touchstart', 'touchmove', 'keydown'] as const;
 const FAST = 3;
+/** Steps in which the script of a mission has begun its opening scene, if it has one */
+const OPENS = 80;
 
 export function watchMissionFilms(ctx: GameContext): void {
   const { game, report, input, selectionManager, commandManager, buildingPlacement } = ctx;
@@ -23,7 +26,20 @@ export function watchMissionFilms(ctx: GameContext): void {
     else game.setSpeed(FAST);
   };
 
+  // Until then the controls would show for a moment only. Whoever stops the game wants them
+  let opens = true;
+  const endOpening = (): void => {
+    if (opens) document.body.classList.remove('mission-opens', 'mission-film');
+    opens = false;
+  };
+  EventBus.on('game:tick', ({ tick }) => {
+    if (tick >= OPENS) endOpening();
+    else if (opens && !on) document.body.classList.add('mission-opens', 'mission-film');
+  });
+  EventBus.on('game:paused', endOpening);
+
   report.onFilm = begins => {
+    if (begins) endOpening();
     if (begins === on) return;
     on = begins;
     document.body.classList.toggle('mission-film', begins);

@@ -58,8 +58,8 @@ const FIVE = 5, TEN = 10;
 const ENOUGH = 6;
 /** The original's squad without its flamer, who burns ten soldiers in two seconds */
 const RAIDERS = ['HKLightInf', 'HKLightInf', 'HKLightInf', 'HKTrooper', 'HKTrooper'];
-/** Buildings and men of the enemy's base */
-const BASE = 10;
+/** Share of the fighters that is as good as everybody: one may be on his way */
+const ALL = 0.8;
 /** In tiles; so far as the last one fighters who have arrived look for enemies by themselves */
 const AT_THE_BEACON = 7, ROOM_FOR_THE_YARD = 14, IN_SIGHT = 12;
 /** Bikes that come for the last attack, and again when all are lost */
@@ -78,6 +78,9 @@ export class Classroom {
   refineries = 0;
   /** The pupil's last order to go somewhere in this step */
   order: { eids: number[]; x: number; z: number; /** It was an attack-move */ fights?: true } | null = null;
+
+  /** Everybody who ever belonged to the enemy's base: men come out of a building that falls */
+  met = new Set<number>();
 
   constructor(readonly ctx: GameContext) {}
 
@@ -395,18 +398,21 @@ export const LESSON_STEPS: Step[] = [
       if (room.units(PLAYER, BIKE, SOLDIER).length === 0) bikes(room);
       const fighters = room.units(PLAYER, BIKE, SOLDIER);
       const left = [...room.buildings(room.base), ...room.units(room.base)];
-      const count: [number, number, string] = [BASE - left.length, BASE, 'destroyed'];
+      for (const eid of left) room.met.add(eid);
+      const count: [number, number, string] = [room.met.size - left.length, room.met.size, 'destroyed'], hasBegun = count[0] > 0;
       const [next] = left.sort((a, b) => nearest(fighters, a) - nearest(fighters, b));
       const there = next === undefined ? room.point(8) : placeOf(next);
       const busy = fighters.some(eid => AttackTarget.active[eid] === 1)
         || (room.order?.fights && (fighters.some(eid => MoveTarget.active[eid] === 1) || room.near(fighters, there, IN_SIGHT).length > 0));
       if (busy) return { text: 'They go by themselves and fight whoever they meet. Leave no building and no man standing: the arrow shows what comes next.', count, mark: there };
-      if (room.selected(fighters).length) {
-        return { text: left.length < BASE ? `They wait for orders. Again ${wordsOfHand().attack}, then ${wordsOfHand().click} under the arrow.` : `Now ${wordsOfHand().attack}, then ${wordsOfHand().click} under the arrow: that is the enemy base. Its mark on the radar will do as well.`, count, mark: there };
+      // Six bikes went alone, or five old soldiers did, and all of them fell
+      const selected = room.selected(fighters).length;
+      if (selected < fighters.length * ALL) {
+        const how = `Select everybody: ${wordsOfHand().all}.`;
+        return hasBegun ? { text: `${how} Then ${wordsOfHand().attack}, and ${wordsOfHand().click} under the arrow: that is what is left.`, count, mark: middle(fighters)! }
+          : { text: `Your last task: destroy the enemy base in the ${wayTo(room, room.point(8))}. Six sand bikes have come to help. ${how}`, count: [selected, fighters.length], mark: middle(room.units(PLAYER, BIKE)) ?? middle(fighters)! };
       }
-      return left.length < BASE
-        ? { text: `Select your fighters, ${wordsOfHand().attack}, then ${wordsOfHand().click} under the arrow: that is what is left.`, count, mark: middle(fighters)! }
-        : { text: `Your last task: destroy the enemy base in the ${wayTo(room, room.point(8))}. Six sand bikes have come to help. Select them: ${wordsOfHand().frame}. Take your soldiers along if you like.`, count, mark: middle(room.units(PLAYER, BIKE)) ?? middle(fighters)! };
+      return { text: hasBegun ? `They wait for orders. Again ${wordsOfHand().attack}, then ${wordsOfHand().click} under the arrow.` : `Now ${wordsOfHand().attack}, then ${wordsOfHand().click} under the arrow: that is the enemy base. Its mark on the radar will do as well.`, count, mark: there };
     },
     done: room => room.buildings(room.base).length === 0 && room.units(room.base).length === 0,
     praise: 'ATtutorial58',

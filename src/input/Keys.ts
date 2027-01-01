@@ -4,6 +4,7 @@ import { aimPalaceWeapon } from '../ui/PalaceWeapon';
 import { baseOf } from './BaseControls';
 import type { EventList } from './EventList';
 import { ATTACK_ON_THE_WAY } from './Intent';
+import { pressedAt } from './SelectionManager';
 
 type Group = 'Orders' | 'Choosing units' | 'Building' | 'View' | 'Game';
 
@@ -48,8 +49,8 @@ const KEYS: Key[] = [
   {
     group: 'Choosing units', on: 't', help: ['T', 'This kind on the screen; twice: everywhere'],
     run: ({ ctx }) => {
-      const isTwice = performance.now() - lastKind < 500;
-      lastKind = performance.now();
+      const now = pressedAt(), isTwice = now - lastKind < 500;
+      lastKind = now;
       ctx.selectionManager.selectKind(ctx.selectionManager.getSelectedEntities(), isTwice);
     },
   },
@@ -115,7 +116,7 @@ function changeSpeed(ctx: GameContext, step: number): void {
   ctx.game.setSpeed(speed);
 }
 
-function toBase(ctx: GameContext): void {
+export function toBase(ctx: GameContext): void {
   const at = baseOf(ctx);
   if (at) ctx.scene.panTo(at.x, at.z);
 }
@@ -134,13 +135,17 @@ const TOUCH_ROWS: Row[] = [
   ['Choosing units', 'Tap twice', 'All of its kind on the screen'],
   ['Choosing units', 'Hold, then drag', 'All in the box'],
   ['Choosing units', 'Hold on a unit', 'Add it or take it out'],
+  ['Choosing units', 'The three men', 'The whole army; twice: go there'],
+  ['Choosing units', '+ Group', 'Gives the chosen a number; tap it: choose them, twice: go there'],
   ['Building', 'Tap a tab', 'Open or close its list'],
   ['Building', 'Tap a picture', 'Build one, or one more'],
   ['Building', 'Hold a picture', 'What it is; take one back'],
   ['Building', 'Tap the building', 'Place it; tap or drag elsewhere: move it there'],
+  ['Building', 'Tap one that stands', 'Repair, sell, and where its units go'],
   ['View', 'Drag', 'Move the map'],
   ['View', 'Two fingers', 'Zoom and turn'],
-  ['View', 'Tap a message', 'Look there'],
+  ['View', 'Tap a message or sign', 'Look there'],
+  ['View', 'Tap the radar', 'Look there; without an Outpost: to your base'],
 ];
 
 const mouseRows = (order: string): Row[] => [

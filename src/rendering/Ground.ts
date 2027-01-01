@@ -4,8 +4,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { openFile } from '../import/files';
 import { layWash, readWash, washParts } from '../import/formats/wash';
 import { fillHoles, openMapFile, openPicture } from './original/OriginalFiles';
-import { worldOf } from '../config/Worlds';
 import { handOver, pictureArray, takesDxt } from './original/Shelf';
+import { worldOf } from '../config/Worlds';
 import { SURROUNDINGS_GLSL, setGroundColor, setSoil, surroundings } from './Surroundings';
 
 /**
@@ -22,14 +22,17 @@ const THICKEST = 1.5;
 
 const vertexShader = /* glsl */ `
   attribute float layer;
-  attribute vec4 cell;
+  attribute vec3 cell;
+  attribute vec2 cliff;
   varying vec3 vWorld, vNormal, vPicture;
-  flat varying vec4 vCell;
+  varying vec2 vCliff;
+  flat varying vec3 vCell;
   void main() {
     vWorld = position;
     vNormal = normal;
     vPicture = vec3(uv, layer);
     vCell = cell;
+    vCliff = cliff;
     gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
   }
 `;
@@ -44,7 +47,8 @@ const fragmentShader = /* glsl */ `
   // dustbowl.ini and sea.ini: seconds of the two swings, and how far they go
   const vec4 DUST_BOWL = vec4(3.0, 4.0, 0.06, 0.06), SEA = vec4(2.0, 4.0, 0.03, 0.06);
   varying vec3 vWorld, vNormal, vPicture;
-  flat varying vec4 vCell; // the repetition of the picture that the triangle lies in, whether it lies in one only, and what it is of a cliff: 1 wall, 2 its upper part
+  flat varying vec3 vCell; // the repetition of the picture that the triangle lies in, and whether it lies in one only
+  varying vec2 vCliff; // how much of it is cliff, and how much of that its upper part
 
   void main() {
     vec2 dx = dFdx(vPicture.xy), dy = dFdy(vPicture.xy);
@@ -67,12 +71,12 @@ const fragmentShader = /* glsl */ `
     vec3 normal = normalize(vNormal);
     float lit = isOriginal ? 1.0 - texture2D(bakedShade, map).r : max(dot(normal, sunDirection), 0.0);
 
-    if (vCell.w > 0.5) {
+    if (vCliff.x > 0.0) {
       // More than the original does: a cliff stands out from ground that one can drive on. Its upper edge is brighter, above all
       // on the side without sun, and its wall darker.
       float tilt = 1.0 - normal.y;
-      float edge = vCell.w > 1.5 ? smoothstep(0.01, 0.1, tilt) * (1.0 - smoothstep(0.2, 0.45, tilt)) : 0.0;
-      color.rgb *= 1.0 + 0.5 * edge * (1.15 - lit) - 0.3 * smoothstep(0.3, 0.7, tilt);
+      float edge = vCliff.y * smoothstep(0.01, 0.1, tilt) * (1.0 - smoothstep(0.2, 0.45, tilt));
+      color.rgb *= 1.0 + vCliff.x * (0.5 * edge * (1.15 - lit) - 0.3 * smoothstep(0.3, 0.7, tilt));
     }
     float open = lit > 0.02 ? sunlit(vWorld, normal) : 0.0;
     color.rgb *= lightUp(groundAmbient + groundSun * lit * open, vWorld, normal);
@@ -94,19 +98,53 @@ const fragmentShader = /* glsl */ `
   }
 `;
 
+type Corners = Pick<THREE.BufferAttribute, 'count' | 'getX' | 'getY' | 'getZ'>;
+
 /** For each corner of a triangle what the shader has in vCell. */
-function cellsOf({ attributes: { position, normal, uv } }: THREE.BufferGeometry, swing: number, isCliff: boolean): THREE.BufferAttribute {
-  const cells = new Float32Array(uv.count * 4);
+function cellsOf({ attributes: { uv } }: THREE.BufferGeometry, swing: number): THREE.BufferAttribute {
+  const cells = new Float32Array(uv.count * 3);
   for (let i = 0; i < uv.count; i += 3) {
     const corners = [i, i + 1, i + 2], u = corners.map(at => uv.getX(at)), v = corners.map(at => uv.getY(at));
     const x = Math.floor(Math.min(...u) + 0.01), y = Math.floor(Math.min(...v) + 0.01);
     const isInOne = Math.max(...u) <= x + 1.01 && Math.max(...v) <= y + 1.01;
-    // Where a cliff is flatter above than below it bends over from the plateau, else it runs out into the ground at its foot
-    const height = corners.reduce((sum, at) => sum + position.getY(at), 0) / 3;
-    const isUpper = corners.reduce((sum, at) => sum + (position.getY(at) - height) * normal.getY(at), 0) > 0;
-    for (const at of corners) cells.set([x, y, swing || Number(isInOne), isCliff ? isUpper ? 2 : 1 : 0], at * 4);
+    for (const at of corners) cells.set([x, y, swing || Number(isInOne)], at * 3);
   }
-  return new THREE.BufferAttribute(cells, 4);
+  return new THREE.BufferAttribute(cells, 3);
+}
+
+/** A triangle that leans so far is a slope and not a floor: 1 minus the height of its normal. */
+const LEANS = 0.03;
+
+/**
+ * For each corner of a triangle what the shader has in vCliff. All triangles that meet in a point have the same there, or one
+ * sees their edges: none where the slope goes on as something else, as beside a ramp, and the mean of what each is of the cliff.
+ */
+export function cliffsOf(position: Corners, normal: Corners, isCliff: (corner: number) => boolean): Float32Array {
+  const points = new Map<number, { uppers: number; count: number; isCliff: boolean }>();
+  const pointAt = (at: number): number => (Math.round(position.getX(at) * 16) * 16384 + Math.round(position.getZ(at) * 16)) * 16384 + Math.round(position.getY(at) * 16);
+  for (let i = 0; i < position.count; i += 3) if (isCliff(i)) {
+    const corners = [i, i + 1, i + 2], height = corners.reduce((sum, at) => sum + position.getY(at), 0) / 3;
+    // Where a cliff is flatter above than below it bends over from the plateau, else it runs out into the ground at its foot
+    const isUpper = corners.reduce((sum, at) => sum + (position.getY(at) - height) * normal.getY(at), 0) > 0;
+    for (const at of corners) {
+      const key = pointAt(at), point = points.get(key) ?? { uppers: 0, count: 0, isCliff: true };
+      point.uppers += Number(isUpper);
+      point.count++;
+      points.set(key, point);
+    }
+  }
+  const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], triangle = new THREE.Triangle(a, b, c), way = new THREE.Vector3();
+  for (let i = 0; i < position.count; i += 3) if (!isCliff(i)) {
+    [a, b, c].forEach((corner, k) => corner.set(position.getX(i + k), position.getY(i + k), position.getZ(i + k)));
+    if (1 - Math.abs(triangle.getNormal(way).y) <= LEANS) continue;
+    for (const at of [i, i + 1, i + 2]) { const point = points.get(pointAt(at)); if (point) point.isCliff = false; }
+  }
+  const cliffs = new Float32Array(position.count * 2);
+  for (let at = 0; at < position.count; at++) if (isCliff(at)) {
+    const point = points.get(pointAt(at))!;
+    cliffs.set([Number(point.isCliff), point.uppers / point.count], at * 2);
+  }
+  return cliffs;
 }
 
 /** The graphics card has the numbers now. */
@@ -204,7 +242,7 @@ export class Ground {
       this.loadSpicePicture(),
     ]);
     const parts: THREE.BufferGeometry[] = [];
-    const images: CanvasImageSource[] = [];
+    const images: CanvasImageSource[] = [], cliffs: boolean[] = [];
     gltf.scene.traverse(node => {
       if (!(node instanceof THREE.Mesh)) return;
       const material = node.material as THREE.MeshStandardMaterial;
@@ -212,7 +250,8 @@ export class Ground {
       if (!image) return;
       const geometry = (node.geometry as THREE.BufferGeometry).toNonIndexed();
       const swing = /^sea/i.test(material.name) ? -2 : /^dustbowl$/i.test(material.name) ? -1 : 0;
-      geometry.setAttribute('cell', cellsOf(geometry, swing, /cliff/i.test(material.name) && !/ramp/i.test(material.name)));
+      geometry.setAttribute('cell', cellsOf(geometry, swing));
+      cliffs.push(/cliff/i.test(material.name) && !/ramp/i.test(material.name));
       geometry.setAttribute('layer', new THREE.BufferAttribute(new Float32Array(geometry.attributes.position.count).fill(images.length), 1));
       parts.push(geometry);
       images.push(image);
@@ -238,7 +277,8 @@ export class Ground {
     pictures.needsUpdate = true;
     handOver(pictures);
 
-    const geometry = mergeGeometries(parts);
+    const geometry = mergeGeometries(parts), { position, normal, layer } = geometry.attributes as Record<string, THREE.BufferAttribute>;
+    geometry.setAttribute('cliff', new THREE.BufferAttribute(cliffsOf(position, normal, at => cliffs[layer.getX(at)]), 2));
     if (wash && shade) this.paint(wash, shade, width * PER_TILE, depth * PER_TILE, geometry, data);
     geometry.computeBoundingSphere();
     for (const attribute of Object.values(geometry.attributes)) (attribute as THREE.BufferAttribute).onUpload(forget);
@@ -290,7 +330,8 @@ export class Ground {
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geometry.setAttribute('layer', new THREE.Float32BufferAttribute(layers, 1));
-    geometry.setAttribute('cell', new THREE.Float32BufferAttribute(new Float32Array(positions.length / 3 * 4), 4));
+    geometry.setAttribute('cell', new THREE.Float32BufferAttribute(new Float32Array(positions.length), 3));
+    geometry.setAttribute('cliff', new THREE.Float32BufferAttribute(new Float32Array(positions.length / 3 * 2), 2));
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
     this.uniforms.isOriginal.value = false;

@@ -1,6 +1,6 @@
 /** What the chosen units can do on their own account, for the panel, the pointer's tip and the buttons for fingers. */
 import type { GameContext } from '../core/GameContext';
-import { Health, Owner } from '../core/ECS';
+import { Health, MoveTarget, Owner } from '../core/ECS';
 import { abilityOf, canUse, type AbilityId } from '../simulation/abilities';
 import type { GlyphName } from './glyphs';
 
@@ -78,7 +78,10 @@ export function statusOf(ctx: GameContext, eid: number): string {
   if (deviated && Owner.playerId[eid] !== deviated.owner) return `Under gas for ${seconds(ctx, deviated)}`;
   if (combatSystem.getEscortTarget(eid) !== undefined) return 'Follows and guards';
   if (commands.routeOf(eid)?.type === 'patrol') return 'On patrol';
-  return combatSystem.isAttackMove(eid) ? 'Attacks on the way' : '';
+  if (combatSystem.isAttackMove(eid)) return 'Attacks on the way';
+  if (combatSystem.fighters.hidden[eid]) return 'Hidden from the enemy';
+  // The red shield over its head says the same
+  return combatSystem.getGuardPosition(eid) && MoveTarget.active[eid] !== 1 ? 'Guards this place' : '';
 }
 
 function seconds(ctx: GameContext, end: { until: number } | undefined): string {

@@ -27,6 +27,13 @@ export function isSpiceKnown(terrain: Pick<GameContext['terrain'], 'getMapWidth'
   return false;
 }
 
+/** Whom of the player's units the ground hurts where they are now: as far as the rules reach, from the edge of the body on. */
+export function inPoison(ctx: GameContext, units: number[]): number[] {
+  const { commands, combatSystem: { damage } } = ctx, pools = ctx.groundSplats.filter(({ type, ownerPlayerId }) => type === 'fallout' || ownerPlayerId !== PLAYER);
+  const suffers = (eid: number, type: string): boolean => !commands.unitDef(eid)?.canFly && (type === 'fallout' || commands.unitDef(eid)?.infantry === true);
+  return pools.length === 0 ? [] : units.filter(eid => pools.some(({ x, z, type }) => suffers(eid, type) && damage.blastGap(x, z, eid) < poolRadius(ctx, type)));
+}
+
 /** How the player stands: lines that stay as long as something is wrong, each with what helps. A press on one leads there. */
 export function showStanding(ctx: GameContext): void {
   const { game, terrain, fogOfWar, scene, harvestSystem, productionSystem, selectionManager, gameRules, commands, sidebar, minimapRenderer, repairingBuildings, house } = ctx;
@@ -114,14 +121,23 @@ export function showStanding(ctx: GameContext): void {
     return { text: 'Money is gone: wait for the Harvester', weight: 'warning', go: take([harvesters[0]]) };
   };
 
+  /** Each goes the shortest way out. Who was chosen stays chosen: the line took the army out of the hand in the middle of a fight. */
+  const leavePoison = (units: number[]): void => {
+    for (const eid of units.filter(mine)) {
+      const x = Position.x[eid], z = Position.z[eid], isClean = (at: { x: number; z: number }): boolean => ctx.groundSplats.every(pool => Math.hypot(pool.x - at.x, pool.z - at.z) > poolRadius(ctx, pool.type) + 2);
+      for (let far = 4, found = false; far <= 40 && !found; far += 3) for (let turn = 0; turn < 12 && !found; turn++) {
+        const at = { x: x + Math.cos(turn * Math.PI / 6) * far, z: z + Math.sin(turn * Math.PI / 6) * far };
+        found = isClean(at) && !ctx.movement.isBlocked(at.x, at.z, ctx.movement.moverOf(eid)) && commands.canReach([eid], at);
+        if (found) ctx.orders.give({ type: 'move', eids: [eid], ...at });
+      }
+    }
+  };
+
   /** They do not leave by themselves, and one saw them die with no enemy near. */
   const poison = (units: number[]): Message | null => {
-    const pools = ctx.groundSplats.filter(({ type, ownerPlayerId }) => type === 'fallout' || ownerPlayerId !== PLAYER);
-    if (pools.length === 0) return null;
-    const suffers = (eid: number, type: string): boolean => !commands.unitDef(eid)?.canFly && (type === 'fallout' || commands.unitDef(eid)?.infantry === true);
-    const hurt = units.filter(eid => pools.some(({ x, z, type }) => suffers(eid, type) && Math.hypot(Position.x[eid] - x, Position.z[eid] - z) < poolRadius(ctx, type)));
+    const hurt = inPoison(ctx, units);
     if (hurt.length === 0) return null;
-    return { text: `${hurt.length} ${hurt.length > 1 ? 'units stand' : 'unit stands'} in poison: move ${hurt.length > 1 ? 'them' : 'it'} out`, weight: 'warning', color: 'var(--bad)', go: take(hurt) };
+    return { text: `${hurt.length} ${hurt.length > 1 ? 'units stand' : 'unit stands'} in poison. Press here: out of it`, weight: 'warning', color: 'var(--bad)', go: () => leavePoison(hurt) };
   };
 
   /** Nobody should march round the whole map for the last building: a press goes from one to the next. */

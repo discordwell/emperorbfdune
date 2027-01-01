@@ -25,10 +25,10 @@ const KEY_TIPS = [
 const FINGER_TIPS = [
   'Hold a finger on the ground, then drag: a box selects many units.',
   'Double tap takes all units of a kind in view.',
-  'Two fingers zoom and turn the view. The yellow arrow on the radar sets it straight.',
+  'Two fingers zoom and turn the view. The N on the radar sets it straight.',
   'The x button lets your units go, and so does an empty box.',
   'Hold a button to read what it is.',
-  'Hold a card that is being built to take one back, with the money.',
+  'Hold a picture that is being built to take one back, with the money.',
 ];
 
 const root = (): HTMLElement | null => document.getElementById('loading-screen');

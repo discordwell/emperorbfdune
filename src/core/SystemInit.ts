@@ -165,7 +165,7 @@ function createComputerPlayers(ctx: GameContext): AIPlayer[] {
     opponent.subhouse ??= battle ? allyPrefix(ctx, battle) : free[i % free.length];
     return new AIPlayer(ctx, {
       player: i + 1, house: opponent.prefix, subhouse: opponent.subhouse, strength: opponent.difficulty, opening: opponent.opening,
-      temper: battle?.enemy?.temper, tech: battle?.enemy?.tech,
+      temper: battle?.enemy?.temper, tech: battle?.enemy?.tech, attacks: battle?.playerAttacks === false,
     });
   });
 }

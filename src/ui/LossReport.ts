@@ -20,7 +20,7 @@ const NAMED = 0.2;
 const TRIED = 0.25;
 
 /** Deaths that nobody fires at anybody */
-const OWN_FIRE = 'own fire';
+const OWN_FIRE = 'own fire', BLAST_OF = 'blast of ';
 const DOOMS: Partial<Record<DeathType | typeof OWN_FIRE, { one: string; many: string }>> = {
   swallowed: { one: 'eaten by a worm', many: 'a worm' }, storm: { one: 'lost in the sandstorm', many: 'a sandstorm' },
   leeched: { one: 'eaten up by a Leech', many: 'Leeches' },
@@ -34,6 +34,8 @@ interface Fight {
   at: Place;
   /** Type names, one for each who fell */
   fell: string[];
+  /** How many of them were run over */
+  crushed: number;
   /** Type names of their enemies, or a doom, and how many fell to each */
   by: Map<string, number>;
   killers: Set<number>;
@@ -52,17 +54,20 @@ export class LossReport {
     const { ctx } = this, step = ctx.game.getTickCount(), { where, lookAt } = placesOf(ctx);
     this.fights = this.fights.filter(({ last }) => step - last <= LULL);
     let fight = this.fights.find(other => Math.hypot(other.at.x - at.x, other.at.z - at.z) < NEAR);
-    if (!fight) this.fights.push(fight = { key: `losses ${++this.count}`, last: step, at, fell: [], by: new Map(), killers: new Set() });
+    if (!fight) this.fights.push(fight = { key: `losses ${++this.count}`, last: step, at, fell: [], crushed: 0, by: new Map(), killers: new Set() });
     const isOwn = killer >= 0 && Owner.playerId[killer] === PLAYER, cause = death && DOOMS[death] ? death : isOwn ? OWN_FIRE : undefined;
-    const doom = cause && DOOMS[cause], by = cause ?? this.typeOf(killer);
+    // Five men stood beside a Palace when it fell, and nobody learned to stand back from the next one
+    const burst = cause || killer >= 0 ? undefined : this.typeOf(ctx.combatSystem.damage.bursting);
+    const doom = cause && DOOMS[cause], by = cause ?? (burst ? BLAST_OF + burst : this.typeOf(killer));
     fight.last = step;
     fight.at = at;
     fight.fell.push(name);
+    if (death === 'crush') fight.crushed++;
     if (by) fight.by.set(by, (fight.by.get(by) ?? 0) + 1);
     if (!doom && killer >= 0) fight.killers.add(killer);
 
     const count = fight.fell.length, to = this.enemies(fight);
-    const text = count === 1 ? `${getShortName(name)} ${doom?.one ?? `lost${to}`}` : `${count} units lost${to}`;
+    const text = count === 1 ? `${getShortName(name)} ${doom?.one ?? `lost${burst ? ` in${to.slice(3)}` : to}`}` : `${count} units lost${to}`;
     ctx.selectionPanel.feed.tell({ text: `${text}, ${where(at)}`, weight: 'loss', key: fight.key, isSame: true, go: lookAt(at) });
     if (count >= MANY) this.answer(fight);
   }
@@ -81,6 +86,7 @@ export class LossReport {
     const names = named.map(([name]) => {
       const doom = DOOMS[name as DeathType];
       if (doom) return doom.many;
+      if (name.startsWith(BLAST_OF)) { const what = getShortName(name.slice(BLAST_OF.length)); return `the blast of ${/^[AEIOU]/.test(what) ? 'an' : 'a'} ${what}`; }
       const short = getShortName(name);
       return killers.size === 1 && !short.endsWith('Infantry') ? `${/^[AEIOU]/.test(short) ? 'an' : 'a'} ${short}` : plural(short);
     });
@@ -92,9 +98,11 @@ export class LossReport {
   }
 
   private answer(fight: Fight): void {
-    const worst = [...fight.by].filter(([name]) => !DOOMS[name as DeathType]).sort((a, b) => b[1] - a[1])[0]?.[0];
+    const worst = [...fight.by].filter(([name]) => !DOOMS[name as DeathType] && !name.startsWith(BLAST_OF)).sort((a, b) => b[1] - a[1])[0]?.[0];
     if (!worst || this.answered.has(worst)) return;
     this.answered.add(worst);
+    // Seven Buzzsaws ran over fifty-nine of sixty-one men in the first mission, and nobody said what to do about it
+    if (fight.crushed > fight.fell.length / 2) { this.ctx.selectionPanel.feed.tell({ text: `${plural(getShortName(worst))} run men over: send vehicles against them`, weight: 'warning' }); return; }
     const { gameRules, productionSystem, house, selectionPanel, combatSystem } = this.ctx;
     const isTried = (name: string) => fight.fell.filter(fallen => fallen === name).length >= fight.fell.length * TRIED;
     const own = [...gameRules.units.values()].filter(unit => unit.name.startsWith(house.prefix) && unit.primaryBuilding && !unit.canFly && !isTried(unit.name));

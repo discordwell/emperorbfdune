@@ -66,12 +66,23 @@ export class Picker {
     return p !== null && p.x >= 0 && p.x <= innerWidth && p.y >= 0 && p.y <= innerHeight;
   }
 
-  toScreen(eid: number): ScreenPoint | null {
+  /** The place under a point of the window: on the ground, or in the unit or building there, as far away as its middle. */
+  placeAt(x: number, y: number): THREE.Vector3 | null {
+    const eid = this.at(x, y, 0), middle = eid === null ? null : this.middleOf(eid);
+    return middle ? this.scene.aim(x, y).closestPointToPoint(middle, new THREE.Vector3()) : this.scene.screenToWorld(x, y);
+  }
+
+  private middleOf(eid: number): THREE.Vector3 | null {
     const place = this.roomOf(eid);
     if (!place) return null;
     const middle = this.box.getCenter(this.point);
     // Flying things and men on slopes lean, but the middle of their body stays above their feet
-    this.point.set(place.elements[12], place.elements[13] + middle.y, place.elements[14]).project(this.scene.camera);
+    return this.point.set(place.elements[12], place.elements[13] + middle.y, place.elements[14]);
+  }
+
+  toScreen(eid: number): ScreenPoint | null {
+    if (!this.middleOf(eid)) return null;
+    this.point.project(this.scene.camera);
     if (this.point.z < -1 || this.point.z > 1) return null;
     return { x: (this.point.x + 1) / 2 * innerWidth, y: (1 - this.point.y) / 2 * innerHeight };
   }

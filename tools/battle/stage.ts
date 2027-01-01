@@ -33,7 +33,7 @@ export interface Stage {
 
 export async function openStage(root: string, map = 'M29'): Promise<Stage> {
   const ctx = await createBattle(root, {
-    map, seed: 1, start: 'empty', players: HOUSES.map(prefix => ({ prefix, difficulty: 'normal' })),
+    map, seed: 1, start: 'empty', players: HOUSES.map(prefix => ({ prefix, difficulty: 'hard' })),
   });
   ctx.sandwormSystem.wild = false;
   ctx.sandstorm.update = () => {};

@@ -63,7 +63,8 @@ export class Crates {
       }
     }
     if (tick % 10 !== 0 || this.crates.size === 0) return;
-    const units = [...unitQuery(ctx.game.getWorld())];
+    // A carryall that flies over it has opened nothing
+    const units = [...unitQuery(ctx.game.getWorld())].filter(eid => !ctx.movement.isFlyer(eid));
     for (const [id, crate] of this.crates) {
       const finder = units.find(eid => Health.current[eid] > 0 && (Position.x[eid] - crate.x) ** 2 + (Position.z[eid] - crate.z) ** 2 < REACH_SQ);
       if (finder === undefined) continue;

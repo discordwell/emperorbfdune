@@ -181,6 +181,19 @@ export const SKILLS: Record<Strength, Skill> = {
   },
 };
 
+/**
+ * Normal in a skirmish. The Normal above leads the armies of the campaign, which its terms keep small; let loose, with sixty units and waves of thirty, it
+ * beat everybody: tools/battle/newcomer.mjs, which does what the line for beginners says, lost 36 of 36 battles, and so did three of three people who know such
+ * games. Against this one the newcomer holds out for half an hour and does not lose every second one; against Easy he wins nine of ten.
+ */
+export const SKIRMISH_NORMAL: Skill = {
+  ...SKILLS.normal,
+  economyEvery: 120, armyEvery: 40, reaction: 90,
+  firstAttack: 5.5, quiet: 2.2, wave: 700, waveGrowth: 170, waveMost: 3000, waveUnits: 6, moreUnits: 0.9, mostUnits: 18, rest: 3.5, surprise: 0.5, waveLimit: 1.3, fronts: 1, dare: 0.9, giveUp: 0.7,
+  focusFire: false, allHands: false, mansGuns: false, finishFrom: 30, shrewd: false, spotters: false,
+  refineries: 2, pads: 2, boom: 1, bases: 1, repairs: 2, turrets: 3, purse: 300, maxUnits: 26, trainEvery: 250,
+};
+
 export const termsOf = (ctx: GameContext): Terms => SKILLS[ctx.house.difficulty].campaign;
 
 /** By tech level, from the original's own table: how many units the computer may have, and the steps between two new ones. */
@@ -198,13 +211,14 @@ const WORDS = {
 } as const;
 
 /** The same player as the campaign's map shows him: his army grows with the chapter, his attacks follow the words. */
-export function tempered(skill: Skill, { style, strength }: Temper, tech: number): Skill {
+export function tempered(skill: Skill, { style, strength }: Temper, tech: number, attacks = false): Skill {
   const how = WORDS.strength[strength], way = WORDS.style[style], size = how.attack * way.attack, pause = how.pause * way.pause;
   const { wave, thirdChapter } = skill.campaign;
   const [army, trainEvery] = CHAPTERS[Math.max(1, Math.min(thirdChapter.tech, tech + how.army)) - 1];
   return {
     ...skill,
-    firstAttack: wave.from * Math.sqrt(pause), quiet: wave.quiet * pause, wave: skill.wave * size, waveGrowth: skill.waveGrowth * size,
+    // Who comes to take a territory does not wait to be visited: in three defences nobody ever saw an attack
+    firstAttack: wave.from * Math.sqrt(pause) * (attacks ? 0.5 : 1), quiet: wave.quiet * pause, wave: skill.wave * size, waveGrowth: skill.waveGrowth * size,
     finishFrom: skill.campaign.harderFromMinute, waveMost: skill.waveMost * size, waveUnits: wave.units * size, moreUnits: wave.perMinute * size,
     maxUnits: Math.max(LEAST, Math.round(army * skill.campaign.army)), trainEvery: Math.round(trainEvery / skill.campaign.haste),
     turrets: Math.max(1, skill.turrets + way.turrets + how.turrets), maxBuildings: skill.campaign.buildings, mcvs: skill.campaign.mcvs,

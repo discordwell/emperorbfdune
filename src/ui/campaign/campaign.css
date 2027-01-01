@@ -55,6 +55,8 @@
 .cg .war .commander { grid-area: 1 / 1; min-height: 112px; }
 .cg .war .map-slot { grid-area: 1 / 2 / 3 / 3; margin: 0 14px 14px 34px; }
 .cg .war .planet-slot { grid-area: 2 / 1 / 4 / 2; margin: 6% 12% 4%; }
+/* The names of the map must not shine through behind the words */
+.cg .war .order, .cg .war .commander { --glass-tint: #06213ff4; }
 .cg .war .order { grid-area: 3 / 1 / 4 / 3; min-height: 124px; margin-left: 214px; display: flex; gap: 24px; align-items: center; justify-content: space-between; }
 .cg .war .menu { grid-area: 3 / 1; align-self: end; justify-self: start; }
 .cg .commander { display: flex; gap: 18px; align-items: center; }

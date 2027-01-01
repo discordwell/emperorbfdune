@@ -83,6 +83,16 @@ In battle, against an enemy whom the briefing calls a normal attacker:
 
 The words in the briefing ("weak", "strong", "attacker", "defender") change first troops, turrets, size and pace of the attacks: `WORDS` in Skill.ts. The strength bar counts the same numbers.
 
+## What the player is told
+
+[StoryGoals.ts](../src/campaign/goals/StoryGoals.ts) says for every mission of the story how it is won and lost, what is to be done, from when on, with whom or what, and when it is done. [MissionGoals.ts](../src/campaign/goals/MissionGoals.ts) looks at it once a second. The list under the clock, the marks in the picture and on the radar, the briefing and the page "Mission" all come from there. On a phone the list is one line that a tap opens.
+
+- The numbers of variables are those of the scripts in `decompiled_missions/`.
+- A target that the original leaves to the search is shown as an area until the player has been there.
+- In a battle for a territory the last three buildings, or the base of an enemy who has not been seen for a minute, are marked.
+- Idle men spare what has to be taken.
+- What a clock counts down to, and who is meant where a script of a territory does not say it, stands in [MissionHelp.ts](../src/campaign/MissionHelp.ts).
+
 ## The training
 
 It is our own course and not the original's script: 18 steps, each of which stays until it is done. [LessonSteps.ts](../src/campaign/LessonSteps.ts) has the steps, [Teacher.ts](../src/campaign/Teacher.ts) leads through them. No storms and no worms come there.
@@ -105,6 +115,7 @@ It is our own course and not the original's script: 18 steps, each of which stay
 ```
 npx tsx tools/missions/play.ts ATP1M6FR --verbose    one mission, played by a robot
 npx tsx tools/missions/table.ts ATP1 --jobs=4        many
+npx tsx tools/missions/goals.ts HKStart              what the player is told to do, and when
 npx tsx tools/missions/pupil.ts --seeds=3            the training, played by a robot pupil
 npx tsx tools/missions/campaigns.ts --seeds 60       whole campaigns, battles decided by dice
 node tools/battle/same.mjs --saved 16 ATP1M6FR       saved and loaded, compared step by step; --missions: all

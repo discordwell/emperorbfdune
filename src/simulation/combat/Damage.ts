@@ -123,8 +123,14 @@ export class Damage {
 
   /** A bomb without a gun: saboteur, reactor, Death Hand. */
   explode(bulletName: string, x: number, z: number, by: Culprit, inAir = false, spare = -1): void {
+    const before = this.bursting;
+    this.bursting = spare;
     this.blast(this.arsenal.bomb(bulletName), x, z, inAir, by, 1, spare);
+    this.bursting = before;
   }
+
+  /** What blows up at this moment because it fell, a Palace or a barrel; -1 for nothing. Whoever hears of a death reads here what killed him. */
+  bursting = -1;
 
   /** Takes health, armour already counted. */
   take(target: number, amount: number, by: Culprit, death: DeathType = 'normal'): void {

@@ -18,7 +18,7 @@ const unit = (key: string | null, icon: string, name: string): NewUnit => ({ key
 /** NEWUNITS.INI: by level, the units of the house and those that everybody has */
 const UNITS: Record<number, Record<House | 'all', NewUnit[]>> = {
   1: {
-    AT: [unit('ATScout', 'AT_Scout', 'Scout'), unit('ATInfantry', 'AT_Inf', 'Light infantry')],
+    AT: [unit('ATScout', 'AT_Scout', 'Scout'), unit('ATInfantry', 'AT_Inf', 'Infantry')],
     HK: [unit('HKScout', 'HK_Scout', 'Scout'), unit('HKLightInf', 'HK_LightInf', 'Light infantry')],
     OR: [unit('ORScout', 'OR_Scout', 'Scout'), unit('ORChemical', 'OR_Chemical', 'Chemical trooper')],
     all: [],
@@ -65,7 +65,7 @@ const all = (...names: string[]): Record<House, string[]> => ({ AT: names, HK: n
 const UPGRADES = ['Factory upgrade', 'Construction yard upgrade'];
 /** rules.txt: the buildings each level brings, and those that can be upgraded from it on */
 const BUILDINGS: Record<number, Record<House, string[]>> = {
-  2: { AT: ['Factory', 'Pillbox'], HK: ['Factory', 'Flame turret'], OR: ['Factory', 'Gas turret'] },
+  2: { AT: ['Factory', 'Machinegun post'], HK: ['Factory', 'Flame turret'], OR: ['Factory', 'Gas turret'] },
   3: all('Barracks upgrade', 'Refinery pad'),
   4: { AT: ['Rocket turret', ...UPGRADES], HK: ['Gun turret', ...UPGRADES], OR: ['Pop-up turret', ...UPGRADES] },
   5: all('Hangar'),
@@ -93,10 +93,13 @@ export function newUnits(house: House, above: number, upTo: number, friends: rea
   return [...friends.flatMap(friend => ALLY_UNITS[friend]), ...levels];
 }
 
-/** "New to build": pictures; a click tells what the unit does. What the player has commanded is no news. Null when nothing is left. */
-export function newToBuild(found: readonly NewUnit[], commanded: readonly string[], sounds: Sounds): HTMLElement | null {
-  const units = found.filter(({ key }) => key === null || !commanded.includes(key));
-  if (!units.length) return null;
+/**
+ * "New to build": pictures; a click tells what the unit does. What the player has commanded needs no picture. `names`: everything that is
+ * new, as the map has promised it, buildings too. Null when there is nothing.
+ */
+export function newToBuild(found: readonly NewUnit[], commanded: readonly string[], names: readonly string[], sounds: Sounds): HTMLElement | null {
+  const units = found.filter(({ key }) => key === null || !commanded.includes(key)), others = names.filter(name => !units.some(one => one.name === name));
+  if (!units.length && !others.length) return null;
   const text = el('p', 'story');
   const cards = units.map(({ key, icon, name }) => {
     const card = menuButton('', [picture(texture(icon)), name], () => {
@@ -108,5 +111,5 @@ export function newToBuild(found: readonly NewUnit[], commanded: readonly string
     });
     return card;
   });
-  return el('div', 'new', [el('h2', '', 'New to build'), el('div', 'units', [...cards]), text]);
+  return el('div', 'new', [el('h2', '', 'New to build'), el('div', 'units', [...cards]), others.length ? el('p', '', [`${units.length ? 'Also: ' : ''}${others.join(', ')}`]) : null, text]);
 }

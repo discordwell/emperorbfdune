@@ -41,6 +41,23 @@ withFiles('the computer', () => {
   }, 60_000);
 
   // With nothing but a yard it asked for no windtrap, because nothing wanted power yet, and built nothing for the whole battle
+  // The maps count turns clockwise and were read the other way: starports and factories opened onto a cliff
+  it('has the gates of its great buildings on open ground', async () => {
+    const battle = await start('T36 Atreides Homeworld Assault'), { ctx } = battle, [starport] = named(battle, 1, 'ATStarport');
+    const def = ctx.gameRules.buildings.get('ATStarport')!, fp = code.footprintOf(def, code.turnsOf(starport, def)), { tx, tz } = code.originOf(fp, at(starport).x, at(starport).z);
+    const apron = [...fp.cells].flatMap((cell, i) => (cell === code.APRON ? [ctx.terrain.isPassableVehicle(tx + i % fp.w, tz + Math.floor(i / fp.w))] : []));
+    expect(apron.length).toBeGreaterThan(0);
+    expect(apron).not.toContain(false);
+  }, 60_000);
+
+  // The script asks after twenty seconds whether the rebels have a building, and their MCV was still on its way
+  it('is not beaten before it has unpacked', async () => {
+    const battle = await start('HHK Civil War Defence Mission'), { ctx } = battle;
+    battle.step(700);
+    expect(ctx.mission!.end.decided).toBeNull();
+    expect(named(battle, 1, 'HKConYard')).toHaveLength(1);
+  }, 60_000);
+
   it('builds a base after it has landed, side by side, and its harvesters bring money', async () => {
     const battle = await start('ATP1D12GN'), { ctx } = battle, { ecs } = code;
     battle.step(5400);
@@ -81,7 +98,8 @@ withFiles('the computer', () => {
     battle.step(1000);
     const [engineer] = named(battle, 0, 'OREngineer');
     const outpost = ecs.buildingQuery(world).find(eid => ctx.typeRegistry.buildingTypeNames[ecs.BuildingType.id[eid]] === 'OROutpost')!;
-    ecs.Position.x[engineer] = ecs.Position.x[outpost] + 12;
+    clearOfFighters(battle); // Contaminators walk about there
+    ecs.Position.x[engineer] = ecs.Position.x[outpost] - 12;
     ecs.Position.z[engineer] = ecs.Position.z[outpost];
     ctx.orders.give({ type: 'enter', eids: [engineer], target: outpost });
     battle.step(200);
@@ -501,6 +519,31 @@ withFiles('a side', () => {
     ctx.diplomacy.set(ours, third, 'friend');
     expect(click(other)).toEqual([{ type: 'escort', force: false }]);
     expect(click(other, true)).toEqual([{ type: 'attack', force: true }]);
+  }, 60_000);
+
+  // The ghola who must not die went on to the enemy's base after he had been called back
+  it('turns round at once when it is called to a friend', async () => {
+    const { ctx, put, step } = await duel();
+    const friend = put('ATInfantry', 'ours', 0), man = put('ATInfantry', 'ours', 2);
+    step(1);
+    ctx.commands.execute({ type: 'move', eids: [man], x: at(man).x + 120, z: at(man).z });
+    step(100);
+    const away = far(at(man), at(friend));
+    ctx.commands.execute({ type: 'escort', eids: [man], target: friend });
+    step(50);
+    expect(far(at(man), at(friend))).toBeLessThan(away - 3);
+  }, 60_000);
+
+  // Five of six saboteurs climbed into the APC after they had been sent to blow up the construction yard
+  it('does not climb aboard when it is sent onto a building instead', async () => {
+    const { ctx, put, step } = await duel();
+    const man = put('ORSaboteur', 'ours', 0), apc = put('ORAPC', 'ours', 12), yard = put('HKConYard', 'theirs', 30);
+    step(1);
+    ctx.commands.execute({ type: 'enter', eids: [man], target: apc });
+    step(25);
+    ctx.commands.execute({ type: 'enter', eids: [man], target: yard });
+    step(400);
+    expect(ctx.specials.passengers.get(apc) ?? []).toEqual([]);
   }, 60_000);
 
   // In the Ordos heighliner, which is lost without its two engineers, one of them spent himself on a barrel

@@ -58,6 +58,8 @@ function paint(picture: { width: number; height: number; pixels: Uint8Array }, {
     // Its ground is not quite black, and would be seen as a square
     if (isSign && isGlow) for (let k = 0; k < 3; k++) pixels[i + k] = Math.max(0, pixels[i + k] - 20) * 1.08;
     if (isHouse && pixels[i] < 9 && pixels[i + 1] < 9) pixels[i] = pixels[i + 1] = pixels[i + 2];
+    // The ring where a Devastator hits is raw blue in its file, and looked like a mistake beside fire and smoke
+    else if (!isSign && pixels[i] < 9 && pixels[i + 1] < 9) { pixels[i] = pixels[i + 2] * 0.4; pixels[i + 1] = pixels[i + 2] * 0.6; }
     // Its colour is that of the ground it comes from, and most of that is in the map's light.
     if (isSand) { const grey = (pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3; for (let k = 0; k < 3; k++) pixels[i + k] += (grey - pixels[i + k]) * 0.55; }
   }
@@ -161,6 +163,7 @@ export class Sprites {
         flat varying vec4 vMore;
         void main() {
           vec4 color = texture(pictures, vPicture) * vTint;
+          // On other worlds than Arrakis what flies up is no sand
           if (vMore.y > 1.5) color.rgb = mix(color.rgb, soil.rgb * max(color.r, max(color.g, color.b)), soil.a);
           color.rgb *= vLight;
           if (vMore.z < 1.0 && atan(-vCorner.x, -vCorner.y) / 6.2831853 + 0.5 > vMore.z) discard;

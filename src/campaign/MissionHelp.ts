@@ -1,14 +1,12 @@
 /**
- * What some mission scripts leave unsaid, in our own words: what the clock at the top counts down to, and what has to be
- * done first. A script only shows a number, and when it came to nothing the battle was lost "all of a sudden".
+ * What some mission scripts leave unsaid, in our own words: what the clock at the top counts down to, and who is meant.
+ * A script only shows a number, and when it came to nothing the battle was lost "all of a sudden".
+ * What has to be done in the missions of the story stands in goals/StoryGoals.ts.
  */
 import type { GameContext } from '../core/GameContext';
-import { BuildingType, Health, Owner, Position, UnitType, buildingQuery, unitQuery } from '../core/ECS';
-import { PLAYER } from '../simulation/Diplomacy';
-import { directionOf } from '../utils/Compass';
+import { Health, Position, UnitType, unitQuery } from '../core/ECS';
 import type { SideHouse } from './Battle';
 import { pointAt } from './PointedPlaces';
-import { scriptPoint, sidePosition } from './scripting/tok/ScriptPlaces';
 
 export interface ClockMeaning {
   /** "... in 5:00" */
@@ -42,38 +40,11 @@ export function isOldNews(ctx: GameContext, key: string): boolean {
   return number !== undefined && (ctx.mission?.battle.player.allies?.includes(ALLIES[number]) ?? false);
 }
 
-interface FirstTask { /** The script's own time: the player has the controls by then */ tick: number; /** `way`: in which direction it lies */ text(way: string): string; /** The building that is meant */ building: string }
-
-const FIRST_TASKS: Record<string, FirstTask> = {
-  'ordos homeworld defense': { tick: 900, building: 'ORConYard', text: way => `First take our Construction Yard and Factory in the ${way} back: send an engineer into each. The arrow shows the way.` },
-};
-
-/** Says at its moment what has to be done first, and points there. */
-export function sayFirstTask(ctx: GameContext, script: string, tick: number): void {
-  const task = FIRST_TASKS[script.toLowerCase()];
-  if (!task || tick !== task.tick) return;
-  const { buildingTypeNames } = ctx.typeRegistry;
-  const eid = buildingQuery(ctx.game.getWorld()).find(one => buildingTypeNames[BuildingType.id[one]] === task.building && Health.current[one] > 0 && Owner.playerId[one] !== PLAYER);
-  if (eid === undefined) return; // who is that quick needs no advice
-  const at = { x: Position.x[eid], z: Position.z[eid] }, home = sidePosition(ctx, PLAYER);
-  ctx.report.say({ key: '', text: `Mentat : ${task.text(directionOf(at.x - home.x, at.z - home.z))}`, silent: true });
-  pointAt(ctx, at);
-}
-
-/** What a line of the script leaves open: the points of the map it speaks of, by their number there, or somebody it speaks of, and what had better be known now already */
-const AFTER_LINES: Record<string, Record<string, { points?: number[]; who?: string; text?: string }>> = {
-  hkp3m5hk: { HKP3M5HKa: { who: 'IXScientist' } },
-  'dat save the duke': { ATSavetheDuke5: { points: [8] } },
-  'hhk heighliner mission': {
-    HHKGUwarning: { text: 'Once the last enemy frigate is destroyed our men must be aboard one of our own before the ship leaves. Save time for the way.' },
-    HKHeighlinerLeave: { points: [1, 12] },
-  },
-};
+/** Whom a line of the script speaks of without saying where he is */
+const MEANT: Record<string, Record<string, string>> = { hkp3m5hk: { HKP3M5HKa: 'IXScientist' } };
 
 export function helpAfter(ctx: GameContext, script: string | null, key: string): void {
-  const help = AFTER_LINES[script?.toLowerCase() ?? '']?.[key];
-  if (help?.text) ctx.report.say({ key: '', text: `Mentat : ${help.text}`, silent: true });
-  for (const point of help?.points ?? []) pointAt(ctx, scriptPoint(ctx, point));
-  const who = help?.who && [...unitQuery(ctx.game.getWorld())].find(eid => ctx.typeRegistry.unitTypeNames[UnitType.id[eid]] === help.who && Health.current[eid] > 0);
+  const meant = MEANT[script?.toLowerCase() ?? '']?.[key];
+  const who = meant && [...unitQuery(ctx.game.getWorld())].find(eid => ctx.typeRegistry.unitTypeNames[UnitType.id[eid]] === meant && Health.current[eid] > 0);
   if (typeof who === 'number') pointAt(ctx, { x: Position.x[who], z: Position.z[who] });
 }

@@ -27,6 +27,8 @@ const TAB_EMPTY: Partial<Record<Tab, string>> = { Upgrades: 'Nothing to upgrade 
 /** The first buttons of a tab. Other letters are orders, see input/Keys.ts. */
 const LETTERS = ['q', 'w', 'e', 'r', 'y', 'u'];
 const PLAYER = 0;
+/** ms that the card of a button covers the field while the mouse rests there */
+const CARD_STAYS = 7000;
 /** Pixels between two buttons */
 const GAP = 5;
 
@@ -66,6 +68,9 @@ export class Sidebar {
   /** Under the mouse, or held by a finger: then its tip stays until the next touch */
   private hovered: Tile | null = null;
   private pointer = { x: 0, y: 0 };
+  /** Since when the mouse rests on it; whoever has pressed knows what it is */
+  private hoveredAt = 0;
+  private isRead = false;
   private houses: string[];
   /** For a finger, which has no right button */
   private backButton = button('btn wide', 'Take one back', () => { if (this.hovered) this.takeBack(this.hovered); });
@@ -92,6 +97,10 @@ export class Sidebar {
     window.addEventListener('resize', () => this.fit());
     container.replaceChildren(row, el('div', 'stack', [this.grid, this.more]));
     window.addEventListener('pointerdown', this.onPress, true);
+    // "Press PLACE" stood there, and the bar of the palace had pushed the tile below the edge
+    EventBus.on('production:complete', ({ owner, isBuilding, unitType }) => {
+      if (owner === PLAYER && isBuilding && this.tab === 'Buildings') this.tiles.find(({ entry }) => entry.type === unitType)?.root.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+    });
   }
 
   /** A touch beside the tip that a finger has left there closes it, and on the map it does nothing more. */
@@ -101,7 +110,6 @@ export class Sidebar {
     if ((e.target as HTMLElement).id === 'game-canvas') e.stopPropagation();
   };
 
-
   private pressTab(tab: Tab): void {
     if (this.isEmpty(tab)) {
       EventBus.emit('ui:sound', { cue: 'denied' });
@@ -109,7 +117,10 @@ export class Sidebar {
       return;
     }
     click();
-    this.isOpen = !isCompact() || this.tab !== tab || !this.isOpen;
+    // On a phone the list makes room for a building in the hand: who presses another tab wants that list, and the building waits
+    const wasPlacing = isCompact() && this.ctx.buildingPlacement.isActive();
+    if (wasPlacing) this.ctx.buildingPlacement.layAside();
+    this.isOpen = !isCompact() || wasPlacing || this.tab !== tab || !this.isOpen;
     this.openTab(tab);
     this.refresh();
   }
@@ -331,11 +342,11 @@ export class Sidebar {
     root.addEventListener('contextmenu', () => { if (!byFinger()) this.takeBack(tile); });
     whenHeld(root, () => { tooltip.get().isHeld = true; this.setHover(tile); });
     const hover = (e: PointerEvent): void => {
-      if (e.pointerType !== 'mouse') return;
+      // A button that appears under a resting pointer was not pointed at
+      if (e.pointerType !== 'mouse' || e.movementX === 0 && e.movementY === 0) return;
       this.pointer = { x: e.clientX, y: e.clientY };
       this.setHover(tile);
     };
-    root.addEventListener('pointerenter', hover);
     root.addEventListener('pointermove', hover);
     root.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') this.setHover(null); });
     return tile;
@@ -362,14 +373,16 @@ export class Sidebar {
   private press(tile: Tile, count: number, isAgain = false, isTwice = false): void {
     const { kind, type } = tile.entry, { buildingPlacement, productionSystem, orders } = this.ctx;
     let isDone = true;
+    this.isRead = true;
     if (kind === 'upgrade') isDone = orderUpgrade(this.ctx, type);
     // A second press ends the placing, but a double click only means to begin it
     else if (this.isInHand(tile.entry)) { if (!isTwice) buildingPlacement.layAside(); }
     else if (kind === 'building' && buildingPlacement.waiting().includes(type)) buildingPlacement.take(type);
     else if (isAgain && isLine(kind) && kind !== 'building') {
       const begins = !productionSystem.isOnRepeat(PLAYER, type);
-      orders.give({ type: 'repeat', name: type });
+      // The order of something that cannot be built yet says why; its sign stayed lit, and the next press put it out
       if (begins) isDone = orderBuild(this.ctx, type, false);
+      if (isDone) orders.give({ type: 'repeat', name: type });
     } else for (let i = 0; i < count && isDone; i++) isDone = kind === 'offer' ? orderFromGuild(this.ctx, type) : orderBuild(this.ctx, type, kind === 'building');
     if (isDone) click();
     else this.deny(tile);
@@ -410,12 +423,17 @@ export class Sidebar {
 
   private setHover(tile: Tile | null): void {
     if (!tile && !this.hovered) return;
+    if (tile !== this.hovered) {
+      this.hoveredAt = performance.now();
+      this.isRead = false;
+    }
     this.hovered = tile;
     if (tile) this.showTooltip(tile);
     else tooltip.get().hide();
   }
 
   private showTooltip(tile: Tile): void {
+    if (!tooltip.get().isHeld && (this.isRead || performance.now() - this.hoveredAt > CARD_STAYS)) { tooltip.get().hide(); return; }
     // Beside the panel, so that it never lies on the buttons
     const { left } = document.getElementById(isCompact() ? 'grid' : 'hud')!.getBoundingClientRect(), box = tile.root.getBoundingClientRect(), isHeld = tooltip.get().isHeld;
     if (left > 200) tooltip.get().show(this.describe(tile), left + 8, isHeld ? box.top - 14 : this.pointer.y - 30, 'left', isHeld ? this.footOf(tile) : null);

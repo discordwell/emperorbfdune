@@ -727,8 +727,9 @@ export class Robot {
     return best === null ? null : { x: Position.x[best], z: Position.z[best] };
   }
 
-  /** Barrels, wrecks, houses and walls are not worth an attack. */
+  /** Barrels, wrecks, houses and walls are not worth an attack, and what the mission wants whole is spared. */
   private isScenery(eid: number): boolean {
+    if (this.ctx.combatSystem.spared.has(eid)) return true;
     if (!hasComponent(this.ctx.game.getWorld(), BuildingType, eid)) return false;
     const def = this.ctx.gameRules.buildings.get(this.buildingName(eid));
     return !def || def.house === 'Incidental' || def.house === '' || def.wall;

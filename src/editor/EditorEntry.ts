@@ -94,6 +94,9 @@ export async function launchEditor(): Promise<void> {
   // Create and show the editor
   const editor = new MapEditor(terrain, scene);
   editor.show();
+  if (!mapId) editor.openLastSaved();
+  // Back to the game, a closed tab: the browser asks before a drawing is lost
+  window.addEventListener('beforeunload', event => { if (editor.isChanged) event.preventDefault(); });
 
   // Setup camera controls (pan, zoom, rotate) without full InputManager
   setupEditorCameraControls(scene);

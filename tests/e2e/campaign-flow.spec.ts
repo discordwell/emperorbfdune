@@ -30,6 +30,16 @@ test('the lesson ends with a page of its own, which leads to the title, and leav
   await expect(page.getByRole('button', { name: 'Continue campaign' })).toHaveCount(0);
 });
 
+// The opening of a mission hides all pages as a scene does: the battle stood still behind a menu that nobody saw
+test('Esc in the first moment of a mission opens the menu', async ({ page }) => {
+  test.setTimeout(200_000);
+  await page.goto('/?mission=ATP1M1FR');
+  await page.waitForFunction(() => document.body.classList.contains('mission-opens') && !document.getElementById('loading-screen')?.checkVisibility());
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Resume' })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).ctx.game.getTickCount())).toBeLessThan(80);
+});
+
 /** Whole campaigns through all screens between the battles. The battles themselves are only asked for (?fakebattle=1). */
 const SCREENS = { desktop: { width: 1280, height: 720 }, 'tall phone': { width: 390, height: 844 }, 'phone on its side': { width: 844, height: 390 } };
 const CAMPAIGNS = [['AT', 'desktop'], ['OR', 'tall phone'], ['HK', 'phone on its side']] as const;

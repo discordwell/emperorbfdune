@@ -46,6 +46,8 @@ function dotColor(player: number): string {
 }
 
 interface Point { x: number; z: number }
+/** A goal of a mission; of some only the area is known, and some the mission points at just now */
+interface PlaceOnRadar extends Point { colour: string; rough: boolean; calls: boolean }
 interface Ping { x: number; z: number; color: string; born: number }
 
 /** Radius inside the ring of the frame, and what the corners of the map leave free to it; the whole dial is 1. See powerRing in ui/GameUI.ts. */
@@ -61,13 +63,12 @@ const NEAR = 24;
  */
 export class MinimapRenderer {
   private canvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
-  /** Drawn by the processor: on the graphics card it would make the page wait until all pictures of the battlefield before it are done. */
-  private ctx = this.canvas.getContext('2d', { willReadFrequently: true })!;
+  private ctx = this.canvas.getContext('2d')!;
   private ground = document.createElement('canvas'); // One pixel for each tile
   private fog = document.createElement('canvas');
   private pings: Ping[] = [];
-  /** What a mission points at now, see ui/PlaceMarks.ts */
-  places: readonly Point[] = [];
+  /** What a mission asks for and points at, see ui/PlaceMarks.ts */
+  places: readonly PlaceOnRadar[] = [];
   private radarActive = false;
   /** When the radar came on: then its beam goes round once and uncovers the map */
   private wokeAt = -Infinity;
@@ -123,7 +124,7 @@ export class MinimapRenderer {
         image.data[i + 3] = 255;
       }
     }
-    this.ground.getContext('2d', { willReadFrequently: true })!.putImageData(image, 0, 0);
+    this.ground.getContext('2d')!.putImageData(image, 0, 0);
   }
 
   private renderFog(): void {
@@ -135,7 +136,7 @@ export class MinimapRenderer {
     const image = new ImageData(width, height);
     // A little lighter than on the battlefield, so that the ground can still be read
     for (let i = 0; i < shade.length; i++) image.data[i * 4 + 3] = shade[i] < 118 ? 245 - shade[i] * 1.19 : (255 - shade[i]) * 0.77;
-    this.fog.getContext('2d', { willReadFrequently: true })!.putImageData(image, 0, 0);
+    this.fog.getContext('2d')!.putImageData(image, 0, 0);
   }
 
   // --- From the world to the dial and back -------------------------------------------
@@ -296,7 +297,7 @@ export class MinimapRenderer {
     const { ctx } = this, now = performance.now();
     this.pings = this.pings.filter((ping) => now - ping.born < PING_STAYS);
     for (const ping of this.pings) {
-      const age = now - ping.born, far = Math.max(0, 1 - age / CLOSE_IN) ** 2, half = (5 + far * 34) * dot;
+      const age = now - ping.born, far = Math.max(0, 1 - age / CLOSE_IN) ** 2, half = (5 + far * 60) * dot;
       const [x, y] = at(ping.x, ping.z);
       ctx.save();
       ctx.translate(x, y);
@@ -325,9 +326,29 @@ export class MinimapRenderer {
     }
   }
 
-  /** What a mission points at, with or without a radar. */
+  /** What a mission points at and where its goals lie, with or without a radar: a cross-hair, and a wide ring of dashes round an area. */
   private drawPlaces(at: (x: number, z: number) => [number, number], dot: number): void {
-    for (const { x, z } of this.places) this.drawBeacon(...at(x, z), dot);
+    const { ctx } = this, drawn: { x: number; y: number; colour: string }[] = [];
+    for (const place of this.places) {
+      const [x, y] = at(place.x, place.z), size = 4.5 * dot;
+      if (place.calls) { this.drawBeacon(x, y, dot, place.colour); continue; }
+      // Nine in a heap were a net of lines
+      if (!place.rough && drawn.some(other => other.colour === place.colour && Math.hypot(other.x - x, other.y - y) < 2.4 * size)) continue;
+      drawn.push({ x, y, colour: place.colour });
+      for (const [colour, width] of [['#08070d', 3.4], [place.colour, 1.7]] as const) {
+        ctx.strokeStyle = colour;
+        ctx.lineWidth = width * dot;
+        ctx.setLineDash(place.rough ? [4 * dot, 3 * dot] : []);
+        ctx.beginPath();
+        ctx.arc(x, y, place.rough ? 11 * dot : size, 0, Math.PI * 2);
+        if (!place.rough) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          ctx.moveTo(x + dx * size * 0.6, y + dy * size * 0.6);
+          ctx.lineTo(x + dx * size * 1.6, y + dy * size * 1.6);
+        }
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
   }
 
   /** The colour of a side on the radar. */
@@ -337,10 +358,10 @@ export class MinimapRenderer {
     return diplomacy.isFriend(0, owner) ? FRIEND : BYSTANDER;
   }
 
-  /** Where a mission sends the player: a yellow point with a ring that grows, as long as the beacon burns. */
-  private drawBeacon(x: number, y: number, dot: number): void {
+  /** Where a mission sends the player: a point with a ring that grows, as long as the beacon burns. */
+  private drawBeacon(x: number, y: number, dot: number, colour = '#ffd040'): void {
     const { ctx } = this, t = (performance.now() % 1400) / 1400;
-    ctx.fillStyle = ctx.strokeStyle = '#ffd040';
+    ctx.fillStyle = ctx.strokeStyle = colour;
     ctx.lineWidth = 2 * dot;
     ctx.beginPath();
     ctx.arc(x, y, 2.6 * dot, 0, Math.PI * 2);

@@ -30,14 +30,24 @@ const MOST_UNITS = 200;
 /** So far around its yard what the map gave the computer belongs to its base */
 const BASE_REACH = 50 * TILE_SIZE;
 
-/** Puts a unit or building on the free place nearest to a spot. Returns -1 when the map is full or the name unknown. */
+/**
+ * Maps and scripts count quarter turns clockwise, seen from above, and here they go the other way round. Read the same way,
+ * starports and factories opened onto a cliff.
+ */
+export const turnsFrom = (clockwise: number): number => -clockwise & 3;
+
+/**
+ * Puts a unit or building on the free place nearest to a spot. Returns -1 when the map is full or the name unknown.
+ * `turns`: where its front is, 0 north, 1 west, 2 south, 3 east; the usual view looks from the north-west.
+ */
 export function place(ctx: GameContext, side: number, typeName: string, spot: Spot, turns = 0, margin = 0): number {
   const free = findFreePlace(ctx, typeName, spot.x, spot.z, turns, margin);
   if (!free) return -1;
   const world = ctx.game.getWorld();
   if (ctx.gameRules.buildings.has(typeName)) return ctx.spawnBuilding(world, typeName, side, free.x, free.z, turns);
   const eid = ctx.spawnUnit(world, typeName, side, free.x, free.z);
-  if (eid >= 0) Rotation.y[eid] = turns * (Math.PI / 2);
+  // Nobody has turned a building whose front is in the north, nor a unit that looks to the south
+  if (eid >= 0) Rotation.y[eid] = (turns + 2 & 3) * (Math.PI / 2);
   return eid;
 }
 
@@ -115,8 +125,8 @@ function forcesOf(ctx: GameContext, { enemy, playerAttacks, player, phase }: Cam
 function placeMapObjects(ctx: GameContext, field: Battlefield, battle: CampaignBattle): number[] {
   const garrison: number[] = [];
   const owners = [PLAYER, battle.enemy ? ENEMY : HOSTILE, NEUTRAL, HOSTILE];
-  for (const [name, owner, x, z, turns] of field.objects) {
-    const spot = { x: x * TILE_SIZE, z: z * TILE_SIZE };
+  for (const [name, owner, x, z, clockwise] of field.objects) {
+    const spot = { x: x * TILE_SIZE, z: z * TILE_SIZE }, turns = turnsFrom(clockwise);
     const crate = ctx.gameRules.crates.get(name);
     if (crate) ctx.crates.drop({ kind: 'gift', object: crate.crateGiftObject }, spot.x, spot.z);
     else {

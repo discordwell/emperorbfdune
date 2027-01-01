@@ -20,7 +20,7 @@ export function showResult(ctx: GameContext, won: boolean): void {
   const page = openPage(el('div', 'screen over result', [el('div', `glass sheet ${won ? 'won' : 'lost'}`, [
     el('header', '', [
       emblem(sides[0].house),
-      el('div', '', [el('h2', '', won ? 'Victory' : 'Defeat'), el('p', 'label', `House ${house.name}, ${playedTime(game.getTickCount())}`)]),
+      el('div', '', [el('h2', '', won ? 'Victory' : 'Defeat'), el('p', 'label', `House ${house.name}, ${playedTime(game.getTickCount())}`), won ? null : whyLost(ctx)]),
     ]),
     table(sides, stats, standing(ctx)),
     stats.timestamps.length > 2 ? armies(sides, stats) : null,
@@ -32,6 +32,14 @@ export function showResult(ctx: GameContext, won: boolean): void {
     ]),
   ])]));
   page.element.dataset.page = 'result';
+}
+
+/** Four windtraps of his own stood there, and a player did not know why it was over. */
+function whyLost({ game, victorySystem }: GameContext): HTMLElement | null {
+  const world = game.getWorld(), { units, buildings } = victorySystem.remainsOf(world, PLAYER);
+  if (units.length + buildings.length > 0) return null; // given up, or another rule
+  const hasOthers = buildingQuery(world).some(eid => Owner.playerId[eid] === PLAYER && Health.current[eid] > 0);
+  return el('p', 'label', hasOthers ? 'Only Windtraps and walls are left' : 'Nothing is left');
 }
 
 interface Standing { units: number[]; buildings: number[] }

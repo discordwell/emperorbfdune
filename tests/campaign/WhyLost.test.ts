@@ -46,6 +46,17 @@ describe.skipIf(!existsSync(resolve(root, 'extracted/MISSIONS0001')))('a lost ba
     expect(warnings[0]).toMatch(/[34]\d% is left/);
   }, 60_000);
 
+  // Two men and a mortar left beside the oxygen plant shot it to pieces while the engineers were on their way to take it
+  it('has no idle men shoot at the plant that must be taken', async () => {
+    const { ctx, step } = await play('Ordos Heighliner Mission'), { ecs } = code;
+    step(30);
+    const plant = ecs.buildingQuery(ctx.game.getWorld()).find(eid => ctx.typeRegistry.buildingTypeNames[ecs.BuildingType.id[eid]] === 'HLINOxygen')!;
+    const at = { x: ecs.Position.x[plant], z: ecs.Position.z[plant] + 14 }, men = [0, 1, 2].map(() => code.place(ctx, 0, 'ORAATrooper', at));
+    for (let i = 0; i < 16; i++) { for (const eid of men) ecs.Health.current[eid] = ecs.Health.max[eid]; step(25); }
+    expect(men.every(eid => Math.hypot(ecs.Position.x[eid] - at.x, ecs.Position.z[eid] - at.z) < 40)).toBe(true);
+    expect(ecs.Health.current[plant]).toBe(ecs.Health.max[plant]);
+  }, 60_000);
+
   // "Defeat, objective missed" came while twenty-eight men were on their way to the enemy, and nobody knew why
   it('says that the last building fell', async () => {
     const { step, said, results, buildingsFall } = await play('ATP1D7FR');
@@ -88,7 +99,7 @@ describe.skipIf(!existsSync(resolve(root, 'extracted/MISSIONS0001')))('a lost ba
     expect(clocks.at(-1)).toMatch(/^Attack on the Great Hall in 1[78]:\d\d$/);
     const told = () => said.filter(line => line.includes('Attack on the Great Hall'));
     expect(told()).toHaveLength(1);
-    expect(said.some(line => line.includes('Construction Yard'))).toBe(true);
+    expect(ctx.mission!.goals.lines[0].text).toContain('Construction Yard');
     step(500);
     expect(told()).toHaveLength(1);
     const hall = ecs.buildingQuery(ctx.game.getWorld()).find(eid => ctx.typeRegistry.buildingTypeNames[ecs.BuildingType.id[eid]] === 'ORINhall')!;

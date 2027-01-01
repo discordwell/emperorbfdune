@@ -45,7 +45,7 @@ function readFile(content: string): void {
     if (bare.startsWith('[END]')) section = null;
     else if (section === null) section = bare.split('\t')[0];
     else {
-      const text = /\{(.*)\}/.exec(line)?.[1].trim();
+      const text = /\{(.*)\}/.exec(line)?.[1].trim().replace(/ +([.,!?])(?= |$)/g, '$1');
       if (text === undefined) continue;
       const list = rows.get(section) ?? [];
       rows.set(section, list);

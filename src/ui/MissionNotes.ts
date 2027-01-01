@@ -2,6 +2,7 @@
 import { HOUSE_NAMES } from '../campaign/Arrakis';
 import type { CampaignBattle } from '../campaign/Battle';
 import { battleTitle } from '../campaign/battleTitle';
+import { storyOf } from '../campaign/goals/MissionGoals';
 import { isLesson } from '../campaign/Lesson';
 import { battleBriefing } from '../campaign/Planning';
 import type { GameContext } from '../core/GameContext';
@@ -30,13 +31,14 @@ export function showMissionNotes(ctx: GameContext, battle: CampaignBattle): void
   page.element.dataset.page = 'mission';
 }
 
-/** When a battle for a territory is won and lost. In a mission of the story only its script knows. */
+/** When the battle is won and lost. */
 function taskOf(ctx: GameContext, battle: CampaignBattle): string[] {
-  const { special, enemy, playerAttacks } = battle;
+  const { special, enemy, playerAttacks } = battle, story = storyOf(battle);
   if (isLesson(battle)) return ctx.report.task ? [ctx.report.task.text] : [];
-  if (special || !enemy) return [];
+  if (story) return [story.win, story.lose];
+  if (!enemy) return [];
   return [
-    `${playerAttacks ? 'Attack' : 'Defend: this land is yours'}. To win, destroy all structures and the MCV of House ${HOUSE_NAMES[enemy.house]}.`,
+    `${special ? '' : playerAttacks ? 'Attack. ' : 'Defend: this land is yours. '}To win, destroy all structures and the MCV of House ${HOUSE_NAMES[enemy.house]}.`,
     'You lose when you have neither a structure nor an MCV.',
   ];
 }

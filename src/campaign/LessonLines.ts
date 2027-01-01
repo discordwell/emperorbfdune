@@ -1,16 +1,16 @@
 /** How one gives orders, in the words of whatever the player has in his hand: a mouse, the mouse of 2001, or a finger. */
-export interface Words { click: string; Click: string; order: string; Order: string; unpack: string; attack: string; frame: string; look: string; map: string }
+export interface Words { click: string; Click: string; order: string; Order: string; unpack: string; attack: string; frame: string; all: string; look: string; map: string }
 
 const MOUSE: Words = {
   click: 'click', Click: 'Click', order: 'right click', Order: 'Right click', unpack: 'press D', attack: 'press A',
-  frame: 'hold the left button and drag a box around them',
+  frame: 'hold the left button and drag a box around them', all: 'press F2',
   look: 'Push the mouse against the edge of the screen, or hold an arrow key. Both buttons held turn and tilt the view, Home sets it right.', map: 'A click on the radar takes you there at once.',
 };
 /** The setting for the mouse of 2001: the left button orders as well */
 const MOUSE_OF_2001: Words = { ...MOUSE, order: 'click', Order: 'Click' };
 const FINGER: Words = {
   click: 'tap', Click: 'Tap', order: 'tap', Order: 'Tap', unpack: 'press Deploy', attack: 'press Attack',
-  frame: 'hold a finger on the ground, then drag a box around them', look: 'Move the view with one finger, zoom and turn it with two.', map: 'A tap on the radar takes you there at once.',
+  frame: 'hold a finger on the ground, then drag a box around them', all: 'press the sign with the three men', look: 'Move the view with one finger, zoom and turn it with two.', map: 'A tap on the radar takes you there at once.',
 };
 
 /** For a mission that hands over a transport. */

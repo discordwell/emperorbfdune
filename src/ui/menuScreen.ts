@@ -23,6 +23,21 @@ export function goBack(): void {
   open[open.length - 1]?.back?.();
 }
 
+/** What can be longer than its room */
+const ROLLS = '.scroll, .saves, .mission-notes, .mentat-list, .mentat-sheet, .map-list, .parties';
+
+/** What is longer than its room fades at its lower edge, as long as there is more below. A phone shows no bars. */
+export function tellMore(page: HTMLElement): void {
+  for (const node of [page, ...page.querySelectorAll<HTMLElement>(ROLLS)]) {
+    const look = (): void => { node.classList.toggle('more-below', node.scrollHeight - node.clientHeight - node.scrollTop > 12 && getComputedStyle(node).overflowY !== 'visible'); };
+    const sizes = new ResizeObserver(look);
+    const watch = (): void => { for (const part of [node, ...node.children]) sizes.observe(part); look(); };
+    node.addEventListener('scroll', look, { passive: true });
+    new MutationObserver(watch).observe(node, { childList: true });
+    watch();
+  }
+}
+
 export function openPage(element: HTMLElement, back: (() => void) | null = null, first?: HTMLElement): MenuPage {
   const page = { element, back };
   if (!open.length) window.addEventListener('keydown', onKey, true);
@@ -36,6 +51,7 @@ export function openPage(element: HTMLElement, back: (() => void) | null = null,
     if (target instanceof HTMLInputElement && target.type !== 'text') EventBus.emit('ui:sound', { cue: target.type === 'range' ? 'slider' : 'menuClick' });
   });
   document.body.append(element);
+  tellMore(element);
   // Marks the first choice for the keyboard without a frame for people with a mouse
   (first ?? element.querySelector<HTMLElement>('.go, button'))?.focus({ preventScroll: true });
   return {

@@ -43,15 +43,19 @@ export function failuresOf(program: TokProgram): Failure[] {
 export function vitalObjects(program: TokProgram): Set<number> {
   const slots = new Set<number>();
   const endsIn = (body: readonly TokStatement[]): boolean => body.some(s => (s.kind === 'call' ? s.funcId === FUNC.EndGameLose : s.kind === 'block' && endsIn(s.body)));
-  const find = (e: TokExpr): void => {
-    if (e.kind !== 'binary') return;
-    if (e.op === '||' || e.op === '&&') { find(e.left); find(e.right); return; }
-    if (e.op !== '==' || e.left.kind !== 'callExpr' || e.left.args[0]?.kind !== 'var') return;
-    const isGone = e.left.funcId === FUNC.ObjectDestroyed ? !isFalse(e.right) : e.left.funcId === FUNC.ObjectValid && isFalse(e.right);
-    if (isGone) slots.add(e.left.args[0].slot);
+  const gone = (e: TokExpr): number[] => {
+    if (e.kind !== 'binary') return [];
+    if (e.op === '||' || e.op === '&&') {
+      const left = gone(e.left), right = gone(e.right);
+      // Of two engineers one may fall
+      return e.op === '&&' && left.length > 0 && right.length > 0 ? [] : [...left, ...right];
+    }
+    if (e.op !== '==' || e.left.kind !== 'callExpr' || e.left.args[0]?.kind !== 'var') return [];
+    const isFall = e.left.funcId === FUNC.ObjectDestroyed || e.left.funcId === FUNC.EventObjectDestroyed;
+    return (isFall ? !isFalse(e.right) : e.left.funcId === FUNC.ObjectValid && isFalse(e.right)) ? [e.left.args[0].slot] : [];
   };
   const look = (block: TokBlock): void => {
-    if (endsIn(block.body)) find(block.condition);
+    if (endsIn(block.body)) for (const slot of gone(block.condition)) slots.add(slot);
     nested(block.body).forEach(look);
   };
   program.forEach(look);

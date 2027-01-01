@@ -7,7 +7,7 @@ import type { CampaignView, Debriefing } from '../../campaign/CampaignGame';
 import { battleground, PEOPLE } from './MapScreen';
 import { friendSign, lens, speak } from './BriefingScreen';
 import type { CampaignStage } from './CampaignStage';
-import { newToBuild, newUnits } from './NewUnits';
+import { newNames, newToBuild, newUnits } from './NewUnits';
 import { mentat } from './Portraits';
 import { el, HOUSE_TINT } from '../dom';
 import { menuButton } from '../menuScreen';
@@ -39,7 +39,7 @@ export function showResults(stage: CampaignStage, view: CampaignView, result: De
     // A mission of the story is the only way on
     if (!result.won && result.territory === null) change('This mission comes again.');
 
-    const news = newToBuild(newUnits(house, result.techBefore, result.techAfter), view.commanded, sounds);
+    const news = newToBuild(newUnits(house, result.techBefore, result.techAfter), view.commanded, newNames(house, result.techBefore, result.techAfter), sounds);
 
     const words = el('div', 'words results glass scroll',
       [el('div', 'head', [result.texts.length ? mentat(house) : null, el('div', '', [verdict, el('h2', '', [result.title]), goal])]),
@@ -52,7 +52,7 @@ export function showResults(stage: CampaignStage, view: CampaignView, result: De
 
     const onMap = result.territory !== null;
     const panel = el('section', 'talk', [lens(house, enemy, onMap), words, el('div', 'bottom', [
-      result.won || retreated ? null : menuButton('btn', 'Load game', () => void showSaves({ onLoad: load, isAfterDefeat: true })), menuButton('btn go', 'Continue', done),
+      result.won || retreated ? null : menuButton('fe-btn', 'Load game', () => void showSaves({ onLoad: load, isAfterDefeat: true })), menuButton('btn go', 'Continue', done),
     ])]);
     if (onMap) {
       map.show(view);

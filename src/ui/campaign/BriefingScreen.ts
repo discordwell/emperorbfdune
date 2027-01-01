@@ -2,10 +2,11 @@
 import { HOUSE_NAMES, JUMP_POINT, type House } from '../../campaign/Arrakis';
 import { SIDE_HOUSE_NAMES, type SideHouse } from '../../campaign/Battle';
 import type { BattlePlan, CampaignView } from '../../campaign/CampaignGame';
+import { STORIES } from '../../campaign/goals/StoryGoals';
 import type { StoryText } from '../../campaign/StoryTexts';
 import type { CampaignStage, Sounds } from './CampaignStage';
 import { battleground } from './MapScreen';
-import { newToBuild, newUnits } from './NewUnits';
+import { newNames, newToBuild, newUnits } from './NewUnits';
 import { mentat } from './Portraits';
 import type { Planet } from './Space';
 import { el, HOUSE_TINT } from '../dom';
@@ -37,7 +38,7 @@ export function brief(stage: CampaignStage, view: CampaignView, plan: BattlePlan
     const line = plan.territory === null ? view.chapter === plan.title ? '' : view.chapter
       : attacks ? `Your attack from ${start}` : `Your territory: defend it. House ${HOUSE_NAMES[plan.attacker]} attacks from ${start}.`;
 
-    const news = newToBuild(newUnits(house, options.knownTech, plan.tech, plan.newFriends), view.commanded, sounds);
+    const news = newToBuild(newUnits(house, options.knownTech, plan.tech, plan.newFriends), view.commanded, options.knownTech < plan.tech ? newNames(house, options.knownTech, plan.tech) : [], sounds);
     const story = el('div', 'story', [...plan.briefing.map(part => el('p', '', [part.text]))]);
     const words = el('div', 'words glass scroll',
       [el('div', 'head', [mentat(house), el('div', '', [el('h1', '', [plan.title]), line ? el('p', '', [line]) : null,
@@ -116,6 +117,11 @@ function facts(view: CampaignView, plan: BattlePlan, enemy: House | null): HTMLE
     const bar = el('div', 'odds', [left, right]);
     bar.title = `${HOUSE_NAMES[plan.attacker]} ${plan.percent}, ${HOUSE_NAMES[plan.defender]} ${100 - plan.percent}`;
     rows.push(['Strength', el('dd', '', [bar])]);
+  }
+  const story = plan.script ? STORIES[plan.script] : undefined;
+  if (story) {
+    const plain = (line: string): string => line.replace(/^(To win, |You lose )(.)/, (_, _start, first: string) => first.toUpperCase());
+    rows.push(['To win', el('dd', '', [plain(story.win)])], ['You lose', el('dd', '', [plain(story.lose)])]);
   }
   if (plan.territory !== null && Object.values(JUMP_POINT).includes(plan.territory) && plan.attacker === view.house) {
     rows.push(['At stake', el('dd', '', 'A failed attack on a capital ends the campaign.')]);

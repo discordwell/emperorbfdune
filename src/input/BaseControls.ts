@@ -7,19 +7,19 @@ import { noRoom } from './BuildingPlacement';
 
 const PLAYER = 0;
 
-/** Can anything be built, or something become a yard? Not in a mission for a few men. */
-export function hasBase({ game, commands }: GameContext): boolean {
-  const world = game.getWorld(), isMine = (eid: number): boolean => Owner.playerId[eid] === PLAYER && Health.current[eid] > 0;
-  return buildingQuery(world).some(eid => isMine(eid) && (commands.isYard(eid) || commands.makesUnits(eid)))
-    || unitQuery(world).some(eid => isMine(eid) && commands.unitDef(eid)?.name === 'MCV');
-}
-
 /** The construction yard, another building, or the first units of a mission */
 export function baseOf({ game, commands }: GameContext): { x: number; z: number } | null {
   const isMine = (eid: number): boolean => Owner.playerId[eid] === PLAYER && Health.current[eid] > 0;
   const buildings = buildingQuery(game.getWorld()).filter(isMine);
   const base = buildings.find(eid => commands.isYard(eid)) ?? buildings[0] ?? unitQuery(game.getWorld()).find(isMine);
   return base === undefined ? null : { x: Position.x[base], z: Position.z[base] };
+}
+
+/** Can anything be built, or something become a yard? Not in a mission for a few men. */
+export function hasBase({ game, commands }: GameContext): boolean {
+  const world = game.getWorld(), isMine = (eid: number): boolean => Owner.playerId[eid] === PLAYER && Health.current[eid] > 0;
+  return buildingQuery(world).some(eid => isMine(eid) && (commands.isYard(eid) || commands.makesUnits(eid)))
+    || unitQuery(world).some(eid => isMine(eid) && commands.unitDef(eid)?.name === 'MCV');
 }
 
 export function orderBuild(ctx: GameContext, name: string, isBuilding: boolean): boolean {

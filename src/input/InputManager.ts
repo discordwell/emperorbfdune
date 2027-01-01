@@ -1,7 +1,7 @@
-import * as THREE from 'three';
 import type { RenderSystem } from '../core/Game';
 import type { SceneManager } from '../rendering/SceneManager';
 import type { Cursor } from './Cursors';
+import type { Picker } from './Picker';
 
 /** Pixels from the edge of the window where the map scrolls */
 const EDGE = 8;
@@ -20,10 +20,8 @@ export class InputManager implements RenderSystem {
   private speed = 1;
   /** The mouse pointer; null until it moves and whenever it leaves the window */
   private mouse: { x: number; y: number } | null = null;
-  private readonly ray = new THREE.Raycaster();
-  private readonly plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
-  constructor(private scene: SceneManager) {
+  constructor(private scene: SceneManager, private picker: Picker) {
     window.addEventListener('keydown', e => { if (!e.ctrlKey && !e.metaKey) this.keys.add(e.key.toLowerCase()); });
     window.addEventListener('keyup', e => this.keys.delete(e.key.toLowerCase()));
     window.addEventListener('pointermove', e => { this.mouse = e.pointerType === 'mouse' ? { x: e.clientX, y: e.clientY } : null; });
@@ -70,22 +68,23 @@ export class InputManager implements RenderSystem {
     };
   }
 
-  /** The ground under the first point goes with the finger, or the mouse, to the second. */
-  drag(fromX: number, fromY: number, toX: number, toY: number): void {
-    const from = this.scene.screenToWorld(fromX, fromY), to = from && this.onPlane(toX, toY, from.y);
-    if (from && to) this.shift(from.x - to.x, from.z - to.z);
-  }
+  /** What is under the first point goes with the finger, or the mouse, to the second. */
+  drag(fromX: number, fromY: number, toX: number, toY: number): void { this.take(fromX, fromY, toX, toY, 1); }
 
   /** Nearer or farther, and what is under the pointer stays there. */
-  zoomAt(factor: number, x: number, y: number): void {
-    const before = this.scene.screenToWorld(x, y);
-    this.scene.setZoom(this.scene.getZoom() * factor);
-    const after = before && this.onPlane(x, y, before.y);
-    if (before && after) this.shift(before.x - after.x, before.z - after.z);
+  zoomAt(factor: number, x: number, y: number): void { this.take(x, y, x, y, factor); }
+
+  private take(fromX: number, fromY: number, toX: number, toY: number, factor: number): void {
+    if (!this.enabled) return;
+    // As the view stands when nothing shakes it
+    this.scene.updateCameraPosition();
+    const place = this.picker.placeAt(fromX, fromY);
+    if (factor !== 1) this.scene.setZoom(this.scene.getZoom() * factor);
+    if (place) this.scene.hold(place, toX, toY);
   }
 
   wheel(deltaY: number, x: number, y: number): void {
-    if (this.enabled) this.zoomAt(WHEEL_STEP ** Math.max(-3, Math.min(3, deltaY / 100)), x, y);
+    this.zoomAt(WHEEL_STEP ** Math.max(-3, Math.min(3, deltaY / 100)), x, y);
   }
 
   turn(angle: number, tilt = 0): void {
@@ -94,16 +93,4 @@ export class InputManager implements RenderSystem {
   }
   /** So near to north up, a turn means just that. */
   settleTurn(): void { if (Math.abs(this.scene.offNorth()) < STRAIGHT) this.scene.turnBack(); }
-
-  private shift(x: number, z: number): void {
-    if (this.enabled) this.scene.moveCamera(x, z);
-  }
-
-  /** The point of this height under a point of the window */
-  private onPlane(x: number, y: number, height: number): THREE.Vector3 | null {
-    this.scene.camera.updateMatrixWorld();
-    this.plane.constant = -height;
-    this.ray.setFromCamera(new THREE.Vector2(x / innerWidth * 2 - 1, 1 - y / innerHeight * 2), this.scene.camera);
-    return this.ray.ray.intersectPlane(this.plane, new THREE.Vector3());
-  }
 }

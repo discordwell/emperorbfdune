@@ -1,7 +1,7 @@
 import type { GameContext } from '../core/GameContext';
 import { Health, Owner, Veterancy, hasComponent } from '../core/ECS';
 import { getShortName } from '../config/DisplayNames';
-import { purposeOfBuilding, purposeOfUnit } from '../config/Purpose';
+import type { InHand } from '../input/BuildingPlacement';
 import type { Intent } from '../input/Intent';
 import type { Cursor } from '../input/Cursors';
 import { TerrainType } from '../rendering/TerrainRenderer';
@@ -10,8 +10,7 @@ import { sellPrice } from '../simulation/Deaths';
 import { NEUTRAL, PLAYER } from '../simulation/Diplomacy';
 import { poolRadius } from '../simulation/Hazards';
 import { tileToWorld, worldToTile } from '../utils/MathUtils';
-import { actsOf } from './acts';
-import { weaponOfPalace } from './PalaceWeapon';
+import { actsOf, statusOf } from './acts';
 import { relationOf, sideLabel, sideName } from './Sides';
 import { tooltip } from './Tooltip';
 
@@ -59,6 +58,14 @@ export class Hover {
     else tooltip.get().hide();
   }
 
+  /** What is to be said of the building in the hand, where one looks: why it does not stand under the pointer. */
+  ofHand({ problem, note, line }: InHand, x: number, y: number): void {
+    const text = line === null ? problem || note : '';
+    if (!text) { this.hide(); return; }
+    this.what = 'hand';
+    tooltip.get().show(`<div class="${problem ? 'no' : 'maybe'}">${text[0].toUpperCase()}${text.slice(1)}</div>`, x, y);
+  }
+
   hide(): void {
     if (this.what === null) return;
     this.what = null;
@@ -75,24 +82,22 @@ export class Hover {
     if (!def) return '';
     const owner = Owner.playerId[eid], share = Health.max[eid] > 0 ? Health.current[eid] / Health.max[eid] : 1;
     const rank = hasComponent(game.getWorld(), Veterancy, eid) ? RANKS[Veterancy.rank[eid]] ?? '' : '';
-    const use = unit ? purposeOfUnit(gameRules, unit) : building ? weaponOfPalace(gameRules, building.name) || purposeOfBuilding(gameRules, building) : '';
-    return `<b>${getShortName(def.name)}</b>`
-      + (owner === 0 ? '' : this.side(owner))
-      + row([share < 0.995 ? `${percent(share)} health` : '', rank].filter(Boolean).join(', '))
-      + (use ? `<div class="use">${use}</div>` : '')
-      + row(this.click(eid, intent)) + row(this.attacksAnyway(eid)) + this.missionNote(eid);
+    return line(getShortName(def.name), [
+      owner === 0 ? '' : this.side(owner), share < 0.995 ? `${percent(share)} health` : '', rank,
+      owner === 0 && unit ? inside(statusOf(this.ctx, eid)) : '', this.missionNote(eid), this.click(eid, intent), this.attacksAnyway(eid),
+    ]);
   }
 
   /** A mission may want somebody punished who is nobody's enemy yet */
   private attacksAnyway(eid: number): string {
     const { commands, selectionManager, diplomacy } = this.ctx, owner = Owner.playerId[eid];
-    return owner !== PLAYER && owner !== NEUTRAL && diplomacy.get(PLAYER, owner) === 'neutral' && relationOf(this.ctx, owner) === 'neutral' && selectionManager.getSelectedEntities().some(one => commands.isArmed(one)) ? 'Ctrl and click: attack' : '';
+    return owner !== PLAYER && owner !== NEUTRAL && diplomacy.get(PLAYER, owner) === 'neutral' && relationOf(this.ctx, owner) === 'neutral' && selectionManager.getSelectedEntities().some(one => commands.isArmed(one)) ? `Ctrl and ${this.ctx.commandManager.leftOrders ? 'click' : 'right click'}: attack` : '';
   }
 
   private click(eid: number, { cursor }: Intent): string {
-    const press = this.ctx.commandManager.leftOrders ? 'Click' : 'Right click';
+    const press = this.ctx.commandManager.leftOrders ? 'click' : 'right click';
     const mode = this.ctx.commandManager.getMode();
-    if (mode) return mode.kind === 'tool' && mode.cursor === 'sell' && mode.can(eid) ? `Sell for $${sellPrice(this.ctx, eid)}` : '';
+    if (mode) return mode.kind === 'tool' && mode.cursor === 'sell' && mode.can(eid) ? `sell for $${sellPrice(this.ctx, eid)}` : '';
     if (cursor === 'deploy') {
       const [act] = actsOf(this.ctx, [eid]);
       return act ? `${press}: ${(act.isOn && act.back || act.label).toLowerCase()}` : '';
@@ -101,21 +106,18 @@ export class Hover {
   }
 
   /** A building out of sight: only what was seen of it. */
-  private ofMemory({ type, owner, health }: SeenBuilding): string {
-    return `<b>${getShortName(type)}</b>${this.side(owner)}${row(`Seen before, ${percent(health)} health`)}`;
-  }
+  private ofMemory({ type, owner, health }: SeenBuilding): string { return line(getShortName(type), [this.side(owner), `seen before, ${percent(health)} health`]); }
 
   private side(owner: number): string {
     const relation = relationOf(this.ctx, owner);
     if (owner === NEUTRAL && relation === 'neutral') return '';
     const name = this.ctx.opponents[owner - 1] ? sideName(this.ctx, owner) : sideLabel(this.ctx, owner);
-    return `<div class="row"><span class="${relation === 'enemy' ? 'no' : relation === 'friend' ? 'yes' : ''}">${name}</span></div>`;
+    return `<span class="${relation === 'enemy' ? 'no' : relation === 'friend' ? 'yes' : ''}">${name}</span>`;
   }
 
   /** Missions can hang a text of their own on a unit. */
   private missionNote(eid: number): string {
-    const text = this.ctx.missionScriptRunner?.getTooltipForEntity(eid);
-    return text ? `<div class="note">${text}</div>` : '';
+    return this.ctx.missionScriptRunner?.getTooltipForEntity(eid) ?? '';
   }
 
   private ofGround(tx: number, tz: number): string {
@@ -123,15 +125,17 @@ export class Hover {
     if (tx < 0 || tz < 0 || tx >= terrain.getMapWidth() || tz >= terrain.getMapHeight()) return '';
     if (fogOfWar.isEnabled() && !fogOfWar.isTileVisible(tx, tz)) return '';
     const { x, z } = tileToWorld(tx, tz), type = terrain.getTerrainType(tx, tz);
-    if ([...crates.lying()].some(crate => Math.hypot(crate.x - x, crate.z - z) < CRATE)) return '<b>Crate</b><div class="row"><span>Send a unit there to open it</span></div>';
+    if ([...crates.lying()].some(crate => Math.hypot(crate.x - x, crate.z - z) < CRATE)) return line('Crate', ['send a unit there to open it']);
     const pool = this.ctx.groundSplats.find(one => Math.hypot(one.x - x, one.z - z) < poolRadius(this.ctx, one.type));
-    if (pool) return POISON[pool.type];
-    if (terrain.getSpice(tx, tz) > 0) return 'Spice';
+    if (pool) return line(POISON[pool.type], []);
+    if (terrain.getSpice(tx, tz) > 0) return line('Spice', []);
     // Where one can build matters while a building waits for its place
-    return BUILDING_GROUND.includes(type) && !finishedBuildings[0]?.length ? '' : GROUND[type] ?? '';
+    return BUILDING_GROUND.includes(type) && !finishedBuildings[0]?.length || !GROUND[type] ? '' : line(GROUND[type], []);
   }
 }
 
-const row = (text: string): string => text ? `<div class="row"><span>${text}</span></div>` : '';
+/** All in one small line: whoever looks at a fight wants to see it. */
+const line = (name: string, parts: string[]): string => `<div class="line"><b>${name}</b>${parts.filter(Boolean).join(', ')}</div>`;
+const inside = (text: string): string => text && text[0].toLowerCase() + text.slice(1);
 /** Never 0% for what still stands. */
 const percent = (share: number): string => `${Math.max(1, Math.round(share * 100))}%`;

@@ -133,7 +133,10 @@ export function firstSteps(ctx: GameContext): () => Hint | null {
   const placing: Step = () => {
     const now = toPlace(buildingPlacement.describe()?.typeName, buildingPlacement.waiting());
     if (!now) return null;
-    if (now.kind === 'inHand') return { text: byFinger() ? 'Tap the green ground, then Place' : 'Click where it shall stand, on the green ground' };
+    if (now.kind === 'inHand') {
+      const isWithDoor = gameRules.buildings.get(buildingPlacement.describe()!.typeName)?.occupy.some(row => row.includes('s'));
+      return { text: `${byFinger() ? 'Tap the green ground, then Place' : 'Click where it shall stand, on the green ground'}${isWithDoor ? '. Yellow is its way out' : ''}` };
+    }
     return { text: `${getShortName(now.type)} is ready: press PLACE`, button: now.type, go: () => sidebar.start(now.type) };
   };
   const count = (suffix: string): number => buildings().filter(eid => nameOf(eid) === own(suffix)).length;

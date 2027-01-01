@@ -68,6 +68,28 @@ describe.skipIf(!existsSync(FILES))('The original models', () => {
     }
   });
 
+  it('let no lightning of a worm sign reach across the map, though the files have bolts that do', () => {
+    for (const size of [0, 1, 2]) {
+      const sign = model('Explosion', `SFX_WormSign_${size}.xbf`);
+      const shapes = sign.shapes!.image.data as unknown as Int16Array, movement = sign.movement.image.data as unknown as Float32Array;
+      let reach = 0;
+      for (let frame = 0; frame < sign.frameCount; frame++) for (const { part, source } of sign.nodes) {
+        if (part < 0) continue;
+        const row = (frame * sign.partCount + part) * sign.texels * 4, [start, , , form] = movement.subarray(row + 12);
+        for (let i = 0; i < source.shape!.vertexCount; i++) {
+          const [x, y, z] = Array.from(shapes.subarray((start + i) * 4, (start + i) * 4 + 3), number => number * (form - 1));
+          for (let axis = 0; axis < 3; axis++) {
+            const [a, b, c, d] = movement.subarray(row + axis * 4);
+            reach = Math.max(reach, Math.abs(a * x + b * y + c * z + d));
+          }
+        }
+      }
+      // In the units of the models: 32 are a tile
+      expect(reach, `sign ${size}`).toBeGreaterThan(64);
+      expect(reach, `sign ${size}`).toBeLessThan(400);
+    }
+  });
+
   it('are seen in every movement of the living, whatever their deaths hide', () => {
     const units = readdirSync(join(FILES, 'Units')).filter(name => /_h0\.xbf$/i.test(name) && !/worm|whale/i.test(name));
     const unseen: string[] = [];

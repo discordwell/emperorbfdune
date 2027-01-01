@@ -25,6 +25,8 @@ export const surroundings = {
   groundSun: { value: new THREE.Color(0.9, 0.6, 0.45) },
   /** On dark maps the edges of all models shine a little, so that one finds a soldier on dark rock. */
   outline: { value: 0 },
+  /** How much the paint of the houses shines by itself, and the edges in its colour: the darker the shade of the map, the more. */
+  paintGlow: { value: 0 },
   shadowMap: { value: null as THREE.Texture | null },
   shadowMatrix: { value: new THREE.Matrix4() },
   /** Red: how much of the ground is seen, over the whole map. */
@@ -44,8 +46,12 @@ export function noShroud(): THREE.Texture { return white; }
 
 const color = (rgb: readonly number[], out: THREE.Color): THREE.Color => out.setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, THREE.LinearSRGBColorSpace);
 
+const brightnessOf = ({ r, g, b }: THREE.Color): number => r * 0.299 + g * 0.587 + b * 0.114;
+
 /** On average the ground is at least so bright (0 to 1), or nearly */
 const DIM = 0.28, MOST_LIFT = 1.7, OUTLINE = 1;
+/** In shade that is brighter than this the paint of the houses does not shine; and so much for what is missing. */
+const BRIGHT_SHADE = 0.32, GLOW = 2.4;
 /** How much brighter than the original draws it the ground of a dark map is: a night stays a night, but one sees where one drives. */
 export let groundLift = 1;
 let mapLight: MapLighting | null = null;
@@ -63,7 +69,7 @@ function lightGround(): void {
   color(mapLight.groundColor, shade);
   color(mapLight.skyColor ?? mapLight.sunColor, sun);
   const mean = bare ? shade.clone().multiply(bare[0]).add(sun.clone().multiply(bare[1])) : null;
-  const brightness = mean ? mean.r * 0.299 + mean.g * 0.587 + mean.b * 0.114 : 1;
+  const brightness = mean ? brightnessOf(mean) : 1;
   groundLift = THREE.MathUtils.clamp((DIM / brightness) ** 0.8, 1, MOST_LIFT);
   surroundings.outline.value = (groundLift - 1) * OUTLINE;
   shade.multiplyScalar(groundLift);
@@ -76,6 +82,7 @@ export function setMapLight(light: MapLighting): void {
   surroundings.sunDirection.value.set(x, y, -z).normalize();
   color(light.ambientColor, surroundings.ambient.value);
   color(light.sunColor, surroundings.sun.value);
+  surroundings.paintGlow.value = Math.max(0, BRIGHT_SHADE - brightnessOf(surroundings.ambient.value)) * GLOW;
   mapLight = light;
   lightGround();
 }

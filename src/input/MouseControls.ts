@@ -44,13 +44,16 @@ export class MouseControls {
     window.addEventListener('pointerup', this.onUp);
     canvas.addEventListener('dblclick', this.onDouble);
     window.addEventListener('blur', () => this.letGo());
-    canvas.addEventListener('wheel', e => {
+    // Over the panel of the chosen, too, which has nothing to roll but what was said before
+    for (const node of [canvas, document.getElementById('lower')!, document.getElementById('feed')!]) node.addEventListener('wheel', e => {
+      if ((e.target as HTMLElement).closest('.report-history')) return;
       e.preventDefault();
       this.camera.wheel(e.deltaY, e.clientX, e.clientY);
     }, { passive: false });
     window.addEventListener('contextmenu', e => e.preventDefault());
     canvas.addEventListener('pointerleave', e => {
       this.at = null;
+      this.placement.point(null);
       this.tip.hide();
       if (e.pointerType !== 'touch') this.command.pointAt(null);
     });
@@ -67,14 +70,17 @@ export class MouseControls {
 
   private cursor(): Cursor {
     const edge = this.camera.edgeCursor();
-    if (edge) return edge;
-    if (!this.at || this.dragging || this.left?.boxing) return 'normal';
+    if (edge || !this.at || this.dragging || this.left?.boxing) {
+      this.tip.hide();
+      return edge ?? 'normal';
+    }
     const { x, y, held } = this.at;
     if (this.placement.isActive()) {
       const isOver = this.isForUnit(x, y);
       this.placement.yieldToUnit(isOver);
-      this.tip.hide();
-      return isOver ? 'select' : this.placement.describe()!.problem ? 'cantMove' : 'place';
+      const hand = this.placement.describe()!;
+      this.tip.ofHand(hand, x, y);
+      return isOver ? 'select' : hand.problem ? 'cantMove' : 'place';
     }
     this.command.pointOver(x, y);
     const under = this.picker.at(x, y);
@@ -87,7 +93,11 @@ export class MouseControls {
   }
 
   private onDown = (e: PointerEvent): void => {
-    if (e.pointerType === 'touch') return;
+    if (e.pointerType === 'touch') {
+      this.at = null;
+      this.placement.point(null);
+      return;
+    }
     this.canvas.setPointerCapture(e.pointerId);
     this.tip.hide();
     if (e.button === 1) e.preventDefault();
@@ -126,7 +136,7 @@ export class MouseControls {
     if (e.pointerType === 'touch') return;
     const from = this.at ?? { x: e.clientX, y: e.clientY };
     this.at = e.target === this.canvas ? { x: e.clientX, y: e.clientY, held: heldIn(e) } : null;
-    if (this.placement.isActive()) this.placement.move(e.clientX, e.clientY);
+    this.placement.point(this.at);
     if (this.at) this.command.pointOver(e.clientX, e.clientY);
     const both = (e.buttons & 3) === 3;
     if (both) {

@@ -21,11 +21,11 @@ import { use } from '../../../simulation/abilities';
 import { change } from '../../../simulation/abilities/deviator';
 import { capture } from '../../../simulation/abilities/engineer';
 import { putInside } from '../../../simulation/abilities/transport';
-import { place } from '../../../core/CampaignSpawn';
+import { place, turnsFrom } from '../../../core/CampaignSpawn';
 import { TILE_SIZE, tileToWorld, worldToTile } from '../../../utils/MathUtils';
 import { simRng } from '../../../utils/DeterministicRNG';
 import { getMissionMessage } from '../../CampaignData';
-import { destroyAll, isBeaten } from '../../BattleEnd';
+import { destroyAll, isBeaten, hasMcv } from '../../BattleEnd';
 import { transportLine } from '../../LessonLines';
 import { isCapital } from '../../Planning';
 import { termsOf } from '../../../ai/Skill';
@@ -84,6 +84,9 @@ function living(query: ArrayLike<number>, side: number): number[] {
 const unitsOf = (ctx: GameContext, side: number) => living(unitQuery(ctx.game.getWorld()), side);
 const buildingsOf = (ctx: GameContext, side: number) => living(buildingQuery(ctx.game.getWorld()), side);
 const objectsOf = (ctx: GameContext, side: number) => [...unitsOf(ctx, side), ...buildingsOf(ctx, side)];
+
+/** The computer has lost nothing yet and still has its MCV: a battle of the civil war was won after twenty seconds, before the rebels had unpacked. */
+const foundsItsBase = (ctx: GameContext, side: number): boolean => side === ENEMY && ctx.gameStats.buildingsLost[ENEMY] === 0 && hasMcv(ctx, side);
 
 function make(call: Call, side: number, name: string, at: TokPos, turns = 0): number {
   const first = side === PLAYER && objectsOf(call.ctx, PLAYER).length === 0;
@@ -246,7 +249,7 @@ export const SCRIPT_FUNCTIONS: Partial<Record<number, ScriptFunction>> = {
   [FUNC.NewObject]: call => make(call, int(call, 0), typeName(call, 1), pos(call, 2)),
   [FUNC.NewObjectOffsetOrientation]: call => {
     const { tx, tz } = worldToTile(pos(call, 2).x, pos(call, 2).z);
-    return make(call, int(call, 0), typeName(call, 1), tileToWorld(tx + int(call, 3), tz + int(call, 4)), int(call, 5) & 3);
+    return make(call, int(call, 0), typeName(call, 1), tileToWorld(tx + int(call, 3), tz + int(call, 4)), turnsFrom(int(call, 5)));
   },
   [FUNC.NewObjectInAPC]: call => {
     const transport = entity(call, 2);
@@ -271,7 +274,7 @@ export const SCRIPT_FUNCTIONS: Partial<Record<number, ScriptFunction>> = {
   [FUNC.ObjectMaxHealth]: call => { const eid = entity(call, 0); return eid < 0 ? 0 : Math.ceil(Health.max[eid]); },
   [FUNC.ObjectIsCarried]: call => { const eid = entity(call, 0); return yes(eid >= 0 && (Position.x[eid] < 0 || call.ctx.deliverySystem.isCarried(eid))); },
   [FUNC.SideUnitCount]: call => unitsOf(call.ctx, int(call, 0)).length,
-  [FUNC.SideBuildingCount]: call => buildingsOf(call.ctx, int(call, 0)).length,
+  [FUNC.SideBuildingCount]: call => buildingsOf(call.ctx, int(call, 0)).length || Number(foundsItsBase(call.ctx, int(call, 0))),
   [FUNC.SideObjectCount]: call => {
     const name = typeName(call, 1);
     return objectsOf(call.ctx, int(call, 0)).filter(eid => nameOf(call.ctx, eid) === name).length;

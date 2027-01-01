@@ -133,7 +133,8 @@ export class MissionReport {
     for (let message = this.waiting.shift(); message; message = this.waiting.shift()) {
       this.isCut = false;
       const { speaker, text } = splitSpeaker(message.text);
-      this.show(speaker === 'Mentat', lineOf(message), COLOURS[speaker] ?? 'var(--line)');
+      this.box.classList.toggle('passing', message.passing === true);
+      this.show(speaker === 'Mentat' && !message.passing, lineOf(message), COLOURS[speaker] ?? 'var(--line)');
       if (!message.passing) this.history.append(lineOf(message));
       while (this.history.childElementCount > HISTORY) this.history.firstElementChild!.remove();
       const spoken = message.silent ? null : await this.voice(message.key);

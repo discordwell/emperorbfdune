@@ -16,7 +16,7 @@ import { Ribbons } from './battle/Ribbons';
 import { Storm } from './battle/Storm';
 import { Weapons } from './battle/Weapons';
 import { Worms } from './battle/Worms';
-import { Wounds } from './battle/Wounds';
+import { SCRAPS, Wounds } from './battle/Wounds';
 import type { Effects } from './Effects';
 import type { FogOfWar } from './FogOfWar';
 import { expectModels, loadModel } from './original/OriginalModel';
@@ -151,7 +151,7 @@ export class EffectsManager {
     // Of some buildings the rules name a bullet that goes off (simulation/abilities)
     this.wounds.explode(this.ctx.artMap.has(def?.explosionType ?? '') ? def!.explosionType : 'MidExplosion', x, y, z);
     const isWall = def?.wall ?? false, at = { x, y: this.ground(x, z) + 1, z };
-    this.wounds.debris(extent > 7 ? 'DebrisLarge' : extent > 3 ? 'DebrisMedium' : 'DebrisSmall', this.scene.camera.position.clone().set(at.x, at.y, at.z), isWall ? 3 : Math.min(14, 4 + Math.round(extent)), { speed: 8 + extent * 0.45, spread: extent * 0.6, owner });
+    this.wounds.debris(extent > 7 ? 'DebrisLarge' : extent > 3 ? 'DebrisMedium' : 'DebrisSmall', this.scene.camera.position.clone().set(at.x, at.y, at.z), isWall ? 3 : SCRAPS, { spread: extent * 0.6, owner });
     this.scorch(x, z, width, depth);
   }
 
@@ -199,7 +199,8 @@ export class EffectsManager {
   shieldHit(eid: number): void { if (this.units.isShown(eid)) this.effects.flash(Position.x[eid], Position.y[eid] + 1, Position.z[eid], '#4078ff', 5, 6); }
 
   promoted(eid: number): void {
-    if (this.units.isShown(eid)) this.effects.playArt('VetLevelFX', Position.x[eid], Position.y[eid] + 0.2, Position.z[eid], { rotation: this.scene.getCameraRotation(), scale: 0.7 });
+    // Made for a crate: round one man it stood like a yellow box
+    if (this.units.isShown(eid)) this.effects.playArt('VetLevelFX', Position.x[eid], Position.y[eid] + 0.2, Position.z[eid], { rotation: this.scene.getCameraRotation(), scale: 0.2 + Body.radius[eid] * 0.2 });
   }
 
   palaceFires(type: Superweapon, x: number, z: number, from: { x: number; z: number } | null, ticks: number): void { this.palace.fire(type, x, z, from, ticks); }

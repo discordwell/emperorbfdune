@@ -8,7 +8,7 @@ import { ATTACK_ON_THE_WAY, ROUTE } from '../input/Intent';
 import { sellPrice } from '../simulation/Deaths';
 import { HarvesterState } from '../simulation/HarvestSystem';
 import { MessageFeed, weightOf } from './MessageFeed';
-import { actsOf, statusOf } from './acts';
+import { actsOf, isFatal, statusOf } from './acts';
 import { button, el } from './dom';
 import { glyph, type GlyphName } from './glyphs';
 import { byFinger } from './hand';
@@ -26,6 +26,10 @@ const AT_WORK: Record<number, string> = {
 const PLAYER = 0;
 /** ms in which "Sure?" waits for the second press */
 const SURE = 3000;
+/** The orders that stand first, in this order, whoever is chosen */
+const FIRST = ['stop', 'attack', 'repair', 'sell'];
+/** Every fighter has these: for a mouse their sign is enough */
+const BRIEF = ['patrol', 'escort', 'scatter'];
 /** On a phone so many orders stand in the row, the rest behind "More" */
 const IN_ROW = 4;
 /** So many pictures of who is aboard, or what is in work */
@@ -33,6 +37,8 @@ const INSIDE = 6;
 
 /** `key` is the letter on the keyboard, `hint` says in a few words what will happen, or why not. */
 interface Action { id: string; label: string; icon: GlyphName; run: () => void; key?: string; hint?: string; on?: boolean; sure?: boolean; disabled?: boolean; /** On a phone behind "More" */ isRare?: boolean }
+
+const placeOf = ({ id }: Action): number => (FIRST.indexOf(id) + FIRST.length + 1) % (FIRST.length + 1);
 
 const click = (): void => EventBus.emit('ui:sound', { cue: 'click' });
 
@@ -51,7 +57,7 @@ export class SelectionPanel {
     EventBus.on('unit:deselected', () => this.show([]));
   }
 
-  addMessage(text: string, color = 'var(--line)'): void { this.feed.tell({ text, color, weight: weightOf(color) }); }
+  addMessage(text: string, color = 'var(--sand)'): void { this.feed.tell({ text, color, weight: weightOf(color) }); }
 
   refresh(): void {
     if (this.selected.length > 0) this.render();
@@ -83,6 +89,7 @@ export class SelectionPanel {
       const type = this.typeOf(eid);
       kinds.set(type, [...(kinds.get(type) ?? []), eid]);
     }
+    actions.sort((a, b) => placeOf(a) - placeOf(b));
     if (!isCompact() && byFinger()) actions.unshift(this.letGo());
     const lines = alive.length === 1 ? this.lines(alive[0]) : { note: '', detail: isCompact() ? String(alive.length) : `${alive.length} selected` };
     // Buttons that are rebuilt under a finger swallow the press, so only what differs is drawn anew
@@ -97,19 +104,22 @@ export class SelectionPanel {
     }
     this.container.querySelectorAll<HTMLElement>('.sel-inside .done').forEach((clock, i) => clock.style.setProperty('--done', `${Math.round((inside[i]?.progress ?? 1) * 100)}%`));
     this.meters(alive.length === 1 ? [[alive[0]]] : [...kinds.values()].sort((a, b) => b.length - a.length));
+    // Beside an open list and many orders there may be room for a sliver only
+    const kindsRow = this.container.querySelector<HTMLElement>('.kinds');
+    if (kindsRow) kindsRow.style.visibility = kindsRow.closest('.sel-who')!.getBoundingClientRect().right - kindsRow.getBoundingClientRect().left < kindsRow.offsetHeight ? 'hidden' : '';
     const detail = this.container.querySelector<HTMLElement>('.sel-line');
     if (detail && detail.textContent !== lines.detail) detail.textContent = lines.detail;
   }
 
   /** On a phone everything stands in one row at the thumb, and what is seldom used opens over it. What cannot be done now keeps its place: none may come under the finger that means another. */
   private inRow(who: (HTMLElement | false)[], actions: Action[]): HTMLElement[] {
-    const isAll = actions.length <= IN_ROW + 1, row = isAll ? actions : actions.filter(({ isRare }) => !isRare).slice(0, IN_ROW), rest = actions.filter((action) => !row.includes(action));
+    const firm = actions.filter(({ id }) => FIRST.includes(id)), others = actions.filter(({ id }) => !FIRST.includes(id)), room = IN_ROW - firm.length;
+    const shown = others.length <= room + 1 ? others : others.filter(({ isRare }) => !isRare).slice(0, room), rest = others.filter((action) => !shown.includes(action));
     const more: Action = { id: 'more', label: 'More', icon: 'more', on: this.isUnfolded, run: () => { click(); this.isUnfolded = !this.isUnfolded; } };
-    const first = row.filter(({ id }) => id === 'attack' || id === 'stop'), others = row.filter((action) => !first.includes(action)), last = [...rest.length > 0 ? [more] : [], this.letGo()];
-    // What every unit can do stands in the same place whoever is chosen: the thumb finds it without looking
-    const acts = first.length > 0 ? [...first, ...last, ...others] : [...others, ...last];
+    // These stand in the same place whoever is chosen: the thumb finds them without looking
+    const acts = [this.letGo(), ...firm, ...rest.length > 0 ? [more] : [], ...shown];
     const line = el('div', 'sel-row', [el('div', 'sel-acts', acts.map((a) => this.actButton(a))), el('div', 'sel-who', who)]);
-    return this.isUnfolded && rest.length > 0 ? [el('div', 'sel-acts', rest.map((a) => this.actButton(a))), line] : [line];
+    return this.isUnfolded && rest.length > 0 ? [el('div', 'sel-acts sel-rest', rest.map((a) => this.actButton(a))), line] : [line];
   }
 
   /** A finger on empty ground sends them there, so letting go has a button of its own. */
@@ -140,7 +150,7 @@ export class SelectionPanel {
   }
 
   private actButton({ id, label, icon, run, key, hint, on, sure, disabled = false }: Action): HTMLElement {
-    const node = button(`act${on ? ' on' : ''}${sure ? ' sure' : ''}`, `${glyph(icon, 20)}<span>${label}</span>`, () => {
+    const node = button(`act${on ? ' on' : ''}${sure ? ' sure' : ''}${BRIEF.includes(id) ? ' brief' : ''}`, `${glyph(icon, 20)}<span>${label}</span>`, () => {
       if (disabled) EventBus.emit('ui:sound', { cue: 'denied' });
       else run();
       this.render();
@@ -175,7 +185,8 @@ export class SelectionPanel {
   private group(kinds: Map<string, number[]>): HTMLElement {
     const { selectionManager, pictures } = this.ctx;
     const tiles = [...kinds].sort((a, b) => b[1].length - a[1].length).slice(0, 8).map(([type, list]) => {
-      const tile = button('kind', `<span class="who">${getShortName(type)}</span><span class="n lift">${list.length}</span><div class="meter"><i></i></div>`, (e) => {
+      const tile: HTMLButtonElement = button('kind', `<span class="who">${getShortName(type)}</span><span class="n lift">${list.length}</span><div class="meter"><i></i></div>`, (e) => {
+        if (byFinger()) shield(tile.parentElement!);
         selectionManager.select(e.shiftKey || e.ctrlKey || e.metaKey ? this.selected.filter((eid) => !list.includes(eid)) : list);
       });
       tile.setAttribute('aria-label', `${list.length} ${getShortName(type)}`);
@@ -261,7 +272,7 @@ export class SelectionPanel {
     const actions: Action[] = acts.map((act, i) => {
       const run = (): void => commandManager.act(act.eids);
       // The Eye in the Sky costs more than all others that end this way, and looks as if one chose a place next
-      const asks = act.id === 'dropBombs' ? this.ifSure(act.id, run) : { run };
+      const asks = isFatal(act.id) ? this.ifSure(act.id, run) : { run };
       return {
         id: act.id, label: 'sure' in asks && asks.sure ? 'Sure?' : act.isOn && act.back ? act.back : act.label, icon: act.icon, hint: act.problem || (act.isOn ? '' : act.hint),
         key: i === 0 ? 'D' : undefined, on: act.isOn, disabled: act.problem !== '', ...asks,
@@ -273,14 +284,14 @@ export class SelectionPanel {
     const toggle = (kind: 'patrol' | 'escort' | 'route' | 'attackMove', label: string) => () => { click(); commandManager.setMode(mode === kind ? null : { kind, label }); };
     // A phone has no row of commands under the radar
     if (isCompact()) {
-      actions.unshift({ id: 'stop', label: 'Stop', icon: 'stop', hint: 'Where they are', run: () => commandManager.tell('stop') });
+      actions.unshift({ id: 'stop', label: 'Stop', icon: 'stop', hint: 'They drop their orders and stand still', run: () => commandManager.tell('stop') });
       actions.push({ id: 'route', label: 'Route', icon: 'route', isRare: true, hint: 'Several places one after the other', on: mode === 'route', run: toggle('route', ROUTE) });
     }
     const fighters = eids.filter((eid) => hasComponent(world, UnitType, eid) && commands.isArmed(eid) && !hasComponent(world, Harvester, eid));
     if (fighters.length === 0) return actions;
     if (isCompact()) {
       actions.unshift({ id: 'attack', label: 'Attack', icon: 'attack', hint: 'Whatever they meet on the way', on: mode === 'attackMove', run: toggle('attackMove', ATTACK_ON_THE_WAY) });
-      actions.push({ id: 'guard', label: 'Guard', icon: 'guard', isRare: true, hint: 'This place', run: () => commandManager.tell('guard') });
+      actions.push({ id: 'guard', label: 'Guard', icon: 'guard', isRare: true, hint: 'They stay here and defend it', run: () => commandManager.tell('guard') });
     }
     actions.push(
       { id: 'patrol', label: 'Patrol', icon: 'repeat', isRare: true, key: 'P', hint: 'To and fro, fights on the way', on: mode === 'patrol', run: toggle('patrol', 'Patrol: choose where to') },
@@ -291,4 +302,14 @@ export class SelectionPanel {
     actions.push({ id: 'stance', label: STANCES[stance] ?? '', icon: 'stance', isRare: true, key: 'V', hint: STANCE_HINTS[stance], run: () => commandManager.nextStance() });
     return actions;
   }
+}
+
+/** ms in which a second tap of the same finger still means what stood there */
+const STILL_MEANT = 600;
+/** The row shrinks under the finger: the second of two quick taps fell on the ground behind it, and the men ran there. */
+function shield(row: HTMLElement): void {
+  const { left, top, width, height } = row.getBoundingClientRect(), cover = el('div', 'live');
+  cover.style.cssText = `position: fixed; left: ${left}px; top: ${top}px; width: ${width}px; height: ${height}px; z-index: 50`;
+  document.getElementById('ui-overlay')?.append(cover);
+  setTimeout(() => cover.remove(), STILL_MEANT);
 }
