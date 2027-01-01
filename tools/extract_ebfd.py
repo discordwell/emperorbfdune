@@ -13,6 +13,8 @@ import struct
 import zlib
 import os
 import sys
+from concurrent.futures import ProcessPoolExecutor
+from collections.abc import Iterator
 from pathlib import Path
 
 
@@ -55,6 +57,12 @@ def extract_rfh(rfh_path: Path, output_dir: Path):
         name = header_data[pos:pos + name_length].split(b'\x00')[0].decode('ascii', errors='replace')
         pos += name_length
 
+        # The archives store Windows paths ("Buildings\\AT_HANGER_H0.xbf").
+        name = name.replace('\\', '/')
+        # The game asks for 'rules.txt'; the archive spells it 'Rules.txt'.
+        if name == 'Rules.txt':
+            name = 'rules.txt'
+
         # Read data from RFD
         is_compressed = (flags & 2) != 0
 
@@ -73,132 +81,90 @@ def extract_rfh(rfh_path: Path, output_dir: Path):
                     print(f"  WARNING: Failed to decompress {name}")
                     continue
         else:
-            # Uncompressed: skip 6-byte header
-            file_data = data_blob[offset + 6:offset + 6 + comp_size]
+            # Stored files have no header in front of them
+            file_data = data_blob[offset:offset + comp_size]
 
         # Write file
         file_path = archive_output / name
         file_path.parent.mkdir(parents=True, exist_ok=True)
-        file_path.write_bytes(file_data)
+        write(file_path, file_data)
         count += 1
 
     return count
 
 
+def write(path: Path, contents: bytes) -> None:
+    """Only when it is new: what was made from a file is newer than the file as long as the file stays the same."""
+    if not path.exists() or path.stat().st_size != len(contents) or path.read_bytes() != contents:
+        path.write_bytes(contents)
+
+
 # ── BAG Audio Extraction ────────────────────────────────────────────────────
 
-# IMA ADPCM decode tables
-INDEX_TABLE = [-1, -1, -1, -1, 2, 4, 6, 8]
-STEP_TABLE = [
-    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41,
-    45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209,
-    230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876,
-    963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024,
-    3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493,
-    10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086,
-    29794, 32767
-]
+def wav(raw: bytes, rate: int, channels: int, bits: int) -> bytes:
+    """Plain samples as a WAV file."""
+    frame = channels * bits // 8
+    return riff(struct.pack('<HHIIHH', 1, channels, rate, rate * frame, frame, bits), raw)
 
 
-def adpcm_decode(nibble: int, index: int, current: int) -> tuple[int, int, int]:
-    """Decode a single IMA ADPCM nibble."""
-    delta = nibble & 0x07
-    diff = STEP_TABLE[index] * (2 * delta + 1) // 16
-
-    if nibble & 0x08:
-        diff = -diff
-
-    current = max(-32768, min(32767, current + diff))
-    index = max(0, min(len(STEP_TABLE) - 1, index + INDEX_TABLE[delta]))
-
-    return current, index, struct.pack('<h', current)
-
-
-def make_wav_header(data_size: int, sample_rate: int, channels: int, bits: int) -> bytes:
-    """Create a WAV file header."""
-    byte_rate = sample_rate * channels * (bits // 8)
-    block_align = channels * (bits // 8)
-
-    header = struct.pack('<4sI4s', b'RIFF', data_size + 36, b'WAVE')
-    header += struct.pack('<4sIHHIIHH', b'fmt ', 16, 1, channels, sample_rate, byte_rate, block_align, bits)
-    header += struct.pack('<4sI', b'data', data_size)
-    return header
+def adpcm_wav(raw: bytes, rate: int, channels: int, block: int) -> bytes:
+    """
+    Compressed samples as a WAV file. A BAG holds them exactly as a WAV file does:
+    in blocks (IMA ADPCM), each with the sample it starts from in front.
+    """
+    header = 4 * channels
+    def samples(size: int) -> int:
+        return 1 + (size - header) * 2 // channels if size > header else 0
+    per_block = samples(block)
+    total = len(raw) // block * per_block + samples(len(raw) % block)
+    return riff(struct.pack('<HHIIHHHH', 17, channels, rate, rate * block // per_block, block, 4, 2, per_block),
+                raw, b'fact' + struct.pack('<II', 4, total))
 
 
-def extract_bag(bag_path: Path, output_dir: Path):
-    """Extract all audio files from a BAG archive."""
-    archive_name = bag_path.stem
-    archive_output = output_dir / archive_name
+def riff(form: bytes, raw: bytes, extra: bytes = b'') -> bytes:
+    body = b'WAVEfmt ' + struct.pack('<I', len(form)) + form + extra
+    body += b'data' + struct.pack('<I', len(raw)) + raw + b'\0' * (len(raw) % 2)
+    return b'RIFF' + struct.pack('<I', len(body)) + body
 
-    with open(bag_path, 'rb') as f:
-        data = f.read()
 
-    # Check magic
-    magic = data[:4]
-    if magic != b'GABA':
-        print(f"  WARNING: {bag_path} is not a valid BAG file (magic: {magic})")
-        return 0
-
+def read_bag(bag_path: Path) -> Iterator[tuple[str, bytes]]:
+    """Every recording of a BAG archive: file name (.wav or .mp3) and contents."""
+    data = bag_path.read_bytes()
+    if data[:4] != b'GABA':
+        print(f"  WARNING: {bag_path} is not a valid BAG file (magic: {data[:4]})")
+        return
+    # magic(4) + version(4) + numFiles(4) + stride(4)
     version, num_files, stride = struct.unpack_from('<III', data, 4)
     if version != 4:
         print(f"  WARNING: Unknown BAG version {version}")
-        return 0
-
-    entry_start = 16  # After header (4 magic + 4 version + 4 numFiles + 4 stride)
-    count = 0
+        return
 
     for i in range(num_files):
-        entry_pos = entry_start + i * stride
-
-        # Entry: name(32) + offset(4) + length(4) + sampleRate(4) + flags(4) + unk(4)
-        name_raw = data[entry_pos:entry_pos + 32]
-        name = name_raw.split(b'\x00')[0].decode('ascii', errors='replace')
-
-        offset, length, sample_rate, flags, unk = struct.unpack_from('<5I', data, entry_pos + 32)
-
-        is_mp3 = (flags & 32) != 0
-        is_compressed = (flags & 8) != 0
-        is_uncompressed = (flags & 2) != 0
-        is_stereo = (flags & 1) != 0
-        is_16bit = (flags & 4) != 0
-
-        ext = '.mp3' if is_mp3 else '.wav'
-        file_path = archive_output / (name + ext)
-        file_path.parent.mkdir(parents=True, exist_ok=True)
-
+        # Entry: name(32) + offset(4) + length(4) + sampleRate(4) + flags(4) + blockSize(4)
+        entry = 16 + i * stride
+        name = data[entry:entry + 32].split(b'\x00')[0].decode('ascii', errors='replace')
+        offset, length, rate, flags, block = struct.unpack_from('<5I', data, entry + 32)
         raw = data[offset:offset + length]
+        channels = 2 if flags & 1 else 1
 
-        if is_mp3:
-            file_path.write_bytes(raw)
-        elif is_compressed:
-            # IMA ADPCM decode
-            current_sample = 0
-            index = 0
-            pcm_data = bytearray()
-
-            for byte_val in raw:
-                lo_nibble = byte_val & 0x0F
-                hi_nibble = (byte_val >> 4) & 0x0F
-
-                current_sample, index, sample_bytes = adpcm_decode(lo_nibble, index, current_sample)
-                pcm_data.extend(sample_bytes)
-                current_sample, index, sample_bytes = adpcm_decode(hi_nibble, index, current_sample)
-                pcm_data.extend(sample_bytes)
-
-            channels = 2 if is_stereo else 1
-            header = make_wav_header(len(pcm_data), sample_rate, channels, 16)
-            file_path.write_bytes(header + bytes(pcm_data))
-        elif is_uncompressed:
-            channels = 2 if is_stereo else 1
-            bits = 16 if is_16bit else 8
-            header = make_wav_header(length, sample_rate, channels, bits)
-            file_path.write_bytes(header + raw)
+        if flags & 32:
+            yield name + '.mp3', raw
+        elif flags & 8:
+            yield name + '.wav', adpcm_wav(raw, rate, channels, block)
+        elif flags & 2:
+            yield name + '.wav', wav(raw, rate, channels, 16 if flags & 4 else 8)
         else:
             print(f"  WARNING: Unknown flags for {name}: {flags}")
-            continue
 
+
+def extract_bag(bag_path: Path, output_dir: Path) -> int:
+    """Extract all audio files from a BAG archive."""
+    archive_output = output_dir / bag_path.stem
+    archive_output.mkdir(parents=True, exist_ok=True)
+    count = 0
+    for name, contents in read_bag(bag_path):
+        write(archive_output / name, contents)
         count += 1
-
     return count
 
 
@@ -226,6 +192,10 @@ def find_archives(root: Path) -> tuple[list[Path], list[Path]]:
     return unique_rfh, unique_bag
 
 
+def extract(archive: Path, output_dir: Path) -> int:
+    return (extract_rfh if archive.suffix.lower() == '.rfh' else extract_bag)(archive, output_dir)
+
+
 def main():
     if len(sys.argv) < 2:
         print("Usage: python3 extract_ebfd.py <game_data_dir> [output_dir]")
@@ -247,17 +217,11 @@ def main():
     print(f"Found {len(rfh_files)} RFH archives and {len(bag_files)} BAG archives")
 
     total = 0
-    for rfh in rfh_files:
-        print(f"\nExtracting RFH: {rfh.name}")
-        count = extract_rfh(rfh, output_dir)
-        print(f"  -> {count} files")
-        total += count
-
-    for bag in bag_files:
-        print(f"\nExtracting BAG: {bag.name}")
-        count = extract_bag(bag, output_dir)
-        print(f"  -> {count} files")
-        total += count
+    archives = rfh_files + bag_files
+    with ProcessPoolExecutor() as pool:
+        for archive, count in zip(archives, pool.map(extract, archives, [output_dir] * len(archives))):
+            print(f"  {archive.name}: {count} files")
+            total += count
 
     print(f"\nDone! Extracted {total} files to {output_dir}")
 

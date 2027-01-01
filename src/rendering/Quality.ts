@@ -1,0 +1,128 @@
+import { laterCount } from '../utils/Later';
+
+/**
+ * Keeps the picture smooth: if frames take too long because of the graphics card, fewer pixels and a coarser shadow
+ * are drawn. If that does not help, the time goes elsewhere and the fine picture comes back.
+ */
+export type Graphics = 'auto' | 'best' | 'fast';
+
+/** Share of the screen's own pixels, and points of the shadow map along each side. */
+export const LEVELS = [
+  { pixels: 1, shadow: 2048 },
+  { pixels: 0.8, shadow: 2048 },
+  { pixels: 0.7, shadow: 1024 },
+  { pixels: 0.55, shadow: 1024 },
+];
+const FAST = 2;
+/** So many frames are looked at together; on a very slow machine fewer, after this many seconds. */
+const WINDOW = 45;
+const FEW = 8;
+const LONG_ENOUGH = 2;
+/** A screen of 50 Hz is not too slow. */
+const TOO_LONG = 1 / 45;
+const SMOOTH = 1 / 57;
+/** If the script takes more than this share of a frame, fewer pixels do not help. */
+const SCRIPT_SHARE = 0.6;
+/** Windows of smooth frames before a finer picture is tried again. */
+const PATIENCE = 14;
+/** Seconds until it is tried again after it did not help. */
+const REST = 60;
+const KEY = 'ebfd_graphics';
+
+export function readGraphics(): Graphics {
+  const kept = localStorage.getItem(KEY);
+  return kept === 'best' || kept === 'fast' ? kept : 'auto';
+}
+
+export const keepGraphics = (mode: Graphics): void => localStorage.setItem(KEY, mode);
+
+const middleOf = (numbers: number[]): number => numbers.sort((a, b) => a - b)[numbers.length >> 1];
+
+export class Quality {
+  private level = 0;
+  private times: number[] = [];
+  private scripts: number[] = [];
+  private elapsed = 0;
+  /** On the way down: the level where it began, and how long a frame took at each. */
+  private way: { from: number; times: number[] } | null = null;
+  private rest = 0;
+  private smoothWindows = 0;
+  private triesLeft = 2;
+  private mode = readGraphics();
+  private skipsNext = true;
+
+  constructor(private readonly apply: (pixelRatio: number, shadowSize: number) => void, private readonly isLoading: () => boolean = () => laterCount() > 0) {
+    this.use(this.mode === 'fast' ? FAST : 0);
+    // In a hidden tab no frames are drawn: the first one afterwards seems to have taken minutes.
+    document.addEventListener('visibilitychange', () => this.restart());
+  }
+
+  get now(): number { return this.level; }
+
+  set(mode: Graphics): void {
+    this.mode = mode;
+    this.way = null;
+    this.rest = 0;
+    this.triesLeft = 2;
+    this.use(mode === 'fast' ? FAST : 0);
+  }
+
+  private use(level: number): void {
+    this.level = level;
+    this.restart();
+    this.apply(Math.min(window.devicePixelRatio, 2) * LEVELS[level].pixels, LEVELS[level].shadow);
+  }
+
+  private restart(): void {
+    this.times = [];
+    this.scripts = [];
+    this.elapsed = 0;
+    this.skipsNext = true;
+  }
+
+  /** seconds: since the picture before. script: how much of it the game itself was busy. */
+  frame(seconds: number, script: number): void {
+    // Test browsers draw without a graphics card and want the fine picture.
+    if (this.mode !== 'auto' || navigator.webdriver) return;
+    // While the rest of the models is loaded, frames say nothing about the battle.
+    if (this.isLoading()) { this.restart(); return; }
+    if (this.skipsNext) { this.skipsNext = false; return; }
+    this.rest -= seconds;
+    this.times.push(seconds);
+    this.scripts.push(script);
+    this.elapsed += seconds;
+    if (this.times.length < (this.elapsed > LONG_ENOUGH ? FEW : WINDOW)) return;
+    const time = middleOf(this.times), busy = middleOf(this.scripts);
+    this.times = [];
+    this.scripts = [];
+    this.elapsed = 0;
+    if (time > TOO_LONG) this.tooSlow(time, busy);
+    else this.fastEnough(time);
+  }
+
+  private tooSlow(time: number, busy: number): void {
+    this.smoothWindows = 0;
+    if (this.way) this.way.times[this.level] = time;
+    if (this.way && this.level === LEVELS.length - 1) {
+      // The coarsest. A screen shows whole steps of its own time, so one level alone may change nothing and the next a lot.
+      const { from, times } = this.way;
+      const fastest = times.reduce((best, each, level) => each < times[best] ? level : best, from);
+      this.way = null;
+      this.rest = REST;
+      const level = times[fastest] > times[from] * 0.93 ? from : fastest;
+      if (level !== this.level) this.use(level);
+      return;
+    }
+    if (this.level === LEVELS.length - 1 || this.rest > 0 || busy > time * SCRIPT_SHARE) return;
+    if (!this.way) { this.way = { from: this.level, times: [] }; this.way.times[this.level] = time; }
+    this.use(this.level + 1);
+  }
+
+  private fastEnough(time: number): void {
+    this.way = null;
+    if (this.level === 0 || time >= SMOOTH || ++this.smoothWindows <= PATIENCE || this.triesLeft === 0) return;
+    this.smoothWindows = 0;
+    this.triesLeft--;
+    this.use(this.level - 1);
+  }
+}

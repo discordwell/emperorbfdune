@@ -1,0 +1,174 @@
+import type { GameContext } from '../core/GameContext';
+import { Health, Owner, Position, buildingQuery, unitQuery } from '../core/ECS';
+import { byFinger } from '../ui/hand';
+import { aimPalaceWeapon } from '../ui/PalaceWeapon';
+import type { EventList } from './EventList';
+
+type Group = 'Orders' | 'Choosing units' | 'Building' | 'View' | 'Game';
+
+/** What the keys work on */
+export interface Hands {
+  ctx: GameContext;
+  events: EventList;
+  openMenu: () => void;
+  toggleHelp: () => void;
+  isHelpOpen: () => boolean;
+  quickSave: () => void;
+  quickLoad: () => void;
+}
+
+interface Key {
+  group: Group;
+  /** As in "ctrl+a"; several with a space between */
+  on: string;
+  /** What the help says; without it the key is not listed */
+  help?: [string, string];
+  run: (hands: Hands, key: string) => void;
+}
+
+const SPEEDS = [0.5, 1, 2];
+const bookmarks = new Map<string, { x: number; z: number }>();
+let lastKind = 0;
+
+/** All keys of the battle in one table. The help shows the same table, so it cannot say anything that does not work. */
+const KEYS: Key[] = [
+  { group: 'Orders', on: 'a', help: ['A, then click', 'Attack what they meet on the way'], run: ({ ctx }) => ctx.commandManager.setMode({ kind: 'attackMove', label: 'Attack on the way: choose where to' }) },
+  { group: 'Orders', on: 's', help: ['S', 'Stop'], run: ({ ctx }) => ctx.commandManager.tell('stop') },
+  { group: 'Orders', on: 'g', help: ['G', 'Guard this place'], run: ({ ctx }) => ctx.commandManager.tell('guard') },
+  { group: 'Orders', on: 'f', help: ['F, then click', 'Follow a unit and guard it'], run: ({ ctx }) => ctx.commandManager.setMode({ kind: 'escort', label: 'Escort: choose one of your units' }) },
+  { group: 'Orders', on: 'p', help: ['P, then click', 'Patrol to there and back'], run: ({ ctx }) => ctx.commandManager.setMode({ kind: 'patrol', label: 'Patrol: choose where to' }) },
+  { group: 'Orders', on: 'v', help: ['V', 'Chase, defend, or hold still'], run: ({ ctx }) => ctx.commandManager.nextStance() },
+  { group: 'Orders', on: 'x', help: ['X', 'Scatter'], run: ({ ctx }) => ctx.commandManager.tell('scatter') },
+  { group: 'Orders', on: 'd', help: ['D', 'What a unit can do: deploy, unload, teleport'], run: ({ ctx }) => ctx.commandManager.tell('action') },
+  { group: 'Orders', on: 'l', help: ['L', 'Soldiers nearby into the transport'], run: ({ ctx }) => ctx.commandManager.callAboard() },
+  { group: 'Orders', on: 'c', help: ['C', 'Harvesters home'], run: ({ ctx }) => ctx.commandManager.sendHarvestersHome() },
+  { group: 'Orders', on: 'n', help: ['N, then click', 'Fire the weapon of the palace'], run: ({ ctx }) => aimPalaceWeapon(ctx) },
+
+  { group: 'Choosing units', on: 'f2 ctrl+a', help: ['F2', 'The whole army; again: go there'], run: ({ ctx }) => ctx.selectionManager.selectArmy() },
+  {
+    group: 'Choosing units', on: 't', help: ['T', 'This kind on the screen; twice: everywhere'],
+    run: ({ ctx }) => {
+      const isTwice = performance.now() - lastKind < 500;
+      lastKind = performance.now();
+      ctx.selectionManager.selectKind(ctx.selectionManager.getSelectedEntities(), isTwice);
+    },
+  },
+  { group: 'Choosing units', on: 'tab', help: ['Tab', 'Kind by kind through the chosen'], run: ({ ctx }) => ctx.selectionManager.nextKind() },
+  { group: 'Choosing units', on: 'f1', help: ['F1', 'Next idle harvester'], run: ({ ctx }) => { if (!ctx.selectionManager.nextIdle('harvester')) ctx.selectionPanel.addMessage('All harvesters are at work'); } },
+  { group: 'Choosing units', on: '.', help: ['.', 'Next idle fighter'], run: ({ ctx }) => { ctx.selectionManager.nextIdle('fighter'); } },
+  { group: 'Choosing units', on: digits('ctrl+'), help: ['Ctrl 1-9', 'Make a group'], run: ({ ctx }, key) => ctx.selectionManager.setGroup(+key) },
+  { group: 'Choosing units', on: digits(''), help: ['1-9', 'Take the group; twice: go there'], run: ({ ctx }, key) => ctx.selectionManager.recallGroup(+key) },
+  { group: 'Choosing units', on: digits('shift+'), help: ['Shift 1-9', 'Add to the group'], run: ({ ctx }, key) => ctx.selectionManager.addToGroup(+key) },
+
+  { group: 'Building', on: 'b', help: ['B', 'Place the finished building; again: the next one'], run: ({ ctx }) => ctx.buildingPlacement.takeNext() },
+  { group: 'Building', on: 'z', help: ['Z', 'Next tab'], run: ({ ctx }) => ctx.sidebar.nextTab() },
+
+  { group: 'View', on: ' ', help: ['Space', 'To the last event; again: the one before'], run: ({ ctx, events }) => { if (!events.goToNext()) toBase(ctx); } },
+  { group: 'View', on: 'h', help: ['H', 'To your base'], run: ({ ctx }) => toBase(ctx) },
+  { group: 'View', on: 'home', help: ['Home', 'Usual height and direction'], run: ({ ctx }) => ctx.scene.straighten() },
+  { group: 'View', on: 'f3 f4', help: ['F3 F4', 'To a place (Ctrl: remember it)'], run: ({ ctx }, key) => { const at = bookmarks.get(key); if (at) ctx.scene.panTo(at.x, at.z); } },
+  { group: 'View', on: 'ctrl+f3 ctrl+f4', run: ({ ctx }, key) => { bookmarks.set(key, ctx.scene.getCameraTarget()); ctx.selectionPanel.addMessage('Place remembered'); } },
+
+  { group: 'Game', on: '- _', help: ['- =', 'Slower, faster'], run: ({ ctx }) => changeSpeed(ctx, -1) },
+  { group: 'Game', on: '= +', run: ({ ctx }) => changeSpeed(ctx, 1) },
+  { group: 'Game', on: 'f9 pause', help: ['F9', 'Pause; orders can still be given'], run: ({ ctx }) => ctx.game.pause() },
+  { group: 'Game', on: 'f5', help: ['F5 F8', 'Save, load'], run: ({ quickSave }) => quickSave() },
+  { group: 'Game', on: 'f8', run: ({ quickLoad }) => quickLoad() },
+  { group: 'Game', on: '? /', help: ['?', 'This help'], run: ({ toggleHelp }) => toggleHelp() },
+  {
+    group: 'Game', on: 'escape', help: ['Esc', 'Never mind, let go, then the menu'],
+    run: ({ ctx: { commandManager, buildingPlacement, selectionManager }, openMenu, toggleHelp, isHelpOpen }) => {
+      if (isHelpOpen()) toggleHelp();
+      else if (commandManager.getMode()) commandManager.setMode(null);
+      else if (buildingPlacement.isActive()) buildingPlacement.back();
+      else if (selectionManager.getSelectedEntities().length > 0) selectionManager.clear();
+      else openMenu();
+    },
+  },
+];
+
+const BY_NAME = new Map(KEYS.flatMap(key => key.on.split(/ (?=.)/).map(name => [name, key] as const)));
+
+/** While a menu is open it takes all keys, see ui/menuScreen.ts. */
+export function listenToKeys(hands: Hands): void {
+  const { ctx } = hands;
+  window.addEventListener('keydown', e => {
+    const at = e.target as HTMLElement;
+    if (at.tagName === 'INPUT' || at.tagName === 'TEXTAREA' || e.altKey || document.body.classList.contains('menu-open')) return;
+    const digit = /^Digit([1-9])$/.exec(e.code)?.[1];
+    const plain = digit ?? e.key.toLowerCase(), isCtrl = e.ctrlKey || e.metaKey;
+    const key = BY_NAME.get((isCtrl ? 'ctrl+' : '') + (digit && e.shiftKey ? 'shift+' : '') + plain);
+    // A plain letter that is no order is a button of the side bar
+    if (!key && (e.repeat || !/^[a-z]$/.test(plain) || !ctx.sidebar.pressLetter(plain, e.shiftKey ? 5 : 1, isCtrl))) return;
+    e.preventDefault();
+    if (!e.repeat) key?.run(hands, plain);
+  });
+}
+
+function digits(held: string): string {
+  return [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => held + n).join(' ');
+}
+
+function changeSpeed(ctx: GameContext, step: number): void {
+  const now = Math.max(0, SPEEDS.indexOf(ctx.game.getSpeed()));
+  const speed = SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, now + step))];
+  ctx.game.setSpeed(speed);
+}
+
+/** The construction yard, another building, or the first units of a mission */
+function baseOf({ game, commands }: GameContext): { x: number; z: number } | null {
+  const isMine = (eid: number): boolean => Owner.playerId[eid] === 0 && Health.current[eid] > 0;
+  const buildings = buildingQuery(game.getWorld()).filter(isMine);
+  const base = buildings.find(eid => commands.isYard(eid)) ?? buildings[0] ?? unitQuery(game.getWorld()).find(isMine);
+  return base === undefined ? null : { x: Position.x[base], z: Position.z[base] };
+}
+
+function toBase(ctx: GameContext): void {
+  const at = baseOf(ctx);
+  if (at) ctx.scene.panTo(at.x, at.z);
+}
+
+// --- The help ---
+
+type Row = [Group, string, string];
+const BUILD_ROWS: Row[] = [
+  ['Building', 'Q W E R Y U', 'First six buttons'], ['Building', 'Shift + click', 'Five at once'], ['Building', 'Ctrl + click', 'Again and again'],
+  ['Building', 'Right click', 'Take one back'],
+];
+const TOUCH_ROWS: Row[] = [
+  ['Orders', 'Tap ground or enemy', 'Move, attack, harvest, capture'],
+  ['Orders', 'Hold a button', 'What it does'],
+  ['Choosing units', 'Tap', 'Choose a unit'],
+  ['Choosing units', 'Tap twice', 'All of its kind on the screen'],
+  ['Choosing units', 'Hold, then drag', 'All in the box'],
+  ['Choosing units', 'Hold on a unit', 'Add it or take it out'],
+  ['Building', 'Tap', 'Build one, or one more'],
+  ['Building', 'Hold', 'What it is; take one back'],
+  ['Building', 'Tap the building', 'Place it; tap or drag elsewhere: move it there'],
+  ['View', 'Drag', 'Move the map'],
+  ['View', 'Two fingers', 'Zoom and turn'],
+];
+
+const mouseRows = (order: string): Row[] => [
+  ['Orders', order, 'Move, attack, harvest, get in: the pointer shows which'],
+  ['Orders', `Shift + ${order.toLowerCase()}`, 'Afterwards, as many as you like'],
+  ['Orders', `${order} on itself`, 'Deploy or unload'],
+  ['Orders', `Ctrl + ${order.toLowerCase()}`, 'Fire there and at nothing else, even at bare ground'],
+  ['Orders', `Alt + ${order.toLowerCase()}`, 'Drive there, whatever is there'],
+  ['Choosing units', 'Click, drag', 'One, or all in the box'],
+  ['Choosing units', 'Shift + click', 'Add or take out'],
+  ['Choosing units', 'Double click', 'All of its kind on the screen'],
+  ['View', 'Arrows, edge', 'Scroll'],
+  ['View', 'Wheel', 'Zoom to the pointer'],
+  ['View', 'Hold right button', 'Drag the map'],
+  ['View', 'Both buttons, [ ]', 'Turn'],
+];
+
+/** The page of keys, as HTML for a `.help` element. */
+export function helpText(leftOrders: boolean): string {
+  const rows: Row[] = byFinger()
+    ? TOUCH_ROWS
+    : [...mouseRows(leftOrders ? 'Click' : 'Right click'), ...BUILD_ROWS, ...KEYS.flatMap((key): Row[] => key.help ? [[key.group, ...key.help]] : []), ['Game', 'M', 'Music and sound off or on']];
+  return [...new Set(rows.map(row => row[0]))].map(group => `<section><h3>${group}</h3><dl>`
+    + rows.filter(row => row[0] === group).map(([, key, text]) => `<dt>${key}</dt><dd>${text}</dd>`).join('') + '</dl></section>').join('');
+}

@@ -1,1068 +1,957 @@
-import { simRng } from '../utils/DeterministicRNG';
+import { DESERT, type Diplomacy } from './Diplomacy';
 import type { GameSystem } from '../core/Game';
 import type { World } from '../core/ECS';
 import {
   Position, Health, Combat, Owner, AttackTarget, MoveTarget, Rotation, Speed,
-  Armour, BuildingType, Veterancy, TurretRotation, Shield, ViewRange,
-  combatQuery, healthQuery, hasComponent,
+  Armour, Body, Shield, TurretRotation, Veterancy, ViewRange, combatQuery, unitQuery, hasComponent,
 } from '../core/ECS';
 import type { GameRules } from '../config/RulesParser';
-import { primaryTurretName } from '../config/RulesParser';
-import { type BulletDef, classifyImpactType } from '../config/WeaponDefs';
-import { distance2D, worldToTile, angleBetween, stepAngle, TILE_SIZE } from '../utils/MathUtils';
+import { angleBetween, stepAngle, worldToTile, TILE_SIZE } from '../utils/MathUtils';
 import { GameConstants } from '../utils/Constants';
-import { EventBus, type DeathType } from '../core/EventBus';
-import type { VeterancyLevel } from '../config/UnitDefs';
-import type { FogOfWar } from '../rendering/FogOfWar';
-import type { TerrainRenderer } from '../rendering/TerrainRenderer';
-import { TerrainType } from '../rendering/TerrainRenderer';
-import type { SpatialGrid } from '../utils/SpatialGrid';
+import { simRng } from '../utils/DeterministicRNG';
+import { TerrainType, type TerrainRenderer } from '../rendering/TerrainRenderer';
+import { AttackRuns } from './Aircraft';
+import { Arsenal, Flight, Stand, perSalvo, type Gun, type Loadout } from './combat/Arsenal';
+import { Damage } from './combat/Damage';
+import { Fighters, ROOTED, Rest } from './combat/Fighters';
+import { Nearby } from './combat/Nearby';
+import { Shots } from './combat/Shots';
+import { Sight } from './combat/Sight';
 
+/** 0 follows whatever it sees, 1 guards the place where it stands, 2 stays there. */
+export type Stance = 0 | 1 | 2;
+
+/** Steps between two searches of a unit without and with a target. */
+const SEARCH = 10, LOOK_AGAIN = 25;
+/** Heights of the maps' plateaus: one level of `HeightRangeBonus`. */
+const LEVEL = 8;
+/** Steps after which a unit thinks again about the way to its target. */
+const REPATH = 15;
+/** How long somebody who was hit goes on looking for the one who did it. */
+const GRUDGE = 75;
+const TURN_BACK = 0.05;
+/** Steps after a hit in which a group on the move does not wait for its slow ones. */
+const FLIGHT = 125;
+/** From how far idle fighters come to help a building or harvester, how far from their place they go for it, and for how long. */
+const AID_FROM = 20 * TILE_SIZE, AID_TO = 32 * TILE_SIZE, AID_FOR = 250;
+/** So far from an enemy whoever has no gun stops when nobody covers him. */
+const KEEP_OFF = 13 * TILE_SIZE;
+/** From how far he takes cover behind a friend, and the free ground between the two. */
+const COVER_FROM = 12 * TILE_SIZE, COVER_GAP = 2;
+/**
+ * Around himself somebody on an attack-move looks for others of his group who fight. He waits when he is farther ahead of them than
+ * `LEAD`, and runs no farther ahead than that after an enemy when they shoot much farther than he does.
+ */
+const COMPANY = 20 * TILE_SIZE, LONGER = 3 * TILE_SIZE, LEAD = 2 * TILE_SIZE;
+/** Steps between two calls for help by the same building. */
+const AID_AGAIN = 25;
+
+/** Who shoots at whom, and what a unit does to get there. */
 export class CombatSystem implements GameSystem {
-  private rules: GameRules;
-  private armourTypes: string[] = [];
-  private unitTypeMap = new Map<number, string>(); // eid -> unit type name
-  // Power multiplier per player: affects building turret fire rate
-  private powerMultipliers = new Map<number, number>();
-  private fogOfWar: FogOfWar | null = null;
-  private localPlayerId = 0;
+  static readonly transient = ['isFlying', 'march', 'worth', 'found'];
+
+  readonly arsenal: Arsenal;
+  readonly fighters: Fighters;
+  readonly nearby: Nearby;
+  readonly sight: Sight;
+  readonly shots: Shots;
+  readonly damage: Damage;
+  private readonly runs = new AttackRuns();
+
   private world: World | null = null;
-  // Attack-move entities: auto-acquire targets while moving, resume move after
-  private attackMoveEntities = new Set<number>();
-  // Stored move destinations for attack-move units that pause to fight
-  private attackMoveDestinations = new Map<number, { x: number; z: number }>();
-  // Buildings disabled due to low power
-  private disabledBuildings = new Set<number>();
-  // Unit stances: 0=aggressive (chase), 1=defensive (fight in range, don't chase), 2=hold (fire only)
-  private stances = new Map<number, number>();
-  // Stealthed entities (idle stealth units, can't be auto-targeted)
-  private stealthedEntities = new Set<number>();
-  // Guard positions: units return here after combat
-  private guardPositions = new Map<number, { x: number; z: number }>();
-  // Escort targets: units follow and protect this entity
-  private escortTargets = new Map<number, number>(); // escorter eid -> target eid
-  // Faction prefix per player (for faction-specific damage bonuses)
-  private playerFactions = new Map<number, string>();
-  // Suppressed entities: skip combat entirely (rearming aircraft, etc.)
-  private suppressedEntities = new Set<number>();
-  // Bullet definition lookup cache: turret name -> BulletDef (null if not found)
-  private bulletCache = new Map<string, BulletDef | null>();
-  // Turret turn rate cache: unit type name -> radians per tick (from TurretYRotationAngle)
-  private turretTurnRateCache = new Map<string, number>();
-  // Spatial grid from MovementSystem for efficient neighbor queries
-  private spatialGrid: SpatialGrid | null = null;
-  // Entities that fired this tick (for animation triggering)
-  private recentlyFired = new Set<number>();
-  // Threat tracking: target eid -> attacker eid (last entity that damaged us)
-  private lastAttacker = new Map<number, number>();
-  // Hit slowdown: target eid -> { ticksLeft, speedReduction (0-100%) }
-  private hitSlowdowns = new Map<number, { ticksLeft: number; amount: number }>();
-  // Infantry suppression timers (1/5 chance on hit, 200 tick duration, stops firing)
-  // Uses separate set from suppressedEntities to avoid conflicts with aircraft rearming etc.
-  private suppressionTimers = new Map<number, number>(); // eid -> ticksLeft
-  private infantrySuppressed = new Set<number>();
-  // Lingering damage effects (gas weapons, etc.)
-  private lingerEffects = new Map<number, { ticksLeft: number; damagePerTick: number; attackerEid: number; warheadMult: number }[]>();
-  // Deployed state tracking: entities that are currently deployed (e.g. Kobra, popup turrets)
-  // Used with TurretDisableIfUnitDeployed/Undeployed to enable/disable specific turrets
-  private deployedEntities = new Set<number>();
-  // Terrain reference for height/infantry rock bonuses
   private terrain: TerrainRenderer | null = null;
-  // Sandstorm active callback (reduces accuracy and auto-acquire range)
-  private sandstormActiveFn: (() => boolean) | null = null;
+  private step = 0;
+  private playerFactions = new Map<number, string>();
+
+  // By entity id. `engaged` is the target a unit chose by itself.
+  private engaged = new Int32Array(100_000).fill(-1);
+  private claim = new Float32Array(100_000);
+  private stance = new Uint8Array(100_000).fill(1);
+  private hasPost = new Uint8Array(100_000);
+  private postX = new Float32Array(100_000);
+  private postZ = new Float32Array(100_000);
+  /** This system's own move orders: a different MoveTarget is somebody else's order. */
+  private pursues = new Uint8Array(100_000);
+  private wayX = new Float32Array(100_000);
+  private wayZ = new Float32Array(100_000);
+  private repathAt = new Int32Array(100_000);
+  private second = new Int32Array(100_000).fill(-1);
+  /** Whom it was ordered to attack, and where that was last. */
+  private sentAt = new Int32Array(100_000).fill(-1);
+  private sentX = new Float32Array(100_000);
+  private sentZ = new Float32Array(100_000);
+  /** Targets of orders that were lost in this step (eid * 16 + player), and who was sent at them. */
+  private lost = new Map<number, number[]>();
+  /** Until when it helps something of its side that was shot at, and when that called last. */
+  private aidsUntil = new Int32Array(100_000).fill(-1);
+  private calledAt = new Int32Array(100_000).fill(-1000);
+  /** On an attack-move: stands until the fight behind it is over. */
+  private waits = new Uint8Array(100_000);
+  /** Step of the last shot. */
+  readonly firedAt = new Int32Array(100_000).fill(-1000);
+
+  private attackMoves = new Map<number, { x: number; z: number }>();
+  private escorts = new Map<number, number>();
+  /** Ctrl-click: fires at friends, at bystanders and at bare ground, and at nobody else on the way. */
+  private forced = new Map<number, { x: number; z: number } | null>();
+  private withoutPower = new Set<number>();
+  /** The garrison of a map: each guards the place that the map gave it, and no computer player leads it. */
+  private garrison = new Set<number>();
+  /** Who ran from a worm and must come back, and the place where he stood. Any order ends it. */
+  readonly strayed = new Map<number, { x: number; z: number }>();
+  /** What a mission says about a type, by its number in `loadouts`, in place of its `AiThreat`. */
+  private threats = new Map<number, number>();
+  private rapid = new Set<number>();
+  private found = new Int32Array(2048);
 
   constructor(rules: GameRules) {
-    this.rules = rules;
+    this.arsenal = new Arsenal(rules);
+    this.fighters = new Fighters(this.arsenal.loadouts);
+    this.nearby = new Nearby(this.fighters);
+    this.sight = new Sight();
+    this.damage = new Damage(this.fighters, this.nearby, this.arsenal);
+    this.shots = new Shots(this.fighters, this.nearby, this.damage, {
+      height: (x, z) => this.terrain?.getHeightAt(x, z) ?? 0,
+      isInfantryRock: (x, z) => this.isInfantryRock(x, z),
+    });
+    this.damage.onPromoted = eid => this.refresh(eid);
+    this.damage.onHurt = (eid, attacker) => {
+      this.sight.betray(attacker, Owner.playerId[eid], this.step);
+      const { unit } = this.fighters.of(eid);
+      if (!unit || unit.harvester) this.callForAid(eid, attacker);
+    };
   }
 
-  setPlayerFaction(playerId: number, prefix: string): void {
-    this.playerFactions.set(playerId, prefix);
-  }
+  init(_world: World): void {}
 
-  getPlayerFaction(playerId: number): string | undefined {
-    return this.playerFactions.get(playerId);
-  }
-
-  /** Add XP to an entity and check for rank promotion (used by crates, etc.) */
-  addXp(eid: number, amount: number): void {
-    if (!this.world || !hasComponent(this.world, Veterancy, eid)) return;
-    Veterancy.xp[eid] += amount;
-    const xp = Veterancy.xp[eid];
-    const oldRank = Veterancy.rank[eid];
-    const aTypeName = this.unitTypeMap.get(eid);
-    const aDef = aTypeName ? this.rules.units.get(aTypeName) : null;
-    let newRank = oldRank;
-    if (aDef && aDef.veterancy.length > 0) {
-      for (let r = aDef.veterancy.length - 1; r >= 0; r--) {
-        if (xp >= aDef.veterancy[r].scoreThreshold) { newRank = r + 1; break; }
-      }
-    } else {
-      newRank = xp >= 5 ? 3 : xp >= 3 ? 2 : xp >= 1 ? 1 : 0;
-    }
-    if (newRank > oldRank) {
-      Veterancy.rank[eid] = newRank;
-      if (aDef && aDef.veterancy.length > 0) {
-        // Find the highest rank with a health value (handles rank-jumping)
-        let healthToApply: number | undefined;
-        for (let r = newRank - 1; r >= oldRank; r--) {
-          if (aDef.veterancy[r]?.health) {
-            healthToApply = aDef.veterancy[r].health;
-            break;
-          }
-        }
-        if (healthToApply) {
-          const oldMax = Health.max[eid];
-          Health.max[eid] = healthToApply;
-          Health.current[eid] = Math.min(Health.max[eid],
-            Health.current[eid] + Math.max(0, healthToApply - oldMax));
-        }
-      }
-      EventBus.emit('unit:promoted', { entityId: eid, rank: newRank });
-    }
-  }
-
-  setSpatialGrid(grid: SpatialGrid): void {
-    this.spatialGrid = grid;
-  }
-
-  setTerrain(terrain: TerrainRenderer): void {
-    this.terrain = terrain;
-  }
-
-  setFogOfWar(fog: FogOfWar, localPlayerId = 0): void {
-    this.fogOfWar = fog;
-    this.localPlayerId = localPlayerId;
-  }
-
-  setSandstormCallback(fn: () => boolean): void {
-    this.sandstormActiveFn = fn;
-  }
-
-  setPowerMultiplier(playerId: number, multiplier: number): void {
-    this.powerMultipliers.set(playerId, multiplier);
-  }
-
-  setDisabledBuilding(eid: number, disabled: boolean): void {
-    if (disabled) this.disabledBuildings.add(eid);
-    else this.disabledBuildings.delete(eid);
-  }
-
-  setStance(eid: number, stance: number): void {
-    this.stances.set(eid, stance);
-  }
-
-  setStealthed(eid: number, stealthed: boolean): void {
-    if (stealthed) this.stealthedEntities.add(eid);
-    else this.stealthedEntities.delete(eid);
-  }
-
-  setSuppressed(eid: number, suppressed: boolean): void {
-    if (suppressed) this.suppressedEntities.add(eid);
-    else this.suppressedEntities.delete(eid);
-  }
-
-  /** Mark a unit as deployed or undeployed (for TurretDisableIfUnitDeployed/Undeployed). */
-  setDeployed(eid: number, deployed: boolean): void {
-    if (deployed) this.deployedEntities.add(eid);
-    else this.deployedEntities.delete(eid);
-  }
-
-  isDeployed(eid: number): boolean {
-    return this.deployedEntities.has(eid);
-  }
-
-  getStance(eid: number): number {
-    return this.stances.get(eid) ?? 1; // Default: defensive
-  }
-
-  setGuardPosition(eid: number, x: number, z: number): void {
-    this.guardPositions.set(eid, { x, z });
-  }
-
-  clearGuardPosition(eid: number): void {
-    this.guardPositions.delete(eid);
-  }
-
-  getGuardPosition(eid: number): { x: number; z: number } | undefined {
-    return this.guardPositions.get(eid);
-  }
-
-  setEscortTarget(eid: number, targetEid: number): void {
-    this.escortTargets.set(eid, targetEid);
-  }
-
-  clearEscortTarget(eid: number): void {
-    this.escortTargets.delete(eid);
-  }
-
-  getEscortTarget(eid: number): number | undefined {
-    return this.escortTargets.get(eid);
-  }
-
-  init(_world: World): void {
-    this.armourTypes = this.rules.armourTypes;
-  }
+  // --- Units come and go ---
 
   registerUnit(eid: number, typeName: string): void {
-    this.unitTypeMap.set(eid, typeName);
-  }
-
-  /**
-   * Get the infantry death animation type for a given killer entity.
-   * Returns the bullet's infantryDeathType (Shot, BlowUp, Burnt, Gassed)
-   * or empty string if unknown.
-   */
-  getKillerDeathType(killerEid: number): string {
-    const bullet = this.getBulletDef(killerEid);
-    return bullet?.infantryDeathType ?? '';
+    this.fighters.add(eid, this.arsenal.indexOf(typeName));
+    this.engaged[eid] = this.second[eid] = this.sentAt[eid] = -1;
+    this.claim[eid] = this.hasPost[eid] = this.pursues[eid] = this.waits[eid] = this.repathAt[eid] = 0;
+    this.stance[eid] = 1;
+    this.firedAt[eid] = this.calledAt[eid] = -1000;
+    this.aidsUntil[eid] = -1;
+    this.refresh(eid);
   }
 
   unregisterUnit(eid: number): void {
-    this.unitTypeMap.delete(eid);
-    this.hitSlowdowns.delete(eid);
-    this.suppressionTimers.delete(eid);
-    this.infantrySuppressed.delete(eid);
-    this.attackMoveEntities.delete(eid);
-    this.attackMoveDestinations.delete(eid);
-    this.stances.delete(eid);
-    this.guardPositions.delete(eid);
-    this.escortTargets.delete(eid);
-    this.lastAttacker.delete(eid);
-    this.suppressedEntities.delete(eid);
-    this.stealthedEntities.delete(eid);
-    this.deployedEntities.delete(eid);
-    this.disabledBuildings.delete(eid);
-    this.lingerEffects.delete(eid);
-    // Clear any units escorting this entity or tracking it as attacker
-    for (const [escorter, target] of this.escortTargets) {
-      if (target === eid) this.escortTargets.delete(escorter);
-    }
-    for (const [targetEid, attackerId] of this.lastAttacker) {
-      if (attackerId === eid) this.lastAttacker.delete(targetEid);
-    }
+    this.release(eid);
+    this.fighters.forget(eid);
+    this.attackMoves.delete(eid);
+    this.escorts.delete(eid);
+    this.forced.delete(eid);
+    this.withoutPower.delete(eid);
+    this.garrison.delete(eid);
+    this.strayed.delete(eid);
+    this.runs.forget(eid);
   }
 
+  /** Range and rate of fire as others show them, after a promotion or when a big gun is set up. */
+  refresh(eid: number): void {
+    const lo = this.fighters.of(eid);
+    if (!lo || lo.guns.length === 0) return;
+    const deployed = this.fighters.deployed[eid];
+    const gun = this.mainGun(eid, lo);
+    Combat.attackRange[eid] = lo.reach[deployed] * (gun.flight === Flight.Arc ? 1 : this.fighters.rank(eid).range);
+    Combat.rof[eid] = gun.reload;
+  }
+
+  /** The first gun that it can use as it stands. */
+  private mainGun(eid: number, lo: Loadout): Gun {
+    return lo.guns.find(gun => gun.stand !== (this.fighters.deployed[eid] ? Stand.Undeployed : Stand.Deployed)) ?? lo.guns[0];
+  }
+
+  // --- Orders and settings ---
+
+  setTerrain(terrain: TerrainRenderer): void { this.terrain = terrain; }
+  setDiplomacy(diplomacy: Diplomacy): void { this.fighters.diplomacy = diplomacy; }
+  /** Who is in the air now: also a harvester that hangs on a carryall. */
+  setFlying(fn: (eid: number) => boolean): void { this.isFlying = fn; }
+  private isFlying: ((eid: number) => boolean) | null = null;
+  /** Sends a group somewhere, each to a place of his own. */
+  setMarch(fn: (eids: number[], x: number, z: number) => void): void { this.march = fn; }
+  private march: ((eids: number[], x: number, z: number) => void) | null = null;
+  setPlayerFaction(player: number, prefix: string): void { this.playerFactions.set(player, prefix); }
+  getPlayerFaction(player: number): string | undefined { return this.playerFactions.get(player); }
+
+  setDisabledBuilding(eid: number, disabled: boolean): void {
+    if (disabled) this.withoutPower.add(eid); else this.withoutPower.delete(eid);
+  }
+  isStealthed(eid: number): boolean { return this.fighters.hidden[eid] === 1; }
+  setSuppressed(eid: number, idle: boolean): void { this.rest(eid, Rest.Other, idle); }
+  rest(eid: number, why: Rest, on: boolean): void {
+    if (on) this.fighters.idle[eid] |= why; else this.fighters.idle[eid] &= ~why;
+  }
+  setDeployed(eid: number, deployed: boolean): void {
+    this.fighters.deployed[eid] = deployed ? 1 : 0;
+    this.release(eid);
+    this.refresh(eid);
+  }
+  isDeployed(eid: number): boolean { return this.fighters.deployed[eid] === 1; }
+
+  setStance(eid: number, stance: number): void { this.stance[eid] = stance; }
+  getStance(eid: number): number { return this.stance[eid]; }
+
+  setGuardPosition(eid: number, x: number, z: number): void {
+    this.hasPost[eid] = 1;
+    this.postX[eid] = x;
+    this.postZ[eid] = z;
+  }
+  clearGuardPosition(eid: number): void { this.hasPost[eid] = 0; this.strayed.delete(eid); }
+  getGuardPosition(eid: number): { x: number; z: number } | undefined {
+    return this.hasPost[eid] ? { x: this.postX[eid], z: this.postZ[eid] } : undefined;
+  }
+
+  post(eid: number): void {
+    this.garrison.add(eid);
+    this.setGuardPosition(eid, Position.x[eid], Position.z[eid]);
+  }
+  holdsPost(eid: number): boolean { return this.garrison.has(eid); }
+
+  setThreatLevel(typeName: string, level: number): void { this.threats.set(this.arsenal.indexOf(typeName), level); }
+
+  /** From the movement: as near to where it was sent as it gets. */
+  arrived(eid: number): void {
+    const toPost = this.wayX[eid] === this.postX[eid] && this.wayZ[eid] === this.postZ[eid];
+    if (this.pursues[eid] && !toPost) return;
+    this.attackMoves.delete(eid);
+    this.pursues[eid] = this.hasPost[eid] = 0;
+  }
+
+  tradePlaces(a: number, b: number): void {
+    const toA = this.attackMoves.get(a), toB = this.attackMoves.get(b);
+    if (toA && toB) { this.attackMoves.set(a, toB); this.attackMoves.set(b, toA); }
+  }
+
+  /** For the movement: on a plain move and hit within the last seconds, so the group does not wait for anybody. */
+  flees(eid: number): boolean { return this.step - this.fighters.attackedAt[eid] < FLIGHT && !this.attackMoves.has(eid); }
+
+  /** From the movement: it stepped aside for a friend, and its post is where it stands now. */
+  madeRoom(eid: number): void { this.hasPost[eid] = 0; }
+
+  setEscortTarget(eid: number, target: number): void { this.escorts.set(eid, target); }
+  clearEscortTarget(eid: number): void { this.escorts.delete(eid); }
+  getEscortTarget(eid: number): number | undefined { return this.escorts.get(eid); }
+
+  /** Goes where it was going, but stops and fights whatever it meets. Call it after the move order. */
   setAttackMove(eids: number[]): void {
-    for (const eid of eids) {
-      this.attackMoveEntities.add(eid);
-      // Store current move destination so we can resume after fighting
-      if (MoveTarget.active[eid] === 1) {
-        this.attackMoveDestinations.set(eid, { x: MoveTarget.x[eid], z: MoveTarget.z[eid] });
-      }
-    }
+    for (const eid of eids) if (MoveTarget.active[eid] === 1) this.restoreAttackMove(eid, { x: MoveTarget.x[eid], z: MoveTarget.z[eid] });
+  }
+  restoreAttackMove(eid: number, to: { x: number; z: number }): void {
+    this.attackMoves.set(eid, to);
+    this.pursues[eid] = 0;
+  }
+  clearAttackMove(eids: number[]): void { for (const eid of eids) this.attackMoves.delete(eid); }
+  isAttackMove(eid: number): boolean { return this.attackMoves.has(eid); }
+  getAttackMoveDestination(eid: number): { x: number; z: number } | undefined { return this.attackMoves.get(eid); }
+
+  /** Attack one thing until it is gone; `force`: whatever else happens, and also one's own, friends and bystanders. */
+  attack(eid: number, target: number, force = false): void {
+    AttackTarget.entityId[eid] = target;
+    AttackTarget.active[eid] = 1;
+    if (force) this.forced.set(eid, null); else this.forced.delete(eid);
+  }
+  /** Fire at a place until told otherwise. */
+  attackGround(eid: number, x: number, z: number): void {
+    AttackTarget.active[eid] = 0;
+    this.forced.set(eid, { x, z });
   }
 
-  clearAttackMove(eids: number[]): void {
-    for (const eid of eids) {
-      this.attackMoveEntities.delete(eid);
-      this.attackMoveDestinations.delete(eid);
-    }
+  isSuppressed(eid: number): boolean { return this.fighters.crawlsFor[eid] > 0; }
+  hasFiredThisTick(eid: number): boolean { return this.rapid.has(eid); }
+  addXp(eid: number, points: number, quietly = false): void { this.damage.earn(eid, points, quietly); }
+  /** So many ranks above its present one, for those who come trained. */
+  promote(eid: number, ranks: number): void {
+    if (eid < 0 || this.fighters.building[eid]) return;
+    const levels = this.fighters.of(eid).ranks, rank = Math.min(levels.length - 1, Veterancy.rank[eid] + ranks);
+    if (rank > Veterancy.rank[eid]) this.damage.earn(eid, levels[rank].score - Veterancy.xp[eid], true);
   }
 
-  isAttackMove(eid: number): boolean {
-    return this.attackMoveEntities.has(eid);
+  /** Everything a unit was told or had in mind is over. */
+  forgetOrders(eid: number): void {
+    this.release(eid);
+    this.attackMoves.delete(eid);
+    this.escorts.delete(eid);
+    this.forced.delete(eid);
+    this.strayed.delete(eid);
+    this.hasPost[eid] = this.pursues[eid] = 0;
   }
 
-  getAttackMoveDestination(eid: number): { x: number; z: number } | undefined {
-    return this.attackMoveDestinations.get(eid);
+  private errandAt = new Int32Array(100_000).fill(-10);
+
+  /** Goes to something and says when it is there: engineers, bombers, men who board. */
+  approach(eid: number, target: number, reach: number): boolean {
+    this.errandAt[eid] = this.step;
+    if (this.fighters.gapTo(Position.x[eid], Position.z[eid], target) <= reach + Body.radius[eid]) { this.halt(eid); return true; }
+    if (MoveTarget.active[eid] === 0) this.pursues[eid] = 0;
+    this.pursue(eid, Position.x[target], Position.z[target]);
+    return false;
   }
 
-  /** Restore attack-move state with explicit destination (for save/load) */
-  restoreAttackMove(eid: number, dest: { x: number; z: number }): void {
-    this.attackMoveEntities.add(eid);
-    this.attackMoveDestinations.set(eid, dest);
+  /** Somebody else gave a move order after `approach`. */
+  wasSentAway(eid: number): boolean {
+    return this.pursues[eid] === 1 && MoveTarget.active[eid] === 1 && !this.onOurWay(eid);
   }
 
-  /** Check if an entity just fired (for animation triggering) */
-  hasFiredThisTick(eid: number): boolean {
-    return this.recentlyFired.has(eid);
+  /** Could it hit that from where it stands? */
+  inReach(eid: number, target: number): boolean {
+    const lo = this.fighters.of(eid);
+    return this.fighters.gapTo(Position.x[eid], Position.z[eid], target) <= this.rangeTo(eid, lo, target, false);
   }
 
-  /** Get speed multiplier for hit slowdown + suppression (1.0 = normal, lower = slowed) */
-  getHitSlowdownMultiplier(eid: number): number {
-    let mult = 1.0;
-    const slow = this.hitSlowdowns.get(eid);
-    if (slow) mult = Math.max(0.1, 1.0 - slow.amount / 100);
-    // Suppressed infantry move at reduced speed
-    if (this.infantrySuppressed.has(eid)) mult *= GameConstants.SUPPRESSION_SPEED_MULT;
-    return mult;
+  /** Neither drives nor makes room: a gun set up, a tank asleep. */
+  isRooted(eid: number): boolean {
+    return this.fighters.deployed[eid] === 1 || (this.fighters.idle[eid] & ROOTED) !== 0;
   }
 
-  /** Check if an entity is suppressed by combat (infantry suppression) */
-  isSuppressed(eid: number): boolean {
-    return this.infantrySuppressed.has(eid);
+  /** What is left of a unit's speed: a higher rank may be faster, a hit slows most houses' vehicles, men under fire crawl. */
+  speedFactor(eid: number): number {
+    const f = this.fighters, unit = f.loadout[eid] >= 0 ? f.of(eid).unit : null;
+    if (!unit || unit.speed <= 0) return 1;
+    if (this.isRooted(eid)) return 0;
+    let factor = f.rank(eid).speed / unit.speed;
+    if (f.slowedFor[eid] > 0) factor *= 1 - unit.hitSlowDownAmount / 100;
+    if (f.crawlsFor[eid] > 0) factor *= GameConstants.SUPPRESSION_SPEED_MULT;
+    return factor;
   }
+
+  isFoe(side: number, eid: number): boolean { return this.fighters.isFoe(side, eid); }
+
+  /** The unit or building that a player's units could attack now. */
+  canTarget(eid: number, target: number): boolean {
+    const f = this.fighters;
+    return f.lives(target) && f.shownTo(target, Owner.playerId[eid]) && (f.idle[target] & Rest.Rising) === 0 && f.powerAgainst(eid, target) > 0;
+  }
+
+  // --- The step ---
 
   update(world: World, _dt: number): void {
     this.world = world;
-    this.recentlyFired.clear();
-
-    // Tick down hit slowdowns
-    for (const [eid, slow] of this.hitSlowdowns) {
-      slow.ticksLeft--;
-      if (slow.ticksLeft <= 0) this.hitSlowdowns.delete(eid);
+    this.step++;
+    this.damage.step = this.step;
+    this.damage.begin(world);
+    this.rapid.clear();
+    if (this.terrain) {
+      this.nearby.fit(this.terrain.getMapWidth(), this.terrain.getMapHeight());
+      this.sight.fit(this.terrain.getMapWidth(), this.terrain.getMapHeight());
     }
-
-    // Tick down infantry suppression timers (separate from aircraft/leech suppression)
-    for (const [eid, ticksLeft] of this.suppressionTimers) {
-      if (ticksLeft <= 1) {
-        this.suppressionTimers.delete(eid);
-        this.infantrySuppressed.delete(eid);
-      } else {
-        this.suppressionTimers.set(eid, ticksLeft - 1);
-      }
+    this.nearby.rebuild(world);
+    this.sight.update(world, this.step, this.fighters.rangeIntoRock);
+    this.recover(world);
+    this.shots.update();
+    this.escort();
+    this.holdBackTheUnarmed();
+    const armed = combatQuery(world);
+    for (let i = 0; i < armed.length; i++) {
+      const eid = armed[i];
+      if (this.fighters.lives(eid)) this.think(eid, this.fighters.of(eid));
     }
+    this.goOnWithoutTarget();
+  }
 
-    // Tick lingering damage effects (gas weapons, etc.)
-    for (const [targetEid, effects] of this.lingerEffects) {
-      if (!hasComponent(world, Health, targetEid) || Health.current[targetEid] <= 0) {
-        this.lingerEffects.delete(targetEid);
-        continue;
-      }
-      for (let i = effects.length - 1; i >= 0; i--) {
-        const linger = effects[i];
-        const damage = Math.round(linger.damagePerTick * linger.warheadMult);
-        this.applyDamageToEntity(world, linger.attackerEid, targetEid, damage);
-        linger.ticksLeft--;
-        if (linger.ticksLeft <= 0) effects.splice(i, 1);
-      }
-      if (effects.length === 0) this.lingerEffects.delete(targetEid);
-    }
-
-    // Update escort targets: follow the escorted unit
-    for (const [escorter, targetEid] of this.escortTargets) {
-      if (!hasComponent(world, Health, targetEid) || Health.current[targetEid] <= 0
-        || Owner.playerId[targetEid] !== Owner.playerId[escorter]) {
-        this.escortTargets.delete(escorter);
-        this.guardPositions.delete(escorter);
-        continue;
-      }
-      // Update guard position to target's current position
-      const tx = Position.x[targetEid];
-      const tz = Position.z[targetEid];
-      this.guardPositions.set(escorter, { x: tx, z: tz });
-
-      // If not in combat and too far from target, follow (override current move)
-      const inCombat = hasComponent(world, AttackTarget, escorter) && AttackTarget.active[escorter] === 1;
-      if (!inCombat && hasComponent(world, MoveTarget, escorter)) {
-        const dx = Position.x[escorter] - tx;
-        const dz = Position.z[escorter] - tz;
-        if (dx * dx + dz * dz > 25) { // Follow if > 5 units away
-          MoveTarget.x[escorter] = tx + (simRng.random() - 0.5) * 3;
-          MoveTarget.z[escorter] = tz + (simRng.random() - 0.5) * 3;
-          MoveTarget.active[escorter] = 1;
-        }
-      }
-    }
-
-    const entities = combatQuery(world);
-
-    for (const eid of entities) {
-      // A unit killed earlier in this same tick is still present in this query
-      // snapshot — entity removal is deferred — and `unit:died` may have already
-      // cleared its weapon registration. Without this guard it would decrement
-      // its fire timer, re-acquire a target, and fire a "corpse shot" (using the
-      // fallback 100 damage once unregistered). Dead attackers must not act.
-      if (hasComponent(world, Health, eid) && Health.current[eid] <= 0) continue;
-      // Skip disabled buildings (low power), suppressed units (rearming), or infantry suppressed by combat
-      if (this.disabledBuildings.has(eid)) continue;
-      if (this.suppressedEntities.has(eid)) continue;
-      if (this.infantrySuppressed.has(eid)) continue;
-
-      // Decrement fire timer
-      if (Combat.fireTimer[eid] > 0) {
-        Combat.fireTimer[eid]--;
-      }
-
-      // Check for explicit attack target
-      let targetEid = -1;
-
-      if (hasComponent(world, AttackTarget, eid) && AttackTarget.active[eid] === 1) {
-        targetEid = AttackTarget.entityId[eid];
-        // Validate target: must be alive, not recycled friendly, and targetable by our weapon
-        const tgtTypeName = this.unitTypeMap.get(targetEid);
-        const tgtDef = tgtTypeName ? this.rules.units.get(tgtTypeName) : null;
-        const atkBullet = this.getBulletDef(eid);
-        if (!hasComponent(world, Health, targetEid) || Health.current[targetEid] <= 0
-          || Owner.playerId[targetEid] === Owner.playerId[eid]
-          || (tgtDef?.canFly && !atkBullet?.antiAircraft)
-          || (!tgtDef?.canFly && atkBullet && !atkBullet.antiGround)) {
-          AttackTarget.active[eid] = 0;
-          targetEid = -1;
-          // If attack-move unit killed its target, resume moving to destination
-          if (this.attackMoveEntities.has(eid)) {
-            const dest = this.attackMoveDestinations.get(eid);
-            if (dest && hasComponent(world, MoveTarget, eid)) {
-              MoveTarget.x[eid] = dest.x;
-              MoveTarget.z[eid] = dest.z;
-              MoveTarget.active[eid] = 1;
-            }
-          } else {
-            // Return to guard position if set
-            const guardPos = this.guardPositions.get(eid);
-            if (guardPos && hasComponent(world, MoveTarget, eid)) {
-              MoveTarget.x[eid] = guardPos.x;
-              MoveTarget.z[eid] = guardPos.z;
-              MoveTarget.active[eid] = 1;
-            }
-          }
-        }
-      }
-
-      // Auto-acquire target if none
-      if (targetEid < 0) {
-        const isMoving = hasComponent(world, MoveTarget, eid) && MoveTarget.active[eid] === 1;
-        const isBuilding = hasComponent(world, BuildingType, eid);
-        const stance = this.stances.get(eid) ?? 1; // Default defensive
-        // Skip auto-acquire for non-aggressive units that are actively moving
-        // Aggressive (0) always fights; Defensive (1) and Hold (2) don't interrupt movement
-        if (isMoving && !isBuilding && !this.attackMoveEntities.has(eid) && stance !== 0) {
-          continue;
-        }
-        targetEid = this.findNearestEnemy(world, eid, entities);
-      }
-
-      if (targetEid < 0) {
-        // If attack-move unit has no targets and isn't moving, resume destination
-        if (this.attackMoveEntities.has(eid) && hasComponent(world, MoveTarget, eid) && MoveTarget.active[eid] === 0) {
-          const dest = this.attackMoveDestinations.get(eid);
-          if (dest) {
-            const distToDest = distance2D(Position.x[eid], Position.z[eid], dest.x, dest.z);
-            if (distToDest > 2.0) {
-              MoveTarget.x[eid] = dest.x;
-              MoveTarget.z[eid] = dest.z;
-              MoveTarget.active[eid] = 1;
-            } else {
-              // Arrived at destination, clear attack-move
-              this.attackMoveEntities.delete(eid);
-              this.attackMoveDestinations.delete(eid);
-            }
-          }
-        }
-        // Return to guard position if idle and no targets
-        if (!this.attackMoveEntities.has(eid) && hasComponent(world, MoveTarget, eid) && MoveTarget.active[eid] === 0) {
-          const guardPos = this.guardPositions.get(eid);
-          if (guardPos) {
-            const distToGuard = distance2D(Position.x[eid], Position.z[eid], guardPos.x, guardPos.z);
-            if (distToGuard > 3.0) {
-              MoveTarget.x[eid] = guardPos.x;
-              MoveTarget.z[eid] = guardPos.z;
-              MoveTarget.active[eid] = 1;
-            }
-          }
-        }
-        continue;
-      }
-
-      const dist = distance2D(
-        Position.x[eid], Position.z[eid],
-        Position.x[targetEid], Position.z[targetEid]
-      );
-
-      let range = Combat.attackRange[eid];
-
-      // Veterancy range bonus
-      if (hasComponent(world, Veterancy, eid)) {
-        const vetLevel = this.getVetLevel(eid);
-        if (vetLevel && vetLevel.extraRange > 0) {
-          range += vetLevel.extraRange;
-        }
-      }
-
-      // Terrain range bonuses
-      if (this.terrain) {
-        const aTypeName = this.unitTypeMap.get(eid);
-        const aDef = aTypeName ? this.rules.units.get(aTypeName) : null;
-        if (aDef && aDef.getsHeightAdvantage) {
-          const aTile = worldToTile(Position.x[eid], Position.z[eid]);
-          const tt = this.terrain.getTerrainType(aTile.tx, aTile.tz);
-          if (tt === TerrainType.InfantryRock && aDef.infantry) {
-            range += (GameConstants.INF_ROCK_RANGE_BONUS + GameConstants.HEIGHT_RANGE_BONUS) * TILE_SIZE;
-          } else if (tt === TerrainType.Rock || tt === TerrainType.InfantryRock) {
-            range += GameConstants.HEIGHT_RANGE_BONUS * TILE_SIZE;
-          }
-        }
-      }
-
-      if (dist > range) {
-        const stance = this.stances.get(eid) ?? 1;
-        // Hold position (stance=2): never move to chase
-        if (stance === 2) continue;
-        // Move toward target if we have an explicit attack target
-        if (hasComponent(world, AttackTarget, eid) && AttackTarget.active[eid] === 1) {
-          if (hasComponent(world, MoveTarget, eid)) {
-            MoveTarget.x[eid] = Position.x[targetEid];
-            MoveTarget.z[eid] = Position.z[targetEid];
-            MoveTarget.active[eid] = 1;
-          }
-        } else if (this.attackMoveEntities.has(eid)) {
-          // Attack-move: pause movement and chase the enemy
-          MoveTarget.x[eid] = Position.x[targetEid];
-          MoveTarget.z[eid] = Position.z[targetEid];
-          MoveTarget.active[eid] = 1;
-        } else if (stance === 0) {
-          // Aggressive: chase auto-acquired targets
-          if (hasComponent(world, MoveTarget, eid)) {
-            MoveTarget.x[eid] = Position.x[targetEid];
-            MoveTarget.z[eid] = Position.z[targetEid];
-            MoveTarget.active[eid] = 1;
-          }
-        }
-        // Defensive (stance=1): don't chase auto-acquired targets that are out of range
-        continue;
-      }
-
-      // In range — stop to fire if attack-moving
-      if (this.attackMoveEntities.has(eid) && hasComponent(world, MoveTarget, eid)) {
-        MoveTarget.active[eid] = 0;
-      }
-
-      // Rotate turret/unit to face target
-      if (hasComponent(world, Rotation, eid)) {
-        const isBuilding = hasComponent(world, BuildingType, eid);
-        const desiredAngle = angleBetween(
-          Position.x[eid], Position.z[eid],
-          Position.x[targetEid], Position.z[targetEid]
-        );
-        if (hasComponent(world, TurretRotation, eid)) {
-          // Independent turret: rotate turret toward target using TurretYRotationAngle (deg/tick -> rad)
-          const turretRate = this.getTurretTurnRate(eid);
-          TurretRotation.y[eid] = stepAngle(TurretRotation.y[eid], desiredAngle, turretRate);
-          // Don't fire until turret is roughly aimed (within ~20 degrees)
-          let angleDiff = desiredAngle - TurretRotation.y[eid];
-          if (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
-          if (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
-          if (Math.abs(angleDiff) > 0.25) continue;
-        } else {
-          // No turret: rotate whole hull using unit TurnRate (radians per tick)
-          const turnRate = hasComponent(world, Speed, eid) ? Speed.turnRate[eid] : 0.15;
-          Rotation.y[eid] = stepAngle(Rotation.y[eid], desiredAngle, turnRate);
-          let angleDiff = desiredAngle - Rotation.y[eid];
-          if (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
-          if (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
-          if (Math.abs(angleDiff) > 0.25) continue;
-        }
-      }
-
-      // Only fire when cooldown is done
-      if (Combat.fireTimer[eid] > 0) continue;
-
-      // Check turret deploy/undeploy restrictions (TurretDisableIfUnitDeployed/Undeployed)
-      const turretCheck = this.checkTurretDeployRestriction(eid);
-      if (!turretCheck) continue;
-
-      // Check minimum range (e.g., missiles can't fire at point-blank)
-      const bullet = this.getBulletDef(eid);
-      if (bullet && bullet.minRange > 0) {
-        const minRangeWorld = bullet.minRange * 2; // Same scale as maxRange
-        if (dist < minRangeWorld) continue;
-      }
-
-      this.fire(world, eid, targetEid);
-      this.recentlyFired.add(eid);
-      // Buildings fire slower when low on power
-      let rof = Combat.rof[eid];
-      if (hasComponent(world, BuildingType, eid)) {
-        const mult = this.powerMultipliers.get(Owner.playerId[eid]) ?? 1.0;
-        if (mult < 1.0) rof = Math.ceil(rof / Math.max(0.1, mult)); // Lower mult = slower fire, clamped to prevent Infinity
-      }
-      Combat.fireTimer[eid] = rof;
+  /** Slow-downs wear off, and who stands on infantry rock is looked up now and then. */
+  private recover(world: World): void {
+    const f = this.fighters, units = unitQuery(world);
+    for (let i = 0; i < units.length; i++) {
+      const eid = units[i];
+      if (f.loadout[eid] < 0) continue;
+      if (this.isFlying) f.flies[eid] = this.isFlying(eid) ? 1 : 0;
+      if (f.slowedFor[eid] > 0) f.slowedFor[eid]--;
+      if (f.crawlsFor[eid] > 0) f.crawlsFor[eid]--;
+      if (f.berserkFor[eid] > 0) f.berserkFor[eid]--;
+      if (f.infantry[eid] && (eid + this.step) % 8 === 0) f.onRock[eid] = this.isInfantryRock(Position.x[eid], Position.z[eid]) ? 1 : 0;
     }
   }
 
-  /** Check if the entity's turret is allowed to fire given its deployed state.
-   *  Returns true if the turret can fire, false if it's disabled by deploy restrictions. */
-  private checkTurretDeployRestriction(eid: number): boolean {
-    const typeName = this.unitTypeMap.get(eid);
-    if (!typeName) return true;
+  private escort(): void {
+    for (const [eid, whom] of this.escorts) {
+      if (Health.current[whom] > 0 && Position.x[whom] < 0) continue; // he sits in a transport: they wait until he comes out
+      const isArmed = hasComponent(this.world!, Combat, eid);
+      if (!this.fighters.lives(whom) || this.fighters.isFoe(Owner.playerId[eid], whom)) {
+        const next = isArmed ? undefined : this.armedFriends(eid).find(friend => friend !== whom);
+        if (next !== undefined) this.escorts.set(eid, next);
+        else { this.escorts.delete(eid); this.hasPost[eid] = 0; }
+        continue;
+      }
+      if (isArmed || !this.takeCover(eid, [whom])) this.setGuardPosition(eid, Position.x[whom] + (eid % 5 - 2) * 2, Position.z[whom] + (eid % 3 - 1) * 2);
+      // Who has no gun does not think for himself
+      if (!isArmed) this.goToPost(eid);
+    }
+  }
 
-    const unitDef = this.rules.units.get(typeName);
-    const bldgDef = this.rules.buildings.get(typeName);
-    const turretName = unitDef?.turretAttach ?? bldgDef?.turretAttach;
-    if (!turretName) return true;
+  /** On an attack-move whoever has no gun stays behind the vehicles that fight beside him, and alone he stops before an enemy. */
+  private holdBackTheUnarmed(): void {
+    for (const [eid, goal] of this.attackMoves) {
+      if ((eid + this.step) % SEARCH !== 0 || hasComponent(this.world!, Combat, eid) || !this.fighters.lives(eid)) continue;
+      if (this.takeCover(eid, this.armedFriends(eid).filter(friend => this.attackMoves.has(friend)))) this.goToPost(eid);
+      else if (this.seesAFoe(eid)) this.halt(eid);
+      else if (MoveTarget.active[eid] === 0 || this.pursues[eid]) {
+        this.pursues[eid] = this.hasPost[eid] = 0;
+        MoveTarget.x[eid] = goal.x;
+        MoveTarget.z[eid] = goal.z;
+        MoveTarget.active[eid] = 1;
+      }
+    }
+  }
 
-    // Check the first turret in the attach list (comma-separated for multi-turret units)
-    const turret = this.rules.turrets.get(primaryTurretName(turretName));
-    if (!turret) return true;
+  /** The vehicles with a gun around somebody, or the men when there are none; the nearest first. */
+  private armedFriends(eid: number): number[] {
+    const f = this.fighters, x = Position.x[eid], z = Position.z[eid];
+    const friends = Array.from(this.found.subarray(0, this.nearby.units(x, z, COVER_FROM, this.found)))
+      .filter(other => other !== eid && Owner.playerId[other] === Owner.playerId[eid] && f.lives(other) && !f.flies[other] && f.of(other).guns.length > 0)
+      .sort((a, b) => this.away(a, x, z) - this.away(b, x, z) || a - b);
+    const vehicles = friends.filter(other => f.infantry[other] === 0);
+    return vehicles.length > 0 ? vehicles : friends;
+  }
 
-    const isDeployed = this.deployedEntities.has(eid);
-
-    // TurretDisableIfUnitDeployed: turret is disabled when unit IS deployed
-    if (turret.turretDisableIfUnitDeployed && isDeployed) return false;
-    // TurretDisableIfUnitUndeployed: turret is disabled when unit IS NOT deployed
-    if (turret.turretDisableIfUnitUndeployed && !isDeployed) return false;
-
+  /** His post is behind the hindmost of them, as seen from whom they fight. False when they fight nobody. */
+  private takeCover(eid: number, friends: number[]): boolean {
+    const fighting = friends.find(friend => this.targetOf(friend) >= 0);
+    if (fighting === undefined) return false;
+    const foe = this.targetOf(fighting), x = Position.x[foe], z = Position.z[foe];
+    const last = friends.reduce((a, b) => this.away(b, x, z) > this.away(a, x, z) ? b : a), far = this.away(last, x, z) || 1;
+    const backX = (Position.x[last] - x) / far, backZ = (Position.z[last] - z) / far;
+    const back = Body.radius[last] + Body.radius[eid] + COVER_GAP, aside = ((eid * 0.618) % 1 - 0.5) * 8;
+    this.setGuardPosition(eid, Position.x[last] + backX * back - backZ * aside, Position.z[last] + backZ * back + backX * aside);
     return true;
   }
 
-  /** Look up the BulletDef for an attacker entity via turretAttach -> bullet chain. Cached. */
-  private getBulletDef(attackerEid: number): BulletDef | null {
-    const typeName = this.unitTypeMap.get(attackerEid);
-    if (!typeName) return null;
+  private goToPost(eid: number): void {
+    if (this.away(eid, this.postX[eid], this.postZ[eid]) > 4) this.pursue(eid, this.postX[eid], this.postZ[eid]);
+    else if (this.pursues[eid] || this.attackMoves.has(eid)) this.halt(eid);
+  }
 
-    const cached = this.bulletCache.get(typeName);
-    if (cached !== undefined) return cached;
+  private seesAFoe(eid: number): boolean {
+    const f = this.fighters, me = Owner.playerId[eid], x = Position.x[eid], z = Position.z[eid];
+    const isFoe = (other: number) => f.isFoe(me, other) && Owner.playerId[other] !== DESERT && f.lives(other) && f.shownTo(other, me)
+      && f.of(other).guns.length > 0 && f.gapTo(x, z, other) < KEEP_OFF && this.sight.sees(me, Position.x[other], Position.z[other], f.onRock[other] === 1);
+    const count = this.nearby.units(x, z, KEEP_OFF, this.found);
+    for (let i = 0; i < count; i++) if (isFoe(this.found[i])) return true;
+    return this.nearby.buildings.some(isFoe);
+  }
 
-    const unitDef = this.rules.units.get(typeName);
-    const bldgDef = this.rules.buildings.get(typeName);
-    const turretName = unitDef?.turretAttach ?? bldgDef?.turretAttach;
-    if (!turretName) {
-      this.bulletCache.set(typeName, null);
-      return null;
+  private think(eid: number, lo: Loadout): void {
+    const f = this.fighters;
+    if (Combat.fireTimer[eid] > 0) Combat.fireTimer[eid]--;
+    if (Combat.fireTimer2[eid] > 0) Combat.fireTimer2[eid]--;
+    if (f.idle[eid] || this.withoutPower.has(eid)) { this.release(eid); return; }
+    if (this.step - this.errandAt[eid] <= 1) return; // on his way to a door, not to fight
+
+    const isBuilding = f.building[eid] === 1;
+    const place = this.forced.size > 0 ? this.forced.get(eid) : undefined;
+    if (place && AttackTarget.active[eid] === 0) { this.fireAtPlace(eid, lo, place); return; }
+
+    let ordered = false, target = -1;
+    if (AttackTarget.active[eid] === 1 && f.berserkFor[eid] === 0) {
+      target = AttackTarget.entityId[eid];
+      ordered = this.canTarget(eid, target) && target !== eid
+        && (this.forced.has(eid) || (f.isFoe(Owner.playerId[eid], target) && !this.isCarriedOff(target)));
+      if (ordered) { this.sentAt[eid] = target; this.sentX[eid] = Position.x[target]; this.sentZ[eid] = Position.z[target]; }
+      else { this.loseTarget(eid, target); target = -1; }
     }
-    // Multi-turret units store a comma-separated list; use the primary turret.
-    const turret = this.rules.turrets.get(primaryTurretName(turretName));
-    if (!turret?.bullet) {
-      this.bulletCache.set(typeName, null);
-      return null;
+    const goal = this.attackMoves.size > 0 ? this.attackMoves.get(eid) : undefined;
+    if (this.pursues[eid] && !this.onOurWay(eid)) {
+      this.pursues[eid] = 0; // arrived, or somebody gave another order
     }
-    const bullet = this.rules.bullets.get(turret.bullet) ?? null;
-    this.bulletCache.set(typeName, bullet);
-    return bullet;
-  }
+    const underway = !isBuilding && MoveTarget.active[eid] === 1 && this.pursues[eid] === 0 && f.berserkFor[eid] === 0;
+    if (goal && underway && !ordered) { goal.x = MoveTarget.x[eid]; goal.z = MoveTarget.z[eid]; }
 
-  /**
-   * Look up turret rotation speed in radians per tick for an entity.
-   * Uses TurretYRotationAngle from the TurretDef (degrees/tick in rules.txt),
-   * converted to radians. Falls back to the unit's body TurnRate if no turret def found.
-   */
-  private getTurretTurnRate(eid: number): number {
-    const typeName = this.unitTypeMap.get(eid);
-    if (!typeName) return 0.07; // ~4 deg/tick fallback
-
-    const cached = this.turretTurnRateCache.get(typeName);
-    if (cached !== undefined) return cached;
-
-    const unitDef = this.rules.units.get(typeName);
-    const bldgDef = this.rules.buildings.get(typeName);
-    const turretName = unitDef?.turretAttach ?? bldgDef?.turretAttach;
-    if (turretName) {
-      const turretDef = this.rules.turrets.get(primaryTurretName(turretName));
-      if (turretDef && turretDef.yRotationAngle > 0) {
-        // TurretYRotationAngle is degrees per tick — convert to radians
-        const radsPerTick = turretDef.yRotationAngle * (Math.PI / 180);
-        this.turretTurnRateCache.set(typeName, radsPerTick);
-        return radsPerTick;
-      }
-    }
-
-    // Fallback: use unit body turn rate (already in radians per tick)
-    const fallback = unitDef?.turnRate ?? 0.15;
-    this.turretTurnRateCache.set(typeName, fallback);
-    return fallback;
-  }
-
-  /** Get veterancy level data for an entity at its current rank */
-  private getVetLevel(eid: number): VeterancyLevel | null {
-    const typeName = this.unitTypeMap.get(eid);
-    if (!typeName) return null;
-    const unitDef = this.rules.units.get(typeName);
-    if (!unitDef || !unitDef.veterancy.length) return null;
-    const rank = Veterancy.rank[eid];
-    if (rank <= 0 || rank > unitDef.veterancy.length) return null;
-    return unitDef.veterancy[rank - 1]; // rank 1 = index 0
-  }
-
-  /** Apply warhead multiplier based on target's armor type. Returns adjusted damage. */
-  private applyWarheadMultiplier(baseDamage: number, warheadName: string, targetEid: number): number {
-    if (!warheadName || !hasComponent(this.world!, Armour, targetEid)) return baseDamage;
-    const warhead = this.rules.warheads.get(warheadName);
-    if (!warhead) return baseDamage;
-    const armourIdx = Armour.type[targetEid];
-    const armourName = this.armourTypes[armourIdx] ?? 'None';
-    const multiplier = (warhead.vs[armourName] ?? 100) / 100;
-    return Math.round(baseDamage * multiplier);
-  }
-
-  /** Apply damage to a single entity, handling kill tracking, veterancy XP, and events. */
-  private applyDamageToEntity(
-    world: World, attackerEid: number, targetEid: number, damage: number
-  ): void {
-    if (damage <= 0) return;
-    if (!hasComponent(world, Health, targetEid) || Health.current[targetEid] <= 0) return;
-
-    // Shield absorbs damage first
-    if (hasComponent(world, Shield, targetEid) && Shield.current[targetEid] > 0) {
-      const absorbed = Math.min(Shield.current[targetEid], damage);
-      Shield.current[targetEid] -= absorbed;
-      damage -= absorbed;
-      if (damage <= 0) {
-        EventBus.emit('shield:hit', { eid: targetEid, absorbed });
+    if (ordered) {
+      this.hasPost[eid] = 0;
+      const foe = this.foeOnTheWay(eid, lo, target);
+      if (foe >= 0 && f.building[target] === 0) {
+        this.pursue(eid, Position.x[target], Position.z[target]);
+        this.useGuns(eid, lo, foe, false, false);
         return;
       }
+      if (foe >= 0) target = foe;
+    } else {
+      // A unit on its way to somewhere only fires at what it passes
+      const passing = underway && !goal;
+      if (passing && !lo.turns) this.release(eid);
+      else target = this.lookOut(eid, lo, passing || isBuilding || this.stance[eid] === 2, goal !== undefined);
     }
 
-    Health.current[targetEid] -= damage;
-
-    // Track last attacker for threat-based target priority
-    this.lastAttacker.set(targetEid, attackerEid);
-
-    // Emit hit event for floating damage numbers (all visible hits)
-    const targetOwner = Owner.playerId[targetEid];
-    const attackerOwner = Owner.playerId[attackerEid];
-    EventBus.emit('combat:hit', {
-      entityId: targetEid,
-      x: Position.x[targetEid],
-      z: Position.z[targetEid],
-      damage,
-      targetOwner,
-      attackerOwner,
-    });
-
-    // Notify when local player's units/buildings take damage
-    if (targetOwner === this.localPlayerId && Owner.playerId[attackerEid] !== targetOwner) {
-      EventBus.emit('unit:damaged', {
-        entityId: targetEid,
-        attackerOwner: Owner.playerId[attackerEid],
-        x: Position.x[targetEid],
-        z: Position.z[targetEid],
-        isBuilding: hasComponent(world, BuildingType, targetEid),
-      });
-    }
-
-    if (Health.current[targetEid] <= 0) {
-      Health.current[targetEid] = 0;
-
-      // Grant XP to killer based on killed unit's Score value
-      const killedTypeName = this.unitTypeMap.get(targetEid);
-      const killedDef = killedTypeName ? this.rules.units.get(killedTypeName) : null;
-      const killedBldgDef = killedTypeName ? this.rules.buildings.get(killedTypeName) : null;
-      const scoreValue = killedDef?.score ?? killedBldgDef?.score ?? 1;
-      this.addXp(attackerEid, scoreValue);
-
-      // Determine death animation type from killing weapon's bullet
-      const bulletDeathType = this.getKillerDeathType(attackerEid);
-      let deathType: DeathType = 'normal';
-      if (bulletDeathType === 'Burnt') deathType = 'burn';
-      else if (bulletDeathType === 'Gassed') deathType = 'dissolve';
-      else if (bulletDeathType === 'BlowUp') deathType = 'explode';
-      // 'Shot' maps to 'normal' (standard tilt-and-fade)
-
-      EventBus.emit('unit:died', { entityId: targetEid, killerEntity: attackerEid, deathType });
-      return; // Dead — skip slowdown/suppression to prevent stale state on ID recycling
-    }
-
-    // Apply hit slowdown if attacker's weapon causes it (only to surviving targets)
-    const attackerTypeName = this.unitTypeMap.get(attackerEid);
-    if (attackerTypeName) {
-      const attackerDef = this.rules.units.get(attackerTypeName);
-      if (attackerDef && attackerDef.hitSlowDownAmount > 0 && attackerDef.hitSlowDownDuration > 0) {
-        const existing = this.hitSlowdowns.get(targetEid);
-        if (!existing || attackerDef.hitSlowDownAmount >= existing.amount) {
-          this.hitSlowdowns.set(targetEid, {
-            ticksLeft: attackerDef.hitSlowDownDuration,
-            amount: attackerDef.hitSlowDownAmount,
-          });
-        } else {
-          existing.ticksLeft = Math.max(existing.ticksLeft, attackerDef.hitSlowDownDuration);
-        }
-      }
-    }
-
-    // Infantry suppression: 1/5 chance when hit, lasts 200 ticks (stops firing + slows)
-    const targetTypeName = this.unitTypeMap.get(targetEid);
-    if (targetTypeName && !this.suppressionTimers.has(targetEid)) {
-      const targetDef = this.rules.units.get(targetTypeName);
-      if (targetDef && targetDef.canBeSuppressed && simRng.random() < GameConstants.SUPPRESSION_CHANCE) {
-        this.suppressionTimers.set(targetEid, GameConstants.SUPPRESSION_DELAY);
-        this.infantrySuppressed.add(targetEid);
-      }
-    }
-  }
-
-  /** Apply AoE blast damage at the target's position, hitting all entities within blast radius. */
-  private applyBlastDamage(
-    world: World, attackerEid: number, targetEid: number,
-    baseDamage: number, bullet: BulletDef
-  ): void {
-    // Impact point = target position
-    const impactX = Position.x[targetEid];
-    const impactZ = Position.z[targetEid];
-
-    // Convert game-units blast radius to world units: 32 game units = 1 tile = TILE_SIZE world units
-    const worldRadius = (bullet.blastRadius / 32) * TILE_SIZE;
-    const worldRadiusSq = worldRadius * worldRadius;
-
-    const attackerOwner = Owner.playerId[attackerEid];
-
-    // Emit blast event for visual effects
-    EventBus.emit('combat:blast', { x: impactX, z: impactZ, radius: worldRadius });
-
-    // Snapshot the query before iterating. applyDamageToEntity below can drop a
-    // building to 0 HP, which synchronously emits `unit:died`; the EventHandlers
-    // listener spawns "survivor" infantry inline (ctx.spawnUnit -> addEntity) at the
-    // building centre — i.e. inside this blast. Those survivors are appended to the
-    // live healthQuery.dense array, so iterating it directly would retroactively hit
-    // (and often kill) units that only just emerged from the wreckage this same
-    // blast created. Copying up front excludes anything spawned mid-loop; no removals
-    // happen during the loop (all deaths defer removal), so the snapshot is stable.
-    const entities = [...healthQuery(world)];
-    for (const eid of entities) {
-      if (Health.current[eid] <= 0) continue;
-
-      const dx = Position.x[eid] - impactX;
-      const dz = Position.z[eid] - impactZ;
-      const distSq = dx * dx + dz * dz;
-
-      if (distSq > worldRadiusSq) continue;
-
-      const dist = Math.sqrt(distSq);
-
-      // Check friendly fire (entities without Owner component are neutral — skip them)
-      if (!hasComponent(world, Owner, eid)) continue;
-      const entityOwner = Owner.playerId[eid];
-      const isFriendly = entityOwner === attackerOwner;
-
-      if (isFriendly && !bullet.damageFriendly) continue;
-
-      // Calculate damage for this entity: apply warhead multiplier per-target (different armor types)
-      let damage = this.applyWarheadMultiplier(baseDamage, bullet.warhead, eid);
-
-      // Distance falloff: linear from full damage at center to 0 at edge
-      if (bullet.reduceDamageWithDistance && worldRadius > 0) {
-        damage *= (1 - dist / worldRadius);
-      }
-
-      // Friendly damage reduction
-      if (isFriendly) {
-        damage *= bullet.friendlyDamageAmount / 100;
-      }
-
-      damage = Math.round(damage);
-
-      // Apply veterancy defense bonus per target (per-unit extraArmour from rules.txt)
-      if (hasComponent(world, Veterancy, eid)) {
-        const dVetLevel = this.getVetLevel(eid);
-        const extraArmour = dVetLevel ? dVetLevel.extraArmour : 0;
-        const defBonus = extraArmour > 0 ? Math.max(0.1, 1.0 - extraArmour / 100) : (GameConstants.VET_DEFENSE_FALLBACK[Veterancy.rank[eid]] ?? 1.0);
-        damage = Math.round(damage * defBonus);
-      }
-
-      this.applyDamageToEntity(world, attackerEid, eid, damage);
-    }
-  }
-
-  private fire(world: World, attackerEid: number, targetEid: number): void {
-    let baseDamage = 100; // Default
-    let bulletName = '';
-    const bullet = this.getBulletDef(attackerEid);
-
-    if (bullet) {
-      baseDamage = bullet.damage;
-      bulletName = bullet.name;
-    }
-
-    // Veterancy damage bonus: use per-unit extraDamage from rules.txt
-    if (hasComponent(world, Veterancy, attackerEid)) {
-      const vetLevel = this.getVetLevel(attackerEid);
-      const extraDmg = vetLevel ? vetLevel.extraDamage : 0;
-      const vetBonus = extraDmg > 0 ? 1.0 + extraDmg / 100 : (GameConstants.VET_DAMAGE_FALLBACK[Veterancy.rank[attackerEid]] ?? 1.0);
-      baseDamage = Math.round(baseDamage * vetBonus);
-    }
-
-    // Damage degradation: damaged units deal less damage (proportional to HP ratio)
-    // Harkonnen are exempt — they maintain full combat power until destroyed
-    const attackerOwner = Owner.playerId[attackerEid];
-    const attackerFaction = this.playerFactions.get(attackerOwner);
-    if (attackerFaction !== 'HK') {
-      const hpRatio = Health.current[attackerEid] / Math.max(1, Health.max[attackerEid]);
-      // Scale: 100% HP = full damage, 50% HP = 75% damage, 0% HP = DAMAGE_DEGRADATION_MIN damage
-      const degradation = GameConstants.DAMAGE_DEGRADATION_MIN + hpRatio * (1 - GameConstants.DAMAGE_DEGRADATION_MIN);
-      baseDamage = Math.round(baseDamage * degradation);
-    }
-
-    // Sandstorm accuracy penalty: 30% damage reduction for ground units during storms
-    // Buildings are fortified and unaffected by sandstorm visibility
-    if (this.sandstormActiveFn && this.sandstormActiveFn() && !hasComponent(world, BuildingType, attackerEid)) {
-      const attackerTypeName = this.unitTypeMap.get(attackerEid);
-      const aDef = attackerTypeName ? this.rules.units.get(attackerTypeName) : null;
-      if (!aDef?.canFly) {
-        baseDamage = Math.round(baseDamage * GameConstants.SANDSTORM_DAMAGE_MULT);
-      }
-    }
-
-    // Terrain bonuses: infantry on InfantryRock get +50% damage
-    if (this.terrain) {
-      const attackerTypeName = this.unitTypeMap.get(attackerEid);
-      const attackerDef = attackerTypeName ? this.rules.units.get(attackerTypeName) : null;
-      if (attackerDef && attackerDef.getsHeightAdvantage) {
-        const tile = worldToTile(Position.x[attackerEid], Position.z[attackerEid]);
-        const terrainType = this.terrain.getTerrainType(tile.tx, tile.tz);
-        if (terrainType === TerrainType.InfantryRock && attackerDef.infantry) {
-          baseDamage = Math.round(baseDamage * GameConstants.INF_ROCK_DAMAGE_MULT);
-        }
-      }
-    }
-
-    // Emit fire event for visual projectile (includes impact type for weapon-specific effects)
-    EventBus.emit('combat:fire', {
-      attackerX: Position.x[attackerEid],
-      attackerZ: Position.z[attackerEid],
-      targetX: Position.x[targetEid],
-      targetZ: Position.z[targetEid],
-      weaponType: bulletName,
-      attackerEntity: attackerEid,
-      targetEntity: targetEid,
-      impactType: bullet ? classifyImpactType(bullet) : undefined,
-      impactDamage: baseDamage,
-    });
-    EventBus.emit('unit:attacked', {
-      attackerEid,
-      targetEid,
-    });
-
-    // Re-check ownership after event (Deviator may have converted target to our team)
-    if (Owner.playerId[targetEid] === Owner.playerId[attackerEid]) return;
-
-    // AoE blast damage: if bullet has a blast radius, damage all entities in the area
-    if (bullet && bullet.blastRadius > 0) {
-      this.applyBlastDamage(world, attackerEid, targetEid, baseDamage, bullet);
+    if (target < 0) {
+      this.relax(eid, lo, isBuilding, underway, goal);
       return;
     }
 
-    // Single-target damage path: apply warhead multiplier for the specific target
-    if (bullet) {
-      baseDamage = this.applyWarheadMultiplier(baseDamage, bullet.warhead, targetEid);
+    const knife = this.drawsKnife(lo, target, eid);
+    const range = this.rangeTo(eid, lo, target, knife), gap = f.gapTo(Position.x[eid], Position.z[eid], target);
+    const near = gap <= range;
+    if (f.flies[eid] && lo.unit?.ornithopter && (ordered || !underway || goal) && this.stance[eid] !== 2) { this.flyAt(eid, lo, target, near); return; }
+    // A Buzzsaw cuts men down by driving through them
+    const mows = lo.unit?.prefersCrush === true && f.infantry[target] === 1 && f.onRock[target] === 0 && this.stance[eid] !== 2;
+    if (near && !(mows && (ordered || !underway || goal))) {
+      if (ordered || goal || this.pursues[eid]) this.halt(eid);
+    } else if (!isBuilding && f.deployed[eid] === 0 && (ordered || !underway || goal) && (ordered || this.stance[eid] !== 2)) {
+      this.pursue(eid, Position.x[target], Position.z[target]);
     }
+    if (gap <= range + 6) this.useGuns(eid, lo, target, knife, MoveTarget.active[eid] === 0);
+    else this.turnBack(eid, lo);
+  }
 
-    // Veterancy defense bonus on target (per-unit extraArmour from rules.txt)
-    if (hasComponent(world, Veterancy, targetEid)) {
-      const tVetLevel = this.getVetLevel(targetEid);
-      const tExtraArmour = tVetLevel ? tVetLevel.extraArmour : 0;
-      const defBonus = tExtraArmour > 0 ? Math.max(0.1, 1.0 - tExtraArmour / 100) : (GameConstants.VET_DEFENSE_FALLBACK[Veterancy.rank[targetEid]] ?? 1.0);
-      baseDamage = Math.round(baseDamage * defBonus);
+  /** Hangs on a carryall that flies home with it. */
+  private isCarriedOff(target: number): boolean {
+    return this.fighters.flies[target] === 1 && this.fighters.of(target).unit?.canFly === false;
+  }
+
+  /** The target of its order is dead, carried off or hidden. */
+  private loseTarget(eid: number, target: number): void {
+    const f = this.fighters, known = this.sentAt[eid] === target, key = target * 16 + Owner.playerId[eid];
+    AttackTarget.active[eid] = 0;
+    this.sentAt[eid] = -1;
+    this.forced.delete(eid);
+    this.halt(eid);
+    if (!known || f.building[eid] || f.flies[eid] || f.deployed[eid] || this.stance[eid] === 2) return;
+    const sent = this.lost.get(key);
+    if (sent) sent.push(eid); else this.lost.set(key, [eid]);
+  }
+
+  /** A group whose target got away goes on to where it was last. If it is dead, those who were not there yet come as near as they can shoot. */
+  private goOnWithoutTarget(): void {
+    for (const [key, sent] of this.lost) {
+      const target = key >> 4, [first] = sent, x = this.sentX[first], z = this.sentZ[first];
+      const isOver = !this.fighters.lives(target) || !this.fighters.isFoe(Owner.playerId[first], target);
+      const reach = (eid: number) => Combat.attackRange[eid] + Body.radius[target];
+      const late = isOver ? sent.filter(eid => this.away(eid, x, z) > reach(eid)) : sent;
+      if (late.length === 0) continue;
+      const fromX = late.reduce((sum, eid) => sum + Position.x[eid], 0) / late.length - x, fromZ = late.reduce((sum, eid) => sum + Position.z[eid], 0) / late.length - z;
+      const short = isOver ? Math.min(1, Math.min(...late.map(reach)) / Math.hypot(fromX, fromZ)) : 0;
+      this.march?.(late, x + fromX * short, z + fromZ * short);
+      this.setAttackMove(late);
     }
+    this.lost.clear();
+  }
 
-    this.applyDamageToEntity(world, attackerEid, targetEid, baseDamage);
+  /**
+   * An armed enemy in reach whom it shoots at although it was sent at something else: a building that does not shoot can wait,
+   * and on the way to any other target a turret fires at what it passes.
+   */
+  private foeOnTheWay(eid: number, lo: Loadout, target: number): number {
+    const f = this.fighters, its = f.of(target), [gun] = lo.guns;
+    const waits = its.building !== null ? its.guns.length === 0 : lo.turns && f.deployed[eid] === 0 && !this.inReach(eid, target);
+    if (!waits || this.forced.has(eid) || f.building[eid] || f.flies[eid] || gun.bullet.deviate || gun.bullet.leech) { this.release(eid); return -1; }
+    const foe = this.lookOut(eid, lo, true, false, true);
+    return foe >= 0 && this.inReach(eid, foe) ? foe : -1;
+  }
 
-    // Register lingering damage (gas weapons, etc.)
-    if (bullet && bullet.lingerDuration > 0 && bullet.lingerDamage > 0) {
-      // Compute warhead multiplier for linger damage (uses same warhead as impact)
-      let warheadMult = 1.0;
-      if (bullet.warhead && hasComponent(world, Armour, targetEid)) {
-        const warhead = this.rules.warheads.get(bullet.warhead);
-        if (warhead) {
-          const armourIdx = Armour.type[targetEid];
-          const armourName = this.armourTypes[armourIdx] ?? 'None';
-          warheadMult = (warhead.vs[armourName] ?? 100) / 100;
-        }
+  /** The target that it chooses by itself. */
+  private lookOut(eid: number, lo: Loadout, onlyInRange: boolean, marching: boolean, onlyArmed = false): number {
+    let target = this.engaged[eid];
+    if (target >= 0 && !this.mayGoOn(eid, target, onlyInRange)) { this.release(eid); target = -1; }
+    // In the middle of a salvo it turns to the next one at once
+    if ((eid + this.step) % (target < 0 ? SEARCH : LOOK_AGAIN) === 0 || (target < 0 && Combat.salvo[eid] > 0)) {
+      target = this.choose(eid, lo, target, onlyInRange, marching, onlyArmed);
+      this.engage(eid, target);
+    }
+    return target;
+  }
+
+  private onOurWay(eid: number): boolean {
+    return MoveTarget.active[eid] === 1 && Math.abs(MoveTarget.x[eid] - this.wayX[eid]) + Math.abs(MoveTarget.z[eid] - this.wayZ[eid]) <= 0.5;
+  }
+
+  /** Nothing to shoot at: on to the goal, or back to the post. */
+  private relax(eid: number, lo: Loadout, isBuilding: boolean, underway: boolean, goal: { x: number; z: number } | undefined): void {
+    if (lo.guns.length > 1 && !isBuilding) this.useGuns(eid, lo, -1, false, MoveTarget.active[eid] === 0);
+    else this.turnBack(eid, lo);
+    if (isBuilding) return;
+    if (goal) {
+      if ((eid + this.step) % SEARCH === 0) this.waits[eid] = this.isAheadOfTheFight(eid, goal) ? 1 : 0;
+      if (this.waits[eid]) { this.halt(eid); return; }
+      if (MoveTarget.active[eid] === 1 && !this.pursues[eid]) return;
+      if (this.away(eid, goal.x, goal.z) <= 3) {
+        this.attackMoves.delete(eid);
+        this.hasPost[eid] = 0;
+        return;
       }
-      const effects = this.lingerEffects.get(targetEid) ?? [];
-      effects.push({
-        ticksLeft: bullet.lingerDuration,
-        damagePerTick: bullet.lingerDamage,
-        attackerEid,
-        warheadMult,
-      });
-      this.lingerEffects.set(targetEid, effects);
+      if (this.step < this.repathAt[eid]) return;
+      this.pursues[eid] = 0;
+      this.repathAt[eid] = this.step + REPATH;
+      MoveTarget.x[eid] = goal.x;
+      MoveTarget.z[eid] = goal.z;
+      MoveTarget.active[eid] = 1;
+      return;
+    }
+    if (underway) {
+      if (!this.escorts.has(eid)) this.hasPost[eid] = 0;
+      return;
+    }
+    if (this.pursues[eid] && this.wayX[eid] === this.postX[eid] && this.wayZ[eid] === this.postZ[eid]) return;
+    if (!this.hasPost[eid]) this.setGuardPosition(eid, Position.x[eid], Position.z[eid]);
+    else if (this.fighters.deployed[eid] === 0 && this.away(eid, this.postX[eid], this.postZ[eid]) > 4) this.pursue(eid, this.postX[eid], this.postZ[eid]);
+    else this.halt(eid);
+  }
+
+  // --- Choice of target ---
+
+  private mayGoOn(eid: number, target: number, onlyInRange: boolean): boolean {
+    const f = this.fighters, me = Owner.playerId[eid];
+    if (!f.lives(target) || !f.shownTo(target, me) || (!f.isFoe(me, target) && f.berserkFor[eid] === 0)) return false;
+    if (onlyInRange || this.stance[eid] === 2) return f.gapTo(Position.x[eid], Position.z[eid], target) <= Combat.attackRange[eid] + 3 * TILE_SIZE;
+    if (this.attackMoves.has(eid) || this.stance[eid] === 0) return f.gapTo(Position.x[eid], Position.z[eid], target) < this.leash(eid) * 1.5;
+    return f.gapTo(this.postX[eid], this.postZ[eid], target) <= (this.aids(eid) ? AID_TO : this.leash(eid));
+  }
+
+  private aids(eid: number): boolean { return this.step < this.aidsUntil[eid]; }
+
+  /** Idle fighters nearby go for whoever shoots at a building or harvester, as many as it takes, and return afterwards. */
+  private callForAid(eid: number, attacker: number): void {
+    const f = this.fighters;
+    if (this.step - this.calledAt[eid] < AID_AGAIN || Owner.playerId[attacker] === DESERT || !f.lives(attacker)) return;
+    this.calledAt[eid] = this.step;
+    const x = Position.x[eid], z = Position.z[eid];
+    const near = Array.from(this.found.subarray(0, this.nearby.units(x, z, AID_FROM, this.found)))
+      .map(helper => ({ helper, gap: this.away(helper, x, z) })).sort((a, b) => a.gap - b.gap || a.helper - b.helper);
+    for (const { helper, gap } of near) {
+      if (gap > AID_FROM) return;
+      if (!f.isFriend(Owner.playerId[helper], eid) || !f.isFoe(Owner.playerId[helper], attacker)) continue;
+      if (this.aids(helper)) { this.aidsUntil[helper] = this.step + AID_FOR; continue; }
+      if (f.claimed[attacker] > Health.current[attacker] || !this.isIdle(helper) || !this.canTarget(helper, attacker)) continue;
+      const lo = f.of(helper);
+      if (lo.power[f.flies[attacker]][Armour.type[attacker]] < 0.12 * lo.bestPower[0]) continue;
+      if (!this.hasPost[helper]) this.setGuardPosition(helper, Position.x[helper], Position.z[helper]);
+      this.aidsUntil[helper] = this.step + AID_FOR;
+      this.engage(helper, attacker);
     }
   }
 
-  private findNearestEnemy(world: World, eid: number, _entities: readonly number[]): number {
-    const myOwner = Owner.playerId[eid];
-    let baseRange = Combat.attackRange[eid];
-    // Veterancy range bonus for auto-acquire
-    if (hasComponent(world, Veterancy, eid)) {
-      const vetLevel = this.getVetLevel(eid);
-      if (vetLevel && vetLevel.extraRange > 0) baseRange += vetLevel.extraRange;
-    }
-    // Use unit's actual view range for auto-acquire (from rules.txt ViewRange)
-    // Fall back to 2x weapon range for units without ViewRange component
-    // Veterancy range bonus applies to view range too (veteran scouts see further)
-    const vetRangeBonus = baseRange - Combat.attackRange[eid];
-    let viewRange = hasComponent(world, ViewRange, eid) && ViewRange.range[eid] > 0
-      ? ViewRange.range[eid] + vetRangeBonus
-      : baseRange * 2;
-    // Sandstorm reduces visibility: halve auto-acquire range for ground units
-    // Buildings are fortified and unaffected by sandstorm visibility
-    if (this.sandstormActiveFn && this.sandstormActiveFn() && !hasComponent(world, BuildingType, eid)) {
-      const typeName = this.unitTypeMap.get(eid);
-      const uDef = typeName ? this.rules.units.get(typeName) : null;
-      if (!uDef?.canFly) viewRange *= 0.5;
-    }
-    let bestScore = Infinity;
-    let bestTarget = -1;
-
-    const px = Position.x[eid];
-    const pz = Position.z[eid];
-
-    // Use spatial grid if available for O(n*k) lookup, else fall back to full scan
-    const candidates = this.spatialGrid
-      ? this.spatialGrid.getInRadius(px, pz, viewRange)
-      : _entities as number[];
-
-    // Get attacker's bullet def for warhead effectiveness scoring
-    const bullet = this.getBulletDef(eid);
-
-    for (const other of candidates) {
-      if (Owner.playerId[other] === myOwner) continue;
-      if (!hasComponent(world, Health, other)) continue;
-      if (Health.current[other] <= 0) continue;
-      // Skip stealthed enemies (unless very close)
-      if (this.stealthedEntities.has(other)) {
-        const closeRange = GameConstants.STEALTHED_DETECT_RANGE;
-        const cdx = px - Position.x[other];
-        const cdz = pz - Position.z[other];
-        if (cdx * cdx + cdz * cdz > closeRange * closeRange) continue;
-      }
-
-      // Weapon targeting filters: skip targets our weapon can't hit
-      const targetTypeName = this.unitTypeMap.get(other);
-      const targetDef = targetTypeName ? this.rules.units.get(targetTypeName) : undefined;
-      if (targetDef?.canFly && !bullet?.antiAircraft) continue;
-      if (!targetDef?.canFly && bullet && !bullet.antiGround) continue;
-
-      // Player units can only auto-target enemies in visible fog tiles
-      if (myOwner === this.localPlayerId && this.fogOfWar && this.fogOfWar.isEnabled()) {
-        const tile = worldToTile(Position.x[other], Position.z[other]);
-        if (!this.fogOfWar.isTileVisible(tile.tx, tile.tz)) continue;
-      }
-
-      const dist = distance2D(px, pz, Position.x[other], Position.z[other]);
-      if (dist > viewRange) continue;
-      // Skip targets too close for minimum range weapons
-      if (bullet && bullet.minRange > 0 && dist < bullet.minRange * 2) continue;
-
-      // Weighted scoring: lower = better target
-      let score = dist; // Base: distance
-
-      // Bonus: prefer nearly-dead targets (focus fire)
-      const hpRatio = Health.max[other] > 0 ? Health.current[other] / Health.max[other] : 1;
-      score -= (1 - hpRatio) * 8; // Up to 8 units bonus for low-HP targets
-
-      // Bonus: prefer targets we deal extra damage to (warhead effectiveness)
-      if (bullet?.warhead && hasComponent(world, Armour, other)) {
-        const warhead = this.rules.warheads.get(bullet.warhead);
-        if (warhead) {
-          const armourIdx = Armour.type[other];
-          const armourName = this.armourTypes[armourIdx] ?? 'None';
-          const mult = (warhead.vs[armourName] ?? 100) / 100;
-          score -= (mult - 1) * 6; // Bonus for targets we're effective against
-        }
-      }
-
-      // Bonus: prefer high-threat targets (from rules.txt AIThreat)
-      if (targetDef && targetDef.aiThreat > 0) {
-        score -= targetDef.aiThreat * 0.5;
-      }
-
-      // Bonus: prefer the entity that last attacked us (threat response)
-      if (this.lastAttacker.get(eid) === other) {
-        score -= 5;
-      }
-
-      // Penalty: deprioritize buildings (prefer mobile threats)
-      if (hasComponent(world, BuildingType, other)) {
-        score += 10;
-      }
-
-      if (score < bestScore) {
-        bestScore = score;
-        bestTarget = other;
-      }
-    }
-
-    return bestTarget;
+  /** A fighter without order or enemy who may leave its place. */
+  private isIdle(eid: number): boolean {
+    const f = this.fighters;
+    return this.isWaiting(eid) && f.of(eid).guns.length > 0 && !f.flies[eid] && this.engaged[eid] < 0;
   }
 
+  /** Without an order, and free to leave its place. */
+  isWaiting(eid: number): boolean {
+    const f = this.fighters;
+    return f.lives(eid) && !f.building[eid] && !f.idle[eid] && !f.deployed[eid] && this.stance[eid] !== 2
+      && AttackTarget.active[eid] === 0 && (MoveTarget.active[eid] === 0 || this.pursues[eid] === 1)
+      && !this.attackMoves.has(eid) && !this.escorts.has(eid) && !this.forced.has(eid) && this.step - this.errandAt[eid] > 1;
+  }
+
+  private leash(eid: number): number {
+    return Math.max(GameConstants.GUARD_TILE_RANGE * TILE_SIZE, Combat.attackRange[eid]);
+  }
+
+  private choose(eid: number, lo: Loadout, current: number, onlyInRange: boolean, marching: boolean, onlyArmed: boolean): number {
+    const f = this.fighters, me = Owner.playerId[eid], wild = f.berserkFor[eid] > 0;
+    const x = Position.x[eid], z = Position.z[eid];
+    const deployed = f.deployed[eid];
+    const reach = Combat.attackRange[eid] + this.bonus(eid, lo, this.mainGun(eid, lo), Position.y[eid] - LEVEL);
+    const radius = onlyInRange || deployed ? reach : Math.max(reach, marching ? Math.min(ViewRange.range[eid], this.leash(eid)) : this.leash(eid));
+    const best = lo.bestPower[deployed];
+    let chosen = -1, top = 0;
+    const weigh = (target: number) => {
+      if (target === eid || !f.lives(target)) return;
+      if (!wild && !f.isFoe(me, target)) return;
+      if (!f.shownTo(target, me) || (f.idle[target] & Rest.Rising) !== 0) return;
+      const power = lo.power[deployed * 2 + f.flies[target]][Armour.type[target]];
+      if (power <= 0) return;
+      const gap = f.gapTo(x, z, target);
+      if (gap > radius || (gap > reach && Owner.playerId[target] === DESERT)) return; // nobody runs after a worm
+      const grudge = f.attacker[eid] === target && this.step - f.attackedAt[eid] < GRUDGE;
+      if (gap > reach && !grudge && guns && f.gapTo(guns.x, guns.z, target) > reach + LEAD) return;
+      if (!grudge && !this.sight.sees(me, Position.x[target], Position.z[target], f.onRock[target] === 1)) return;
+      const its = f.of(target), said = this.threats.get(f.loadout[target]);
+      if (its.building?.house === 'Incidental' && said === undefined) return; // barrels and wrecks
+      if (onlyArmed && its.guns.length === 0) return;
+      let danger = said !== undefined ? 10 + said : its.unit ? 10 + its.unit.aiThreat : its.guns.length > 0 ? 80 : its.building?.wall ? 0.2 : 4;
+      if (grudge) danger += 50;
+      let worth = this.worth ? this.worth(eid, target) : 1;
+      if (worth <= 0) return;
+      const effect = power / best;
+      if (effect < 0.12 && gap > reach) return; // a sniper does not run after a tank
+      if (lo.guns[0].bullet.isLaser && hasComponent(this.world!, Shield, target) && Shield.current[target] > 0) worth *= 0.3;
+      if (target !== current && f.incoming[target] + f.claimed[target] > Health.current[target] * 1.2) worth *= 0.2;
+      const wounded = 1 - Health.current[target] / Math.max(1, Health.max[target]);
+      const score = danger * (0.05 + effect) * worth * (1 + 0.5 * wounded) * (target === current ? 1.3 : 1)
+        / ((1 + Math.max(0, gap - reach) / 6) * (1 + gap / 40));
+      if (score > top) { top = score; chosen = target; }
+    };
+    const guns = marching && radius > reach ? this.comradesInFight(eid, reach + LONGER) : null;
+    const count = this.nearby.units(x, z, radius, this.found);
+    for (let i = 0; i < count; i++) weigh(this.found[i]);
+    for (const building of this.nearby.buildings) weigh(building);
+    if (chosen < 0 && current >= 0 && this.aids(eid)) return current;
+    const attacker = f.attacker[eid];
+    if (chosen < 0 && attacker >= 0 && !onlyInRange && this.step - f.attackedAt[eid] < GRUDGE && f.lives(attacker)
+      && f.isFoe(me, attacker) && this.canTarget(eid, attacker) && f.gapTo(x, z, attacker) < this.leash(eid) * 1.3) return attacker;
+    return chosen;
+  }
+
+  /**
+   * The middle of those around him on the same attack-move who fight now and shoot at least so far. The side of a mission script is no
+   * group: its squads come from different places, and in the home world of the Ordos all of them stayed at the first building that one attacked.
+   */
+  private comradesInFight(eid: number, reach: number): { x: number; z: number } | null {
+    const f = this.fighters, goal = this.attackMoves.get(eid)!;
+    if (f.diplomacy.isUnled(Owner.playerId[eid])) return null;
+    let n = 0, x = 0, z = 0;
+    const count = this.nearby.units(Position.x[eid], Position.z[eid], COMPANY, this.found);
+    for (let i = 0; i < count; i++) {
+      const other = this.found[i], to = this.attackMoves.get(other);
+      if (!to || other === eid || Owner.playerId[other] !== Owner.playerId[eid] || !f.lives(other) || this.targetOf(other) < 0) continue;
+      if (Combat.attackRange[other] < reach || Math.hypot(to.x - goal.x, to.z - goal.z) > COMPANY) continue;
+      n++; x += Position.x[other]; z += Position.z[other];
+    }
+    return n > 0 ? { x: x / n, z: z / n } : null;
+  }
+
+  private isAheadOfTheFight(eid: number, goal: { x: number; z: number }): boolean {
+    const fight = this.comradesInFight(eid, 0);
+    return fight !== null && Math.hypot(fight.x - goal.x, fight.z - goal.z) - LEAD > this.away(eid, goal.x, goal.z);
+  }
+
+  /** How much a special weapon is worth against a target (deviator, leech, contaminator); 0 = never by itself. */
+  worth: ((eid: number, target: number) => number) | null = null;
+
+  private engage(eid: number, target: number): void {
+    if (this.engaged[eid] === target) return;
+    this.release(eid);
+    if (target < 0) return;
+    this.engaged[eid] = target;
+    const f = this.fighters, lo = f.of(eid);
+    let salvo = 0;
+    for (const gun of lo.guns) if (gun.stand !== (f.deployed[eid] ? Stand.Undeployed : Stand.Deployed)) salvo += perSalvo(gun) * gun.versus[Armour.type[target]];
+    this.claim[eid] = salvo * f.of(target).pace;
+    f.claimed[target] += this.claim[eid];
+  }
+
+  private release(eid: number): void {
+    const target = this.engaged[eid];
+    if (target < 0) return;
+    this.engaged[eid] = -1;
+    this.fighters.claimed[target] = Math.max(0, this.fighters.claimed[target] - this.claim[eid]);
+  }
+
+  /** What a unit fights now, by order or by itself; -1 = nothing. */
+  targetOf(eid: number): number {
+    return this.engaged[eid] < 0 && AttackTarget.active[eid] === 1 ? AttackTarget.entityId[eid] : this.engaged[eid];
+  }
+
+  // --- Movement towards a target ---
+
+  private pursue(eid: number, x: number, z: number): void {
+    if (this.pursues[eid] && Math.abs(this.wayX[eid] - x) + Math.abs(this.wayZ[eid] - z) < 2) return;
+    if (this.step < this.repathAt[eid]) return;
+    this.repathAt[eid] = this.step + REPATH;
+    this.pursues[eid] = 1;
+    MoveTarget.x[eid] = this.wayX[eid] = x;
+    MoveTarget.z[eid] = this.wayZ[eid] = z;
+    MoveTarget.active[eid] = 1;
+  }
+
+  private flyAt(eid: number, lo: Loadout, target: number, isInRange: boolean): void {
+    const [gun] = lo.guns, size = this.fighters.building[target] ? Body.radius[target] : 0;
+    const way = this.runs.steer(eid, target, this.step, size, gun.maxYaw >= Math.PI, gun.reload);
+    MoveTarget.x[eid] = this.wayX[eid] = way.x;
+    MoveTarget.z[eid] = this.wayZ[eid] = way.z;
+    MoveTarget.active[eid] = this.pursues[eid] = 1;
+    if (!isInRange || !way.shoots) return;
+    // It passes too fast for its slow rack, and the missiles find their way by themselves
+    const yaw = wrap(angleBetween(Position.x[eid], Position.z[eid], Position.x[target], Position.z[target]) - Rotation.y[eid]);
+    TurretRotation.y[eid] = Rotation.y[eid] + Math.max(gun.minYaw, Math.min(gun.maxYaw, yaw));
+    this.useGuns(eid, lo, target, false, false);
+  }
+
+  private halt(eid: number): void {
+    this.pursues[eid] = 0;
+    if (this.fighters.building[eid] === 0) MoveTarget.active[eid] = 0;
+  }
+
+  private away(eid: number, x: number, z: number): number {
+    return Math.hypot(Position.x[eid] - x, Position.z[eid] - z);
+  }
+
+  // --- Guns ---
+
+  /**
+   * Extra range from high ground and infantry rock; none for lobbed shells, which the powder carries just so far. A building's
+   * guns reach as far from its walls as others do towards them.
+   */
+  private bonus(eid: number, lo: Loadout, gun: Gun, targetY: number): number {
+    const f = this.fighters;
+    if (f.flies[eid]) return 0;
+    const walls = f.building[eid] ? Body.radius[eid] : 0;
+    if (gun.flight === Flight.Arc) return walls;
+    let tiles = 0;
+    if (lo.unit?.getsHeightAdvantage ?? lo.building?.getsHeightAdvantage) {
+      tiles += Math.max(0, Math.round((Position.y[eid] - targetY) / LEVEL)) * GameConstants.HEIGHT_RANGE_BONUS;
+    }
+    if (f.onRock[eid] && lo.unit!.getsInfRockRangeBonus) tiles += GameConstants.INF_ROCK_RANGE_BONUS;
+    return walls + tiles * TILE_SIZE;
+  }
+
+  /** To the edge of the target's body. Lobbed shells come down on its middle, which must be in range. */
+  private rangeOf(gun: Gun, eid: number, lo: Loadout, target: number): number {
+    if (gun.knife) return gun.range;
+    if (gun.flight === Flight.Arc) return gun.range + this.bonus(eid, lo, gun, 0) - (this.fighters.building[target] ? 0 : Body.radius[target]);
+    const targetY = this.fighters.flies[target] ? Position.y[eid] : Position.y[target];
+    return gun.range * this.fighters.rank(eid).range + this.bonus(eid, lo, gun, targetY);
+  }
+
+  /** From where the unit fires with its best gun for this target. */
+  private rangeTo(eid: number, lo: Loadout, target: number, knife: boolean): number {
+    let range = 0;
+    for (const gun of lo.guns) if (this.works(gun, eid, target, knife)) range = Math.max(range, this.rangeOf(gun, eid, lo, target));
+    return range;
+  }
+
+  private works(gun: Gun, eid: number, target: number, knife: boolean): boolean {
+    const f = this.fighters, stands = knife || f.deployed[eid] === 1;
+    if (gun.stand === (stands ? Stand.Undeployed : Stand.Deployed)) return false;
+    return (f.flies[target] ? gun.hitsAir : gun.hitsGround) && gun.versus[Armour.type[target]] > 0;
+  }
+
+  /** The Sardaukar elite goes for men close by with the knife. */
+  private drawsKnife(lo: Loadout, target: number, eid: number): boolean {
+    const f = this.fighters;
+    return lo.unit !== null && lo.unit.knifeRange > 0 && f.infantry[target] === 1
+      && f.gapTo(Position.x[eid], Position.z[eid], target) <= lo.unit.knifeRange * TILE_SIZE;
+  }
+
+  private useGuns(eid: number, lo: Loadout, target: number, knife: boolean, standing: boolean): void {
+    for (let n = 0; n < lo.guns.length && n < 2; n++) {
+      if (!this.fighters.lives(eid)) return; // his first gun was the end of him
+      const gun = lo.guns[n];
+      let its = target;
+      if (n === 1 && gun.stand === Stand.Any) its = this.targetOfSecondGun(eid, lo, gun, target);
+      if (its < 0 || !this.works(gun, eid, its, knife)) {
+        if (n === 0) Combat.salvo[eid] = 0; else Combat.salvo2[eid] = 0;
+        if (gun.turns) this.turnGunBack(eid, n, gun);
+        continue;
+      }
+      const gap = this.fighters.gapTo(Position.x[eid], Position.z[eid], its);
+      const aimed = this.aimAt(eid, n, gun, Position.x[its], Position.z[its], standing && its === target);
+      if (gap <= this.rangeOf(gun, eid, lo, its) && gap >= gun.minRange) this.pull(eid, n, gun, aimed, its, 0, 0);
+      else if (n === 0) Combat.salvo[eid] = 0; else Combat.salvo2[eid] = 0;
+    }
+  }
+
+  /** A second gun looks for its own target when it cannot help with the first. */
+  private targetOfSecondGun(eid: number, lo: Loadout, gun: Gun, target: number): number {
+    const f = this.fighters, me = Owner.playerId[eid];
+    const fits = (t: number) => f.lives(t) && f.shownTo(t, me) && (t === target || f.isFoe(me, t)) && this.works(gun, eid, t, false)
+      && f.gapTo(Position.x[eid], Position.z[eid], t) <= this.rangeOf(gun, eid, lo, t) && this.inArc(eid, gun, Position.x[t], Position.z[t]);
+    let own = this.second[eid];
+    if (own >= 0 && !fits(own)) own = this.second[eid] = -1;
+    // The rockets of a Devastator keep off aircraft while its plasma fires at the ground
+    if (own >= 0 && (f.flies[own] || target < 0 || !fits(target))) return own;
+    if (own < 0 && (eid + this.step) % 15 === 0) {
+      let nearest = Infinity;
+      const count = this.nearby.units(Position.x[eid], Position.z[eid], gun.range + 4, this.found);
+      for (let i = 0; i < count; i++) {
+        const t = this.found[i];
+        if (!f.isFoe(me, t) || !fits(t)) continue;
+        const gap = f.gapTo(Position.x[eid], Position.z[eid], t) / (0.1 + gun.versus[Armour.type[t]]) - (f.flies[t] ? 1000 : 0);
+        if (gap < nearest && this.sight.sees(me, Position.x[t], Position.z[t], f.onRock[t] === 1)) { nearest = gap; own = t; }
+      }
+      this.second[eid] = own;
+    }
+    return own >= 0 && (f.flies[own] || target < 0 || !fits(target)) ? own : target >= 0 && fits(target) ? target : own;
+  }
+
+  private inArc(eid: number, gun: Gun, x: number, z: number): boolean {
+    if (!gun.turns) return true;
+    const yaw = wrap(angleBetween(Position.x[eid], Position.z[eid], x, z) - Rotation.y[eid]);
+    return yaw >= gun.minYaw - gun.aim && yaw <= gun.maxYaw + gun.aim;
+  }
+
+  /** Turns gun, or body when the gun is fixed, and says if it points at the place. */
+  private aimAt(eid: number, n: number, gun: Gun, x: number, z: number, standing: boolean): boolean {
+    const wanted = angleBetween(Position.x[eid], Position.z[eid], x, z);
+    const isBuilding = this.fighters.building[eid] === 1;
+    if (!gun.turns) {
+      if (isBuilding) return true;
+      if (standing) Rotation.y[eid] = stepAngle(Rotation.y[eid], wanted, Speed.turnRate[eid]);
+      return Math.abs(wrap(wanted - Rotation.y[eid])) <= gun.aim;
+    }
+    const yaw = wrap(wanted - Rotation.y[eid]);
+    const held = isBuilding ? yaw : Math.max(gun.minYaw, Math.min(gun.maxYaw, yaw));
+    if (standing && Math.abs(held - yaw) > 0.01) Rotation.y[eid] = stepAngle(Rotation.y[eid], wanted, Speed.turnRate[eid]);
+    const angles = n === 0 ? TurretRotation.y : TurretRotation.y2;
+    angles[eid] = stepAngle(angles[eid], Rotation.y[eid] + held, gun.turnRate);
+    return Math.abs(wrap(wanted - angles[eid])) <= gun.aim;
+  }
+
+  /** Fires when loaded and aimed; the further shots of a salvo follow by themselves. */
+  private pull(eid: number, n: number, gun: Gun, aimed: boolean, target: number, x: number, z: number): void {
+    const timer = n === 0 ? Combat.fireTimer : Combat.fireTimer2, salvo = n === 0 ? Combat.salvo : Combat.salvo2;
+    if (salvo[eid] > 0) {
+      if ((gun.reload - timer[eid]) % gun.gap !== 0) return;
+      salvo[eid]--;
+    } else {
+      if (!aimed || timer[eid] > 0) return;
+      timer[eid] = this.runs.reload(eid, gun.reload);
+      salvo[eid] = gun.salvo - 1;
+    }
+    const f = this.fighters;
+    let strength = f.rank(eid).damage;
+    if (f.onRock[eid]) strength *= GameConstants.INF_ROCK_DAMAGE_MULT;
+    this.shots.fire(gun, eid, target, x, z, strength);
+    if (gun.arcs > 1 && target >= 0) this.strikeOthers(gun, eid, target, strength);
+    this.rapid.add(eid);
+    this.firedAt[eid] = this.step;
+  }
+
+  /** The further arcs of a discharge: the nearest other enemies in range. */
+  private strikeOthers(gun: Gun, eid: number, first: number, strength: number): void {
+    const f = this.fighters, me = Owner.playerId[eid], x = Position.x[eid], z = Position.z[eid], range = this.rangeOf(gun, eid, f.of(eid), first);
+    const count = this.nearby.units(x, z, range + 3, this.found);
+    const others: { eid: number; gap: number }[] = [];
+    for (let i = 0; i < count; i++) {
+      const other = this.found[i];
+      if (other === first || !f.isFoe(me, other) || !f.lives(other) || !f.shownTo(other, me) || !this.works(gun, eid, other, false)) continue;
+      const gap = f.gapTo(x, z, other);
+      if (gap <= range) others.push({ eid: other, gap });
+    }
+    others.sort((a, b) => a.gap - b.gap || a.eid - b.eid);
+    for (const other of others.slice(0, gun.arcs - 1)) this.shots.fire(gun, eid, other.eid, 0, 0, strength);
+  }
+
+  private fireAtPlace(eid: number, lo: Loadout, at: { x: number; z: number }): void {
+    this.release(eid);
+    const gun = lo.guns.find(g => g.stand !== (this.fighters.deployed[eid] ? Stand.Undeployed : Stand.Deployed) && g.hitsGround);
+    if (!gun) { this.forced.delete(eid); return; }
+    const n = lo.guns.indexOf(gun);
+    const range = (gun.flight === Flight.Arc ? gun.range : gun.range * this.fighters.rank(eid).range) + this.bonus(eid, lo, gun, this.terrain?.getHeightAt(at.x, at.z) ?? 0);
+    if (this.away(eid, at.x, at.z) > range) {
+      if (this.fighters.building[eid] === 0 && this.fighters.deployed[eid] === 0) this.pursue(eid, at.x, at.z);
+      return;
+    }
+    if (this.pursues[eid]) this.halt(eid);
+    else if (this.fighters.building[eid] === 0 && MoveTarget.active[eid] === 1) { this.forced.delete(eid); return; }
+    this.pull(eid, n, gun, this.aimAt(eid, n, gun, at.x, at.z, true), -1, at.x, at.z);
+  }
+
+  private turnBack(eid: number, lo: Loadout): void {
+    if (this.fighters.building[eid]) return;
+    for (let n = 0; n < lo.guns.length && n < 2; n++) {
+      if (n === 0) Combat.salvo[eid] = 0; else Combat.salvo2[eid] = 0;
+      if (lo.guns[n].turns) this.turnGunBack(eid, n, lo.guns[n]);
+    }
+  }
+
+  private turnGunBack(eid: number, n: number, gun: Gun): void {
+    if (this.fighters.building[eid]) return;
+    const angles = n === 0 ? TurretRotation.y : TurretRotation.y2;
+    angles[eid] = stepAngle(angles[eid], Rotation.y[eid], Math.max(TURN_BACK, gun.turnRate));
+  }
+
+  private isInfantryRock(x: number, z: number): boolean {
+    if (!this.terrain) return false;
+    const tile = worldToTile(x, z);
+    return this.terrain.getTerrainType(tile.tx, tile.tz) === TerrainType.InfantryRock;
+  }
+}
+
+function wrap(angle: number): number {
+  while (angle > Math.PI) angle -= 2 * Math.PI;
+  while (angle < -Math.PI) angle += 2 * Math.PI;
+  return angle;
 }

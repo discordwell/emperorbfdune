@@ -1,0 +1,32 @@
+/* The film stage: black, the picture always 4:3 and as large as it fits. */
+.film { position: fixed; inset: 0; z-index: 5000; background: #000; display: grid; place-items: center; cursor: pointer; }
+.film-frame { position: relative; aspect-ratio: 4 / 3; width: min(100vw, 100dvh * 4 / 3); container-type: inline-size; }
+.film-frame bink-film { width: 100%; height: 100%; display: block; background: #000; }
+.film-captions div { position: absolute; left: 0; right: 0; text-align: center; font-size: max(12px, 3cqw); letter-spacing: .04em; color: #fff; text-shadow: 0 0 2px #000, 0 1px 4px #000; }
+
+/* The first picture stays dark until the click: the sign must be readable on every film */
+.film:has(.film-start:not([hidden])) .film-frame { visibility: hidden; }
+.film-start { position: absolute; display: grid; justify-items: center; gap: 12px; font-size: 18px; }
+.film-start svg { width: 72px; fill: var(--warn); }
+.film-start[hidden], .film-buttons [hidden] { display: none; }
+
+.film-buttons { position: absolute; right: calc(16px + var(--safe-r)); bottom: calc(16px + var(--safe-b)); display: flex; gap: 8px; transition: opacity .3s; }
+.film.idle { cursor: none; }
+.film.idle .film-buttons, .film.idle .film-place { opacity: 0; }
+.film-place { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: #ffffff2e; transition: opacity .3s; }
+.film-place i { display: block; height: 100%; background: var(--warn); transform-origin: 0 50%; }
+.film-paused { position: absolute; display: none; justify-items: center; gap: 8px; padding: 16px 26px; font-size: 18px; background: #000a; color: var(--warn); pointer-events: none; }
+.film.paused .film-paused { display: grid; }
+
+/* The film menu */
+.film-menu { justify-content: flex-start; align-items: stretch; gap: 28px; padding-top: 0; background: #0b0907; }
+.film-menu header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; margin: 0 -4px -12px; padding: calc(12px + var(--safe-t)) 4px 12px; background: #0b0907; }
+.film-shelves { display: grid; gap: 28px; }
+.film-menu h2 { font-size: 18px; color: var(--house); margin-bottom: 10px; }
+.film-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(160px, 42vw), 1fr)); gap: 14px 10px; }
+.film-card { position: relative; display: flex; flex-direction: column; gap: 6px; text-align: left; }
+.film-card img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: #1b1612; box-shadow: 0 0 0 1px #ffffff1f; transition: box-shadow .12s; }
+.film-card:hover img, .film-card:focus-visible img { box-shadow: 0 0 0 3px var(--house); }
+.film-time { position: absolute; right: 6px; top: 6px; padding: 2px 5px; font-size: 12px; background: #000b; }
+.film-time:empty { display: none; }
+.film-name { font-size: 14px; }

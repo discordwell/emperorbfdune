@@ -1,153 +1,150 @@
-// File: ATP2D7FR.tok
-// Size: 2238 bytes, segments: 293, vars: 44
-
-int (v0)
-int (v1)
-int (v2)
-int (v3)
-int (v4)
-int (v5)
-pos (v6)
-obj (v7)
-obj (v8)
-obj (v9)
-obj (v10)
-obj (v11)
-obj (v12)
-obj (v13)
-obj (v14)
-obj (v15)
-obj (v16)
-obj (v17)
-obj (v18)
-obj (v19)
-int (v20)
-int (v21)
-int (v22)
-int (v23)
-int (v24)
-int (v25)
-if (ModelTick () == 0)
-  int_0 = CreateSide ()
-  pos_6 = GetUnusedBasePoint ()
-  obj_7 = NewObject (int_0, "IXSlave", pos_6)
-  obj_8 = NewObject (int_0, "IXScientist", pos_6)
-  obj_9 = NewObject (int_0, "IXSlave", pos_6)
-  obj_10 = NewObject (int_0, "IXScientist", pos_6)
-  obj_11 = NewObject (int_0, "IXSlave", pos_6)
-  obj_12 = NewObject (int_0, "IXScientist", pos_6)
-  obj_13 = NewObject (int_0, "IXSlave", pos_6)
-  obj_14 = NewObject (int_0, "IXScientist", pos_6)
-  obj_15 = NewObject (int_0, "IXSlave", pos_6)
-  obj_16 = NewObject (int_0, "IXScientist", pos_6)
-  obj_17 = NewObject (int_0, "IXSlave", pos_6)
-  obj_18 = NewObject (int_0, "TLScientist", pos_6)
-  obj_19 = NewObject (int_0, "CubScout", pos_6)
-  Message (20)
-  SideFriendTo (int_0, GetPlayerSide ())
-  SideFriendTo (GetPlayerSide (), int_0)
-  SideEnemyTo (GetEnemySide (), int_0)
-  SideEnemyTo (int_0, GetEnemySide ())
-  int_23 = TRUE
-  SideAIControl (int_0)
-endif;
-if (ModelTick () == 500)
-  Message (21)
-endif;
-if ((ModelTick () == 125) && (int_23 == TRUE))
-  PIPCameraTrackObject (obj_12)
-endif;
-if ((ModelTick () == 205) && (int_23 == TRUE))
-endif;
-if ((ModelTick () == 365) && (int_23 == TRUE))
-  PIPRelease ()
-endif;
-if ((int_23 == TRUE) && (SideUnitCount (int_0) > 0))
-  RemoveShroud (GetSidePosition (int_0), 20)
-endif;
-if ((SideNearToSide (GetPlayerSide (), int_0) == TRUE) && (int_1 == FALSE))
-  Message (23)
-  SideAIMove (int_0, GetSideBasePoint (GetPlayerSide ()))
-  int_1 = TRUE
-endif;
-if ((SideNearToSideBase (int_0, GetPlayerSide ()) == TRUE) && (int_1 == TRUE) && (int_4 == FALSE))
-  int_4 = TRUE
-  int_5 = PIPRelease ()
-endif;
-if ((ModelTick () == int_5 + 500) && (int_3 == TRUE))
-  Message (24)
-endif;
-if ((SideNearToSideBase (int_0, GetPlayerSide ()) == TRUE) && (ModelTick () >= int_5 + 750) && (int_20 == FALSE))
-  Message (25)
-  int_20 = TRUE
-endif;
-if ((SideNearToSideBase (int_0, GetPlayerSide ()) == TRUE) && (ModelTick () >= int_5 + 2000) && (int_21 == FALSE))
-  Message (26)
-  int_21 = TRUE
-  SideEnemyTo (int_0, GetPlayerSide ())
-  SideEnemyTo (GetPlayerSide (), int_0)
-  SideAIAggressiveTowards (int_0, GetPlayerSide ())
-  int_24 = PIPRelease ()
-endif;
-if ((ModelTick () == int_24 + 25) && (int_21 == TRUE))
-  if ((ObjectValid (obj_7) == TRUE) && (int_25 == FALSE))
-    int_25 = TRUE
-    PIPCameraTrackObject (obj_7)
-  endif;
-  if ((ObjectValid (obj_8) == TRUE) && (int_25 == FALSE))
-    int_25 = TRUE
-    PIPCameraTrackObject (obj_8)
-  endif;
-  if ((ObjectValid (obj_9) == TRUE) && (int_25 == FALSE))
-    int_25 = TRUE
-    PIPCameraTrackObject (obj_9)
-  endif;
-  if ((ObjectValid (obj_10) == TRUE) && (int_25 == FALSE))
-    int_25 = TRUE
-    PIPCameraTrackObject (obj_10)
-  endif;
-  if ((ObjectValid (obj_11) == TRUE) && (int_25 == FALSE))
-    int_25 = TRUE
-    PIPCameraTrackObject (obj_11)
-  endif;
-  if ((ObjectValid (obj_12) == TRUE) && (int_25 == FALSE))
-    int_25 = TRUE
-    PIPCameraTrackObject (obj_12)
-  endif;
-  if ((ObjectValid (obj_13) == TRUE) && (int_25 == FALSE))
-    int_25 = TRUE
-    PIPCameraTrackObject (obj_13)
-  endif;
-  if ((ObjectValid (obj_14) == TRUE) && (int_25 == FALSE))
-    int_25 = TRUE
-    PIPCameraTrackObject (obj_14)
-  endif;
-  if ((ObjectValid (obj_15) == TRUE) && (int_25 == FALSE))
-    int_25 = TRUE
-    PIPCameraTrackObject (obj_15)
-  endif;
-  if ((ObjectValid (obj_16) == TRUE) && (int_25 == FALSE))
-    int_25 = TRUE
-    PIPCameraTrackObject (obj_16)
-  endif;
-  if ((ObjectValid (obj_17) == TRUE) && (int_25 == FALSE))
-    int_25 = TRUE
-    PIPCameraTrackObject (obj_17)
-  endif;
-  if ((ObjectValid (obj_18) == TRUE) && (int_25 == FALSE))
-    int_25 = TRUE
-    PIPCameraTrackObject (obj_18)
-  endif;
-  if ((ObjectValid (obj_19) == TRUE) && (int_25 == FALSE))
-    int_25 = TRUE
-    PIPCameraTrackObject (obj_19)
-  endif;
-endif;
-if ((ModelTick () == int_24 + 300) && (int_21 == TRUE))
-  PIPRelease ()
-endif;
-if ((SideUnitCount (int_0) == 0) && (int_22 == FALSE))
-  MissionOutcome (TRUE)
-  Message (4)
-  int_22 = TRUE
-endif;
+int(v0)
+int(v1)
+int(v2)
+int(v3)
+int(v4)
+int(v5)
+pos(v6)
+obj(v7)
+obj(v8)
+obj(v9)
+obj(v10)
+obj(v11)
+obj(v12)
+obj(v13)
+obj(v14)
+obj(v15)
+obj(v16)
+obj(v17)
+obj(v18)
+obj(v19)
+int(v20)
+int(v21)
+int(v22)
+int(v23)
+int(v24)
+int(v25)
+if(ModelTick() == 0)
+  v0 = CreateSide()
+  v6 = GetUnusedBasePoint()
+  v7 = NewObject(v0, "StoryFRFremen", v6)
+  v8 = NewObject(v0, "FRFremen", v6)
+  v9 = NewObject(v0, "StoryFRFremen", v6)
+  v10 = NewObject(v0, "FRFremen", v6)
+  v11 = NewObject(v0, "StoryFRFremen", v6)
+  v12 = NewObject(v0, "FRFremen", v6)
+  v13 = NewObject(v0, "StoryFRFremen", v6)
+  v14 = NewObject(v0, "FRFremen", v6)
+  v15 = NewObject(v0, "StoryFRFremen", v6)
+  v16 = NewObject(v0, "FRFremen", v6)
+  v17 = NewObject(v0, "StoryFRFremen", v6)
+  v18 = NewObject(v0, "FRADVFremen", v6)
+  v19 = NewObject(v0, "StoryFRADVFremen", v6)
+  Message(ATP2D7FRa)
+  SideFriendTo(v0, GetPlayerSide())
+  SideFriendTo(GetPlayerSide(), v0)
+  SideEnemyTo(GetEnemySide(), v0)
+  SideEnemyTo(v0, GetEnemySide())
+  v23 = TRUE
+  SideAIControl(v0)
+endif
+if(ModelTick() == 500)
+  Message(ATP2D7FRb)
+endif
+if((ModelTick() == 125) && (v23 == TRUE))
+  PIPCameraTrackObject(v12)
+endif
+if((ModelTick() == 205) && (v23 == TRUE))
+endif
+if((ModelTick() == 365) && (v23 == TRUE))
+  PIPRelease()
+endif
+if((v23 == TRUE) && (SideUnitCount(v0) > 0))
+  RemoveShroud(GetSidePosition(v0),20)
+endif
+if((SideNearToSide(GetPlayerSide(), v0) == TRUE) && (v1 == FALSE))
+  Message(ATP2D7FRd)
+  SideAIMove(v0, GetSideBasePoint(GetPlayerSide()))
+  v1 = TRUE
+endif
+if((SideNearToSideBase(v0, GetPlayerSide()) == TRUE) && (v1 == TRUE) && (v4 == FALSE))
+  v4 = TRUE
+  v5 = ModelTick()
+endif
+if((ModelTick() == v5 + 500) && (v3 == TRUE))
+  Message(ATP2D7FRe)
+endif
+if((SideNearToSideBase(v0, GetPlayerSide()) == TRUE) && (ModelTick() >= v5 + 750) && (v20 == FALSE))
+  Message(ATP2D7FRf)
+  v20 = TRUE
+endif
+if((SideNearToSideBase(v0, GetPlayerSide()) == TRUE) && (ModelTick() >= v5 + 2000) && (v21 == FALSE))
+  Message(ATP2D7FRg)
+  v21 = TRUE
+  SideEnemyTo(v0, GetPlayerSide())
+  SideEnemyTo(GetPlayerSide(), v0)
+  SideAIAggressiveTowards(v0, GetPlayerSide())
+  v24 = ModelTick()
+endif
+if((ModelTick() == v24 + 25) && (v21 == TRUE))
+  if((ObjectValid(v7) == TRUE) && (v25 == FALSE))
+    v25 = TRUE
+    PIPCameraTrackObject(v7)
+  endif
+  if((ObjectValid(v8) == TRUE) && (v25 == FALSE))
+    v25 = TRUE
+    PIPCameraTrackObject(v8)
+  endif
+  if((ObjectValid(v9) == TRUE) && (v25 == FALSE))
+    v25 = TRUE
+    PIPCameraTrackObject(v9)
+  endif
+  if((ObjectValid(v10) == TRUE) && (v25 == FALSE))
+    v25 = TRUE
+    PIPCameraTrackObject(v10)
+  endif
+  if((ObjectValid(v11) == TRUE) && (v25 == FALSE))
+    v25 = TRUE
+    PIPCameraTrackObject(v11)
+  endif
+  if((ObjectValid(v12) == TRUE) && (v25 == FALSE))
+    v25 = TRUE
+    PIPCameraTrackObject(v12)
+  endif
+  if((ObjectValid(v13) == TRUE) && (v25 == FALSE))
+    v25 = TRUE
+    PIPCameraTrackObject(v13)
+  endif
+  if((ObjectValid(v14) == TRUE) && (v25 == FALSE))
+    v25 = TRUE
+    PIPCameraTrackObject(v14)
+  endif
+  if((ObjectValid(v15) == TRUE) && (v25 == FALSE))
+    v25 = TRUE
+    PIPCameraTrackObject(v15)
+  endif
+  if((ObjectValid(v16) == TRUE) && (v25 == FALSE))
+    v25 = TRUE
+    PIPCameraTrackObject(v16)
+  endif
+  if((ObjectValid(v17) == TRUE) && (v25 == FALSE))
+    v25 = TRUE
+    PIPCameraTrackObject(v17)
+  endif
+  if((ObjectValid(v18) == TRUE) && (v25 == FALSE))
+    v25 = TRUE
+    PIPCameraTrackObject(v18)
+  endif
+  if((ObjectValid(v19) == TRUE) && (v25 == FALSE))
+    v25 = TRUE
+    PIPCameraTrackObject(v19)
+  endif
+endif
+if((ModelTick() == v24 + 300) && (v21 == TRUE))
+  PIPRelease()
+endif
+if((SideUnitCount(v0) == 0) && (v22 == FALSE))
+  MissionOutcome(TRUE)
+  Message(ATGenSucceed)
+  v22 = TRUE
+endif

@@ -1,0 +1,83 @@
+import { countsForBattle } from '../campaign/BattleEnd';
+import type { GameContext } from '../core/GameContext';
+import { getShortName } from '../config/DisplayNames';
+import { BuildingType, Health, Owner, Position, buildingQuery, hasComponent } from '../core/ECS';
+import { EventBus } from '../core/EventBus';
+import { worldToTile } from '../utils/MathUtils';
+import { sideName } from './Sides';
+
+/** So few buildings of an enemy show on the map wherever they stand, and when he has none his units, so that nobody has to search for the last one. */
+const LAST = 3;
+/** So few units are counted down one by one. */
+const LAST_UNITS = 5;
+
+/** Tells what the enemies lose and what each still has to lose before he is beaten, and shows where the battle was decided. */
+export function setupEnemyLosses(ctx: GameContext): void {
+  if (ctx.house.gameMode === 'observer') return;
+  const { gameRules, typeRegistry, selectionPanel, minimapRenderer, fogOfWar, gameStats, scene, victorySystem } = ctx;
+  const nameOf = (eid: number) => typeRegistry.buildingTypeNames[BuildingType.id[eid]] ?? '';
+  /** What the player sees as a building, a windtrap too */
+  const isBuilding = (name: string) => {
+    const def = gameRules.buildings.get(name);
+    return def !== undefined && !def.wall && def.house !== 'Incidental';
+  };
+  /** Who wants a territory or a skirmish may leave the windtraps; the script of a mission may ask for any building. */
+  const hasScript = ctx.mission?.battle.special ?? false;
+  const counts = (name: string) => hasScript ? isBuilding(name) : ctx.mission ? countsForBattle(ctx, name) : victorySystem.counts(name);
+  const standing = (side: number, isMeant: (name: string) => boolean) => buildingQuery(ctx.game.getWorld())
+    .filter(eid => Owner.playerId[eid] === side && Health.current[eid] > 0 && isMeant(nameOf(eid)));
+  // A skirmish goes on until the units are gone too; the campaign asks for buildings only
+  const remainsOf = (side: number) => ({
+    buildings: standing(side, counts),
+    units: ctx.mission || ctx.house.skirmishOptions?.victoryCondition === 'conyard' ? [] : victorySystem.remainsOf(ctx.game.getWorld(), side).units,
+  });
+  const say = (text: string) => selectionPanel.addMessage(text, 'var(--good)');
+  let lastFall: { x: number; z: number } | null = null, hasExplained = false;
+  /** Of each enemy without buildings: how many units he had when it was told last, 0 when he is beaten */
+  const told = new Map<number, number>();
+
+  /** Silent at first: a saved battle may begin with somebody who is beaten already. */
+  const update = (isFirst: boolean) => {
+    const shown = new Set<number>();
+    for (let side = 1; side < ctx.totalPlayers; side++) {
+      if (gameStats.buildingsLost[side] === 0) continue;
+      const { buildings, units } = remainsOf(side);
+      if (buildings.length > LAST) continue;
+      for (const eid of buildings.length > 0 ? buildings : units) shown.add(eid);
+      const last = told.get(side) ?? Infinity;
+      if (ctx.mission || buildings.length > 0 || units.length >= last) continue;
+      if (units.length > LAST_UNITS && last < Infinity) continue;
+      told.set(side, units.length);
+      if (!isFirst) say(units.length === 0 ? `${sideName(ctx, side)} is beaten` : `${sideName(ctx, side)}: ${count(units.length, 'unit')} left to destroy`);
+    }
+    minimapRenderer.alwaysShown = shown;
+  };
+
+  EventBus.on('unit:died', ({ entityId, silent }) => {
+    const side = Owner.playerId[entityId], x = Position.x[entityId], z = Position.z[entityId];
+    if (silent || side === 0 || !ctx.diplomacy.isEnemy(0, side)) return;
+    lastFall = { x, z };
+    if (!hasComponent(ctx.game.getWorld(), BuildingType, entityId) || !counts(nameOf(entityId))) return;
+    const left = remainsOf(side).buildings.length, { tx, tz } = worldToTile(x, z), isLast = left <= LAST;
+    if (!fogOfWar.isTileVisible(tx, tz) && !isLast) return;
+    const others = standing(side, isBuilding).length - left;
+    const rest = !isLast ? '' : left > 0 ? `, ${count(left, 'building')} left` : others === 0 ? ', the last building' : '';
+    say(`${sideName(ctx, side)}: ${getShortName(nameOf(entityId))} destroyed${rest}`);
+    if (!isLast || left === 0 || others === 0 || hasExplained) return;
+    hasExplained = true;
+    say('His Windtraps need not fall');
+  });
+  let isFirst = true;
+  EventBus.on('game:tick', ({ tick, steps }) => {
+    if (tick % 25 >= steps) return;
+    update(isFirst);
+    isFirst = false;
+  });
+  EventBus.on('game:decided', ({ won }) => {
+    if (!won || !lastFall) return;
+    fogOfWar.setEnabled(false); // it may have fallen where nobody of his looked
+    scene.panTo(lastFall.x, lastFall.z);
+  });
+}
+
+const count = (number: number, what: string): string => `${number} ${what}${number === 1 ? '' : 's'}`;

@@ -1,0 +1,126 @@
+import type { GameContext } from '../core/GameContext';
+import { Health, Owner, Veterancy, hasComponent } from '../core/ECS';
+import { getShortName } from '../config/DisplayNames';
+import { purposeOfBuilding, purposeOfUnit } from '../config/Purpose';
+import type { Intent } from '../input/Intent';
+import type { Cursor } from '../input/Cursors';
+import { TerrainType } from '../rendering/TerrainRenderer';
+import type { SeenBuilding } from '../rendering/Remembered';
+import { sellPrice } from '../simulation/Deaths';
+import { NEUTRAL } from '../simulation/Diplomacy';
+import { tileToWorld, worldToTile } from '../utils/MathUtils';
+import { actsOf } from './acts';
+import { relationOf, sideLabel, sideName } from './Sides';
+import { tooltip } from './Tooltip';
+
+/** ms that the pointer rests on something before its name appears, so that no names flash up in a battle */
+const PATIENCE = 350;
+/** The same for the ground, which is everywhere */
+const GROUND_PATIENCE = 900;
+
+const GROUND: Partial<Record<TerrainType, string>> = {
+  [TerrainType.Rock]: 'Rock, you can build here',
+  [TerrainType.ConcreteSlab]: 'Concrete, you can build here',
+  [TerrainType.NBRock]: 'Rock, no building',
+  [TerrainType.InfantryRock]: 'Infantry only',
+  [TerrainType.Dunes]: 'Dust bowl',
+  [TerrainType.Ramp]: 'Ramp',
+};
+const BUILDING_GROUND = [TerrainType.Rock, TerrainType.ConcreteSlab, TerrainType.NBRock];
+/** World units round a crate in which the pointer finds it */
+const CRATE = 2.5;
+/** What a click does here, where the pointer alone may not say it */
+const CLICKS: Partial<Record<Cursor, string>> = { enter: 'go in', capture: 'take it over', repair: 'repair it', harvest: 'harvest here', guard: 'follow and guard it' };
+const RANKS = ['', 'Veteran', 'Elite', 'Heroic'];
+
+/** One tip beside the pointer: what it rests on, how that stands, and what a click would do. */
+export class Hover {
+  private what: number | string | null = null;
+  private since = 0;
+
+  constructor(private ctx: GameContext) {}
+
+  over(eid: number | null, x: number, y: number, intent: Intent): void {
+    const memory = eid === null || !this.ctx.unitRenderer.isShown(eid) ? this.ctx.unitRenderer.memoryAt(x, y)?.seen : null;
+    const { tx, tz } = worldToTile(...this.groundAt(x, y));
+    const what = memory ? `memory ${memory.x},${memory.z}` : eid ?? `ground ${tx},${tz}`;
+    if (what !== this.what) {
+      this.hide();
+      this.what = what;
+      this.since = performance.now();
+    }
+    const isGround = !memory && eid === null;
+    if (performance.now() - this.since < (isGround ? GROUND_PATIENCE : PATIENCE)) return;
+    const text = memory ? this.ofMemory(memory) : eid !== null ? this.ofEntity(eid, intent) : this.ofGround(tx, tz);
+    if (text) tooltip.get().show(text, x, y);
+    else tooltip.get().hide();
+  }
+
+  hide(): void {
+    if (this.what === null) return;
+    this.what = null;
+    tooltip.get().hide();
+  }
+
+  private groundAt(x: number, y: number): [number, number] {
+    const at = this.ctx.scene.screenToWorld(x, y);
+    return at ? [at.x, at.z] : [-1, -1];
+  }
+
+  private ofEntity(eid: number, intent: Intent): string {
+    const { commands, game, gameRules } = this.ctx, unit = commands.unitDef(eid), building = commands.buildingDef(eid), def = unit ?? building;
+    if (!def) return '';
+    const owner = Owner.playerId[eid], share = Health.max[eid] > 0 ? Health.current[eid] / Health.max[eid] : 1;
+    const rank = hasComponent(game.getWorld(), Veterancy, eid) ? RANKS[Veterancy.rank[eid]] ?? '' : '';
+    const use = unit ? purposeOfUnit(gameRules, unit) : building ? purposeOfBuilding(gameRules, building) : '';
+    return `<b>${getShortName(def.name)}</b>`
+      + (owner === 0 ? '' : this.side(owner))
+      + row([share < 0.995 ? `${percent(share)} health` : '', rank].filter(Boolean).join(', '))
+      + (use ? `<div class="use">${use}</div>` : '')
+      + row(this.click(eid, intent)) + this.missionNote(eid);
+  }
+
+  private click(eid: number, { cursor }: Intent): string {
+    const press = this.ctx.commandManager.leftOrders ? 'Click' : 'Right click';
+    const mode = this.ctx.commandManager.getMode();
+    if (mode) return mode.kind === 'tool' && mode.cursor === 'sell' && mode.can(eid) ? `Sell for $${sellPrice(this.ctx, eid)}` : '';
+    if (cursor === 'deploy') {
+      const [act] = actsOf(this.ctx, [eid]);
+      return act ? `${press}: ${(act.isOn && act.back || act.label).toLowerCase()}` : '';
+    }
+    return CLICKS[cursor] ? `${press}: ${CLICKS[cursor]}` : '';
+  }
+
+  /** A building out of sight: only what was seen of it. */
+  private ofMemory({ type, owner, health }: SeenBuilding): string {
+    return `<b>${getShortName(type)}</b>${this.side(owner)}${row(`Seen before, ${percent(health)} health`)}`;
+  }
+
+  private side(owner: number): string {
+    const relation = relationOf(this.ctx, owner);
+    if (owner === NEUTRAL && relation === 'neutral') return '';
+    const name = this.ctx.opponents[owner - 1] ? sideName(this.ctx, owner) : sideLabel(this.ctx, owner);
+    return `<div class="row"><span class="${relation === 'enemy' ? 'no' : 'yes'}">${name}</span></div>`;
+  }
+
+  /** Missions can hang a text of their own on a unit. */
+  private missionNote(eid: number): string {
+    const text = this.ctx.missionScriptRunner?.getTooltipForEntity(eid);
+    return text ? `<div class="note">${text}</div>` : '';
+  }
+
+  private ofGround(tx: number, tz: number): string {
+    const { terrain, fogOfWar, crates, finishedBuildings } = this.ctx;
+    if (tx < 0 || tz < 0 || tx >= terrain.getMapWidth() || tz >= terrain.getMapHeight()) return '';
+    if (fogOfWar.isEnabled() && !fogOfWar.isTileVisible(tx, tz)) return '';
+    const { x, z } = tileToWorld(tx, tz), type = terrain.getTerrainType(tx, tz);
+    if ([...crates.lying()].some(crate => Math.hypot(crate.x - x, crate.z - z) < CRATE)) return '<b>Crate</b><div class="row"><span>Send a unit there to open it</span></div>';
+    if (terrain.getSpice(tx, tz) > 0) return 'Spice';
+    // Where one can build matters while a building waits for its place
+    return BUILDING_GROUND.includes(type) && !finishedBuildings[0]?.length ? '' : GROUND[type] ?? '';
+  }
+}
+
+const row = (text: string): string => text ? `<div class="row"><span>${text}</span></div>` : '';
+/** Never 0% for what still stands. */
+const percent = (share: number): string => `${Math.max(1, Math.round(share * 100))}%`;

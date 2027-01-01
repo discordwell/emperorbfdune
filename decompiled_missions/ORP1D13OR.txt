@@ -1,266 +1,263 @@
-// File: ORP1D13OR.tok
-// Size: 4169 bytes, segments: 408, vars: 54
-
-pos (v0)
-int (v1)
-int (v2)
-int (v3)
-int (v4)
-int (v5)
-int (v6)
-obj (v7)
-obj (v8)
-obj (v9)
-obj (v10)
-obj (v11)
-obj (v12)
-obj (v13)
-obj (v14)
-obj (v15)
-obj (v16)
-obj (v17)
-obj (v18)
-int (v19)
-int (v20)
-int (v21)
-int (v22)
-int (v23)
-int (v24)
-int (v25)
-int (v26)
-obj (v27)
-if (ModelTick () == 0)
-  SetReinforcements (GetEnemySide (), 80)
-  pos_0 = GetUnusedBasePoint ()
-  int_3 = CreateSide ()
-  NewObjectOffsetOrientation (GetPlayerSide (), "ORPopUpTurret", pos_0, 5, 5, 0)
-  NewObjectOffsetOrientation (GetPlayerSide (), "ORPopUpTurret", pos_0, Neg (5), 5, 0)
-  NewObjectOffsetOrientation (GetPlayerSide (), "ORPopUpTurret", pos_0, Neg (5), Neg (5), 0)
-  NewObjectOffsetOrientation (GetPlayerSide (), "ORPopUpTurret", pos_0, 5, Neg (5), 0)
-  NewObjectOffsetOrientation (GetPlayerSide (), "ORSmWindtrap", pos_0, Neg (5), 3, 3)
-  NewObjectOffsetOrientation (GetPlayerSide (), "ORSmWindtrap", pos_0, Neg (5), 1, 3)
-  NewObjectOffsetOrientation (GetPlayerSide (), "ORSmWindtrap", pos_0, Neg (5), Neg (1), 3)
-  NewObjectOffsetOrientation (GetPlayerSide (), "ORSmWindtrap", pos_0, Neg (5), Neg (3), 3)
-  NewObjectOffsetOrientation (GetPlayerSide (), "ORHanger", pos_0, 8, 0, 0)
-  obj_27 = NewObjectOffsetOrientation (GetPlayerSide (), "ORFactory", pos_0, 0, 0, 1)
-  NewObject (GetPlayerSide (), "ATRefinery", GetSidePosition (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATRefinery", GetSidePosition (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATRefinery", GetSidePosition (GetPlayerSide ()))
-  obj_18 = NewObject (GetPlayerSide (), "ORSmWindtrap", GetSidePosition (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATRefinery", GetSidePosition (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATRefinery", GetSidePosition (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATRefinery", GetSidePosition (GetPlayerSide ()))
-  int_4 = 700
-endif;
-if (ModelTick () == 50)
-  FreezeGame ()
-  DisableUI ()
-  CameraStore ()
-  CameraPanToPoint (pos_0, 100)
-endif;
-if (ModelTick () == 150)
-  CameraStartRotate (2, 1)
-  Message (121)
-endif;
-if (ModelTick () == 330)
-  CameraStopRotate ()
-  CameraRestore (100)
-endif;
-if (ModelTick () == 430)
-  UnFreezeGame ()
-  EnableUI ()
-endif;
-if ((ModelTick () >= int_4) && (int_2 == FALSE))
-  Message (96)
-  RadarAlert (GetNeutralEntrancePoint ())
-  obj_7 = CarryAllDelivery (int_3, "ORPopUpTurret", GetObjectPosition (obj_18))
-  obj_8 = CarryAllDelivery (int_3, "ORPopUpTurret", GetObjectPosition (obj_18))
-  obj_9 = CarryAllDelivery (int_3, "ORPopUpTurret", GetObjectPosition (obj_18))
-  obj_10 = CarryAllDelivery (int_3, "ORPopUpTurret", GetObjectPosition (obj_18))
-  obj_11 = CarryAllDelivery (int_3, "ORPopUpTurret", GetObjectPosition (obj_18))
-  obj_12 = CarryAllDelivery (int_3, "ORPopUpTurret", GetObjectPosition (obj_18))
-  obj_13 = CarryAllDelivery (int_3, "ORPopUpTurret", GetObjectPosition (obj_18))
-  obj_14 = CarryAllDelivery (int_3, "ORPopUpTurret", GetObjectPosition (obj_18))
-  obj_15 = CarryAllDelivery (int_3, "ORPopUpTurret", GetObjectPosition (obj_18))
-  SetVeterancy (obj_7, 3)
-  SetVeterancy (obj_8, 3)
-  SetVeterancy (obj_9, 3)
-  SetVeterancy (obj_10, 3)
-  SetVeterancy (obj_11, 3)
-  SetVeterancy (obj_12, 3)
-  SetVeterancy (obj_13, 3)
-  SetVeterancy (obj_14, 3)
-  SetVeterancy (obj_15, 3)
-  SideEnemyTo (int_3, GetPlayerSide ())
-  SideEnemyTo (GetPlayerSide (), int_3)
-  SideAIMove (int_3, GetObjectPosition (obj_18))
-  int_5 = FALSE
-  int_2 = TRUE
-  int_23 = PIPRelease ()
-endif;
-if ((ModelTick () == int_23 + 25) && (int_2 == TRUE))
-  PIPCameraTrackObject (obj_10)
-  PIPCameraZoomTo (0, 20)
-endif;
-if ((ModelTick () == int_23 + 105) && (int_2 == TRUE))
-endif;
-if ((ModelTick () == int_23 + 300) && (int_2 == TRUE))
-  PIPRelease ()
-endif;
-if ((int_2 == TRUE) && (SideUnitCount (int_3) > 0))
-  RemoveShroud (GetSidePosition (int_3), 20)
-endif;
-if ((SideNearToPoint (int_3, GetSidePosition (GetPlayerSide ())) == TRUE) && (int_5 == FALSE))
-  Message (86)
-  int_5 = TRUE
-  SideAIAggressive (int_3)
-  int_22 = TRUE
-  int_21 = PIPRelease ()
-endif;
-if ((ModelTick () == int_21 + 1000) && (int_22 == TRUE))
-  ObjectDetonate (obj_7, "ORADVCarryall")
-  ObjectDetonate (obj_8, "ORADVCarryall")
-  ObjectDetonate (obj_9, "ORADVCarryall")
-  ObjectDetonate (obj_10, "ORADVCarryall")
-  ObjectDetonate (obj_11, "ORADVCarryall")
-  ObjectDetonate (obj_12, "ORADVCarryall")
-  ObjectDetonate (obj_13, "ORADVCarryall")
-  ObjectDetonate (obj_14, "ORADVCarryall")
-  ObjectDetonate (obj_15, "ORADVCarryall")
-endif;
-if ((ModelTick () == int_21 + 2100) && (int_22 == TRUE))
-  AddSideCash (GetPlayerSide (), 5000)
-  Message (46)
-endif;
-if ((ModelTick () == int_21 + 900) && (int_2 == TRUE))
-  if ((ObjectValid (obj_7) == TRUE) && (int_26 == FALSE))
-    int_26 = TRUE
-    PIPCameraLookAtPoint (GetObjectPosition (obj_7))
-  endif;
-  if ((ObjectValid (obj_8) == TRUE) && (int_26 == FALSE))
-    int_26 = TRUE
-    PIPCameraLookAtPoint (GetObjectPosition (obj_8))
-  endif;
-  if ((ObjectValid (obj_9) == TRUE) && (int_26 == FALSE))
-    int_26 = TRUE
-    PIPCameraLookAtPoint (GetObjectPosition (obj_9))
-  endif;
-  if ((ObjectValid (obj_10) == TRUE) && (int_26 == FALSE))
-    int_26 = TRUE
-    PIPCameraLookAtPoint (GetObjectPosition (obj_10))
-  endif;
-  if ((ObjectValid (obj_11) == TRUE) && (int_26 == FALSE))
-    int_26 = TRUE
-    PIPCameraLookAtPoint (GetObjectPosition (obj_11))
-  endif;
-  if ((ObjectValid (obj_12) == TRUE) && (int_26 == FALSE))
-    int_26 = TRUE
-    PIPCameraLookAtPoint (GetObjectPosition (obj_12))
-  endif;
-  if ((ObjectValid (obj_13) == TRUE) && (int_26 == FALSE))
-    int_26 = TRUE
-    PIPCameraLookAtPoint (GetObjectPosition (obj_13))
-  endif;
-  if ((ObjectValid (obj_14) == TRUE) && (int_26 == FALSE))
-    int_26 = TRUE
-    PIPCameraLookAtPoint (GetObjectPosition (obj_14))
-  endif;
-  if ((ObjectValid (obj_15) == TRUE) && (int_26 == FALSE))
-    int_26 = TRUE
-    PIPCameraLookAtPoint (GetObjectPosition (obj_15))
-  endif;
-  PIPCameraZoomTo (0, 20)
-endif;
-if ((ModelTick () == int_21 + 1150) && (int_2 == TRUE))
-  PIPCameraLookAtPoint (GetObjectPosition (obj_27))
-  Message (121)
-endif;
-if ((ModelTick () == int_21 + 1160) && (int_2 == TRUE))
-  PIPCameraStartRotate (2, 1)
-endif;
-if ((ModelTick () == int_21 + 1300) && (int_2 == TRUE))
-  PIPCameraStopRotate ()
-endif;
-if ((ModelTick () == int_21 + 1320) && (int_2 == TRUE))
-  PIPRelease ()
-endif;
-if (ModelTick () == 11000)
-  Message (96)
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "ORRefinery", GetNeutralEntrancePoint ())
-  NewObject (int_3, "ORFactory", GetNeutralEntrancePoint ())
-  NewObject (int_3, "ORGasTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "ORRefinery", GetNeutralEntrancePoint ())
-  NewObject (int_3, "ORFactory", GetNeutralEntrancePoint ())
-  obj_16 = NewObject (int_3, "ORGasTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  int_25 = TRUE
-  int_19 = PIPRelease ()
-  SideAIAggressive (int_3)
-endif;
-if ((ModelTick () == int_19 + 25) && (int_25 == TRUE))
-  PIPCameraTrackObject (obj_16)
-endif;
-if ((ModelTick () == int_19 + 105) && (int_25 == TRUE))
-endif;
-if ((ModelTick () == int_19 + 300) && (int_25 == TRUE))
-  PIPRelease ()
-endif;
-if ((int_25 == TRUE) && (SideUnitCount (int_3) > 0))
-  RemoveShroud (GetSidePosition (int_3), 20)
-endif;
-if (ModelTick () == 15000)
-  Message (96)
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "ORRefinery", GetNeutralEntrancePoint ())
-  NewObject (int_3, "ORFactory", GetNeutralEntrancePoint ())
-  NewObject (int_3, "ORGasTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "ORRefinery", GetNeutralEntrancePoint ())
-  NewObject (int_3, "ORFactory", GetNeutralEntrancePoint ())
-  NewObject (int_3, "ORGasTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "ORRefinery", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  obj_17 = NewObject (int_3, "ORRefinery", GetNeutralEntrancePoint ())
-  NewObject (int_3, "ORFactory", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGunTurret", GetNeutralEntrancePoint ())
-  SideAIAggressive (int_3)
-  int_20 = PIPRelease ()
-  int_24 = TRUE
-endif;
-if ((ModelTick () == int_19 + 25) && (int_24 == TRUE))
-  PIPCameraTrackObject (obj_17)
-endif;
-if ((ModelTick () == int_19 + 105) && (int_24 == TRUE))
-endif;
-if ((ModelTick () == int_19 + 300) && (int_24 == TRUE))
-  PIPRelease ()
-endif;
-if ((int_24 == TRUE) && (SideUnitCount (int_3) > 0))
-  RemoveShroud (GetSidePosition (int_3), 20)
-endif;
+pos(v0)
+int(v1)
+int(v2)
+int(v3)
+int(v4)
+int(v5)
+int(v6)
+obj(v7)
+obj(v8)
+obj(v9)
+obj(v10)
+obj(v11)
+obj(v12)
+obj(v13)
+obj(v14)
+obj(v15)
+obj(v16)
+obj(v17)
+obj(v18)
+int(v19)
+int(v20)
+int(v21)
+int(v22)
+int(v23)
+int(v24)
+int(v25)
+int(v26)
+obj(v27)
+if(ModelTick() == 0)
+  SetReinforcements(GetEnemySide(),80)
+  v0 = GetUnusedBasePoint()
+  v3 = CreateSide()
+  NewObjectOffsetOrientation(GetPlayerSide(), "ORPopUpTurret", v0,5,5,0)
+  NewObjectOffsetOrientation(GetPlayerSide(), "ORPopUpTurret", v0, Neg(5),5,0)
+  NewObjectOffsetOrientation(GetPlayerSide(), "ORPopUpTurret", v0, Neg(5), Neg(5),0)
+  NewObjectOffsetOrientation(GetPlayerSide(), "ORPopUpTurret", v0,5, Neg(5),0)
+  NewObjectOffsetOrientation(GetPlayerSide(), "ORSmWindtrap", v0, Neg(5),3,3)
+  NewObjectOffsetOrientation(GetPlayerSide(), "ORSmWindtrap", v0, Neg(5),1,3)
+  NewObjectOffsetOrientation(GetPlayerSide(), "ORSmWindtrap", v0, Neg(5), Neg(1),3)
+  NewObjectOffsetOrientation(GetPlayerSide(), "ORSmWindtrap", v0, Neg(5), Neg(3),3)
+  NewObjectOffsetOrientation(GetPlayerSide(), "ORHanger", v0,8,0,0)
+  v27 = NewObjectOffsetOrientation(GetPlayerSide(), "ORFactory", v0,0,0,1)
+  NewObject(GetPlayerSide(), "ORChemical", GetSidePosition(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORChemical", GetSidePosition(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORChemical", GetSidePosition(GetPlayerSide()))
+  v18 = NewObject(GetPlayerSide(), "ORSmWindtrap", GetSidePosition(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORChemical", GetSidePosition(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORChemical", GetSidePosition(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORChemical", GetSidePosition(GetPlayerSide()))
+  v4 = 700
+endif
+if(ModelTick() == 50)
+  FreezeGame()
+  DisableUI()
+  CameraStore()
+  CameraPanToPoint(v0,100)
+endif
+if(ModelTick() == 150)
+  CameraStartRotate(2,1)
+  Message(ORGenFBase)
+endif
+if(ModelTick() == 330)
+  CameraStopRotate()
+  CameraRestore(100)
+endif
+if(ModelTick() == 430)
+  UnFreezeGame()
+  EnableUI()
+endif
+if((ModelTick() >= v4) && (v2 == FALSE))
+  Message(ORGenRaider)
+  RadarAlert(GetNeutralEntrancePoint())
+  v7 = CarryAllDelivery(v3, "HKDevastator", GetObjectPosition(v18))
+  v8 = CarryAllDelivery(v3, "HKDevastator", GetObjectPosition(v18))
+  v9 = CarryAllDelivery(v3, "HKDevastator", GetObjectPosition(v18))
+  v10 = CarryAllDelivery(v3, "HKDevastator", GetObjectPosition(v18))
+  v11 = CarryAllDelivery(v3, "HKDevastator", GetObjectPosition(v18))
+  v12 = CarryAllDelivery(v3, "HKDevastator", GetObjectPosition(v18))
+  v13 = CarryAllDelivery(v3, "HKDevastator", GetObjectPosition(v18))
+  v14 = CarryAllDelivery(v3, "HKDevastator", GetObjectPosition(v18))
+  v15 = CarryAllDelivery(v3, "HKDevastator", GetObjectPosition(v18))
+  SetVeterancy(v7,3)
+  SetVeterancy(v8,3)
+  SetVeterancy(v9,3)
+  SetVeterancy(v10,3)
+  SetVeterancy(v11,3)
+  SetVeterancy(v12,3)
+  SetVeterancy(v13,3)
+  SetVeterancy(v14,3)
+  SetVeterancy(v15,3)
+  SideEnemyTo(v3, GetPlayerSide())
+  SideEnemyTo(GetPlayerSide(), v3)
+  SideAIMove(v3, GetObjectPosition(v18))
+  v5 = FALSE
+  v2 = TRUE
+  v23 = ModelTick()
+endif
+if((ModelTick() == v23 + 25) && (v2 == TRUE))
+  PIPCameraTrackObject(v10)
+  PIPCameraZoomTo(0,20)
+endif
+if((ModelTick() == v23 + 105) && (v2 == TRUE))
+endif
+if((ModelTick() == v23 + 300) && (v2 == TRUE))
+  PIPRelease()
+endif
+if((v2 == TRUE) && (SideUnitCount(v3) > 0))
+  RemoveShroud(GetSidePosition(v3),20)
+endif
+if((SideNearToPoint(v3, GetSidePosition(GetPlayerSide())) == TRUE) && (v5 == FALSE))
+  Message(ORGenEnemyAttacking)
+  v5 = TRUE
+  SideAIAggressive(v3)
+  v22 = TRUE
+  v21 = ModelTick()
+endif
+if((ModelTick() == v21 + 1000) && (v22 == TRUE))
+  ObjectDetonate(v7, "BombBomb")
+  ObjectDetonate(v8, "BombBomb")
+  ObjectDetonate(v9, "BombBomb")
+  ObjectDetonate(v10, "BombBomb")
+  ObjectDetonate(v11, "BombBomb")
+  ObjectDetonate(v12, "BombBomb")
+  ObjectDetonate(v13, "BombBomb")
+  ObjectDetonate(v14, "BombBomb")
+  ObjectDetonate(v15, "BombBomb")
+endif
+if((ModelTick() == v21 + 2100) && (v22 == TRUE))
+  AddSideCash(GetPlayerSide(),5000)
+  Message(ORP3M11FRd)
+endif
+if((ModelTick() == v21 + 900) && (v2 == TRUE))
+  if((ObjectValid(v7) == TRUE) && (v26 == FALSE))
+    v26 = TRUE
+    PIPCameraLookAtPoint(GetObjectPosition(v7))
+  endif
+  if((ObjectValid(v8) == TRUE) && (v26 == FALSE))
+    v26 = TRUE
+    PIPCameraLookAtPoint(GetObjectPosition(v8))
+  endif
+  if((ObjectValid(v9) == TRUE) && (v26 == FALSE))
+    v26 = TRUE
+    PIPCameraLookAtPoint(GetObjectPosition(v9))
+  endif
+  if((ObjectValid(v10) == TRUE) && (v26 == FALSE))
+    v26 = TRUE
+    PIPCameraLookAtPoint(GetObjectPosition(v10))
+  endif
+  if((ObjectValid(v11) == TRUE) && (v26 == FALSE))
+    v26 = TRUE
+    PIPCameraLookAtPoint(GetObjectPosition(v11))
+  endif
+  if((ObjectValid(v12) == TRUE) && (v26 == FALSE))
+    v26 = TRUE
+    PIPCameraLookAtPoint(GetObjectPosition(v12))
+  endif
+  if((ObjectValid(v13) == TRUE) && (v26 == FALSE))
+    v26 = TRUE
+    PIPCameraLookAtPoint(GetObjectPosition(v13))
+  endif
+  if((ObjectValid(v14) == TRUE) && (v26 == FALSE))
+    v26 = TRUE
+    PIPCameraLookAtPoint(GetObjectPosition(v14))
+  endif
+  if((ObjectValid(v15) == TRUE) && (v26 == FALSE))
+    v26 = TRUE
+    PIPCameraLookAtPoint(GetObjectPosition(v15))
+  endif
+  PIPCameraZoomTo(0,20)
+endif
+if((ModelTick() == v21 + 1150) && (v2 == TRUE))
+  PIPCameraLookAtPoint(GetObjectPosition(v27))
+  Message(ORGenFBase)
+endif
+if((ModelTick() == v21 + 1160) && (v2 == TRUE))
+  PIPCameraStartRotate(2,1)
+endif
+if((ModelTick() == v21 + 1300) && (v2 == TRUE))
+  PIPCameraStopRotate()
+endif
+if((ModelTick() == v21 + 1320) && (v2 == TRUE))
+  PIPRelease()
+endif
+if(ModelTick() == 11000)
+  Message(ORGenRaider)
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKBuzzsaw", GetNeutralEntrancePoint())
+  NewObject(v3, "HKAssault", GetNeutralEntrancePoint())
+  NewObject(v3, "HKMissile", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKBuzzsaw", GetNeutralEntrancePoint())
+  NewObject(v3, "HKAssault", GetNeutralEntrancePoint())
+  v16 = NewObject(v3, "HKMissile", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  v25 = TRUE
+  v19 = ModelTick()
+  SideAIAggressive(v3)
+endif
+if((ModelTick() == v19 + 25) && (v25 == TRUE))
+  PIPCameraTrackObject(v16)
+endif
+if((ModelTick() == v19 + 105) && (v25 == TRUE))
+endif
+if((ModelTick() == v19 + 300) && (v25 == TRUE))
+  PIPRelease()
+endif
+if((v25 == TRUE) && (SideUnitCount(v3) > 0))
+  RemoveShroud(GetSidePosition(v3),20)
+endif
+if(ModelTick() == 15000)
+  Message(ORGenRaider)
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKBuzzsaw", GetNeutralEntrancePoint())
+  NewObject(v3, "HKAssault", GetNeutralEntrancePoint())
+  NewObject(v3, "HKMissile", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKBuzzsaw", GetNeutralEntrancePoint())
+  NewObject(v3, "HKAssault", GetNeutralEntrancePoint())
+  NewObject(v3, "HKMissile", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKBuzzsaw", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  v17 = NewObject(v3, "HKBuzzsaw", GetNeutralEntrancePoint())
+  NewObject(v3, "HKAssault", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  NewObject(v3, "HKTrooper", GetNeutralEntrancePoint())
+  SideAIAggressive(v3)
+  v20 = ModelTick()
+  v24 = TRUE
+endif
+if((ModelTick() == v19 + 25) && (v24 == TRUE))
+  PIPCameraTrackObject(v17)
+endif
+if((ModelTick() == v19 + 105) && (v24 == TRUE))
+endif
+if((ModelTick() == v19 + 300) && (v24 == TRUE))
+  PIPRelease()
+endif
+if((v24 == TRUE) && (SideUnitCount(v3) > 0))
+  RemoveShroud(GetSidePosition(v3),20)
+endif

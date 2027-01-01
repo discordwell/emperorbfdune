@@ -1,4 +1,4 @@
-import { type UnitDef, createDefaultUnitDef } from './UnitDefs';
+import { type UnitDef, type VeterancyLevel, createDefaultUnitDef } from './UnitDefs';
 import { type BuildingDef, createDefaultBuildingDef } from './BuildingDefs';
 import {
   type TurretDef, type BulletDef, type WarheadDef,
@@ -183,6 +183,15 @@ export function parseRules(text: string): GameRules {
     buildings.set(name, parseBuildingDef(name, section));
   }
 
+  // What engineers can take is named in the rules. The barracks and hangars of two houses were
+  // forgotten there: their counterpart in the third house decides.
+  const HOUSE = /^(AT|HK|OR)(?=[A-Z])/;
+  const takeable = new Set([...buildings.values()].filter(b => b.canBeEngineered && HOUSE.test(b.name)).map(b => b.name.replace(HOUSE, '')));
+  for (const [name, def] of buildings) {
+    if (!HOUSE.test(name) || getSection(name)?.entries.some(([key]) => key === 'CanBeEngineered')) continue;
+    def.canBeEngineered = takeable.has(name.replace(HOUSE, ''));
+  }
+
   // Fix typos in rules.txt: normalize secondary/primary building references to match canonical names
   // e.g. "ATSMWindtrap" → "ATSmWindtrap" (original rules.txt has inconsistent casing)
   const buildingNameSet = new Set(buildings.keys());
@@ -224,6 +233,17 @@ export function parseRules(text: string): GameRules {
     warheads.set(name, parseWarheadDef(name, section));
   }
 
+  // Names differ in case between the sections that refer to each other ("cal50_b", "HeatAPC_B")
+  const canonical = (names: Iterable<string>) => {
+    const byLower = new Map([...names].map(n => [n.toLowerCase(), n]));
+    return (name: string) => byLower.get(name.toLowerCase()) ?? name;
+  };
+  const bulletName = canonical(bullets.keys()), warheadName = canonical(warheads.keys());
+  for (const turret of turrets.values()) turret.bullet = bulletName(turret.bullet);
+  for (const bullet of bullets.values()) bullet.warhead = warheadName(bullet.warhead);
+
+  for (const unit of units.values()) unit.leech = (bullets.get(turrets.get(primaryTurretName(unit.turretAttach))?.bullet ?? '')?.larvaBite ?? 0) > 0;
+
   // Parse crates
   const crateTypeNames = getListValues(sectionMap.get('CrateTypes') ?? { name: '', entries: [] });
   const crates = new Map<string, CrateDef>();
@@ -241,7 +261,7 @@ function parseUnitDef(name: string, section: Section): UnitDef {
   const entries = section.entries;
 
   // Track veterancy building
-  let currentVet: { scoreThreshold: number; extraDamage: number; extraArmour: number; extraRange: number; health?: number; canSelfRepair?: boolean; elite?: boolean } | null = null;
+  let currentVet: VeterancyLevel | null = null;
 
   for (const [key, value] of entries) {
     switch (key) {
@@ -255,7 +275,10 @@ function parseUnitDef(name: string, section: Section): UnitDef {
           def.health = parseNum(value);
         }
         break;
-      case 'Speed': def.speed = parseNum(value); break;
+      case 'Speed':
+        if (currentVet) currentVet.speed = parseNum(value);
+        else def.speed = parseNum(value);
+        break;
       case 'TurnRate': def.turnRate = parseNum(value); break;
       case 'Size': def.size = parseNum(value); break;
       case 'Armour': {
@@ -271,17 +294,10 @@ function parseUnitDef(name: string, section: Section): UnitDef {
       case 'Score': def.score = parseNum(value); break;
       case 'TechLevel': def.techLevel = parseNum(value); break;
       case 'ViewRange': {
-        // Formats: "4" | "4, 8" | "4,8,InfRock"
-        // 2-value: base, extended (aircraft — no terrain specified)
-        // 3-value: base, extended, terrain type
-        const vrParts = value.split(',').map(s => s.trim());
-        def.viewRange = parseNum(vrParts[0]);
-        if (vrParts.length >= 2) {
-          def.viewRangeExtended = parseNum(vrParts[1]);
-          if (vrParts.length >= 3) {
-            def.viewRangeExtendedTerrain = vrParts[2];
-          }
-        }
+        // "4, 8, InfRock": sees 8 tiles, but men on infantry rock only from 4
+        const parts = parseList(value).map(v => parseNum(v));
+        def.viewRange = parts[1] ?? parts[0];
+        def.viewRangeIntoRock = parts[0];
         break;
       }
       case 'PrimaryBuilding': {
@@ -296,10 +312,17 @@ function parseUnitDef(name: string, section: Section): UnitDef {
       case 'TurretAttach': def.turretAttach = value; break;
       case 'ExplosionType': def.explosionType = value; break;
       case 'Debris': def.debris = value; break;
+      case 'DamageEffect': def.damageEffect = value; break;
+      case 'ChaosEffect': def.chaosEffect = value; break;
+      case 'HawkEffect': def.hawkEffect = value; break;
       case 'ReinforcementValue': def.reinforcementValue = parseNum(value); break;
       case 'Infantry': def.infantry = parseBool(value); break;
       case 'Engineer': def.engineer = parseBool(value); break;
       case 'CanFly': def.canFly = parseBool(value); break;
+      case 'HeightOffset': def.heightOffset = parseNum(value); break;
+      case 'Harvester': def.harvester = parseBool(value); break;
+      case 'Carryall': def.carryall = parseBool(value); break;
+      case 'Selectable': def.selectable = parseBool(value); break;
       case 'Crushes': def.crushes = parseBool(value); break;
       case 'Crushable': def.crushable = parseBool(value); break;
       case 'CanBeSuppressed': def.canBeSuppressed = parseBool(value); break;
@@ -309,16 +332,33 @@ function parseUnitDef(name: string, section: Section): UnitDef {
       case 'TastyToWorms': def.tastyToWorms = parseBool(value); break;
       case 'WormAttraction': def.wormAttraction = parseNum(value); break;
       case 'CanMoveAnyDirection': def.canMoveAnyDirection = parseBool(value); break;
-      case 'StealthedWhenStill': def.stealth = parseBool(value); break;
-      case 'Stealthed': def.stealth = parseBool(value); break;
+      case 'StealthedWhenStill':
+        if (currentVet) currentVet.stealth = parseBool(value);
+        else def.stealth = parseBool(value);
+        break;
+      case 'Stealthed': def.stealth = def.stealthMoving = parseBool(value); break;
       case 'StealthDelay': def.stealthDelay = parseNum(value); break;
       case 'StealthDelayAfterFiring': def.stealthDelayAfterFiring = parseNum(value); break;
       case 'Devastator': def.selfDestruct = parseBool(value); break;
+      case 'DeployInf': def.deployInf = parseBool(value); break;
+      case 'EyeInTheSky': def.eyeInTheSky = parseBool(value); break;
+      case 'AirborneMine': def.airborneMine = parseBool(value); break;
+      case 'ADF': def.airDefence = parseBool(value); break;
+      case 'AdvancedCarryall': def.advancedCarryall = parseBool(value); break;
+      case 'AdvancedSardaukar': def.knifeRange = def.knifeRange || 5; break;
+      case 'MaxRange': def.knifeRange = parseNum(value); break;
+      case 'Worm': case 'BigWorm': def.worm = parseBool(value); break;
+      case 'PrefersCrush': def.prefersCrush = parseBool(value); break;
+      case 'MCV': def.mcv = parseBool(value); break;
+      case 'Projectable': def.projectable = parseBool(value); break;
+      case 'Lifespan': def.lifespan = parseNum(value); break;
+      case 'UnstealthRange': def.unstealthRange = parseNum(value); break;
+      case 'GetsInfRockRangeBonus': def.getsInfRockRangeBonus = parseBool(value); break;
+      case 'SpecialGround': def.specialGround = value; break;
       case 'APC': if (parseBool(value)) { def.apc = true; def.passengerCapacity = 5; } break;
       case 'Ornithoptor': def.ornithopter = parseBool(value); break;
       case 'Saboteur': def.saboteur = parseBool(value); break;
       case 'Infiltrator': def.infiltrator = parseBool(value); break;
-      case 'Leech': def.leech = parseBool(value); break;
       case 'CantBeLeeched': def.cantBeLeeched = parseBool(value); break;
       case 'Projector': def.projector = parseBool(value); break;
       case 'NiabTank': def.niabTank = parseBool(value); break;
@@ -326,6 +366,7 @@ function parseUnitDef(name: string, section: Section): UnitDef {
       case 'Kobra': def.kobra = parseBool(value); break;
       case 'Repair': def.repair = parseBool(value); break;
       case 'DustScout': def.dustScout = parseBool(value); break;
+      case 'BlastRadius': def.blastRadius = parseNum(value); break;
       case 'DeathHand': def.deathHand = parseBool(value); break;
       case 'HawkWeapon': def.hawkWeapon = parseBool(value); break;
       case 'BeamWeapon': def.beamWeapon = parseBool(value); break;
@@ -345,6 +386,7 @@ function parseUnitDef(name: string, section: Section): UnitDef {
       case 'GetsHeightAdvantage': def.getsHeightAdvantage = parseBool(value); break;
       case 'UpgradedPrimaryRequired': def.upgradedPrimaryRequired = parseBool(value); break;
       case 'ExcludeFromSkirmishLose': def.excludeFromSkirmishLose = parseBool(value); break;
+      case 'DisableIfNoSpiceOnMap': def.disableIfNoSpiceOnMap = parseBool(value); break;
       case 'ExcludeFromCampaignLose': def.excludeFromCampaignLose = parseBool(value); break;
       case 'CountsForStats': def.countsForStats = parseBool(value); break;
       case 'SoundFile': def.soundFile = parseNum(value, -1); break;
@@ -459,6 +501,7 @@ function parseBuildingDef(name: string, section: Section): BuildingDef {
       case 'GetUnitWhenBuilt': def.getUnitWhenBuilt = value; break;
       case 'NumInfantryWhenGone': def.numInfantryWhenGone = parseNum(value); break;
       case 'RoofHeight': def.roofHeight = parseNum(value); break;
+      case 'GetsHeightAdvantage': def.getsHeightAdvantage = parseBool(value); break;
       case 'UnstealthRange': def.unstealthRange = parseNum(value); break;
       case 'AiResource': def.aiResource = parseBool(value); break;
       case 'AiDefence': def.aiDefence = parseBool(value); break;
@@ -471,10 +514,14 @@ function parseBuildingDef(name: string, section: Section): BuildingDef {
       case 'CanBePrimary': def.canBePrimary = parseBool(value); break;
       case 'UpgradedPrimaryRequired': def.upgradedPrimaryRequired = parseBool(value); break;
       case 'ExcludeFromSkirmishLose': def.excludeFromSkirmishLose = parseBool(value); break;
+      case 'DisableIfNoSpiceOnMap': def.disableIfNoSpiceOnMap = parseBool(value); break;
       case 'ExcludeFromCampaignLose': def.excludeFromCampaignLose = parseBool(value); break;
       case 'CountsForStats': def.countsForStats = parseBool(value); break;
     }
   }
+
+  // A refinery pad has no `Cost`: it is bought as an upgrade of its refinery
+  if (def.dockable && def.cost === 0) def.cost = def.upgradeCost;
 
   return def;
 }
@@ -488,7 +535,10 @@ function parseTurretDef(name: string, section: Section): TurretDef {
   def.muzzleFlash = entries.get('TurretMuzzleFlash') ?? '';
   def.minYRotation = parseNum(entries.get('TurretMinYRotation') ?? '-180');
   def.maxYRotation = parseNum(entries.get('TurretMaxYRotation') ?? '180');
-  def.yRotationAngle = parseNum(entries.get('TurretYRotationAngle') ?? '4');
+  def.yRotationAngle = parseNum(entries.get('TurretYRotationAngle') ?? '0');
+  def.turns = entries.has('TurretMaxYRotation') && def.maxYRotation - def.minYRotation >= 360;
+  def.acceptableAim = parseNum(entries.get('TurretYAcceptableAim') ?? '10');
+  def.bulletCount = parseNum(entries.get('TurretBulletCount') ?? '0');
   def.minXRotation = parseNum(entries.get('TurretMinXRotation') ?? '-90');
   def.maxXRotation = parseNum(entries.get('TurretMaxXRotation') ?? '90');
   def.xRotationAngle = parseNum(entries.get('TurretXRotationAngle') ?? '4');
@@ -516,15 +566,23 @@ function parseBulletDef(name: string, section: Section): BulletDef {
   def.blowUp = parseBool(entries.get('BlowUp') ?? 'false');
   def.blastRadius = parseNum(entries.get('BlastRadius') ?? '0');
   def.reduceDamageWithDistance = parseBool(entries.get('ReduceDamageWithDistance') ?? 'true');
-  def.damageFriendly = parseBool(entries.get('DamageFriendly') ?? 'false');
-  def.friendlyDamageAmount = parseNum(entries.get('FriendlyDamageAmount') ?? '0');
+  def.damageFriendly = parseBool(entries.get('DamageFriendly') ?? 'true');
+  def.friendlyDamageAmount = parseNum(entries.get('FriendlyDamageAmount') ?? '100');
   def.continuous = parseBool(entries.get('Continuous') ?? 'false');
   def.minRange = parseNum(entries.get('MinRange') ?? '0');
   def.trajectory = parseBool(entries.get('Trajectory') ?? 'false');
   def.homingDelay = parseNum(entries.get('HomingDelay') ?? '0');
   def.antiGround = parseBool(entries.get('AntiGround') ?? 'true');
+  def.deviate = parseBool(entries.get('Deviate') ?? 'false');
+  def.leech = parseBool(entries.get('Leech') ?? 'false');
+  def.leechDamage = parseNum(entries.get('ShieldHealth') ?? '0');
+  def.leechHealth = parseNum(entries.get('Health') ?? '0');
   def.lingerDuration = parseNum(entries.get('LingerDuration') ?? '0');
   def.lingerDamage = parseNum(entries.get('LingerDamage') ?? '0');
+
+  // The Contaminator's touch is marked the same way, but it works on soldiers and at once
+  const isLarva = parseBool(entries.get('Leech') ?? 'false') && !parseBool(entries.get('Infantry') ?? 'false');
+  def.larvaBite = isLarva ? parseNum(entries.get('ShieldHealth') ?? '0') : 0;
 
   // Infantry death type: mutually exclusive boolean flags in rules.txt
   // Shot, BlowUp, Burnt, Gassed determine which death animation plays
@@ -532,6 +590,15 @@ function parseBulletDef(name: string, section: Section): BulletDef {
   else if (parseBool(entries.get('BlowUp') ?? 'false')) def.infantryDeathType = 'BlowUp';
   else if (parseBool(entries.get('Burnt') ?? 'false')) def.infantryDeathType = 'Burnt';
   else if (parseBool(entries.get('Gassed') ?? 'false')) def.infantryDeathType = 'Gassed';
+
+  const column = entries.get('MissileTrail');
+  if (column !== undefined) {
+    const number = (key: string, standard: number): number => parseNum(entries.get(key) ?? String(standard));
+    def.trail = {
+      column: parseNum(column), size: number('MissileTrailSize', 1), wiggle: number('MissileTrailWiggleScale', 6),
+      length: number('MissileTrailLength', 7), delta: number('MissileTrailDelta', 0.8),
+    };
+  }
 
   return def;
 }

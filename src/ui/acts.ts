@@ -1,0 +1,86 @@
+/** What the chosen units can do on their own account, for the panel, the pointer's tip and the buttons for fingers. */
+import type { GameContext } from '../core/GameContext';
+import { Health, Owner } from '../core/ECS';
+import { abilityOf, canUse, type AbilityId } from '../simulation/abilities';
+import type { GlyphName } from './glyphs';
+
+interface Look { label: string; /** What the same button says once it is done */ back?: string; icon: GlyphName; hint: string }
+
+/** In this order on the panel; what destroys the unit comes last. */
+const LOOKS: Record<AbilityId, Look> = {
+  settle: { label: 'Deploy', icon: 'deploy', hint: 'Becomes a Construction Yard' },
+  bigGun: { label: 'Set up gun', back: 'Fold up', icon: 'gun', hint: 'Shoots far, stands still' },
+  callWorm: { label: 'Call worm', back: 'Stop', icon: 'worm', hint: 'Rides it when it comes' },
+  unload: { label: 'Unload', icon: 'unload', hint: 'Everybody out here' },
+  project: { label: 'Copy', icon: 'copy', hint: 'A harmless image of any unit' },
+  fold: { label: 'Teleport', icon: 'teleport', hint: 'To any place, then recharges' },
+  dismount: { label: 'Let worm go', icon: 'worm', hint: 'It dives, the rider walks' },
+  dropBombs: { label: 'Bombs', icon: 'skull', hint: 'On what is below' },
+  selfDestruct: { label: 'Blow up', icon: 'skull', hint: 'Goes off in a moment, and is gone' },
+};
+const ORDER = Object.keys(LOOKS) as AbilityId[];
+
+export interface ActState extends Look {
+  id: AbilityId;
+  eids: number[];
+  /** It is done, and the next press takes it back. */
+  isOn: boolean;
+  /** Why it cannot be done now, or empty */
+  problem: string;
+}
+
+export const isFatal = (id: AbilityId): boolean => id === 'selfDestruct';
+
+/** The acts of these units, the one that the key does first. */
+export function actsOf(ctx: GameContext, eids: readonly number[]): ActState[] {
+  const found = new Map<AbilityId, number[]>();
+  for (const eid of eids) {
+    const id = Health.current[eid] > 0 ? abilityOf(ctx, eid)?.id : undefined;
+    if (id && !ctx.specials.replicas.has(eid)) found.set(id, [...found.get(id) ?? [], eid]);
+  }
+  return ORDER.filter(id => found.has(id)).map(id => {
+    const units = found.get(id)!, isOn = units.every(eid => isDone(ctx, eid));
+    const able = units.filter(eid => canUse(ctx, eid) && (isOn || !isDone(ctx, eid)));
+    return { id, ...LOOKS[id], isOn, eids: able, problem: able.length > 0 ? '' : problemOf(ctx, id, units[0]) };
+  });
+}
+
+/** Those for whom the key D is meant: nobody blows himself up because others were meant. */
+export function whoActs(ctx: GameContext, eids: readonly number[]): number[] {
+  const acts = actsOf(ctx, eids), fatal = acts.find(act => isFatal(act.id));
+  return fatal && fatal.eids.length === eids.length ? fatal.eids : acts.filter(act => !isFatal(act.id)).flatMap(act => act.eids);
+}
+
+function isDone({ combatSystem, specials }: GameContext, eid: number): boolean {
+  return combatSystem.isDeployed(eid) || specials.calling.has(eid);
+}
+
+function problemOf(ctx: GameContext, id: AbilityId, eid: number): string {
+  const { specials } = ctx;
+  if (id === 'unload') return 'Nobody aboard';
+  if (id === 'callWorm') return 'Only on sand';
+  if (id === 'fold') return `Recharging, ${seconds(ctx, specials.asleep.get(eid))}`;
+  if (id === 'selfDestruct') return 'Goes off in a moment';
+  return 'Not now';
+}
+
+/** What goes on with this unit, for the line under its name. */
+export function statusOf(ctx: GameContext, eid: number): string {
+  const { specials, sandwormSystem, combatSystem, commands } = ctx;
+  const replica = specials.replicas.get(eid), fuse = specials.fuses.get(eid), asleep = specials.asleep.get(eid), deviated = specials.deviated.get(eid);
+  if (replica) return `Image, ${seconds(ctx, replica)}`;
+  if (fuse) return `Goes off in ${seconds(ctx, fuse)}`;
+  if (specials.settingUp.has(eid)) return combatSystem.isDeployed(eid) ? 'Folding up' : 'Setting up';
+  if (specials.calling.has(eid)) return 'Waits for the worm';
+  if (asleep) return `Recharging, ${seconds(ctx, asleep)}`;
+  const worm = sandwormSystem.getWorms().find(one => one.kind === 'ridden' && one.eid === eid);
+  if (worm) return `Worm stays ${Math.ceil(worm.life / 25)} s`;
+  if (deviated && Owner.playerId[eid] !== deviated.owner) return `Under gas for ${seconds(ctx, deviated)}`;
+  if (combatSystem.getEscortTarget(eid) !== undefined) return 'Follows and guards';
+  if (commands.routeOf(eid)?.type === 'patrol') return 'On patrol';
+  return combatSystem.isAttackMove(eid) ? 'Attacks on the way' : '';
+}
+
+function seconds(ctx: GameContext, end: { until: number } | undefined): string {
+  return `${Math.max(1, Math.ceil(((end?.until ?? 0) - ctx.game.getTickCount()) / 25))} s`;
+}

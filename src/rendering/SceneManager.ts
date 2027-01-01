@@ -2,437 +2,367 @@ import * as THREE from 'three';
 import type { RenderSystem } from '../core/Game';
 import type { MapLighting } from '../config/MapLoader';
 import type { PIPRenderer } from './PIPRenderer';
+import { pause } from '../utils/Later';
+import type { OriginalModel } from './original/OriginalModel';
+import { setShelfRenderer } from './original/Shelf';
+import { Quality } from './Quality';
+import { Stage } from './Stage';
+import { setMapLight, surroundings } from './Surroundings';
 
+const TWO_PI = Math.PI * 2;
+/** Radians above the horizon, far away and close by. */
+const PITCH_FAR = THREE.MathUtils.degToRad(52);
+const PITCH_NEAR = THREE.MathUtils.degToRad(38);
+const MIN_DISTANCE = 22;
+const MAX_DISTANCE = 120;
+/** The original's zoom factor 1.0 */
+const START_DISTANCE = 66;
+/** Buildings have their door towards -z: seen from there. */
+const START_ROTATION = Math.PI;
+/** World units over the ground within which things throw their shadow into the picture. */
+const TALLEST = 14;
+
+/** The nearer, the lower it looks. */
+export function placeCamera(camera: THREE.Camera, target: THREE.Vector3, distance: number, rotation: number): void {
+  const pitch = THREE.MathUtils.lerp(PITCH_NEAR, PITCH_FAR, THREE.MathUtils.smoothstep(distance, MIN_DISTANCE, START_DISTANCE));
+  camera.position.set(Math.sin(rotation) * Math.cos(pitch), Math.sin(pitch), Math.cos(rotation) * Math.cos(pitch)).multiplyScalar(distance).add(target);
+  camera.lookAt(target);
+  camera.updateMatrixWorld();
+}
+
+/** The camera, the picture of the battlefield, and the shadow that the sun throws. */
 export class SceneManager implements RenderSystem {
-  readonly scene: THREE.Scene;
+  static readonly state = ['cameraTarget', 'distance', 'rotation'];
+
+  readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
   readonly renderer: THREE.WebGLRenderer;
   readonly canvas: HTMLCanvasElement;
+  readonly stage = new Stage();
 
-  // Camera rig: orbit-style for RTS
-  readonly cameraTarget = new THREE.Vector3(55, 0, 55); // Start at player base area
-  private cameraDistance = 50;
-  private cameraAngle = Math.PI * 0.44; // ~79 degrees from horizontal - nearly top-down RTS
-  private cameraRotation = 0; // Y rotation
-
-  // Zoom limits
-  private readonly MIN_ZOOM = 20;
-  private readonly MAX_ZOOM = 200;
-
-  // Smooth pan target for animated camera movements
+  /** The point on the ground in the middle of the picture. */
+  readonly cameraTarget = new THREE.Vector3(55, 0, 55);
+  private distance = START_DISTANCE;
+  private rotation = START_ROTATION;
   private panTarget: THREE.Vector3 | null = null;
-  private panSpeed = 0.12; // Lerp factor per frame
+  /** On its way back to north up */
+  private isTurningBack = false;
+  private shakeStrength = 0;
+  /** Right and lower end of the free picture, -1 to 1. */
+  private readonly free = new THREE.Vector2(1, 1);
+  private groundHeight: (x: number, z: number) => number = () => 0;
+  private mapWidth = 256;
+  private mapDepth = 256;
 
-  // Raycaster for picking
   readonly raycaster = new THREE.Raycaster();
-  readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private pip: PIPRenderer | null = null;
+  private readonly ownsRenderer: boolean;
+  private lastTime = performance.now();
+  private readonly beforeFrame: ((alpha: number, seconds: number) => void)[] = [];
 
-  // Sand particle system
-  private sandParticles: THREE.Points | null = null;
-  private sandParticlePositions: Float32Array | null = null;
-
-  // PIP (Picture-in-Picture) camera renderer
-  private pipRenderer: PIPRenderer | null = null;
-
-  // Sun light for shadow tracking
-  private sunLight: THREE.DirectionalLight | null = null;
-  private ambientLight: THREE.AmbientLight | null = null;
-  private hemiLight: THREE.HemisphereLight | null = null;
-
-  // Per-map base lighting colors (set from test.lit, modulated by day/night)
-  private baseSunColor = new THREE.Color(0xffeedd);
-  private baseSunIntensity = 1.2;
-  private baseAmbientColor = new THREE.Color(0xffe4b5);
-  private baseAmbientIntensity = 0.4;
-  private baseHemiSkyColor = new THREE.Color(0x87CEEB);
-  private baseHemiGroundColor = new THREE.Color(0xC2B280);
-  private baseHemiIntensity = 0.3;
-
-  // Map bounds for camera clamping (world units)
-  private mapBoundsX = 128 * 2;
-  private mapBoundsZ = 128 * 2;
-
-  // Whether this instance created the renderer (vs receiving an external one)
-  private ownsRenderer: boolean;
+  private readonly shadowCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  private shadowTarget: THREE.WebGLRenderTarget | null = null;
+  private shadowSize = 0;
+  /** How fine the picture is; for the options: quality.set('auto' | 'best' | 'fast'). */
+  readonly quality: Quality;
 
   constructor(existingRenderer?: THREE.WebGLRenderer) {
     this.canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+    this.camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 2, 600);
+    this.ownsRenderer = !existingRenderer;
+    this.renderer = existingRenderer ?? new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.shadowMap.enabled = false;
+    this.renderer.debug.checkShaderErrors = process.env.NODE_ENV !== 'production';
+    setShelfRenderer(this.renderer);
+    this.scene.background = new THREE.Color(0x000000);
+    this.scene.add(this.stage.root);
+    // For the few things that are not drawn from the original's files
+    this.scene.add(new THREE.AmbientLight(0xffffff, 2));
 
-    this.scene = new THREE.Scene();
-
-    // Desert sky gradient
-    const skyCanvas = document.createElement('canvas');
-    skyCanvas.width = 2;
-    skyCanvas.height = 256;
-    const ctx = skyCanvas.getContext('2d')!;
-    const grad = ctx.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0, '#1a1a3a');    // Zenith: dark blue
-    grad.addColorStop(0.4, '#3a2a1a');  // Mid: warm brown
-    grad.addColorStop(0.7, '#c08040');  // Horizon: orange haze
-    grad.addColorStop(1.0, '#e0a050');  // Below horizon: sandy glow
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 2, 256);
-    const skyTex = new THREE.CanvasTexture(skyCanvas);
-    skyTex.mapping = THREE.EquirectangularReflectionMapping;
-    this.scene.background = skyTex;
-
-    // Distance fog for heat haze effect
-    this.scene.fog = new THREE.FogExp2(0xc09050, 0.007);
-
-    // Perspective camera with slight ortho feel (narrow FOV)
-    this.camera = new THREE.PerspectiveCamera(
-      50, // Wider FOV to see more terrain
-      window.innerWidth / window.innerHeight,
-      1,
-      2000
-    );
-
-    if (existingRenderer) {
-      this.renderer = existingRenderer;
-      this.ownsRenderer = false;
-    } else {
-      this.ownsRenderer = true;
-      this.renderer = new THREE.WebGLRenderer({
-        canvas: this.canvas,
-        antialias: true,
-        powerPreference: 'high-performance',
-      });
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-      this.renderer.setSize(window.innerWidth, window.innerHeight);
-    }
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-
-    // Lighting - desert sun
-    this.ambientLight = new THREE.AmbientLight(0xffe4b5, 0.4);
-    this.scene.add(this.ambientLight);
-
-    this.sunLight = new THREE.DirectionalLight(0xffeedd, 1.2);
-    this.sunLight.position.set(100, 150, 80);
-    this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
-    this.sunLight.shadow.camera.left = -120;
-    this.sunLight.shadow.camera.right = 120;
-    this.sunLight.shadow.camera.top = 120;
-    this.sunLight.shadow.camera.bottom = -120;
-    this.sunLight.shadow.camera.near = 1;
-    this.sunLight.shadow.camera.far = 500;
-    this.scene.add(this.sunLight);
-
-    // Hemisphere light for ambient sky/ground color
-    this.hemiLight = new THREE.HemisphereLight(0x87CEEB, 0xC2B280, 0.3);
-    this.scene.add(this.hemiLight);
-
-    // Drifting sand particles
-    this.createSandParticles();
+    this.quality = new Quality((pixelRatio, shadowSize) => {
+      this.renderer.setPixelRatio(pixelRatio);
+      this.setShadowSize(shadowSize);
+    });
 
     this.updateCameraPosition();
-
     window.addEventListener('resize', this.onResize);
   }
 
-  private createSandParticles(): void {
-    const count = 1500;
-    const positions = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) {
-      positions[i * 3] = Math.random() * 300 - 50;
-      positions[i * 3 + 1] = Math.random() * 15 + 0.5;
-      positions[i * 3 + 2] = Math.random() * 300 - 50;
-    }
-    this.sandParticlePositions = positions;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const mat = new THREE.PointsMaterial({
-      color: 0xd4b06a,
-      size: 0.3,
-      transparent: true,
-      opacity: 0.55,
-      depthWrite: false,
-    });
-    this.sandParticles = new THREE.Points(geo, mat);
-    this.scene.add(this.sandParticles);
+  private setShadowSize(size: number): void {
+    if (size === this.shadowSize) return;
+    this.shadowSize = size;
+    this.shadowTarget?.dispose();
+    const depth = new THREE.DepthTexture(size, size, THREE.UnsignedIntType);
+    depth.compareFunction = THREE.LessEqualCompare;
+    depth.magFilter = depth.minFilter = THREE.LinearFilter;
+    this.shadowTarget = new THREE.WebGLRenderTarget(size, size, { depthTexture: depth });
+    surroundings.shadowMap.value = depth;
   }
 
-  /** Attach a PIP renderer to be rendered after the main scene each frame. */
-  setPIPRenderer(pip: PIPRenderer): void {
-    this.pipRenderer = pip;
+  /** The middle of the picture is the middle of what the controls leave free. */
+  fitFreePicture(): void {
+    const { innerWidth: width, innerHeight: height } = window;
+    const right = document.getElementById('hud')?.getBoundingClientRect();
+    const below = document.getElementById('sidebar')?.getBoundingClientRect();
+    const isColumn = !!right && right.width > 0 && right.width < width * 0.45;
+    const x = isColumn ? (width - right.left) / 2 : 0;
+    const y = !isColumn && below && below.height > 0 && below.top > height * 0.4 ? (height - below.top) / 2 : 0;
+    this.camera.aspect = width / height;
+    this.camera.setViewOffset(width, height, x, y, width, height);
+    this.free.set(1 - 2 * x / (width / 2), 1 - 2 * y / (height / 2));
   }
 
-  /** Get the attached PIP renderer (if any). */
-  getPIPRenderer(): PIPRenderer | null {
-    return this.pipRenderer;
+  /** Radians between the view and north up */
+  offNorth(): number {
+    const turn = this.rotation - START_ROTATION, off = turn > Math.PI ? turn - TWO_PI : turn;
+    return Math.abs(off) < 1e-6 ? 0 : off;
   }
 
-  init(): void {
-    // Already set up in constructor
+  /** Turns the view until north is up again. */
+  turnBack(): void { this.isTurningBack = this.offNorth() !== 0; }
+
+  /** Usual height and direction */
+  straighten(): void {
+    this.setZoom(START_DISTANCE);
+    this.setRotation(START_ROTATION);
   }
 
-  render(_alpha: number): void {
-    // Smooth camera pan animation
-    if (this.panTarget) {
-      this.cameraTarget.lerp(this.panTarget, this.panSpeed);
-      const dist = this.cameraTarget.distanceTo(this.panTarget);
-      if (dist < 0.5) {
-        this.cameraTarget.copy(this.panTarget);
-        this.panTarget = null;
-      }
+  /** Puts this part of the ground into the free picture, as large as it fits. */
+  showArea(area: THREE.Box3): void {
+    this.fitFreePicture();
+    this.panTarget = null;
+    area.getCenter(this.cameraTarget);
+    const point = new THREE.Vector3();
+    const { min, max } = area;
+    const isInside = (): boolean => [min.x, max.x].every(x => [min.y, max.y].every(y => [min.z, max.z].every(z => {
+      point.set(x, y, z).project(this.camera);
+      return point.x > -1 && point.x < this.free.x && point.y < 0.95 && point.y > -this.free.y;
+    })));
+    for (this.distance = START_DISTANCE; this.distance < MAX_DISTANCE; this.distance += 3) {
       this.updateCameraPosition();
+      if (isInside()) break;
     }
+    this.updateCameraPosition();
+  }
 
-    // Animate sand particles - drift with wind
-    if (this.sandParticlePositions) {
-      const pos = this.sandParticlePositions;
-      for (let i = 0; i < pos.length; i += 3) {
-        pos[i] += 0.08;      // Wind X
-        pos[i + 2] += 0.03;  // Wind Z
-        pos[i + 1] += (Math.random() - 0.5) * 0.04; // Flutter
-        // Wrap around camera vicinity (both directions)
-        if (pos[i] > this.cameraTarget.x + 150) pos[i] = this.cameraTarget.x - 150;
-        if (pos[i] < this.cameraTarget.x - 150) pos[i] = this.cameraTarget.x + 150;
-        if (pos[i + 2] > this.cameraTarget.z + 150) pos[i + 2] = this.cameraTarget.z - 150;
-        if (pos[i + 2] < this.cameraTarget.z - 150) pos[i + 2] = this.cameraTarget.z + 150;
-        pos[i + 1] = Math.max(0.3, Math.min(15, pos[i + 1]));
-      }
-      this.sandParticles!.geometry.attributes.position.needsUpdate = true;
+  init(): void {}
+
+  setPIPRenderer(pip: PIPRenderer): void {
+    this.pip = pip;
+    pip.setGround((x, z) => this.groundHeight(x, z));
+  }
+  getPIPRenderer(): PIPRenderer | null { return this.pip; }
+
+  /** Called before each picture. alpha is how far the time is between two ticks of the game. */
+  onFrame(update: (alpha: number, seconds: number) => void): void { this.beforeFrame.push(update); }
+
+  /** The ground, so that the camera and the mouse follow hills. */
+  setGround(height: (x: number, z: number) => number): void { this.groundHeight = height; }
+
+  render(alpha: number, _seconds = 0, _gameSeconds = 0, busy = 0): void {
+    const now = performance.now();
+    this.quality.frame((now - this.lastTime) / 1000, busy);
+    const seconds = Math.min(0.1, (now - this.lastTime) / 1000);
+    this.lastTime = now;
+
+    if (this.isTurningBack) {
+      const rest = this.offNorth() * Math.exp(-10 * seconds);
+      this.isTurningBack = Math.abs(rest) >= 0.01;
+      this.setRotation(START_ROTATION + (this.isTurningBack ? rest : 0));
     }
-
-    // Move shadow-casting sun to follow camera so shadows stay sharp
-    if (this.sunLight) {
-      const ct = this.cameraTarget;
-      this.sunLight.position.set(ct.x + 100, 150, ct.z + 80);
-      this.sunLight.target.position.copy(ct);
-      this.sunLight.target.updateMatrixWorld();
+    if (this.panTarget) {
+      this.cameraTarget.x += (this.panTarget.x - this.cameraTarget.x) * (1 - Math.exp(-8 * seconds));
+      this.cameraTarget.z += (this.panTarget.z - this.cameraTarget.z) * (1 - Math.exp(-8 * seconds));
+      if (Math.hypot(this.panTarget.x - this.cameraTarget.x, this.panTarget.z - this.cameraTarget.z) < 0.3) this.panTarget = null;
     }
+    const ground = Math.max(0, this.groundHeight(this.cameraTarget.x, this.cameraTarget.z));
+    this.cameraTarget.y += (ground - this.cameraTarget.y) * (1 - Math.exp(-4 * seconds));
+    this.updateCameraPosition();
+    if (this.shakeStrength > 0.01) {
+      const s = this.shakeStrength;
+      this.camera.position.add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(s));
+      this.shakeStrength *= Math.exp(-5 * seconds);
+    }
+    this.camera.updateMatrixWorld();
 
+    for (const update of this.beforeFrame) update(alpha, seconds);
+    this.stage.prepare(this.pip?.visible ? null : this.camera);
+    this.drawShadows();
+    this.renderer.setRenderTarget(null);
     this.renderer.render(this.scene, this.camera);
+    this.pip?.render(this.renderer, this.scene);
+  }
 
-    // Render PIP viewport on top if active
-    if (this.pipRenderer) {
-      this.pipRenderer.render(this.renderer, this.scene);
+  private drawShadows(): void {
+    // The part of the ground in the picture, as the sun sees it
+    const sun = surroundings.sunDirection.value;
+    const camera = this.shadowCamera;
+    camera.position.copy(sun).multiplyScalar(300).add(this.cameraTarget);
+    camera.lookAt(this.cameraTarget);
+    // The direction only: places are measured from the world's origin, so that the texels stay still while the camera moves.
+    camera.position.copy(sun).multiplyScalar(300);
+    camera.updateMatrixWorld();
+    const box = new THREE.Box3();
+    const point = new THREE.Vector3();
+    for (const [x, y] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const way = point.set(x, y, 0.5).unproject(this.camera).sub(this.camera.position).normalize().clone();
+      for (const height of [this.cameraTarget.y - 2, this.cameraTarget.y + 6]) {
+        const far = way.y < -0.05 ? (this.camera.position.y - height) / -way.y : 260;
+        point.copy(way).multiplyScalar(Math.min(far, 260)).add(this.camera.position).applyMatrix4(camera.matrixWorldInverse);
+        box.expandByPoint(point);
+      }
+    }
+    const size = Math.ceil(Math.max(box.max.x - box.min.x, box.max.y - box.min.y) / 8) * 8;
+    const texel = size / this.shadowSize;
+    const x = Math.round((box.min.x + box.max.x) / 2 / texel) * texel, y = Math.round((box.min.y + box.max.y) / 2 / texel) * texel;
+    camera.left = x - size / 2;
+    camera.right = x + size / 2;
+    camera.bottom = y - size / 2;
+    camera.top = y + size / 2;
+    camera.near = -box.max.z - TALLEST / Math.max(0.2, sun.y) - 20;
+    camera.far = -box.min.z + 20;
+    camera.updateProjectionMatrix();
+    surroundings.shadowMatrix.value.makeTranslation(0.5, 0.5, 0.5).scale(new THREE.Vector3(0.5, 0.5, 0.5))
+      .multiply(camera.projectionMatrix).multiply(camera.matrixWorldInverse);
+
+    this.renderer.setRenderTarget(this.shadowTarget);
+    this.renderer.clear();
+    this.renderer.render(this.stage.shadows, camera);
+  }
+
+  /** Translates all shaders and draws the first picture, while the loading picture stands. */
+  async warmUp(): Promise<void> {
+    const { samples, shadowSamples } = this.stage.addSamples();
+    this.renderer.setRenderTarget(this.shadowTarget);
+    const shadows = this.renderer.compileAsync(this.stage.shadows, this.shadowCamera);
+    this.renderer.setRenderTarget(null);
+    await Promise.all([shadows, this.renderer.compileAsync(this.scene, this.camera)]);
+    this.render(1);
+    // The browser finishes a shader only when it is used: so once with all that is hidden now, smoke and tracks and samples
+    const hidden: THREE.Object3D[] = [];
+    this.scene.traverse(thing => { if (!thing.visible) { thing.visible = true; hidden.push(thing); } });
+    const size = this.renderer.getViewport(new THREE.Vector4());
+    this.renderer.setViewport(0, 0, 1, 1);
+    this.renderer.render(this.scene, this.camera);
+    this.renderer.setViewport(size);
+    for (const thing of hidden) thing.visible = false;
+    samples.visible = shadowSamples.visible = false;
+  }
+
+  /** Makes a model ready for its first figure, in pauses between pictures, so that the game does not halt then. */
+  async prepareModel(model: OriginalModel): Promise<void> {
+    this.stage.prepareModel(model);
+    for (const texture of [() => model.pictures.value, () => model.movement, () => model.shapes]) {
+      await pause();
+      // Asked for after the pause: the common array may have got more room in it
+      const now = texture();
+      if (now) this.renderer.initTexture(now);
     }
   }
 
-  /** Set map bounds for camera clamping (in world units) */
-  setMapBounds(worldW: number, worldH: number): void {
-    this.mapBoundsX = worldW;
-    this.mapBoundsZ = worldH;
-    // Propagate to PIP camera
-    if (this.pipRenderer) {
-      this.pipRenderer.setMapBounds(worldW, worldH);
-    }
+  setMapBounds(width: number, depth: number): void {
+    this.mapWidth = width;
+    this.mapDepth = depth;
+    this.pip?.setMapBounds(width, depth);
   }
 
-  /** Set per-map lighting colors from test.lit data */
-  setMapLighting(lighting: MapLighting): void {
-    const toColor = (rgb: [number, number, number]) =>
-      new THREE.Color(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255);
+  setMapLighting(lighting: MapLighting): void { setMapLight(lighting); }
 
-    this.baseSunColor = toColor(lighting.sunColor);
-    this.baseAmbientColor = toColor(lighting.ambientColor);
-    this.baseHemiGroundColor = toColor(lighting.groundColor);
-
-    if (lighting.skyColor) {
-      this.baseHemiSkyColor = toColor(lighting.skyColor);
-    }
-
-    // Use first intensity value as sun multiplier
-    const intensityMul = lighting.intensity[0] ?? 1.0;
-    this.baseSunIntensity = 1.2 * intensityMul;
-    this.baseAmbientIntensity = 0.4 * intensityMul;
-    this.baseHemiIntensity = 0.3 * intensityMul;
-
-    // Apply immediately
-    if (this.sunLight) {
-      this.sunLight.color.copy(this.baseSunColor);
-      this.sunLight.intensity = this.baseSunIntensity;
-    }
-    if (this.ambientLight) {
-      this.ambientLight.color.copy(this.baseAmbientColor);
-      this.ambientLight.intensity = this.baseAmbientIntensity;
-    }
-    if (this.hemiLight) {
-      this.hemiLight.color.copy(this.baseHemiSkyColor);
-      this.hemiLight.groundColor.copy(this.baseHemiGroundColor);
-      this.hemiLight.intensity = this.baseHemiIntensity;
-    }
-
-    // Update fog to match ambient tone
-    const fogColor = this.baseAmbientColor.clone().lerp(this.baseSunColor, 0.3);
-    this.scene.fog = new THREE.FogExp2(fogColor.getHex(), 0.007);
+  private clampToMap(x: number, z: number): [number, number] {
+    return [THREE.MathUtils.clamp(x, 0, this.mapWidth), THREE.MathUtils.clamp(z, 0, this.mapDepth)];
   }
 
-  /** Smoothly pan the camera to a world position (clamped to map bounds) */
   panTo(x: number, z: number): void {
-    const cx = Math.max(-20, Math.min(this.mapBoundsX + 20, x));
-    const cz = Math.max(-20, Math.min(this.mapBoundsZ + 20, z));
+    const [cx, cz] = this.clampToMap(x, z);
     this.panTarget = new THREE.Vector3(cx, 0, cz);
   }
 
-  /** Get current camera target position */
   getCameraTarget(): { x: number; z: number } {
     return { x: this.cameraTarget.x, z: this.cameraTarget.z };
   }
 
-  /** Instantly snap camera (cancels any smooth pan) */
   snapTo(x: number, z: number): void {
     this.panTarget = null;
-    this.cameraTarget.set(x, 0, z);
+    this.cameraTarget.set(x, Math.max(0, this.groundHeight(x, z)), z);
     this.updateCameraPosition();
   }
 
-  // Camera controls
+  /** Moves the view as seen on the screen: dx to the right, dz towards the viewer. */
   panCamera(dx: number, dz: number): void {
-    // Pan relative to camera rotation
-    const cos = Math.cos(this.cameraRotation);
-    const sin = Math.sin(this.cameraRotation);
-    this.cameraTarget.x += dx * cos - dz * sin;
-    this.cameraTarget.z += dx * sin + dz * cos;
+    const cos = Math.cos(this.rotation), sin = Math.sin(this.rotation);
+    this.moveCamera(dx * cos + dz * sin, dz * cos - dx * sin);
+  }
 
-    // Clamp to map bounds (with some padding)
-    this.cameraTarget.x = Math.max(-20, Math.min(this.mapBoundsX + 20, this.cameraTarget.x));
-    this.cameraTarget.z = Math.max(-20, Math.min(this.mapBoundsZ + 20, this.cameraTarget.z));
-
+  /** Moves the view by a distance in the world. */
+  moveCamera(dx: number, dz: number): void {
+    this.panTarget = null;
+    [this.cameraTarget.x, this.cameraTarget.z] = this.clampToMap(this.cameraTarget.x + dx, this.cameraTarget.z + dz);
     this.updateCameraPosition();
   }
 
-  zoom(delta: number): void {
-    this.cameraDistance = Math.max(
-      this.MIN_ZOOM,
-      Math.min(this.MAX_ZOOM, this.cameraDistance + delta)
-    );
+  zoom(delta: number): void { this.setZoom(this.distance + delta); }
+  getZoom(): number { return this.distance; }
+  setZoom(distance: number): void {
+    this.distance = THREE.MathUtils.clamp(distance, MIN_DISTANCE, MAX_DISTANCE);
     this.updateCameraPosition();
   }
 
   rotateCamera(delta: number): void {
-    const TWO_PI = Math.PI * 2;
-    this.cameraRotation = ((this.cameraRotation + delta) % TWO_PI + TWO_PI) % TWO_PI;
-    this.updateCameraPosition();
+    this.isTurningBack = false;
+    this.setRotation(this.rotation + delta);
   }
-
-  getCameraRotation(): number {
-    return this.cameraRotation;
-  }
-
-  getZoom(): number {
-    return this.cameraDistance;
-  }
-
-  setZoom(zoom: number): void {
-    this.cameraDistance = Math.max(this.MIN_ZOOM, Math.min(this.MAX_ZOOM, zoom));
-    this.updateCameraPosition();
-  }
-
+  getCameraRotation(): number { return this.rotation; }
   setRotation(rotation: number): void {
-    const TWO_PI = Math.PI * 2;
-    this.cameraRotation = ((rotation % TWO_PI) + TWO_PI) % TWO_PI;
+    this.rotation = ((rotation % TWO_PI) + TWO_PI) % TWO_PI;
     this.updateCameraPosition();
   }
 
-  isPanning(): boolean {
-    return this.panTarget !== null;
-  }
+  isPanning(): boolean { return this.panTarget !== null; }
 
+  /** The point on the ground under a point of the screen. */
   screenToWorld(screenX: number, screenY: number): THREE.Vector3 | null {
-    const ndc = new THREE.Vector2(
-      (screenX / window.innerWidth) * 2 - 1,
-      -(screenY / window.innerHeight) * 2 + 1
-    );
-    this.raycaster.setFromCamera(ndc, this.camera);
-    const hit = new THREE.Vector3();
-    const result = this.raycaster.ray.intersectPlane(this.groundPlane, hit);
-    return result;
+    this.aim(screenX, screenY);
+    const { origin, direction } = this.raycaster.ray;
+    if (direction.y > -0.02) return null;
+    // Down the ray in steps of half a tile until it is under the ground, then the middle between the last two again and again
+    const at = new THREE.Vector3();
+    const over = (far: number): boolean => {
+      at.copy(direction).multiplyScalar(far).add(origin);
+      return at.y > this.groundHeight(at.x, at.z);
+    };
+    let near = Math.max(0, (origin.y - 40) / -direction.y), far = near;
+    const end = (origin.y + 10) / -direction.y;
+    while (far < end && over(far)) { near = far; far += 1; }
+    for (let i = 0; i < 8; i++) {
+      const middle = (near + far) / 2;
+      if (over(middle)) near = middle; else far = middle;
+    }
+    return at.copy(direction).multiplyScalar(far).add(origin);
   }
 
-  // Camera shake
-  private shakeIntensity = 0;
-  private shakeDecay = 0.92;
-
-  /** Trigger camera shake (intensity 0-1, decays over time) */
-  shake(intensity: number): void {
-    this.shakeIntensity = Math.max(this.shakeIntensity, intensity);
+  /** Points the raycaster through a point of the screen. */
+  aim(screenX: number, screenY: number): THREE.Ray {
+    this.raycaster.setFromCamera(new THREE.Vector2((screenX / window.innerWidth) * 2 - 1, 1 - (screenY / window.innerHeight) * 2), this.camera);
+    return this.raycaster.ray;
   }
+
+  shake(strength: number): void { this.shakeStrength = Math.max(this.shakeStrength, strength); }
 
   updateCameraPosition(): void {
-    const offset = new THREE.Vector3(
-      Math.sin(this.cameraRotation) * Math.cos(this.cameraAngle) * this.cameraDistance,
-      Math.sin(this.cameraAngle) * this.cameraDistance,
-      Math.cos(this.cameraRotation) * Math.cos(this.cameraAngle) * this.cameraDistance
-    );
-    this.camera.position.copy(this.cameraTarget).add(offset);
-
-    // Apply shake
-    if (this.shakeIntensity > 0.01) {
-      const s = this.shakeIntensity * 0.5;
-      this.camera.position.x += (Math.random() - 0.5) * s;
-      this.camera.position.y += (Math.random() - 0.5) * s;
-      this.camera.position.z += (Math.random() - 0.5) * s;
-      this.shakeIntensity *= this.shakeDecay;
-    } else {
-      this.shakeIntensity = 0;
-    }
-
-    this.camera.lookAt(this.cameraTarget);
+    placeCamera(this.camera, this.cameraTarget, this.distance, this.rotation);
   }
 
   private onResize = (): void => {
-    this.camera.aspect = window.innerWidth / window.innerHeight;
-    this.camera.updateProjectionMatrix();
+    this.fitFreePicture();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
   };
 
-  /**
-   * Subtle ambient lighting shift based on game time.
-   * Full cycle = 15000 ticks (~10 minutes).
-   * Modulates the per-map base colors set by setMapLighting().
-   * Dawn=warm gold, Midday=bright white, Dusk=orange, Night=cool blue-tinted.
-   */
-  updateDayNightCycle(tick: number): void {
-    const CYCLE_LENGTH = 15000;
-    const phase = (tick % CYCLE_LENGTH) / CYCLE_LENGTH; // 0-1
-
-    // Smooth cosine: 1.0 at midday (phase 0.25), -1.0 at midnight (phase 0.75)
-    const sunPhase = Math.cos((phase - 0.25) * Math.PI * 2);
-
-    // Intensity modulation around base values (subtle +-15%)
-    const sunMul = 1.0 + sunPhase * 0.12;
-    const ambMul = 1.0 + sunPhase * 0.15;
-
-    const coolness = Math.max(0, -sunPhase);
-    const dawnDusk = Math.max(0, 1 - Math.abs(sunPhase) * 2.5);
-
-    if (this.sunLight) {
-      this.sunLight.intensity = this.baseSunIntensity * sunMul;
-      // Modulate base sun color with subtle cool/warm shift
-      this.sunLight.color.copy(this.baseSunColor);
-      this.sunLight.color.g *= 1.0 - coolness * 0.08 + dawnDusk * 0.02;
-      this.sunLight.color.b *= 1.0 - coolness * 0.05 - dawnDusk * 0.15;
-    }
-    if (this.ambientLight) {
-      this.ambientLight.intensity = this.baseAmbientIntensity * ambMul;
-      this.ambientLight.color.copy(this.baseAmbientColor);
-      this.ambientLight.color.r *= 1.0 - coolness * 0.05;
-      this.ambientLight.color.g *= 1.0 - coolness * 0.05 + dawnDusk * 0.03;
-      this.ambientLight.color.b *= 1.0 + coolness * 0.1 - dawnDusk * 0.1;
-    }
-    if (this.hemiLight) {
-      this.hemiLight.intensity = this.baseHemiIntensity * (1.0 + sunPhase * 0.15);
-    }
-  }
-
   dispose(): void {
     window.removeEventListener('resize', this.onResize);
-    if (this.sandParticles) {
-      this.scene.remove(this.sandParticles);
-      this.sandParticles.geometry.dispose();
-      (this.sandParticles.material as THREE.PointsMaterial).dispose();
-    }
-    if (this.scene.background instanceof THREE.Texture) {
-      this.scene.background.dispose();
-    }
-    if (this.pipRenderer) {
-      this.pipRenderer.dispose();
-      this.pipRenderer = null;
-    }
+    this.shadowTarget?.dispose();
+    this.pip?.dispose();
+    this.pip = null;
     if (this.ownsRenderer) this.renderer.dispose();
   }
 }

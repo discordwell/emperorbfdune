@@ -1,6 +1,7 @@
 export interface BuildingDef {
   name: string;
   house: string;
+  offered: boolean; // Stands in the build panel; see markOffered
   group: string;
   cost: number;
   buildTime: number;
@@ -26,7 +27,7 @@ export interface BuildingDef {
   // Flags
   wall: boolean; // Single-tile wall segment (drag-to-build, auto-connect)
   refinery: boolean;
-  dockable: boolean; // Units can dock at this building (e.g. starport landing pads)
+  dockable: boolean; // Refinery pad: stands on a refinery's second or third `DeployTile`
   canBeEngineered: boolean;
   disableWithLowPower: boolean;
   upgradable: boolean;
@@ -42,6 +43,7 @@ export interface BuildingDef {
   numInfantryWhenGone: number;
   roofHeight: number;
   unstealthRange: number;
+  getsHeightAdvantage: boolean;
 
   // Popup turret
   popupTurret: boolean; // Rises when enemies in range, drops when idle
@@ -52,6 +54,8 @@ export interface BuildingDef {
 
   // Loss condition exclusions
   excludeFromSkirmishLose: boolean;
+  /** Not for sale on a map without any spice */
+  disableIfNoSpiceOnMap: boolean;
   excludeFromCampaignLose: boolean;
 
   // Statistics
@@ -67,6 +71,7 @@ export function createDefaultBuildingDef(name: string): BuildingDef {
   return {
     name,
     house: '',
+    offered: true,
     group: '',
     cost: 0,
     buildTime: 0,
@@ -89,7 +94,7 @@ export function createDefaultBuildingDef(name: string): BuildingDef {
     wall: false,
     refinery: false,
     dockable: false,
-    canBeEngineered: true,
+    canBeEngineered: false,
     disableWithLowPower: false,
     upgradable: false,
     upgradeCost: 0,
@@ -100,10 +105,12 @@ export function createDefaultBuildingDef(name: string): BuildingDef {
     numInfantryWhenGone: 0,
     roofHeight: 80,
     unstealthRange: 0,
+    getsHeightAdvantage: true,
     popupTurret: false,
     outpost: false,
     hideOnRadar: false,
     excludeFromSkirmishLose: false,
+    disableIfNoSpiceOnMap: false,
     excludeFromCampaignLose: false,
     countsForStats: true,
     aiResource: false,

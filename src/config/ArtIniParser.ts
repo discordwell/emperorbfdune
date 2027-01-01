@@ -1,3 +1,5 @@
+import type { GameRules } from './RulesParser';
+
 export interface ArtEntry {
   icon: string;
   iconGrey: string;
@@ -50,4 +52,17 @@ export function parseArtIni(text: string): Map<string, ArtEntry> {
   }
 
   return entries;
+}
+
+/**
+ * Whether a type can be built in a match stands only in ArtIni: what the build panel offers has a
+ * SideBarType there. rules.txt gives a price and even a construction yard to scenery and to the
+ * buildings of missions as well (IXWindtrap, IXRefinery, IMMonument, GUbubble, IMGeneral). What nothing makes is not for
+ * sale either: a Construction Yard comes out of an MCV.
+ */
+export function markOffered(rules: GameRules, art: Map<string, ArtEntry>): void {
+  const offered = new Set([...art].filter(([, entry]) => entry.sideBarType !== '').map(([name]) => name.toLowerCase()));
+  for (const defs of [rules.units, rules.buildings]) {
+    for (const [name, def] of defs) def.offered = offered.has(name.toLowerCase()) && def.primaryBuilding !== '';
+  }
 }

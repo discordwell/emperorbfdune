@@ -15,9 +15,11 @@ Requires: xanlib (pip install xanlib), Pillow
 """
 
 import json
+import re
 import struct
 import sys
 import os
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from PIL import Image
 import io
@@ -39,12 +41,8 @@ OUTPUT_DIR = Path("assets/maps/terrain")
 
 def parse_map_id(dirname: str) -> str | None:
     """Extract map ID (e.g. 'T5', 'M29') from directory name like '#T5 JF The Cauldron S LOD2'."""
-    if not dirname.startswith('#'):
-        return None
-    parts = dirname[1:].split()
-    if not parts:
-        return None
-    return parts[0]
+    match = re.match(r'#([A-Z]\d+)', dirname)
+    return match.group(1) if match else None
 
 
 def find_map_dir(map_id: str) -> Path | None:
@@ -73,7 +71,7 @@ def clean_texture_name(name: str) -> str:
 
 def load_png_as_bytes(name: str) -> bytes | None:
     """Load a PNG texture by TGA name, returning raw PNG bytes."""
-    stem = Path(clean_texture_name(name)).stem
+    stem = Path(clean_texture_name(name)).stem.replace('%', '_pct_')
     png_path = TEXTURES_DIR / f"{stem}.png"
     if not png_path.exists():
         # Try case-insensitive
@@ -180,7 +178,8 @@ def convert_terrain(map_id: str) -> bool:
                 v = node.vertices[vi]
                 # Get UV coords
                 u = face.uv_coords[j][0] if j < len(face.uv_coords) else 0.0
-                uv_v = 1.0 - (face.uv_coords[j][1] if j < len(face.uv_coords) else 0.0)
+                # Down from the upper edge of the picture, in Direct3D as in glTF
+                uv_v = face.uv_coords[j][1] if j < len(face.uv_coords) else 0.0
 
                 # Coordinate transform: XBF -> web
                 web_x = v.position.x * SCALE
@@ -419,6 +418,14 @@ def convert_terrain(map_id: str) -> bool:
     return True
 
 
+def convert_or_report(map_id: str) -> bool:
+    try:
+        return bool(convert_terrain(map_id))
+    except Exception as e:
+        print(f"  FAIL: {map_id}: {e}")
+        return False
+
+
 def main():
     if len(sys.argv) < 2:
         print("Usage:")
@@ -437,17 +444,9 @@ def main():
     if sys.argv[1] == '--all':
         maps = list_maps()
         print(f"Converting {len(maps)} terrain meshes...")
-        success = 0
-        failed = 0
-        for mid, name in maps:
-            try:
-                if convert_terrain(mid):
-                    success += 1
-                else:
-                    failed += 1
-            except Exception as e:
-                print(f"  FAIL: {mid}: {e}")
-                failed += 1
+        with ProcessPoolExecutor() as pool:
+            success = sum(pool.map(convert_or_report, [mid for mid, _ in maps]))
+        failed = len(maps) - success
         print(f"\nDone! {success} converted, {failed} failed")
         sys.exit(0 if failed == 0 else 1)
 

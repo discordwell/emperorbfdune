@@ -1,267 +1,264 @@
-// File: ORP3D11FR.tok
-// Size: 3629 bytes, segments: 478, vars: 54
-
-int (v0)
-int (v1)
-int (v2)
-int (v3)
-int (v4)
-int (v5)
-int (v6)
-int (v7)
-int (v8)
-int (v9)
-int (v10)
-int (v11)
-int (v12)
-int (v13)
-int (v14)
-int (v15)
-int (v16)
-int (v17)
-int (v18)
-obj (v19)
-obj (v20)
-obj (v21)
-obj (v22)
-obj (v23)
-pos (v24)
-pos (v25)
-pos (v26)
-int (v27)
-if (ModelTick () == 0)
-  int_0 = CreateSide ()
-  int_1 = CreateSide ()
-  int_2 = GetPlayerSide ()
-  pos_24 = GetNeutralEntrancePoint ()
-  pos_25 = GetUnusedBasePoint ()
-  SetSideColor (int_0, 3)
-  NewObject (int_2, "ATRefinery", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_2, "ATFactory", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_2, "ATFactory", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_2, "ATFactoryFrigate", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_2, "ATWall", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_2, "FRCamp", GetEntrancePoint (GetPlayerSide ()))
-  obj_21 = NewObject (int_1, "ORSaboteur", pos_25)
-  SetVeterancy (obj_21, 3)
-  obj_21 = NewObject (int_1, "ORSaboteur", pos_25)
-  SetVeterancy (obj_21, 3)
-  obj_21 = NewObject (int_1, "ORSaboteur", pos_25)
-  SetVeterancy (obj_21, 3)
-  obj_21 = NewObject (int_1, "ORSaboteur", pos_25)
-  SetVeterancy (obj_21, 3)
-  obj_21 = NewObject (int_1, "ORSaboteur", pos_25)
-  SetVeterancy (obj_21, 3)
-  obj_21 = NewObject (int_1, "ORSaboteur", pos_25)
-  SetVeterancy (obj_21, 3)
-  obj_21 = NewObject (int_1, "ORSaboteur", pos_25)
-  SetVeterancy (obj_21, 3)
-  obj_21 = NewObject (int_1, "ORSaboteur", pos_25)
-  SetVeterancy (obj_21, 3)
-  obj_21 = NewObject (int_1, "ORSaboteur", pos_25)
-  SetVeterancy (obj_21, 3)
-  obj_21 = NewObject (int_1, "ORSaboteur", pos_25)
-  SetVeterancy (obj_21, 3)
-  obj_21 = NewObject (int_1, "ORSaboteur", pos_25)
-  SetVeterancy (obj_21, 3)
-  obj_21 = NewObject (int_1, "ORSaboteur", pos_25)
-  SetVeterancy (obj_21, 3)
-  obj_21 = NewObject (int_1, "ORSaboteur", pos_25)
-  SetVeterancy (obj_21, 3)
-  obj_21 = NewObject (int_1, "ORSaboteur", pos_25)
-  SetVeterancy (obj_21, 3)
-  obj_21 = NewObject (int_1, "ORSaboteur", pos_25)
-  SetVeterancy (obj_21, 3)
-  obj_21 = NewObject (int_1, "ORSaboteur", pos_25)
-  SetVeterancy (obj_21, 3)
-  NewObject (int_1, "IMGeneral", pos_25)
-  NewObject (int_1, "IMGeneral", pos_25)
-  NewObject (int_1, "IMGeneral", pos_25)
-  NewObject (int_1, "IMGeneral", pos_25)
-  obj_19 = NewObject (int_1, "TLFleshVat", pos_25)
-  obj_20 = NewObject (int_1, "TLFleshVat", pos_25)
-  NewObjectOffsetOrientation (int_1, "INSandCrawler", pos_25, 4, Neg (6), 0)
-  NewObjectOffsetOrientation (int_1, "INSandCrawler", pos_25, 4, Neg (2), 0)
-  NewObjectOffsetOrientation (int_1, "INSandCrawler", pos_25, Neg (4), Neg (6), 0)
-  NewObjectOffsetOrientation (int_1, "INSandCrawler", pos_25, Neg (4), Neg (2), 0)
-  NewObjectOffsetOrientation (int_1, "ATADP", pos_25, 0, Neg (6), 0)
-  NewObjectOffsetOrientation (int_1, "ATADP", pos_25, Neg (8), 0, 1)
-  NewObjectOffsetOrientation (int_1, "ATADP", pos_25, 8, 0, 3)
-  AddSideCash (int_1, 8000)
-  SideEnemyTo (int_0, int_1)
-  SideEnemyTo (int_1, int_0)
-  SideEnemyTo (int_2, int_0)
-  SideEnemyTo (int_0, int_2)
-  SideFriendTo (int_1, GetPlayerSide ())
-  SideAIControl (int_0)
-  SideAIControl (int_1)
-  SideAIAggressiveTowards (int_0, int_1)
-  int_3 = 1500
-endif;
-if (ModelTick () == 100)
-endif;
-if (ModelTick () == 180)
-  Message (59)
-endif;
-if (ModelTick () == int_3)
-  int_4 = int_0 int_0 (3)
-  int_18 = TRUE
-  SideAIAggressiveTowards (int_0, int_1)
-  if (int_4 == 0)
-    NewObject (int_0, "IXSlave", pos_24)
-    NewObject (int_0, "IXSlave", pos_24)
-    NewObject (int_0, "IXSlave", pos_24)
-    NewObject (int_0, "IXSlave", pos_24)
-    NewObject (int_0, "IXSlave", pos_24)
-    NewObject (int_0, "IXSlave", pos_24)
-    obj_22 = NewObject (int_0, "IXSlave", pos_24)
-    NewObject (int_0, "IXSlave", pos_24)
-    NewObject (int_0, "IXSlave", pos_24)
-    NewObject (int_0, "CubScout", pos_24)
-    NewObject (int_0, "CubScout", pos_24)
-    NewObject (int_0, "CubScout", pos_24)
-  endif;
-  if (int_4 > 0)
-    NewObject (int_0, "IXSlave", pos_24)
-    NewObject (int_0, "IXSlave", pos_24)
-    NewObject (int_0, "IXSlave", pos_24)
-    NewObject (int_0, "IXSlave", pos_24)
-    obj_23 = NewObject (int_0, "IXSlave", pos_24)
-    NewObject (int_0, "IXSlave", pos_24)
-    NewObject (int_0, "IXSlave", pos_24)
-    NewObject (int_0, "IXSlave", pos_24)
-    NewObject (int_0, "CubScout", pos_24)
-    NewObject (int_0, "CubScout", pos_24)
-    NewObject (int_0, "CubScout", pos_24)
-  endif;
-  int_15 = FALSE
-  RadarAlert (pos_24)
-endif;
-if ((ModelTick () == int_3 + 25) && (int_18 == TRUE))
-  if (int_4 == 0)
-    RemoveShroud (pos_24, 15)
-    RemoveShroud (pos_25, 20)
-    PIPCameraTrackObject (obj_22)
-    Message (60)
-  endif;
-  if (int_4 > 0)
-    PIPCameraTrackObject (obj_23)
-    Message (41)
-  endif;
-endif;
-if ((ModelTick () == int_3 + 105) && (int_18 == TRUE))
-  if (int_4 == 0)
-  endif;
-  if (int_4 > 0)
-  endif;
-endif;
-if ((ModelTick () == int_3 + 300) && (int_18 == TRUE))
-  PIPRelease ()
-  int_3 = PIPRelease () + 2000
-  int_3 = int_0 int_0 (1000) + int_3
-endif;
-if ((int_18 == TRUE) && (SideUnitCount (int_0) > 0))
-  RemoveShroud (GetSidePosition (int_0), 20)
-endif;
-if ((EventSideAttacksSide (int_2, int_1) == TRUE) && (int_7 == FALSE))
-  int_7 = TRUE
-  SideEnemyTo (int_2, int_1)
-  SideEnemyTo (int_1, int_2)
-  Message (61)
-  MissionOutcome (TRUE)
-endif;
-if ((EventSideAttacksSide (GetPlayerSide (), int_0) == TRUE) && (int_8 == FALSE))
-  int_8 = TRUE
-  Message (79)
-  MissionOutcome (TRUE)
-endif;
-if (EventObjectDestroyed (obj_19) == TRUE)
-  int_11 = TRUE
-endif;
-if (EventObjectDestroyed (obj_20) == TRUE)
-  int_12 = TRUE
-endif;
-if ((int_11 == TRUE) && (int_12 == TRUE) && (int_13 == FALSE))
-  int_13 = TRUE
-  SideAIAggressive (int_1)
-endif;
-if (int_10 == FALSE)
-  if (SideUnitCount (int_1) < 15)
-    if (int_7 == TRUE)
-      int_4 = int_0 int_0 (4)
-      if (int_4 == 0)
-        BuildObject (int_1, "IMGeneral")
-        int_10 = TRUE
-      else;
-        BuildObject (int_1, "ORSaboteur")
-        int_10 = TRUE
-      endif;
-    else;
-      BuildObject (int_1, "ORSaboteur")
-      int_10 = TRUE
-    endif;
-  endif;
-endif;
-if (EventObjectConstructed (int_1, obj_21))
-  int_10 = FALSE
-  SetVeterancy (obj_21, 3)
-endif;
-if ((SideUnitCount (int_1) == 0) && (SideBuildingCount (int_1) == 0) && (int_9 == FALSE))
-  int_9 = TRUE
-  if (int_15 == TRUE)
-    Message (63)
-  endif;
-  if (int_15 == FALSE)
-    Message (20)
-  endif;
-  if ((int_8 == TRUE) && (int_17 == FALSE))
-    int_3 = SetValue (0)
-    SideEnemyTo (int_0, int_2)
-    SideEnemyTo (int_2, int_0)
-    SideAIAggressive (int_0)
-    RadarAlert (GetSidePosition (int_0))
-    int_17 = TRUE
-  else;
-    if (int_7 == FALSE)
-      SideAIExitMap (int_0)
-    endif;
-  endif;
-  if (int_7 == TRUE)
-    SideEnemyTo (int_0, GetEnemySide ())
-    SideEnemyTo (GetEnemySide (), int_0)
-    SideAIAggressive (int_0)
-    int_17 = TRUE
-    int_27 = PIPRelease () + 500
-  endif;
-endif;
-if ((ModelTick () == int_27) && (int_17 == TRUE))
-  Message (9)
-endif;
-if ((SideNearToSide (int_2, int_1) == TRUE) && (int_6 == FALSE))
-  int_6 = TRUE
-  Message (65)
-endif;
-if ((ModelTick () > 12000) && (int_9 == FALSE))
-  if (SideUnitCount (int_0) == 0)
-    int_9 = TRUE
-    if (int_7 == TRUE)
-      Message (67)
-      SideEnemyTo (int_1, GetPlayerSide ())
-      SideAIAggressiveTowards (int_1, GetPlayerSide ())
-    else;
-      Message (66)
-    endif;
-  endif;
-endif;
-if (((EventSideAttacksSide (int_0, int_1) == TRUE) || (ObjectNearToSide (obj_19, int_0) == TRUE)) && (int_15 == FALSE))
-  int_15 = TRUE
-  SideAIAggressiveTowards (int_1, int_0)
-  Message (15)
-endif;
-if ((SideUnitCount (int_0) == 0) && (int_15 == TRUE))
-  SideAIMove (int_1, pos_25)
-  int_15 = FALSE
-endif;
-if ((ModelTick () >= 12000) && (int_3 > 0))
-  int_3 = SetValue (0)
-endif;
+int(v0)
+int(v1)
+int(v2)
+int(v3)
+int(v4)
+int(v5)
+int(v6)
+int(v7)
+int(v8)
+int(v9)
+int(v10)
+int(v11)
+int(v12)
+int(v13)
+int(v14)
+int(v15)
+int(v16)
+int(v17)
+int(v18)
+obj(v19)
+obj(v20)
+obj(v21)
+obj(v22)
+obj(v23)
+pos(v24)
+pos(v25)
+pos(v26)
+int(v27)
+if(ModelTick() == 0)
+  v0 = CreateSide()
+  v1 = CreateSide()
+  v2 = GetPlayerSide()
+  v24 = GetNeutralEntrancePoint()
+  v25 = GetUnusedBasePoint()
+  SetSideColor(v0,3)
+  NewObject(v2, "ORChemical", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v2, "ORAATrooper", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v2, "ORAATrooper", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v2, "OREngineer", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v2, "ORScout", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v2, "ORAPC", GetEntrancePoint(GetPlayerSide()))
+  v21 = NewObject(v1, "TLContaminator", v25)
+  SetVeterancy(v21,3)
+  v21 = NewObject(v1, "TLContaminator", v25)
+  SetVeterancy(v21,3)
+  v21 = NewObject(v1, "TLContaminator", v25)
+  SetVeterancy(v21,3)
+  v21 = NewObject(v1, "TLContaminator", v25)
+  SetVeterancy(v21,3)
+  v21 = NewObject(v1, "TLContaminator", v25)
+  SetVeterancy(v21,3)
+  v21 = NewObject(v1, "TLContaminator", v25)
+  SetVeterancy(v21,3)
+  v21 = NewObject(v1, "TLContaminator", v25)
+  SetVeterancy(v21,3)
+  v21 = NewObject(v1, "TLContaminator", v25)
+  SetVeterancy(v21,3)
+  v21 = NewObject(v1, "TLContaminator", v25)
+  SetVeterancy(v21,3)
+  v21 = NewObject(v1, "TLContaminator", v25)
+  SetVeterancy(v21,3)
+  v21 = NewObject(v1, "TLContaminator", v25)
+  SetVeterancy(v21,3)
+  v21 = NewObject(v1, "TLContaminator", v25)
+  SetVeterancy(v21,3)
+  v21 = NewObject(v1, "TLContaminator", v25)
+  SetVeterancy(v21,3)
+  v21 = NewObject(v1, "TLContaminator", v25)
+  SetVeterancy(v21,3)
+  v21 = NewObject(v1, "TLContaminator", v25)
+  SetVeterancy(v21,3)
+  v21 = NewObject(v1, "TLContaminator", v25)
+  SetVeterancy(v21,3)
+  NewObject(v1, "TLLeech", v25)
+  NewObject(v1, "TLLeech", v25)
+  NewObject(v1, "TLLeech", v25)
+  NewObject(v1, "TLLeech", v25)
+  v19 = NewObject(v1, "TLFleshVat", v25)
+  v20 = NewObject(v1, "TLFleshVat", v25)
+  NewObjectOffsetOrientation(v1, "INTLWindtrap", v25,4, Neg(6),0)
+  NewObjectOffsetOrientation(v1, "INTLWindtrap", v25,4, Neg(2),0)
+  NewObjectOffsetOrientation(v1, "INTLWindtrap", v25, Neg(4), Neg(6),0)
+  NewObjectOffsetOrientation(v1, "INTLWindtrap", v25, Neg(4), Neg(2),0)
+  NewObjectOffsetOrientation(v1, "TLTurret", v25,0, Neg(6),0)
+  NewObjectOffsetOrientation(v1, "TLTurret", v25, Neg(8),0,1)
+  NewObjectOffsetOrientation(v1, "TLTurret", v25,8,0,3)
+  AddSideCash(v1,8000)
+  SideEnemyTo(v0, v1)
+  SideEnemyTo(v1, v0)
+  SideEnemyTo(v2, v0)
+  SideEnemyTo(v0, v2)
+  SideFriendTo(v1, GetPlayerSide())
+  SideAIControl(v0)
+  SideAIControl(v1)
+  SideAIAggressiveTowards(v0, v1)
+  v3 = 1500
+endif
+if(ModelTick() == 100)
+endif
+if(ModelTick() == 180)
+  Message(ORP3M14FRa)
+endif
+if(ModelTick() == v3)
+  v4 = Random(3)
+  v18 = TRUE
+  SideAIAggressiveTowards(v0, v1)
+  if(v4 == 0)
+    NewObject(v0, "StoryFRFremen", v24)
+    NewObject(v0, "StoryFRFremen", v24)
+    NewObject(v0, "StoryFRFremen", v24)
+    NewObject(v0, "StoryFRFremen", v24)
+    NewObject(v0, "StoryFRFremen", v24)
+    NewObject(v0, "StoryFRFremen", v24)
+    v22 = NewObject(v0, "StoryFRFremen", v24)
+    NewObject(v0, "StoryFRFremen", v24)
+    NewObject(v0, "StoryFRFremen", v24)
+    NewObject(v0, "StoryFRADVFremen", v24)
+    NewObject(v0, "StoryFRADVFremen", v24)
+    NewObject(v0, "StoryFRADVFremen", v24)
+  endif
+  if(v4 > 0)
+    NewObject(v0, "StoryFRFremen", v24)
+    NewObject(v0, "StoryFRFremen", v24)
+    NewObject(v0, "StoryFRFremen", v24)
+    NewObject(v0, "StoryFRFremen", v24)
+    v23 = NewObject(v0, "StoryFRFremen", v24)
+    NewObject(v0, "StoryFRFremen", v24)
+    NewObject(v0, "StoryFRFremen", v24)
+    NewObject(v0, "StoryFRFremen", v24)
+    NewObject(v0, "StoryFRADVFremen", v24)
+    NewObject(v0, "StoryFRADVFremen", v24)
+    NewObject(v0, "StoryFRADVFremen", v24)
+  endif
+  v15 = FALSE
+  RadarAlert(v24)
+endif
+if((ModelTick() == v3 + 25) && (v18 == TRUE))
+  if(v4 == 0)
+    RemoveShroud(v24,15)
+    RemoveShroud(v25,20)
+    PIPCameraTrackObject(v22)
+    Message(ORP3M14FRb)
+  endif
+  if(v4 > 0)
+    PIPCameraTrackObject(v23)
+    Message(ATP3M10FRb)
+  endif
+endif
+if((ModelTick() == v3 + 105) && (v18 == TRUE))
+  if(v4 == 0)
+  endif
+  if(v4 > 0)
+  endif
+endif
+if((ModelTick() == v3 + 300) && (v18 == TRUE))
+  PIPRelease()
+  v3 = ModelTick() + 2000
+  v3 = Random(1000) + v3
+endif
+if((v18 == TRUE) && (SideUnitCount(v0) > 0))
+  RemoveShroud(GetSidePosition(v0),20)
+endif
+if((EventSideAttacksSide(v2, v1) == TRUE) && (v7 == FALSE))
+  v7 = TRUE
+  SideEnemyTo(v2, v1)
+  SideEnemyTo(v1, v2)
+  Message(ORP3M14FRc)
+  MissionOutcome(TRUE)
+endif
+if((EventSideAttacksSide(GetPlayerSide(), v0) == TRUE) && (v8 == FALSE))
+  v8 = TRUE
+  Message(ORGenStop)
+  MissionOutcome(TRUE)
+endif
+if(EventObjectDestroyed(v19) == TRUE)
+  v11 = TRUE
+endif
+if(EventObjectDestroyed(v20) == TRUE)
+  v12 = TRUE
+endif
+if((v11 == TRUE) && (v12 == TRUE) && (v13 == FALSE))
+  v13 = TRUE
+  SideAIAggressive(v1)
+endif
+if(v10 == FALSE)
+  if(SideUnitCount(v1) < 15)
+    if(v7 == TRUE)
+      v4 = Random(4)
+      if(v4 == 0)
+        BuildObject(v1, "TLLeech")
+        v10 = TRUE
+      else
+        BuildObject(v1, "TLContaminator")
+        v10 = TRUE
+      endif
+    else
+      BuildObject(v1, "TLContaminator")
+      v10 = TRUE
+    endif
+  endif
+endif
+if(EventObjectConstructed(v1, v21))
+  v10 = FALSE
+  SetVeterancy(v21,3)
+endif
+if((SideUnitCount(v1) == 0) && (SideBuildingCount(v1) == 0) && (v9 == FALSE))
+  v9 = TRUE
+  if(v15 == TRUE)
+    Message(ORP3M14FRe)
+  endif
+  if(v15 == FALSE)
+    Message(ORGenTlDefeated)
+  endif
+  if((v8 == TRUE) && (v17 == FALSE))
+    v3 = SetValue(0)
+    SideEnemyTo(v0, v2)
+    SideEnemyTo(v2, v0)
+    SideAIAggressive(v0)
+    RadarAlert(GetSidePosition(v0))
+    v17 = TRUE
+  else
+    if(v7 == FALSE)
+      SideAIExitMap(v0)
+    endif
+  endif
+  if(v7 == TRUE)
+    SideEnemyTo(v0, GetEnemySide())
+    SideEnemyTo(GetEnemySide(), v0)
+    SideAIAggressive(v0)
+    v17 = TRUE
+    v27 = ModelTick() + 500
+  endif
+endif
+if((ModelTick() == v27) && (v17 == TRUE))
+  Message(ORGenFRAttackThem)
+endif
+if((SideNearToSide(v2, v1) == TRUE) && (v6 == FALSE))
+  v6 = TRUE
+  Message(ORP3M14FRg)
+endif
+if((ModelTick() > 12000) && (v9 == FALSE))
+  if(SideUnitCount(v0) == 0)
+    v9 = TRUE
+    if(v7 == TRUE)
+      Message(ORP3M14FRi)
+      SideEnemyTo(v1, GetPlayerSide())
+      SideAIAggressiveTowards(v1, GetPlayerSide())
+    else
+      Message(ORP3M14FRh)
+    endif
+  endif
+endif
+if(((EventSideAttacksSide(v0, v1) == TRUE) || (ObjectNearToSide(v19, v0) == TRUE)) && (v15 == FALSE))
+  v15 = TRUE
+  SideAIAggressiveTowards(v1, v0)
+  Message(ORGenTlUnderAttack)
+endif
+if((SideUnitCount(v0) == 0) && (v15 == TRUE))
+  SideAIMove(v1, v25)
+  v15 = FALSE
+endif
+if((ModelTick() >= 12000) && (v3 > 0))
+  v3 = SetValue(0)
+endif

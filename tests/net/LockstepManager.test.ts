@@ -5,8 +5,7 @@ import { LockstepManager } from '../../src/net/LockstepManager';
 import type { LockstepEvents } from '../../src/net/LockstepManager';
 import type { SessionManager } from '../../src/net/SessionManager';
 import type { PeerMessage } from '../../src/net/PeerConnection';
-import { ReplayCommandType } from '../../src/core/ReplaySystem';
-import type { ReplayCommand } from '../../src/core/ReplaySystem';
+import type { GivenOrder } from '../../src/core/Orders';
 
 const INPUT_DELAY = 3; // mirrors the constant in LockstepManager
 
@@ -23,7 +22,7 @@ function makeManager(peerIds: string[] = ['p1']) {
   return { mgr, broadcast, events };
 }
 
-function peerInput(tick: number, commands: ReplayCommand[] = [], hash?: number): PeerMessage {
+function peerInput(tick: number, commands: GivenOrder[] = [], hash?: number): PeerMessage {
   return { type: 'lockstep:input', tick, commands, hash };
 }
 
@@ -39,7 +38,7 @@ describe('LockstepManager', () => {
 
   it('schedules local input INPUT_DELAY ticks ahead and broadcasts it', () => {
     const { mgr, broadcast } = makeManager();
-    mgr.queueLocalInput([{ type: ReplayCommandType.Stop, player: 0 }]);
+    mgr.queueLocalInput([{ player: 0, order: { type: 'stop', eids: [1] } }]);
 
     expect(mgr.getLocalTick()).toBe(1);
     expect(broadcast).toHaveBeenCalledTimes(1);
@@ -81,7 +80,7 @@ describe('LockstepManager', () => {
     const { mgr, events } = makeManager();
     confirmWarmup(mgr);
 
-    mgr.queueLocalInput([{ type: ReplayCommandType.Stop, player: 0 }]); // local input for tick 3
+    mgr.queueLocalInput([{ player: 0, order: { type: 'stop', eids: [1] } }]); // local input for tick 3
     expect(mgr.tryAdvance()).toBe(false);
     expect(mgr.isStalling()).toBe(true);
     expect(events.onStall).toHaveBeenCalledWith(['p1']);
@@ -97,8 +96,8 @@ describe('LockstepManager', () => {
     const { mgr, events } = makeManager();
     confirmWarmup(mgr);
 
-    const localCmd: ReplayCommand = { type: ReplayCommandType.Move, player: 0 };
-    const peerCmd: ReplayCommand = { type: ReplayCommandType.Attack, player: 1 };
+    const localCmd: GivenOrder = { player: 0, order: { type: 'move', eids: [1], x: 5, z: 6 } };
+    const peerCmd: GivenOrder = { player: 1, order: { type: 'attack', eids: [2], target: 1 } };
     mgr.queueLocalInput([localCmd]);
     mgr.handlePeerInput('p1', peerInput(INPUT_DELAY, [peerCmd]));
     expect(mgr.tryAdvance()).toBe(true);

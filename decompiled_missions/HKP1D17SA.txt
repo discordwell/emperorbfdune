@@ -1,136 +1,133 @@
-// File: HKP1D17SA.tok
-// Size: 2341 bytes, segments: 225, vars: 42
-
-int (v0)
-int (v1)
-int (v2)
-int (v3)
-int (v4)
-int (v5)
-int (v6)
-int (v7)
-int (v8)
-int (v9)
-obj (v10)
-int (v11)
-obj (v12)
-int (v13)
-int (v14)
-if (ModelTick () == 0)
-  int_1 = CreateSide ()
-  int_2 = CreateSide ()
-  SideEnemyTo (int_1, int_2)
-  SideEnemyTo (int_2, int_1)
-  SideEnemyTo (int_2, GetEnemySide ())
-  SideEnemyTo (GetEnemySide (), int_2)
-  SideEnemyTo (GetPlayerSide (), int_1)
-  SetSideColor (int_1, 2)
-  SideFriendTo (int_2, GetPlayerSide ())
-  SideFriendTo (GetPlayerSide (), int_2)
-  Message (125)
-  int_0 = 5500
-endif;
-if (ModelTick () == int_1)
-  NewObject (int_2, "ATGeneral", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_2, "ATGeneral", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_2, "ATGeneral", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_2, "ATGeneral", GetEntrancePoint (GetPlayerSide ()))
-  obj_12 = NewObject (int_2, "ATGeneral", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_2, "ATGeneral", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_2, "HKGeneral", GetEntranceNearToPos (GetSidePosition (GetPlayerSide ())))
-  NewObject (int_2, "HKGeneral", GetEntrancePoint (GetPlayerSide ()))
-  SideAIMove (int_2, GetSidePosition (GetEnemySide ()))
-  RemoveShroud (GetSidePosition (int_2), 10)
-  RadarAlert (GetSidePosition (int_2))
-  int_14 = TRUE
-  int_13 = PIPRelease ()
-endif;
-if ((ModelTick () == int_13 + 5) && (int_14 == TRUE))
-  PIPCameraTrackObject (obj_12)
-  Message (126)
-endif;
-if ((ModelTick () == int_1 PIPRelease + 175) && (int_14 == TRUE))
-  PIPRelease ()
-endif;
-if (ModelTick () == int_1 PIPRelease + 700)
-  NewObject (int_1, "IXResCentre", GetNeutralEntrancePoint ())
-  NewObject (int_1, "IXResCentre", GetNeutralEntrancePoint ())
-  obj_10 = NewObject (int_1, "IMBarracks", GetNeutralEntrancePoint ())
-  NewObject (int_1, "IMBarracks", GetNeutralEntrancePoint ())
-  NewObject (int_1, "IXResCentre", GetNeutralEntrancePoint ())
-  NewObject (int_1, "IXResCentre", GetNeutralEntrancePoint ())
-  NewObject (int_1, "IXResCentre", GetNeutralEntrancePoint ())
-  NewObject (int_1, "IXResCentre", GetNeutralEntrancePoint ())
-  int_9 = TRUE
-  SideAIAggressiveTowards (int_2, int_1)
-  SideAIAggressiveTowards (int_1, int_2)
-endif;
-if ((ModelTick () == int_1 PIPRelease + 725) && (int_9 == TRUE))
-  PIPCameraTrackObject (obj_10)
-  Message (127)
-endif;
-if ((ModelTick () == int_1 PIPRelease + 905) && (int_9 == TRUE))
-  PIPRelease ()
-endif;
-if ((int_9 == TRUE) && (SideUnitCount (int_1) > 0))
-  RemoveShroud (GetSidePosition (int_1), 20)
-endif;
-if ((int_3 == FALSE) && (EventSideAttacksSide (GetPlayerSide (), int_1) == TRUE))
-  int_3 = TRUE
-  Message (int_3)
-  SideEnemyTo (int_1, GetPlayerSide ())
-endif;
-if ((ModelTick () > int_1 PIPRelease + 700) && (int_3 == FALSE) && (SideUnitCount (int_1) == 0) && (int_5 == FALSE) && (SideUnitCount (int_2) > 0))
-  int_5 = TRUE
-  Message (3)
-  int_8 = TRUE
-  SideAIExitMap (int_2)
-endif;
-if ((ModelTick () > int_1 PIPRelease + 700) && (int_3 == TRUE) && (SideUnitCount (int_2) > 0))
-  if ((int_7 == FALSE) && (int_8 == FALSE) && (SideUnitCount (int_1) == 0))
-    Message (1)
-    int_4 = PIPRelease () + 1000
-    SideAIExitMap (int_2)
-    int_7 = TRUE
-    int_8 = TRUE
-  endif;
-endif;
-if ((ModelTick () > int_1 PIPRelease + 700) && (SideUnitCount (int_2) == 0) && (int_6 == FALSE))
-  if ((int_8 == FALSE) && (SideUnitCount (int_1) > 0))
-    Message (2)
-    int_6 = TRUE
-    SideEnemyTo (int_1, GetPlayerSide ())
-    SideEnemyTo (GetPlayerSide (), int_1)
-    SideAIAggressiveTowards (int_1, GetPlayerSide ())
-  endif;
-endif;
-if ((int_3 == TRUE) && (ModelTick () == int_4))
-  RadarAlert (GetEntranceNearToPos (GetSidePosition (GetPlayerSide ())))
-  NewObject (GetPlayerSide (), "ATGeneral", GetEntranceNearToPos (GetSidePosition (GetPlayerSide ())))
-  NewObject (GetPlayerSide (), "ATGeneral", GetEntranceNearToPos (GetSidePosition (GetPlayerSide ())))
-  NewObject (GetPlayerSide (), "ATGeneral", GetEntranceNearToPos (GetSidePosition (GetPlayerSide ())))
-  NewObject (GetPlayerSide (), "ATGeneral", GetEntranceNearToPos (GetSidePosition (GetPlayerSide ())))
-  NewObject (GetPlayerSide (), "ATGeneral", GetEntranceNearToPos (GetSidePosition (GetPlayerSide ())))
-  NewObject (GetPlayerSide (), "ATGeneral", GetEntranceNearToPos (GetSidePosition (GetPlayerSide ())))
-  NewObject (GetPlayerSide (), "ATGeneral", GetEntranceNearToPos (GetSidePosition (GetPlayerSide ())))
-  NewObject (GetPlayerSide (), "ATGeneral", GetEntranceNearToPos (GetSidePosition (GetPlayerSide ())))
-  NewObject (GetPlayerSide (), "ATGeneral", GetEntranceNearToPos (GetSidePosition (GetPlayerSide ())))
-  NewObject (GetPlayerSide (), "ATGeneral", GetEntranceNearToPos (GetSidePosition (GetPlayerSide ())))
-  NewObject (GetPlayerSide (), "ATGeneral", GetEntranceNearToPos (GetSidePosition (GetPlayerSide ())))
-  NewObject (GetPlayerSide (), "HKGeneral", GetEntranceNearToPos (GetSidePosition (GetPlayerSide ())))
-  NewObject (GetPlayerSide (), "HKGeneral", GetEntranceNearToPos (GetSidePosition (GetPlayerSide ())))
-  NewObject (GetPlayerSide (), "HKGeneral", GetEntranceNearToPos (GetSidePosition (GetPlayerSide ())))
-endif;
-if ((ModelTick () == int_4 + 25) && (int_3 == TRUE))
-  PIPCameraLookAtPoint (GetEntranceNearToPos (GetSidePosition (GetPlayerSide ())))
-  Message (4)
-endif;
-if ((ModelTick () == int_4 + 50) && (int_3 == TRUE))
-  PIPCameraStartRotate (2, 1)
-endif;
-if ((ModelTick () == int_4 + 150) && (int_3 == TRUE))
-  PIPCameraStopRotate ()
-endif;
-if ((ModelTick () == int_4 + 160) && (int_3 == TRUE))
-  PIPRelease ()
-endif;
+int(v0)
+int(v1)
+int(v2)
+int(v3)
+int(v4)
+int(v5)
+int(v6)
+int(v7)
+int(v8)
+int(v9)
+obj(v10)
+int(v11)
+obj(v12)
+int(v13)
+int(v14)
+if(ModelTick() == 0)
+  v1 = CreateSide()
+  v2 = CreateSide()
+  SideEnemyTo(v1, v2)
+  SideEnemyTo(v2, v1)
+  SideEnemyTo(v2, GetEnemySide())
+  SideEnemyTo(GetEnemySide(), v2)
+  SideEnemyTo(GetPlayerSide(), v1)
+  SetSideColor(v1,2)
+  SideFriendTo(v2, GetPlayerSide())
+  SideFriendTo(GetPlayerSide(), v2)
+  Message(HKP1D17SAa)
+  v0 = 5500
+endif
+if(ModelTick() == v0)
+  NewObject(v2, "IMSardaukar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v2, "IMSardaukar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v2, "IMSardaukar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v2, "IMSardaukar", GetEntrancePoint(GetPlayerSide()))
+  v12 = NewObject(v2, "IMSardaukar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v2, "IMSardaukar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v2, "IMADVSardaukar", GetEntranceNearToPos(GetSidePosition(GetPlayerSide())))
+  NewObject(v2, "IMADVSardaukar", GetEntrancePoint(GetPlayerSide()))
+  SideAIMove(v2, GetSidePosition(GetEnemySide()))
+  RemoveShroud(GetSidePosition(v2),10)
+  RadarAlert(GetSidePosition(v2))
+  v14 = TRUE
+  v13 = ModelTick()
+endif
+if((ModelTick() == v13 + 5) && (v14 == TRUE))
+  PIPCameraTrackObject(v12)
+  Message(HKP1D17SAb)
+endif
+if((ModelTick() == v0 + 175) && (v14 == TRUE))
+  PIPRelease()
+endif
+if(ModelTick() == v0 + 700)
+  NewObject(v1, "ORDustScout", GetNeutralEntrancePoint())
+  NewObject(v1, "ORDustScout", GetNeutralEntrancePoint())
+  v10 = NewObject(v1, "ORLaserTank", GetNeutralEntrancePoint())
+  NewObject(v1, "ORLaserTank", GetNeutralEntrancePoint())
+  NewObject(v1, "ORDustScout", GetNeutralEntrancePoint())
+  NewObject(v1, "ORDustScout", GetNeutralEntrancePoint())
+  NewObject(v1, "ORDustScout", GetNeutralEntrancePoint())
+  NewObject(v1, "ORDustScout", GetNeutralEntrancePoint())
+  v9 = TRUE
+  SideAIAggressiveTowards(v2, v1)
+  SideAIAggressiveTowards(v1, v2)
+endif
+if((ModelTick() == v0 + 725) && (v9 == TRUE))
+  PIPCameraTrackObject(v10)
+  Message(HKP1D17SAc)
+endif
+if((ModelTick() == v0 + 905) && (v9 == TRUE))
+  PIPRelease()
+endif
+if((v9 == TRUE) && (SideUnitCount(v1) > 0))
+  RemoveShroud(GetSidePosition(v1),20)
+endif
+if((v3 == FALSE) && (EventSideAttacksSide(GetPlayerSide(), v1) == TRUE))
+  v3 = TRUE
+  Message(HKP1D17SAd)
+  SideEnemyTo(v1, GetPlayerSide())
+endif
+if((ModelTick() > v0 + 700) && (v3 == FALSE) && (SideUnitCount(v1) == 0) && (v5 == FALSE) && (SideUnitCount(v2) > 0))
+  v5 = TRUE
+  Message(HKP1D17SAg)
+  v8 = TRUE
+  SideAIExitMap(v2)
+endif
+if((ModelTick() > v0 + 700) && (v3 == TRUE) && (SideUnitCount(v2) > 0))
+  if((v7 == FALSE) && (v8 == FALSE) && (SideUnitCount(v1) == 0))
+    Message(HKP1D17SAe)
+    v4 = ModelTick() + 1000
+    SideAIExitMap(v2)
+    v7 = TRUE
+    v8 = TRUE
+  endif
+endif
+if((ModelTick() > v0 + 700) && (SideUnitCount(v2) == 0) && (v6 == FALSE))
+  if((v8 == FALSE) && (SideUnitCount(v1) > 0))
+    Message(HKP1D17SAf)
+    v6 = TRUE
+    SideEnemyTo(v1, GetPlayerSide())
+    SideEnemyTo(GetPlayerSide(), v1)
+    SideAIAggressiveTowards(v1, GetPlayerSide())
+  endif
+endif
+if((v3 == TRUE) && (ModelTick() == v4))
+  RadarAlert(GetEntranceNearToPos(GetSidePosition(GetPlayerSide())))
+  NewObject(GetPlayerSide(), "IMSardaukar", GetEntranceNearToPos(GetSidePosition(GetPlayerSide())))
+  NewObject(GetPlayerSide(), "IMSardaukar", GetEntranceNearToPos(GetSidePosition(GetPlayerSide())))
+  NewObject(GetPlayerSide(), "IMSardaukar", GetEntranceNearToPos(GetSidePosition(GetPlayerSide())))
+  NewObject(GetPlayerSide(), "IMSardaukar", GetEntranceNearToPos(GetSidePosition(GetPlayerSide())))
+  NewObject(GetPlayerSide(), "IMSardaukar", GetEntranceNearToPos(GetSidePosition(GetPlayerSide())))
+  NewObject(GetPlayerSide(), "IMSardaukar", GetEntranceNearToPos(GetSidePosition(GetPlayerSide())))
+  NewObject(GetPlayerSide(), "IMSardaukar", GetEntranceNearToPos(GetSidePosition(GetPlayerSide())))
+  NewObject(GetPlayerSide(), "IMSardaukar", GetEntranceNearToPos(GetSidePosition(GetPlayerSide())))
+  NewObject(GetPlayerSide(), "IMSardaukar", GetEntranceNearToPos(GetSidePosition(GetPlayerSide())))
+  NewObject(GetPlayerSide(), "IMSardaukar", GetEntranceNearToPos(GetSidePosition(GetPlayerSide())))
+  NewObject(GetPlayerSide(), "IMSardaukar", GetEntranceNearToPos(GetSidePosition(GetPlayerSide())))
+  NewObject(GetPlayerSide(), "IMADVSardaukar", GetEntranceNearToPos(GetSidePosition(GetPlayerSide())))
+  NewObject(GetPlayerSide(), "IMADVSardaukar", GetEntranceNearToPos(GetSidePosition(GetPlayerSide())))
+  NewObject(GetPlayerSide(), "IMADVSardaukar", GetEntranceNearToPos(GetSidePosition(GetPlayerSide())))
+endif
+if((ModelTick() == v4 + 25) && (v3 == TRUE))
+  PIPCameraLookAtPoint(GetEntranceNearToPos(GetSidePosition(GetPlayerSide())))
+  Message(HKP1D17SAh)
+endif
+if((ModelTick() == v4 + 50) && (v3 == TRUE))
+  PIPCameraStartRotate(2,1)
+endif
+if((ModelTick() == v4 + 150) && (v3 == TRUE))
+  PIPCameraStopRotate()
+endif
+if((ModelTick() == v4 + 160) && (v3 == TRUE))
+  PIPRelease()
+endif

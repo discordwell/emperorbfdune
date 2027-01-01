@@ -1,8 +1,10 @@
-import { createGameWorld, getWorld, type World } from './ECS';
+import { commitRemovals, createGameWorld, type World } from './ECS';
 import { EventBus } from './EventBus';
 
 const TICK_RATE = 25; // 25 simulation ticks per second (matches original game)
 const TICK_INTERVAL = 1000 / TICK_RATE; // 40ms per tick
+/** After a slow picture the rules catch up at most this long (ms); what is still missing then is let go. */
+const CATCH_UP = 30;
 
 export interface GameSystem {
   init?(world: World): void;
@@ -11,14 +13,25 @@ export interface GameSystem {
 
 export interface RenderSystem {
   init?(): void;
-  render(alpha: number): void;
+  /**
+   * `alpha`: how much of the next step has passed. `seconds` since the last picture, `gameSeconds` of the game's own time.
+   * `busy`: how long, in seconds, the game itself took for the picture before.
+   */
+  render(alpha: number, seconds: number, gameSeconds: number, busy: number): void;
   dispose?(): void;
 }
 
 export class Game {
+  static readonly state = ['tickCount', 'speedMultiplier'];
+
   private world!: World;
   private systems: GameSystem[] = [];
+  private rules: { begin(tick: number): void; end(tick: number): void } = { begin() {}, end() {} };
   private renderSystems: RenderSystem[] = [];
+  /** Looks at the world after each step, so that the picture can show everything on the way from one to the next. */
+  private onlooker: (world: World) => void = () => {};
+  /** How long the last loop took, in seconds */
+  private busy = 0;
 
   private running = false;
   private paused = false;
@@ -54,6 +67,15 @@ export class Game {
 
   addSystem(system: GameSystem): void {
     this.systems.push(system);
+  }
+
+  /** What runs in every step before the systems and after them. */
+  setRules(rules: { begin(tick: number): void; end(tick: number): void }): void {
+    this.rules = rules;
+  }
+
+  setOnlooker(onlooker: (world: World) => void): void {
+    this.onlooker = onlooker;
   }
 
   addRenderSystem(system: RenderSystem): void {
@@ -116,35 +138,32 @@ export class Game {
     return this.tickCount;
   }
 
-  setTickCount(count: number): void {
-    this.tickCount = count;
-  }
-
   private loop = (now: number): void => {
     if (!this.running) return;
     if (!this.headless) requestAnimationFrame(this.loop);
+    const began = performance.now();
 
-    const elapsed = now - this.lastTime;
+    // The tab may have been in the background; and a picture has the time at which it began, which may be before the end of a pause
+    const elapsed = Math.max(0, Math.min(now - this.lastTime, 200));
     this.lastTime = now;
 
-    // Cap elapsed to prevent spiral of death after tab switch
-    const capped = Math.min(elapsed, 200);
-
+    let steps = 0;
     if (!this.paused) {
-      this.accumulator += capped * this.speedMultiplier;
-
-      // Fixed timestep simulation
+      this.accumulator += elapsed * this.speedMultiplier;
+      const start = performance.now();
       while (this.accumulator >= TICK_INTERVAL && !this.paused) {
-        this.tick();
+        this.step();
+        steps++;
         this.accumulator -= TICK_INTERVAL;
+        if (performance.now() - start > CATCH_UP) this.accumulator = Math.min(this.accumulator, TICK_INTERVAL * 0.99);
       }
+      if (steps > 0) EventBus.emit('game:tick', { tick: this.tickCount, steps });
     }
 
-    // Render with interpolation alpha
-    const alpha = this.accumulator / TICK_INTERVAL;
-    for (const rs of this.renderSystems) {
-      rs.render(alpha);
-    }
+    const seconds = elapsed / 1000;
+    const gameSeconds = this.paused ? 0 : seconds * this.speedMultiplier;
+    for (const rs of this.renderSystems) rs.render(this.accumulator / TICK_INTERVAL, seconds, gameSeconds, this.busy);
+    this.busy = (performance.now() - began) / 1000;
 
     // FPS counter
     this.frameCount++;
@@ -167,15 +186,23 @@ export class Game {
     }
   };
 
+  /** One step by hand, with its picture: for tests and tools. */
   private tick(): void {
+    this.step();
+    EventBus.emit('game:tick', { tick: this.tickCount, steps: 1 });
+  }
+
+  private step(): void {
     this.tickCount++;
     this.ticksThisSecond++;
-
-    for (const sys of this.systems) {
-      sys.update(this.world, TICK_INTERVAL);
-    }
-
-    EventBus.emit('game:tick', { tick: this.tickCount });
+    // Removed entities leave the queries here and at the end, never at the moment somebody looks:
+    // the order inside the queries must not depend on a save
+    commitRemovals(this.world);
+    this.rules.begin(this.tickCount);
+    for (const sys of this.systems) sys.update(this.world, TICK_INTERVAL);
+    this.rules.end(this.tickCount);
+    commitRemovals(this.world);
+    this.onlooker(this.world);
   }
 }
 

@@ -1,13 +1,14 @@
-node_modules/
+node_modules
 dist/
 *.js.map
 artifacts/
 
 # Raw game data and converted assets (too large for git)
-extracted/
-gamedata/
-isos/
+extracted
+gamedata
+isos
 assets/
+.tools
 
 # OS files
 .DS_Store

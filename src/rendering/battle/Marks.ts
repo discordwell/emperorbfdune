@@ -1,0 +1,200 @@
+import * as THREE from 'three';
+import { later, pause } from '../../utils/Later';
+import { openPicture } from '../original/OriginalFiles';
+import { SURROUNDINGS_GLSL, surroundings } from '../Surroundings';
+
+/**
+ * What a battle leaves on the ground: craters, burnt ground, stains and tracks. Each mark lies on the shape of the
+ * ground, is written once and fades by itself in the shader, so a thousand of them cost one draw call and no time.
+ */
+export const enum Stain { Crater1, Crater2, Crater3, Crater4, Burnt, Tracks, Inkvine, Fallout, Dust }
+const LAYERS = 9;
+const SIZE = 128;
+const SIDE = 3;
+const VERTICES = SIDE * SIDE;
+const INDICES = (SIDE - 1) ** 2 * 6;
+/** A big mark is made of several patches, so that none spans more than this. */
+const LARGEST = 4;
+const LIFT = 0.07;
+
+const vertexShader = /* glsl */ `
+  attribute vec3 picture;
+  attribute vec4 tint;
+  attribute vec3 span; // begins, ends, both in seconds; share of its life in which it fades
+  uniform float now;
+  varying vec3 vWorld, vPicture;
+  varying vec4 vTint;
+  void main() {
+    if (now >= span.y || now < span.x) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+    vWorld = position;
+    vPicture = picture;
+    float left = (span.y - now) / max(0.001, span.y - span.x);
+    vTint = vec4(tint.rgb, tint.a * smoothstep(0.0, span.z, left) * smoothstep(0.0, 0.12, now - span.x));
+    gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
+  }
+`;
+const fragmentShader = /* glsl */ `
+  precision highp sampler2DArray;
+  ${SURROUNDINGS_GLSL}
+  uniform sampler2DArray pictures;
+  varying vec3 vWorld, vPicture;
+  varying vec4 vTint;
+  void main() {
+    vec4 color = texture(pictures, vPicture) * vTint;
+    if (color.a < 0.01) discard;
+    vec3 light = groundAmbient + groundSun * 0.8 * sunlit(vWorld, vec3(0.0, 1.0, 0.0)) + glows(vWorld, vec3(0.0, 1.0, 0.0));
+    gl_FragColor = vec4(color.rgb * light * seen(vWorld), color.a);
+  }
+`;
+
+export interface MarkOptions { turn?: number; seconds?: number; alpha?: number; color?: readonly [number, number, number]; length?: number; fadesFrom?: number }
+
+let painted: THREE.DataArrayTexture | null = null;
+
+/** The pictures of all kinds of marks. They are painted when the battle runs: nothing has left a mark before that. */
+function stains(): THREE.DataArrayTexture {
+  if (painted) return painted;
+  const texture = painted = new THREE.DataArrayTexture(new Uint8Array(SIZE * SIZE * 4 * LAYERS), SIZE, SIZE, LAYERS);
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = 4;
+  later(() => paint(texture));
+  return texture;
+}
+
+async function paint(texture: THREE.DataArrayTexture): Promise<void> {
+  const data = texture.image.data as Uint8Array;
+  const put = (layer: number, color: (u: number, v: number) => [number, number, number, number]): void => {
+    for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) data.set(color((x + 0.5) / SIZE, (y + 0.5) / SIZE), (layer * SIZE * SIZE + y * SIZE + x) * 4);
+  };
+  const grain = (x: number, y: number): number => { const s = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453; return s - Math.floor(s); };
+  const cloud = (x: number, y: number): number => {
+    const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0, sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+    const top = grain(x0, y0) * (1 - sx) + grain(x0 + 1, y0) * sx, bottom = grain(x0, y0 + 1) * (1 - sx) + grain(x0 + 1, y0 + 1) * sx;
+    return top * (1 - sy) + bottom * sy;
+  };
+  put(Stain.Burnt, (u, v) => {
+    const x = u * 2 - 1, y = v * 2 - 1, far = Math.hypot(x, y);
+    const rough = cloud(u * 7, v * 7) * 0.5 + cloud(u * 17, v * 17) * 0.3 + cloud(u * 41, v * 41) * 0.2;
+    const a = Math.max(0, Math.min(1, (1 - far * (0.85 + 0.55 * rough)) * 1.7)) * (0.72 + 0.28 * rough);
+    return [26 + rough * 16, 20 + rough * 12, 15 + rough * 9, a * 225];
+  });
+  await pause();
+  put(Stain.Tracks, (u, v) => {
+    const side = Math.abs(u - 0.5) * 2;
+    const band = Math.max(0, 1 - Math.abs(side - 0.7) / 0.24);
+    const cleat = 0.78 + 0.22 * Math.sin(v * Math.PI * 2 * 6);
+    return [40, 26, 16, Math.min(1, band * 1.6) * cleat * 165];
+  });
+  await pause();
+  put(Stain.Dust, (u, v) => {
+    const far = Math.hypot(u * 2 - 1, v * 2 - 1);
+    const rough = cloud(u * 9, v * 9) * 0.6 + cloud(u * 23, v * 23) * 0.4;
+    return [255, 255, 255, Math.max(0, 1 - far) * rough * 190];
+  });
+  const copy = (layer: number, picture: { width: number; height: number; pixels: Uint8Array } | null, [x0, y0, w, h] = [0, 0, 1, 1]): void => {
+    if (!picture) return;
+    put(layer, (u, v) => {
+      const px = Math.min(picture.width - 1, Math.floor((x0 + u * w) * picture.width)), py = Math.min(picture.height - 1, Math.floor((y0 + v * h) * picture.height));
+      const at = (py * picture.width + px) * 4;
+      return [picture.pixels[at], picture.pixels[at + 1], picture.pixels[at + 2], picture.pixels[at + 3]];
+    });
+  };
+  const [craters, inkvine, fallout] = await Promise.all(['@craters_64', '@inkvine', 'deathhandhit2'].map(openPicture));
+  [[0, 0], [0.5, 0], [0, 0.5], [0.5, 0.5]].forEach(([x, y], index) => copy(Stain.Crater1 + index, craters, [x, y, 0.5, 0.5]));
+  copy(Stain.Inkvine, inkvine);
+  copy(Stain.Fallout, fallout);
+  texture.needsUpdate = true;
+}
+
+export class Marks {
+  readonly mesh: THREE.Mesh;
+  private readonly geometry = new THREE.BufferGeometry();
+  private readonly arrays = { position: new Float32Array(0), picture: new Float32Array(0), tint: new Float32Array(0), span: new Float32Array(0) };
+  private readonly attributes: THREE.BufferAttribute[] = [];
+  private readonly uniforms = { ...surroundings, pictures: { value: null as THREE.Texture | null }, now: { value: 0 } };
+  private next = 0;
+  private used = 0;
+  private now = 0;
+  /** Which mark lies in a place of the ring, so that its owner hears when another takes it. */
+  private readonly owners: ((() => void) | null)[];
+
+  constructor(private readonly ground: (x: number, z: number) => number, private readonly capacity: number) {
+    const count = capacity * VERTICES;
+    const add = (name: 'position' | 'picture' | 'tint' | 'span', size: number): void => {
+      this.arrays[name] = new Float32Array(count * size);
+      const attribute = new THREE.BufferAttribute(this.arrays[name], size);
+      attribute.setUsage(THREE.DynamicDrawUsage);
+      this.geometry.setAttribute(name, attribute);
+      this.attributes.push(attribute);
+    };
+    add('position', 3); add('picture', 3); add('tint', 4); add('span', 3);
+    const index = new Uint32Array(capacity * INDICES);
+    let at = 0;
+    for (let patch = 0; patch < capacity; patch++) for (let row = 0; row < SIDE - 1; row++) for (let column = 0; column < SIDE - 1; column++) {
+      const a = patch * VERTICES + row * SIDE + column, b = a + 1, c = a + SIDE, d = c + 1;
+      for (const corner of [a, c, b, b, c, d]) index[at++] = corner;
+    }
+    this.geometry.setIndex(new THREE.BufferAttribute(index, 1));
+    this.geometry.setDrawRange(0, 0);
+    this.owners = Array.from({ length: capacity }, () => null);
+    this.uniforms.pictures.value = stains();
+    this.mesh = new THREE.Mesh(this.geometry, new THREE.ShaderMaterial({
+      uniforms: this.uniforms, vertexShader, fragmentShader, transparent: true, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6, side: THREE.DoubleSide,
+    }));
+    this.mesh.name = 'marks';
+    this.mesh.frustumCulled = false;
+    this.mesh.matrixAutoUpdate = false;
+    this.mesh.renderOrder = 1;
+    this.mesh.raycast = () => {};
+  }
+
+  /** Lays a mark; width and length in world units. Returns how to take it away before its time. */
+  lay(stain: Stain, x: number, z: number, width: number, { turn = 0, seconds = 60, alpha = 1, color = [1, 1, 1], length = width, fadesFrom = 0.4 }: MarkOptions = {}, onLost: (() => void) | null = null): () => void {
+    const across = Math.ceil(width / LARGEST), along = Math.ceil(length / LARGEST);
+    const cos = Math.cos(turn), sin = Math.sin(turn);
+    const taken: number[] = [];
+    for (let row = 0; row < along; row++) for (let column = 0; column < across; column++) {
+      const patch = this.next;
+      this.next = (this.next + 1) % this.capacity;
+      this.used = Math.max(this.used, patch + 1);
+      this.owners[patch]?.();
+      this.owners[patch] = taken.length ? null : onLost;
+      taken.push(patch);
+      for (let j = 0; j < SIDE; j++) for (let i = 0; i < SIDE; i++) {
+        const u = (column + i / (SIDE - 1)) / across, v = (row + j / (SIDE - 1)) / along;
+        const dx = (u - 0.5) * width, dz = (v - 0.5) * length;
+        const px = x + dx * cos + dz * sin, pz = z - dx * sin + dz * cos;
+        const vertex = patch * VERTICES + j * SIDE + i;
+        this.arrays.position.set([px, this.ground(px, pz) + LIFT, pz], vertex * 3);
+        this.arrays.picture.set([u, v, stain], vertex * 3);
+        this.arrays.tint.set([color[0], color[1], color[2], alpha], vertex * 4);
+        this.arrays.span.set([this.now, this.now + seconds, fadesFrom], vertex * 3);
+      }
+      this.touch(patch);
+    }
+    this.geometry.setDrawRange(0, this.used * INDICES);
+    return () => {
+      for (const patch of taken) {
+        for (let i = 0; i < VERTICES; i++) this.arrays.span[(patch * VERTICES + i) * 3 + 1] = Math.min(this.arrays.span[(patch * VERTICES + i) * 3 + 1], this.now + 0.5);
+        this.touch(patch);
+      }
+    };
+  }
+
+  private touch(patch: number): void {
+    for (const attribute of this.attributes) {
+      attribute.addUpdateRange(patch * VERTICES * attribute.itemSize, VERTICES * attribute.itemSize);
+      attribute.needsUpdate = true;
+    }
+  }
+
+  /** seconds of the game, which stand still in a pause. */
+  frame(seconds: number): void {
+    this.now = seconds;
+    this.uniforms.now.value = seconds;
+    this.mesh.visible = this.used > 0;
+  }
+}

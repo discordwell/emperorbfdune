@@ -1,6 +1,6 @@
-import { simRng } from './DeterministicRNG';
-
 export const TILE_SIZE = 2; // World units per tile
+/** The game's models and ground share one measure: 32 units to a tile. */
+export const MODEL_SCALE = TILE_SIZE / 32;
 
 export function tileToWorld(tileX: number, tileZ: number): { x: number; z: number } {
   return { x: tileX * TILE_SIZE, z: tileZ * TILE_SIZE };
@@ -8,18 +8,6 @@ export function tileToWorld(tileX: number, tileZ: number): { x: number; z: numbe
 
 export function worldToTile(worldX: number, worldZ: number): { tx: number; tz: number } {
   return { tx: Math.floor(worldX / TILE_SIZE), tz: Math.floor(worldZ / TILE_SIZE) };
-}
-
-export function distance2D(x1: number, z1: number, x2: number, z2: number): number {
-  const dx = x2 - x1;
-  const dz = z2 - z1;
-  return Math.sqrt(dx * dx + dz * dz);
-}
-
-export function distanceSq2D(x1: number, z1: number, x2: number, z2: number): number {
-  const dx = x2 - x1;
-  const dz = z2 - z1;
-  return dx * dx + dz * dz;
 }
 
 export function angleBetween(x1: number, z1: number, x2: number, z2: number): number {
@@ -52,12 +40,4 @@ export function lerp(a: number, b: number, t: number): number {
 
 export function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
-}
-
-export function randomInt(min: number, max: number): number {
-  return Math.floor(simRng.random() * (max - min + 1)) + min;
-}
-
-export function randomFloat(min: number, max: number): number {
-  return simRng.random() * (max - min) + min;
 }

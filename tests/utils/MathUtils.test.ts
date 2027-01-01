@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-  TILE_SIZE, tileToWorld, worldToTile, distance2D, distanceSq2D,
-  angleBetween, lerpAngle, lerp, clamp, randomInt, randomFloat,
+  TILE_SIZE, tileToWorld, worldToTile,
+  angleBetween, lerpAngle, lerp, clamp,
 } from '../../src/utils/MathUtils';
 
 describe('TILE_SIZE', () => {
@@ -39,34 +39,6 @@ describe('worldToTile', () => {
 
   it('handles negative world coords', () => {
     expect(worldToTile(-1, -3)).toEqual({ tx: -1, tz: -2 });
-  });
-});
-
-describe('distance2D', () => {
-  it('returns 0 for same point', () => {
-    expect(distance2D(5, 5, 5, 5)).toBe(0);
-  });
-
-  it('calculates horizontal distance', () => {
-    expect(distance2D(0, 0, 3, 0)).toBe(3);
-  });
-
-  it('calculates vertical distance', () => {
-    expect(distance2D(0, 0, 0, 4)).toBe(4);
-  });
-
-  it('calculates diagonal (3-4-5 triangle)', () => {
-    expect(distance2D(0, 0, 3, 4)).toBe(5);
-  });
-});
-
-describe('distanceSq2D', () => {
-  it('returns squared distance', () => {
-    expect(distanceSq2D(0, 0, 3, 4)).toBe(25);
-  });
-
-  it('returns 0 for same point', () => {
-    expect(distanceSq2D(1, 1, 1, 1)).toBe(0);
   });
 });
 
@@ -136,30 +108,5 @@ describe('clamp', () => {
 
   it('handles equal min and max', () => {
     expect(clamp(5, 3, 3)).toBe(3);
-  });
-});
-
-describe('randomInt', () => {
-  it('returns values within range', () => {
-    for (let i = 0; i < 100; i++) {
-      const v = randomInt(0, 5);
-      expect(v).toBeGreaterThanOrEqual(0);
-      expect(v).toBeLessThanOrEqual(5);
-      expect(Number.isInteger(v)).toBe(true);
-    }
-  });
-
-  it('returns exact value when min equals max', () => {
-    expect(randomInt(7, 7)).toBe(7);
-  });
-});
-
-describe('randomFloat', () => {
-  it('returns values within range', () => {
-    for (let i = 0; i < 100; i++) {
-      const v = randomFloat(1.0, 2.0);
-      expect(v).toBeGreaterThanOrEqual(1.0);
-      expect(v).toBeLessThan(2.0);
-    }
   });
 });

@@ -15,7 +15,6 @@ import {
 } from '../../src/core/ECS';
 
 // Systems under test
-import { FormationSystem } from '../../src/simulation/FormationSystem';
 
 // Config / parsing
 import type { GameRules } from '../../src/config/RulesParser';
@@ -32,9 +31,6 @@ import { stepAngle } from '../../src/utils/MathUtils';
 
 // EventBus types
 import type { DeathType } from '../../src/core/EventBus';
-
-// FogOfWar constants
-import { FOG_UNEXPLORED, FOG_EXPLORED, FOG_VISIBLE } from '../../src/rendering/FogOfWar';
 
 // --------------------------------------------------------------------------
 // Helper: create a minimal ECS world with a movable entity
@@ -150,65 +146,6 @@ describe('1. Unit Acceleration', () => {
     expect(Speed.max[eid]).toBe(12);
     expect(Speed.acceleration[eid]).toBeCloseTo(1.5);
     expect(Speed.current[eid]).toBe(0);
-  });
-});
-
-// ========================================================================
-// 2. Formation Movement (FormationSystem)
-// ========================================================================
-
-describe('2. Formation Movement', () => {
-  let world: ReturnType<typeof createWorld>;
-  let fs: FormationSystem;
-
-  beforeEach(() => {
-    world = createWorld();
-    fs = new FormationSystem();
-  });
-
-  it('getFormationSpeedCap returns the slowest unit speed', () => {
-    const e1 = createMovableEntity(world, { maxSpeed: 10 });
-    const e2 = createMovableEntity(world, { maxSpeed: 5 });
-    const e3 = createMovableEntity(world, { maxSpeed: 8 });
-
-    const fid = fs.createFormation([e1, e2, e3], 50, 50);
-    expect(fid).not.toBeNull();
-
-    // Speed cap should be the slowest (5)
-    expect(fs.getFormationSpeedCap(e1)).toBe(5);
-    expect(fs.getFormationSpeedCap(e2)).toBe(5);
-    expect(fs.getFormationSpeedCap(e3)).toBe(5);
-  });
-
-  it('removeFromFormation dissolves the group when only 1 remains', () => {
-    const e1 = createMovableEntity(world, { maxSpeed: 10 });
-    const e2 = createMovableEntity(world, { maxSpeed: 5 });
-    const e3 = createMovableEntity(world, { maxSpeed: 8 });
-
-    fs.createFormation([e1, e2, e3], 50, 50);
-
-    // Remove first: 2 remain (formation intact)
-    fs.removeFromFormation(e1);
-    expect(fs.isInFormation(e2)).toBe(true);
-    expect(fs.isInFormation(e3)).toBe(true);
-    expect(fs.isInFormation(e1)).toBe(false);
-
-    // Remove second: only 1 remains, formation should dissolve
-    fs.removeFromFormation(e2);
-    expect(fs.isInFormation(e3)).toBe(false);
-    expect(fs.getAllFormations().size).toBe(0);
-  });
-
-  it('single unit does not get a formation', () => {
-    const e1 = createMovableEntity(world, { maxSpeed: 10 });
-    const fid = fs.createFormation([e1], 50, 50);
-    expect(fid).toBeNull();
-    expect(fs.isInFormation(e1)).toBe(false);
-  });
-
-  it('getFormationSpeedCap returns 0 for entities not in a formation', () => {
-    const e1 = createMovableEntity(world, { maxSpeed: 10 });
-    expect(fs.getFormationSpeedCap(e1)).toBe(0);
   });
 });
 
@@ -796,62 +733,6 @@ describe('11. PIP Renderer', () => {
 // 12. Delivery System
 // ========================================================================
 
-describe('12. Delivery System', () => {
-  it('DeliverySystem module exports correctly', async () => {
-    const mod = await import('../../src/simulation/DeliverySystem');
-    expect(mod.DeliverySystem).toBeDefined();
-    expect(typeof mod.DeliverySystem).toBe('function');
-  });
-
-  it('DeliverySystem can be instantiated and getActiveCount returns 0 initially', async () => {
-    const { DeliverySystem } = await import('../../src/simulation/DeliverySystem');
-    const ds = new DeliverySystem();
-
-    expect(ds.getActiveCount()).toBe(0);
-    expect(ds.hasActiveDeliveries()).toBe(false);
-  });
-
-  it('queueDelivery accepts proper args structure', async () => {
-    const { DeliverySystem } = await import('../../src/simulation/DeliverySystem');
-    const ds = new DeliverySystem();
-
-    // Verify the DeliveryRequest interface shape is accepted
-    // (We can't actually call queueDelivery without a full GameContext,
-    //  but we can verify the type structure exists)
-    expect(typeof ds.queueDelivery).toBe('function');
-    expect(typeof ds.setHousePrefix).toBe('function');
-  });
-});
-
-// ========================================================================
-// 13. Fog of War
-// ========================================================================
-
-describe('13. Fog of War', () => {
-  it('tri-state constants are defined and distinct', () => {
-    expect(FOG_UNEXPLORED).toBeDefined();
-    expect(FOG_EXPLORED).toBeDefined();
-    expect(FOG_VISIBLE).toBeDefined();
-
-    // They should be distinct values
-    expect(FOG_UNEXPLORED).not.toBe(FOG_EXPLORED);
-    expect(FOG_EXPLORED).not.toBe(FOG_VISIBLE);
-    expect(FOG_UNEXPLORED).not.toBe(FOG_VISIBLE);
-  });
-
-  it('fog states have correct numeric ordering: UNEXPLORED=0, EXPLORED=1, VISIBLE=2', () => {
-    expect(FOG_UNEXPLORED).toBe(0);
-    expect(FOG_EXPLORED).toBe(1);
-    expect(FOG_VISIBLE).toBe(2);
-  });
-
-  it('FogOfWar module can be imported', async () => {
-    const mod = await import('../../src/rendering/FogOfWar');
-    expect(mod.FogOfWar).toBeDefined();
-    expect(typeof mod.FogOfWar).toBe('function');
-  });
-});
-
 // ========================================================================
 // Integration: Rules.txt parsed values flow into Constants
 // ========================================================================
@@ -903,42 +784,6 @@ describe('Integration: ECS components for fidelity features', () => {
 
     Harvester.unloadRate[eid] = 0.005;
     expect(Harvester.unloadRate[eid]).toBeCloseTo(0.005);
-  });
-
-  it('AttackTarget component exists for formation combat breakout', () => {
-    const world = createWorld();
-    const eid = addEntity(world);
-    addComponent(world, AttackTarget, eid);
-
-    AttackTarget.active[eid] = 1;
-    AttackTarget.entityId[eid] = 42;
-
-    expect(AttackTarget.active[eid]).toBe(1);
-    expect(AttackTarget.entityId[eid]).toBe(42);
-  });
-});
-
-// ========================================================================
-// Integration: Formation + Movement interaction
-// ========================================================================
-
-describe('Integration: Formation speed cap applied to movement', () => {
-  it('formation speed cap is lower than individual unit max speeds', () => {
-    const world = createWorld();
-    const formationSys = new FormationSystem();
-
-    const fast = createMovableEntity(world, { maxSpeed: 15 });
-    const medium = createMovableEntity(world, { maxSpeed: 10 });
-    const slow = createMovableEntity(world, { maxSpeed: 3 });
-
-    formationSys.createFormation([fast, medium, slow], 50, 50);
-
-    const cap = formationSys.getFormationSpeedCap(fast);
-    expect(cap).toBe(3); // Slowest unit
-
-    // All units should have the same cap
-    expect(formationSys.getFormationSpeedCap(medium)).toBe(3);
-    expect(formationSys.getFormationSpeedCap(slow)).toBe(3);
   });
 });
 

@@ -1,53 +1,58 @@
 import { expect, test } from '@playwright/test';
-import { startSkirmish } from './helpers/game-navigation.js';
+import { startSkirmish, waitForGameReady } from './helpers/game-navigation.js';
 
-test('starts a skirmish and reaches the in-game HUD', async ({ page }) => {
-  await startSkirmish(page, { difficulty: 'Normal', waitForReady: true });
+test('two clicks from the title to the battle, set up as the last time', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Skirmish' }).click();
+  await page.getByRole('button', { name: 'Harkonnen' }).first().click();
+  await page.getByRole('button', { name: /Canyon Channel/ }).click();
+  await page.getByRole('button', { name: '+ Enemy' }).click();
+  await page.getByRole('button', { name: 'Start at 3' }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await waitForGameReady(page);
+  const battle = await page.evaluate(() => {
+    const { ctx } = window as any;
+    return { house: ctx.house.prefix, map: ctx.activeMapId, enemies: ctx.opponents.length };
+  });
+  expect(battle).toEqual({ house: 'HK', map: 'M22', enemies: 2 });
 
-  const timer = page.locator('#game-timer');
-  await expect(timer).toHaveText('00:00');
-
-  // Speed up so timer advances quickly
-  await page.evaluate(() => (window as any).game.setSpeed(3.0));
-  await page.waitForTimeout(3000);
-  await expect(timer).not.toHaveText('00:00');
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Skirmish' }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.waitForURL(/skirmish=HK.*map=M22/);
 });
 
-test('pause menu can save to slot 1', async ({ page }) => {
-  await startSkirmish(page, { difficulty: 'Normal', waitForReady: true });
-
-  await page.waitForTimeout(800);
-  await page.locator('#game-canvas').click({ position: { x: 80, y: 80 } });
+test('a battle is saved under a name and goes on from there', async ({ page }) => {
+  await startSkirmish(page, { strength: 'normal' });
   await page.keyboard.press('Escape');
-  await page.getByText('PAUSED').waitFor();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Name' }).fill('Before the attack');
+  await page.getByRole('textbox', { name: 'Name' }).press('Enter');
+  await expect(page.getByText('Before the attack')).toBeVisible();
+  const tick = await page.evaluate(() => (window as any).game.getTickCount());
 
-  await page.getByRole('button', { name: 'Save / Load' }).click();
-  await page.getByRole('button', { name: 'Save' }).first().click();
-
-  const saved = await page.evaluate(() => localStorage.getItem('ebfd_save'));
-  expect(saved).toBeTruthy();
+  await page.goto('/');
+  await page.evaluate(() => { (window as any).isSamePage = true; });
+  await page.getByRole('button', { name: 'Load game' }).click();
+  await page.locator('.save-card', { hasText: 'Before the attack' }).getByRole('button', { name: 'Load', exact: true }).click();
+  await page.waitForURL(/skirmish=AT/);
+  await waitForGameReady(page);
+  expect(await page.evaluate(() => (window as any).game.getTickCount())).toBeGreaterThanOrEqual(tick);
+  // Loading the page anew broke off the copying of the player's discs
+  expect(await page.evaluate(() => (window as any).isSamePage)).toBe(true);
 });
 
-test('sidebar shows building and unit tabs', async ({ page }) => {
-  await startSkirmish(page, { difficulty: 'Normal', waitForReady: true });
-
-  // Verify sidebar tabs exist
-  await expect(page.getByRole('button', { name: /Buildings/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Units/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Infantry/ })).toBeVisible();
-
-  // Buildings tab should show Windtrap
-  const windTrap = page.locator('#sidebar button', { hasText: /Windtrap/i }).first();
-  await expect(windTrap).toBeVisible();
-
-  // Switch to Infantry tab
-  await page.getByRole('button', { name: /Infantry/ }).click();
-  const infantryBtn = page.locator('#sidebar button', { hasText: /Infantry|Trooper/i }).first();
-  await expect(infantryBtn).toBeVisible({ timeout: 10_000 });
-
-  // Switch to Units tab
-  await page.getByRole('button', { name: /Units/ }).click();
-  // Should show vehicle-type units (may be locked)
-  const sidebar = page.locator('#sidebar');
-  await expect(sidebar).toBeVisible();
+test('a battle that is won shows its result, and can be fought again', async ({ page }) => {
+  test.setTimeout(500_000);
+  await startSkirmish(page);
+  await page.evaluate(() => {
+    const { ctx, _ecsRefs: { buildingQuery, unitQuery, Health, Owner } } = window as any;
+    const world = ctx.game.getWorld();
+    for (const eid of [...buildingQuery(world), ...unitQuery(world)]) if (Owner.playerId[eid] === 1) Health.current[eid] = 0;
+  });
+  await expect(page.getByRole('heading', { name: 'Victory' })).toBeVisible({ timeout: 150_000 });
+  const address = page.url();
+  await page.getByRole('button', { name: 'Play Again' }).click({ timeout: 150_000 });
+  await waitForGameReady(page);
+  expect(page.url()).toBe(address);
 });

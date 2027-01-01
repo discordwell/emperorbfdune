@@ -44,6 +44,8 @@ export class RemakeCapture {
     if (!this.browser) throw new Error('Browser not launched — call boot() first');
 
     const page = await this.browser.newPage({ viewport: { width: 1280, height: 720 } });
+    // The films that play once have been seen: pictures begin at the title
+    await page.addInitScript(() => localStorage.setItem('ebfd_films_seen', '["intro","houseChosen:AT","houseChosen:HK","houseChosen:OR"]'));
 
     try {
       // Navigate to scenario URL
@@ -93,11 +95,11 @@ export class RemakeCapture {
         console.log('[Remake] Title screen ready');
         break;
       case 'startEasySkirmish':
-        await startSkirmish(page, { navigate: false });
+        await startSkirmish(page);
         console.log('[Remake] Easy skirmish started');
         break;
       case 'startCampaign':
-        await startCampaign(page, { navigate: false });
+        await startCampaign(page);
         console.log('[Remake] Campaign map ready');
         break;
       default:

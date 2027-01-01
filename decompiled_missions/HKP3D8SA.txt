@@ -1,120 +1,117 @@
-// File: HKP3D8SA.tok
-// Size: 1771 bytes, segments: 193, vars: 42
-
-int (v0)
-int (v1)
-int (v2)
-int (v3)
-pos (v4)
-pos (v5)
-int (v6)
-int (v7)
-int (v8)
-int (v9)
-obj (v10)
-obj (v11)
-if (ModelTick () == 0)
-  int_0 = 6000
-  int_1 = 4000
-  int_2 = CreateSide ()
-  int_3 = CreateSide ()
-  pos_4 = GetEntrancePoint (GetPlayerSide ())
-  pos_5 = GetEntrancePoint (GetEnemySide ())
-  Message (10)
-  SideEnemyTo (int_3, GetPlayerSide ())
-  SideEnemyTo (GetPlayerSide (), int_3)
-  SideEnemyTo (int_2, int_3)
-  SideEnemyTo (int_3, int_2)
-  SideEnemyTo (int_2, GetEnemySide ())
-  SideEnemyTo (GetEnemySide (), int_2)
-  SideFriendTo (int_2, GetPlayerSide ())
-  SideFriendTo (GetPlayerSide (), int_2)
-  SideAIAggressive (int_2)
-endif;
-if ((ModelTick () == int_1) && (int_6 < 5))
-  NewObject (int_3, "IMGeneral", pos_5)
-  NewObject (int_3, "IMGeneral", pos_5)
-  NewObject (int_3, "IMGeneral", pos_5)
-  NewObject (int_3, "IMGeneral", pos_5)
-  NewObject (int_3, "IMGeneral", pos_5)
-  NewObject (int_3, "IMGeneral", pos_5)
-  NewObject (int_3, "IMGeneral", pos_5)
-  obj_10 = NewObject (int_3, "ORSaboteur", pos_5)
-  NewObject (int_3, "ORSaboteur", pos_5)
-  NewObject (int_3, "ORSaboteur", pos_5)
-  NewObject (int_3, "ORSaboteur", pos_5)
-  NewObject (int_3, "ORSaboteur", pos_5)
-  NewObject (int_3, "ORSaboteur", pos_5)
-  NewObject (int_3, "ORSaboteur", pos_5)
-  NewObject (int_3, "ORSaboteur", pos_5)
-  NewObject (int_3, "ORSaboteur", pos_5)
-  NewObject (int_3, "ORSaboteur", pos_5)
-  NewObject (int_3, "ORSaboteur", pos_5)
-  NewObject (int_3, "ORSaboteur", pos_5)
-  NewObject (int_3, "ORSaboteur", pos_5)
-  RadarAlert (pos_5)
-  SideAIAggressive (int_3)
-  if (int_6 > 2)
-    NewObject (int_3, "IMGeneral", pos_5)
-    NewObject (int_3, "IMGeneral", pos_5)
-    NewObject (int_3, "ORSaboteur", pos_5)
-    NewObject (int_3, "ORSaboteur", pos_5)
-  endif;
-  if (int_6 > 4)
-    NewObject (int_3, "IMGeneral", pos_5)
-    NewObject (int_3, "IMGeneral", pos_5)
-    NewObject (int_3, "IMGeneral", pos_5)
-    NewObject (int_3, "ORSaboteur", pos_5)
-    NewObject (int_3, "ORSaboteur", pos_5)
-    NewObject (int_3, "ORSaboteur", pos_5)
-  endif;
-  int_9 = TRUE
-endif;
-if ((ModelTick () == int_1 + 25) && (int_9 == TRUE) && (int_6 < 5))
-  PIPCameraTrackObject (obj_10)
-  Message (56)
-endif;
-if ((ModelTick () == int_1 + 205) && (int_9 == TRUE) && (int_6 < 5))
-  PIPRelease ()
-  if (int_6 < 4)
-    int_6 = int_6 + 1
-    int_1 = int_1 + 3000
-    int_1 = int_0 int_0 (2000) + int_1
-  endif;
-endif;
-if ((int_9 == TRUE) && (SideUnitCount (int_3) > 0) && (ModelTick () < int_1 + 250) && (ModelTick () > int_1))
-  RemoveShroud (GetSidePosition (int_3), 12)
-endif;
-if (ModelTick () == int_1 PIPRelease -1500)
-  Message (103)
-endif;
-if ((ModelTick () == int_1) && (SideUnitCount (int_2) < 15) && (int_7 < 4))
-  NewObject (int_2, "ATGeneral", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_2, "ATGeneral", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_2, "ATGeneral", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_2, "ATGeneral", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_2, "ATGeneral", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_2, "ATGeneral", GetEntrancePoint (GetPlayerSide ()))
-  obj_11 = NewObject (int_2, "ATGeneral", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_2, "ATGeneral", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_2, "HKGeneral", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_2, "HKGeneral", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_2, "HKGeneral", GetEntrancePoint (GetPlayerSide ()))
-  int_8 = TRUE
-endif;
-if ((ModelTick () == int_1 PIPRelease + 25) && (int_8 == TRUE))
-  if (int_7 < 2)
-    PIPCameraTrackObject (obj_11)
-  endif;
-  Message (11)
-endif;
-if ((ModelTick () == int_1 PIPRelease + 205) && (int_8 == TRUE))
-  if (int_7 < 2)
-    PIPRelease ()
-  endif;
-  if (int_7 < 3)
-    int_7 = int_7 + 1
-    int_0 = int_1 PIPRelease + 3500
-    int_0 = int_1 PIPRelease + (Random (2000))
-  endif;
-endif;
+int(v0)
+int(v1)
+int(v2)
+int(v3)
+pos(v4)
+pos(v5)
+int(v6)
+int(v7)
+int(v8)
+int(v9)
+obj(v10)
+obj(v11)
+if(ModelTick() == 0)
+  v0 = 6000
+  v1 = 4000
+  v2 = CreateSide()
+  v3 = CreateSide()
+  v4 = GetEntrancePoint(GetPlayerSide())
+  v5 = GetEntrancePoint(GetEnemySide())
+  Message(HKP3D8SAa)
+  SideEnemyTo(v3, GetPlayerSide())
+  SideEnemyTo(GetPlayerSide(), v3)
+  SideEnemyTo(v2, v3)
+  SideEnemyTo(v3, v2)
+  SideEnemyTo(v2, GetEnemySide())
+  SideEnemyTo(GetEnemySide(), v2)
+  SideFriendTo(v2, GetPlayerSide())
+  SideFriendTo(GetPlayerSide(), v2)
+  SideAIAggressive(v2)
+endif
+if((ModelTick() == v1) && (v6 < 5))
+  NewObject(v3, "TLLeech", v5)
+  NewObject(v3, "TLLeech", v5)
+  NewObject(v3, "TLLeech", v5)
+  NewObject(v3, "TLLeech", v5)
+  NewObject(v3, "TLLeech", v5)
+  NewObject(v3, "TLLeech", v5)
+  NewObject(v3, "TLLeech", v5)
+  v10 = NewObject(v3, "TLContaminator", v5)
+  NewObject(v3, "TLContaminator", v5)
+  NewObject(v3, "TLContaminator", v5)
+  NewObject(v3, "TLContaminator", v5)
+  NewObject(v3, "TLContaminator", v5)
+  NewObject(v3, "TLContaminator", v5)
+  NewObject(v3, "TLContaminator", v5)
+  NewObject(v3, "TLContaminator", v5)
+  NewObject(v3, "TLContaminator", v5)
+  NewObject(v3, "TLContaminator", v5)
+  NewObject(v3, "TLContaminator", v5)
+  NewObject(v3, "TLContaminator", v5)
+  NewObject(v3, "TLContaminator", v5)
+  RadarAlert(v5)
+  SideAIAggressive(v3)
+  if(v6 > 2)
+    NewObject(v3, "TLLeech", v5)
+    NewObject(v3, "TLLeech", v5)
+    NewObject(v3, "TLContaminator", v5)
+    NewObject(v3, "TLContaminator", v5)
+  endif
+  if(v6 > 4)
+    NewObject(v3, "TLLeech", v5)
+    NewObject(v3, "TLLeech", v5)
+    NewObject(v3, "TLLeech", v5)
+    NewObject(v3, "TLContaminator", v5)
+    NewObject(v3, "TLContaminator", v5)
+    NewObject(v3, "TLContaminator", v5)
+  endif
+  v9 = TRUE
+endif
+if((ModelTick() == v1 + 25) && (v9 == TRUE) && (v6 < 5))
+  PIPCameraTrackObject(v10)
+  Message(HKGenTLAttackUs)
+endif
+if((ModelTick() == v1 + 205) && (v9 == TRUE) && (v6 < 5))
+  PIPRelease()
+  if(v6 < 4)
+    v6 = v6 + 1
+    v1 = v1 + 3000
+    v1 = Random(2000) + v1
+  endif
+endif
+if((v9 == TRUE) && (SideUnitCount(v3) > 0) && (ModelTick() < v1 + 250) && (ModelTick() > v1))
+  RemoveShroud(GetSidePosition(v3),12)
+endif
+if(ModelTick() == v0 -1500)
+  Message(HKGenSaAttackwarn1)
+endif
+if((ModelTick() == v0) && (SideUnitCount(v2) < 15) && (v7 < 4))
+  NewObject(v2, "IMSardaukar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v2, "IMSardaukar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v2, "IMSardaukar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v2, "IMSardaukar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v2, "IMSardaukar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v2, "IMSardaukar", GetEntrancePoint(GetPlayerSide()))
+  v11 = NewObject(v2, "IMSardaukar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v2, "IMSardaukar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v2, "IMADVSardaukar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v2, "IMADVSardaukar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v2, "IMADVSardaukar", GetEntrancePoint(GetPlayerSide()))
+  v8 = TRUE
+endif
+if((ModelTick() == v0 + 25) && (v8 == TRUE))
+  if(v7 < 2)
+    PIPCameraTrackObject(v11)
+  endif
+  Message(HKP3D8SAb)
+endif
+if((ModelTick() == v0 + 205) && (v8 == TRUE))
+  if(v7 < 2)
+    PIPRelease()
+  endif
+  if(v7 < 3)
+    v7 = v7 + 1
+    v0 = v0 + 3500
+    v0 = v0 + (Random(2000))
+  endif
+endif

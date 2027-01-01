@@ -1,121 +1,118 @@
-// File: HKP2M12SM.tok
-// Size: 1744 bytes, segments: 209, vars: 48
-
-int (v0)
-int (v1)
-int (v2)
-obj (v3)
-pos (v4)
-int (v5)
-pos (v6)
-int (v7)
-int (v8)
-int (v9)
-int (v10)
-int (v11)
-int (v12)
-int (v13)
-int (v14)
-int (v15)
-int (v16)
-if (ModelTick () == 0)
-  int_0 = CreateSide ()
-  int_7 = CreateSide ()
-  pos_4 = GetNeutralEntrancePoint ()
-  pos_6 = GetEntrancePoint (GetPlayerSide ())
-  SideEnemyTo (GetPlayerSide (), int_0)
-  SideEnemyTo (int_0, GetPlayerSide ())
-  SideEnemyTo (GetPlayerSide (), int_7)
-  SideEnemyTo (int_7, GetPlayerSide ())
-  Message (12)
-  int_10 = 5500
-endif;
-if ((ModelTick () == int_10) && (int_5 == FALSE))
-  NewObject (int_0, "HKDevastator", pos_4)
-  NewObject (int_0, "HKDevastator", pos_4)
-  NewObject (int_0, "HKDevastator", pos_4)
-  NewObject (int_0, "ATTrike", pos_4)
-  NewObject (int_0, "ATTrike", pos_4)
-  NewObject (int_0, "ATTrike", pos_4)
-  NewObject (int_0, "ATTrike", pos_4)
-  NewObject (int_0, "ATTrike", pos_4)
-  obj_3 = NewObject (int_0, "ORDeviator", pos_4)
-  NewObject (int_7, "ORKobra", pos_4)
-  NewObject (int_7, "ORKobra", pos_4)
-  NewObject (int_7, "ORKobra", pos_4)
-  NewObject (int_7, "ORKobra", pos_4)
-  NewObject (int_7, "HKPalace", pos_4)
-  NewObject (int_7, "HKPalace", pos_4)
-  NewObject (int_7, "HKFlameTurret", pos_4)
-  NewObject (int_7, "HKFlameTurret", pos_4)
-  NewObject (int_7, "ATFactory", pos_4)
-  NewObject (int_7, "ATFactory", pos_4)
-  SideAIGuardObject (int_7, obj_3)
-  SideAIMove (int_0, pos_6)
-  int_5 = TRUE
-  RadarAlert (pos_4)
-  int_9 = PIPRelease ()
-  RemoveShroud (GetObjectPosition (obj_3), 12)
-endif;
-if ((ModelTick () == int_9 + 25) && (int_5 == TRUE))
-  PIPCameraTrackObject (obj_3)
-  Message (18)
-endif;
-if ((ModelTick () == int_9 + 250) && (int_5 == TRUE))
-  PIPRelease ()
-endif;
-if ((int_5 == TRUE) && (SideUnitCount (int_7) > 0) && (ModelTick () <= int_9 + 250))
-  RemoveShroud (GetSidePosition (int_7), 12)
-endif;
-if ((SideVisibleToSide (GetPlayerSide (), int_0) == TRUE) && (int_1 == FALSE) && (int_5 == TRUE))
-  if (ModelTick () >= int_9 + 550)
-    Message (13)
-    int_1 = TRUE
-  endif;
-endif;
-if (int_5 == TRUE)
-  if ((int_14 == FALSE) && (int_2 == FALSE) && (SideUnitCount (int_7) == 0))
-    obj_3 = ObjectChange (obj_3, "ORScout", GetPlayerSide ())
-    int_14 = TRUE
-    Message (14)
-    MissionOutcome (TRUE)
-    int_8 = PIPRelease () + 1800
-    int_2 = TRUE
-    SideAIExitMap (int_0)
-  endif;
-endif;
-if ((ModelTick () == (int_8 -400)) && (int_2 == TRUE) && (ObjectValid (obj_3) == TRUE))
-  PIPCameraTrackObject (obj_3)
-  Message (16)
-  ObjectToolTip (obj_3, 15)
-  ObjectSetHealth (obj_3, 50)
-  int_13 = PIPRelease () + 25
-  int_12 = 15
-  int_11 = TRUE
-  TimerMessage (int_12)
-endif;
-if ((ModelTick () == int_13) && (int_11 == TRUE) && (int_12 > 0) && (ObjectValid (obj_3) == TRUE))
-  int_13 = PIPRelease () + 25
-  int_12 = int_12 -1
-  TimerMessage (int_12)
-endif;
-if ((ModelTick () == int_13) && (int_11 == TRUE) && (int_12 == 0))
-  TimerMessageRemove ()
-endif;
-if ((ModelTick () == int_8) && (int_2 == TRUE) && (ObjectValid (obj_3) == TRUE))
-  ObjectDetonate (obj_3, "CubScout")
-  Message (17)
-  PIPRelease ()
-endif;
-if ((EventObjectDestroyed (obj_3) == TRUE) && (int_2 == FALSE) && (int_15 == FALSE))
-  Message (15)
-  PIPRelease ()
-  int_15 = TRUE
-endif;
-if ((SideNearToPoint (int_0, pos_6) == TRUE) && (int_2 == FALSE) && (int_16 == FALSE))
-  SideAIExitMap (int_0)
-  SideAIExitMap (int_7)
-  Message (7)
-  int_2 = TRUE
-  int_16 = TRUE
-endif;
+int(v0)
+int(v1)
+int(v2)
+obj(v3)
+pos(v4)
+int(v5)
+pos(v6)
+int(v7)
+int(v8)
+int(v9)
+int(v10)
+int(v11)
+int(v12)
+int(v13)
+int(v14)
+int(v15)
+int(v16)
+if(ModelTick() == 0)
+  v0 = CreateSide()
+  v7 = CreateSide()
+  v4 = GetNeutralEntrancePoint()
+  v6 = GetEntrancePoint(GetPlayerSide())
+  SideEnemyTo(GetPlayerSide(), v0)
+  SideEnemyTo(v0, GetPlayerSide())
+  SideEnemyTo(GetPlayerSide(), v7)
+  SideEnemyTo(v7, GetPlayerSide())
+  Message(HKP2M12SMa)
+  v10 = 5500
+endif
+if((ModelTick() == v10) && (v5 == FALSE))
+  NewObject(v0, "INSandCrawler", v4)
+  NewObject(v0, "INSandCrawler", v4)
+  NewObject(v0, "INSandCrawler", v4)
+  NewObject(v0, "INBuggy", v4)
+  NewObject(v0, "INBuggy", v4)
+  NewObject(v0, "INBuggy", v4)
+  NewObject(v0, "INBuggy", v4)
+  NewObject(v0, "INBuggy", v4)
+  v3 = NewObject(v0, "FakeHarvester", v4)
+  NewObject(v7, "SMQuad", v4)
+  NewObject(v7, "SMQuad", v4)
+  NewObject(v7, "SMQuad", v4)
+  NewObject(v7, "SMQuad", v4)
+  NewObject(v7, "ATInfantry", v4)
+  NewObject(v7, "ATInfantry", v4)
+  NewObject(v7, "HKLightInf", v4)
+  NewObject(v7, "HKLightInf", v4)
+  NewObject(v7, "ORAATrooper", v4)
+  NewObject(v7, "ORAATrooper", v4)
+  SideAIGuardObject(v7, v3)
+  SideAIMove(v0, v6)
+  v5 = TRUE
+  RadarAlert(v4)
+  v9 = ModelTick()
+  RemoveShroud(GetObjectPosition(v3),12)
+endif
+if((ModelTick() == v9 + 25) && (v5 == TRUE))
+  PIPCameraTrackObject(v3)
+  Message(HKP2M12SMg)
+endif
+if((ModelTick() == v9 + 250) && (v5 == TRUE))
+  PIPRelease()
+endif
+if((v5 == TRUE) && (SideUnitCount(v7) > 0) && (ModelTick() <= v9 + 250))
+  RemoveShroud(GetSidePosition(v7),12)
+endif
+if((SideVisibleToSide(GetPlayerSide(), v0) == TRUE) && (v1 == FALSE) && (v5 == TRUE))
+  if(ModelTick() >= v9 + 550)
+    Message(HKP2M12SMb)
+    v1 = TRUE
+  endif
+endif
+if(v5 == TRUE)
+  if((v14 == FALSE) && (v2 == FALSE) && (SideUnitCount(v7) == 0))
+    v3 = ObjectChange(v3, "Harvester", GetPlayerSide())
+    v14 = TRUE
+    Message(HKP2M12SMc)
+    MissionOutcome(TRUE)
+    v8 = ModelTick() + 1800
+    v2 = TRUE
+    SideAIExitMap(v0)
+  endif
+endif
+if((ModelTick() == (v8 -400)) && (v2 == TRUE) && (ObjectValid(v3) == TRUE))
+  PIPCameraTrackObject(v3)
+  Message(HKP2M12SMe)
+  ObjectToolTip(v3, Smuggler)
+  ObjectSetHealth(v3,50)
+  v13 = ModelTick() + 25
+  v12 = 15
+  v11 = TRUE
+  TimerMessage(v12)
+endif
+if((ModelTick() == v13) && (v11 == TRUE) && (v12 > 0) && (ObjectValid(v3) == TRUE))
+  v13 = ModelTick() + 25
+  v12 = v12 -1
+  TimerMessage(v12)
+endif
+if((ModelTick() == v13) && (v11 == TRUE) && (v12 == 0))
+  TimerMessageRemove()
+endif
+if((ModelTick() == v8) && (v2 == TRUE) && (ObjectValid(v3) == TRUE))
+  ObjectDetonate(v3, "DeathHandBomb")
+  Message(HKP2M12SMf)
+  PIPRelease()
+endif
+if((EventObjectDestroyed(v3) == TRUE) && (v2 == FALSE) && (v15 == FALSE))
+  Message(HKP2M12SMd)
+  PIPRelease()
+  v15 = TRUE
+endif
+if((SideNearToPoint(v0, v6) == TRUE) && (v2 == FALSE) && (v16 == FALSE))
+  SideAIExitMap(v0)
+  SideAIExitMap(v7)
+  Message(HKGenFail)
+  v2 = TRUE
+  v16 = TRUE
+endif

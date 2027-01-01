@@ -1,5 +1,7 @@
 # Game Data Gaps: Mocked vs. Extractable
 
+> State of July 2026, before the game was rebuilt at the turn of the year 2027. What holds now stands in `claudepad.md` (Key Findings) and in `docs/`.
+
 Audit of places where the codebase uses hardcoded/mocked/inferred values instead of real game data from extracted assets. Organized by whether real data actually exists and is actionable.
 
 ---

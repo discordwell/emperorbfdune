@@ -1,579 +1,576 @@
-// File: ATTutorial.tok
-// Size: 8371 bytes, segments: 943, vars: 33
-
-obj (v0)
-obj (v1)
-obj (v2)
-obj (v3)
-obj (v4)
-obj (v5)
-obj (v6)
-obj (v7)
-obj (v8)
-obj (v9)
-obj (v10)
-obj (v11)
-obj (v12)
-obj (v13)
-obj (v14)
-obj (v15)
-obj (v16)
-obj (v17)
-obj (v18)
-obj (v19)
-obj (v20)
-obj (v21)
-obj (v22)
-obj (v23)
-int (v24)
-int (v25)
-int (v26)
-int (v27)
-int (v28)
-int (v29)
-int (v30)
-int (v31)
-int (v32)
-int (v33)
-pos (v34)
-pos (v35)
-pos (v36)
-pos (v37)
-pos (v38)
-pos (v39)
-pos (v40)
-pos (v41)
-int (v42)
-int (v43)
-int (v44)
-int (v45)
-obj (v46)
-obj (v47)
-obj (v48)
-obj (v49)
-obj (v50)
-obj (v51)
-int (v52)
-int (v53)
-int (v54)
-int (v55)
-int (v56)
-int (v57)
-int (v58)
-int (v59)
-int (v60)
-obj (v61)
-int (v62)
-obj (v63)
-obj (v64)
-int (v65)
-int (v66)
-int (v67)
-obj (v68)
-int (v69)
-obj (v70)
-obj (v71)
-int (v72)
-int (v73)
-int (v74)
-int (v75)
-int (v76)
-int (v77)
-if (ModelTick () == 0)
-  int_28 = CreateSide ()
-  SideFriendTo (int_28, GetPlayerSide ())
-  SideFriendTo (GetPlayerSide (), int_28)
-  int_42 = CreateSide ()
-  int_43 = CreateSide ()
-  int_44 = CreateSide ()
-  int_45 = CreateSide ()
-  int_27 = CreateSide ()
-  SideAIControl (int_27)
-  SideFriendTo (int_27, GetPlayerSide ())
-  SideFriendTo (GetPlayerSide (), int_27)
-  SideEnemyTo (GetPlayerSide (), int_42)
-  SideEnemyTo (GetPlayerSide (), int_43)
-  SideEnemyTo (int_43, GetPlayerSide ())
-  SideEnemyTo (int_44, GetPlayerSide ())
-  SideEnemyTo (GetPlayerSide (), int_44)
-  SideEnemyTo (int_45, GetPlayerSide ())
-  SideEnemyTo (GetPlayerSide (), int_45)
-  pos_34 = GetScriptPoint (1)
-  pos_35 = GetScriptPoint (2)
-  pos_36 = GetScriptPoint (3)
-  pos_37 = GetScriptPoint (4)
-  pos_38 = GetScriptPoint (5)
-  pos_39 = GetScriptPoint (6)
-  pos_40 = GetScriptPoint (7)
-  pos_41 = GetScriptPoint (8)
-  NewObjectOffsetOrientation (GetPlayerSide (), "ATConYard", GetUnusedBasePoint (), 0, 0, 0)
-  obj_0 = NewObjectOffsetOrientation (GetPlayerSide (), "ATSmWindtrap", GetUnusedBasePoint (), Neg (2), 8, 0)
-  NewObjectOffsetOrientation (GetPlayerSide (), "ATSmWindtrap", GetUnusedBasePoint (), 2, 8, 0)
-  obj_71 = NewObjectOffsetOrientation (GetPlayerSide (), "ATRefinery", pos_34, Neg (3), 0, 2)
-  obj_1 = NewObjectOffsetOrientation (GetPlayerSide (), "ORScout", pos_34, Neg (2), Neg (8), 0)
-  obj_2 = NewObjectOffsetOrientation (GetPlayerSide (), "ORAATrooper", pos_34, 0, Neg (9), 0)
-  ObjectSetHealth (obj_0, 750)
-  obj_23 = NewObjectOffsetOrientation (int_27, "ATWall", pos_35, Neg (6), Neg (15), 0)
-  obj_3 = NewObjectOffsetOrientation (int_27, "ATWall", pos_35, Neg (5), Neg (15), 0)
-  obj_4 = NewObjectOffsetOrientation (int_27, "ATWall", pos_35, Neg (4), Neg (15), 0)
-  obj_5 = NewObjectOffsetOrientation (int_27, "ATWall", pos_35, Neg (3), Neg (15), 0)
-  obj_6 = NewObjectOffsetOrientation (int_27, "ATWall", pos_35, Neg (2), Neg (15), 0)
-  obj_7 = NewObjectOffsetOrientation (int_27, "ATWall", pos_35, Neg (1), Neg (15), 0)
-  obj_8 = NewObjectOffsetOrientation (int_27, "ATWall", pos_35, 0, Neg (15), 0)
-  obj_9 = NewObjectOffsetOrientation (int_27, "ATWall", pos_35, 1, Neg (15), 0)
-  obj_10 = NewObjectOffsetOrientation (int_27, "ATWall", pos_35, 2, Neg (15), 0)
-  obj_11 = NewObjectOffsetOrientation (int_27, "ATWall", pos_35, 3, Neg (15), 0)
-  obj_12 = NewObjectOffsetOrientation (int_27, "ATWall", pos_35, 4, Neg (15), 0)
-  obj_13 = NewObjectOffsetOrientation (int_27, "ATWall", pos_35, 5, Neg (15), 0)
-  obj_14 = NewObjectOffsetOrientation (int_27, "ATWall", pos_35, 6, Neg (15), 0)
-  obj_15 = NewObjectOffsetOrientation (int_27, "ATWall", pos_35, 7, Neg (15), 0)
-  obj_16 = NewObjectOffsetOrientation (int_27, "ATWall", pos_35, 8, Neg (15), 0)
-  obj_17 = NewObjectOffsetOrientation (int_27, "ATWall", pos_35, 9, Neg (15), 0)
-  obj_18 = NewObjectOffsetOrientation (int_27, "ATWall", pos_35, 10, Neg (15), 0)
-  obj_19 = NewObjectOffsetOrientation (int_27, "ATWall", pos_35, 11, Neg (15), 0)
-  obj_20 = NewObjectOffsetOrientation (int_27, "ATWall", pos_35, 12, Neg (15), 0)
-  obj_21 = NewObjectOffsetOrientation (int_27, "ATWall", pos_35, 13, Neg (15), 0)
-  obj_22 = NewObjectOffsetOrientation (int_27, "ATWall", pos_35, 14, Neg (15), 0)
-  AddSideCash (int_27, 5000)
-  obj_51 = NewObject (int_44, "HKRefinery", pos_41)
-  obj_50 = NewObject (int_44, "HKSmWindtrap", pos_41)
-  obj_48 = NewObject (int_44, "HKConYard", pos_41)
-  obj_49 = NewObject (int_44, "HKBarracks", pos_41)
-  NewObjectOffsetOrientation (int_45, "HKSmWindtrap", pos_41, Neg (10), 5, 3)
-  NewObjectOffsetOrientation (int_45, "HKBarracks", pos_41, 5, Neg (5), 3)
-  NewObjectOffsetOrientation (int_45, "HKSmWindtrap", pos_41, 2, 1, 1)
-  NewObjectOffsetOrientation (int_45, "HKBarracks", pos_41, 3, 10, 2)
-  NewObjectOffsetOrientation (int_45, "HKSmWindtrap", pos_41, 2, Neg (2), 2)
-  NewObjectOffsetOrientation (int_45, "HKBarracks", pos_41, 9, 5, 1)
-  NewObjectOffsetOrientation (int_45, "HKSmWindtrap", pos_41, Neg (7), Neg (5), 3)
-  NewObjectOffsetOrientation (int_45, "HKBarracks", pos_41, 7, 4, 1)
-  NewObjectOffsetOrientation (int_45, "HKSmWindtrap", pos_41, Neg (8), 5, 0)
-  NewObjectOffsetOrientation (int_45, "HKBarracks", pos_41, 9, Neg (6), 3)
-  obj_46 = NewObjectOffsetOrientation (int_44, "HKFlameTurret", pos_41, 7, 10, 0)
-  ObjectSetHealth (obj_46, 300)
-  obj_46 = NewObjectOffsetOrientation (int_44, "HKFlameTurret", pos_41, 6, 11, 0)
-  ObjectSetHealth (obj_46, 300)
-  obj_46 = NewObjectOffsetOrientation (int_44, "HKFlameTurret", pos_41, 5, 12, 0)
-  ObjectSetHealth (obj_46, 300)
-  obj_46 = NewObjectOffsetOrientation (int_44, "HKFlameTurret", pos_41, 8, 10, 0)
-  ObjectSetHealth (obj_46, 300)
-  obj_46 = NewObjectOffsetOrientation (int_44, "HKFlameTurret", pos_41, 9, 10, 0)
-  ObjectSetHealth (obj_46, 300)
-  obj_46 = NewObjectOffsetOrientation (int_44, "HKFlameTurret", pos_41, 10, 9, 0)
-  ObjectSetHealth (obj_46, 300)
-  NewObjectOffsetOrientation (int_45, "HKFlameTurret", pos_39, 1, Neg (8), 0)
-  NewObjectOffsetOrientation (int_45, "HKFlameTurret", pos_39, Neg (8), Neg (7), 0)
-  CameraTrackObject (obj_1)
-  int_52 = TRUE
-  Message (6)
-endif;
-if (ModelTick () == 1)
-  DisableUI ()
-endif;
-if (ModelTick () == 150)
-  Message (7)
-endif;
-if (ModelTick () == 600)
-  Message (8)
-endif;
-if (ModelTick () == 675)
-  CameraStopTrack ()
-endif;
-if (ModelTick () == 900)
-  Message (10)
-endif;
-if (ModelTick () == 1200)
-  CameraPanToPoint (GetUnusedBasePoint (), 50)
-  Message (11)
-endif;
-if (ModelTick () == 1500)
-  Message (13)
-  EnableUI ()
-endif;
-if (ModelTick () == 2000)
-  Message (14)
-endif;
-if (ModelTick () == 2450)
-  DisableUI ()
-  CameraPanToPoint (GetUnusedBasePoint (), 50)
-endif;
-if (ModelTick () == 2500)
-  Message (15)
-  EnableUI ()
-  int_29 = PIPRelease () + 1000
-  int_32 = SetValue (11)
-endif;
-if ((ObjectGetHealth (obj_0) == ObjectMaxHealth (obj_0)) && (int_24 == FALSE))
-  if (ObjectDestroyed (obj_0) == FALSE)
-    DisableUI ()
-    obj_61 = NewObjectOffsetOrientation (int_28, "BeaconFlare", pos_35, 0, Neg (3), 0)
-    RemoveShroud (pos_35, 20)
-    Message (17)
-    CameraPanToPoint (pos_35, 50)
-  endif;
-  int_24 = TRUE
-  int_25 = PIPRelease () + 200
-endif;
-if ((ModelTick () == int_25) && (int_24 == TRUE))
-  CameraPanToPoint (GetUnusedBasePoint (), 50)
-endif;
-if ((ModelTick () == int_25 + 50) && (int_24 == TRUE))
-  Message (18)
-  EnableUI ()
-endif;
-if ((ModelTick () == int_29) && (int_32 == 11))
-  if (ObjectGetHealth (obj_0) > 50)
-    int_32 = SetValue (14)
-  else;
-    Message (16)
-    int_29 = PIPRelease () + 1000
-  endif;
-endif;
-if ((SideObjectCount (GetPlayerSide (), "ORChemical") == 1) && (int_24 == TRUE) && (int_26 == FALSE))
-  int_26 = TRUE
-  int_52 = FALSE
-  int_32 = SetValue (15)
-  if (int_60 == FALSE)
-    Message (20)
-  else;
-    Message (22)
-  endif;
-endif;
-if ((SideObjectCount (GetPlayerSide (), "ORChemical") == 0) && (int_32 == 14) && (ModelTick () == int_25 + 2000))
-  Message (19)
-endif;
-if ((ObjectNearToSide (obj_61, GetPlayerSide ())) && (int_60 == FALSE))
-  int_60 = TRUE
-  ObjectSetHealth (obj_61, 0)
-  Message (24)
-endif;
-if ((SideObjectCount (GetPlayerSide (), "ATConYard") == 1) && (int_52 == FALSE))
-  int_52 = TRUE
-  int_26 = FALSE
-  if (int_60 == TRUE)
-    Message (27)
-    int_59 = PIPRelease ()
-  else;
-    Message (26)
-  endif;
-endif;
-if ((SideObjectCount (GetPlayerSide (), "ATBarracks") == 1) && (int_55 == FALSE) && (int_32 == 15))
-  Message (30)
-  if (int_32 < 25)
-    int_32 = SetValue (25)
-  endif;
-  int_55 = TRUE
-endif;
-if ((SideObjectCount (GetPlayerSide (), "ATBarracks") == 0) && (int_55 == TRUE))
-  Message (67)
-  int_55 = FALSE
-  int_59 = PIPRelease () + 1000
-endif;
-if ((SideObjectCount (GetPlayerSide (), "ATBarracks") == 1) && (int_55 == FALSE))
-  int_55 = TRUE
-endif;
-if ((SideObjectCount (GetPlayerSide (), "HKPalace") >= 1) && (int_32 <= 25))
-  Message (31)
-  int_32 = SetValue (27)
-endif;
-if ((SideObjectCount (GetPlayerSide (), "HKPalace") >= 6) && (int_32 == 27))
-  Message (32)
-  int_32 = SetValue (28)
-endif;
-if ((SideObjectCount (GetPlayerSide (), "HKPalace") >= 10) && (int_32 == 28))
-  Message (33)
-  int_32 = SetValue (43)
-endif;
-if ((int_55 == TRUE) && (int_32 == 43) && (int_57 == FALSE))
-  int_59 = (ModelTick () + 250)
-  int_57 = TRUE
-endif;
-if ((int_57 == TRUE) && (ModelTick () == int_59) && (int_58 == FALSE))
-  obj_63 = NewObject (int_28, "BeaconFlare", pos_36)
-  RadarAlert (pos_36)
-  Message (35)
-  int_58 = TRUE
-  DisableUI ()
-  CameraStore ()
-  CameraPanToPoint (pos_36, 50)
-  int_31 = PIPRelease () + 100
-endif;
-if ((int_57 == TRUE) && (ModelTick () == int_31))
-  CameraRestore (50)
-endif;
-if ((int_57 == TRUE) && (ModelTick () == int_31 + 50))
-  EnableUI ()
-  int_31 = 0
-endif;
-if ((ObjectNearToSide (obj_63, GetPlayerSide ()) == TRUE) && (int_62 == FALSE))
-  Message (36)
-  RemoveShroud (pos_37, 20)
-  DisableUI ()
-  CameraPanToPoint (pos_37, 50)
-  NewObject (int_43, "HKFlameTurret", pos_40)
-  NewObject (int_43, "HKFlameTurret", pos_40)
-  NewObject (int_43, "HKGunTurret", pos_40)
-  NewObject (int_43, "HKGunTurret", pos_40)
-  NewObject (int_43, "HKHelipad", pos_40)
-  SideAIMove (int_43, pos_37)
-  int_65 = TRUE
-  int_62 = TRUE
-  ObjectSell (obj_3)
-  ObjectSell (obj_4)
-  ObjectSell (obj_5)
-  ObjectSell (obj_6)
-  ObjectSell (obj_7)
-  ObjectSell (obj_8)
-  ObjectSell (obj_9)
-  ObjectSell (obj_10)
-  ObjectSell (obj_11)
-  ObjectSell (obj_12)
-  ObjectSell (obj_13)
-  ObjectSell (obj_14)
-  ObjectSell (obj_15)
-  ObjectSell (obj_16)
-  ObjectSell (obj_17)
-  ObjectSell (obj_18)
-  ObjectSell (obj_19)
-  ObjectSell (obj_20)
-  ObjectSell (obj_21)
-  ObjectSell (obj_22)
-  ObjectSell (obj_23)
-  ObjectSetHealth (obj_63, 0)
-endif;
-if (int_65 == TRUE)
-  if (SideAIDone (int_43) == TRUE)
-    ForceWormStrike (GetSidePosition (int_43))
-    int_65 = FALSE
-    Message (38)
-    int_66 = TRUE
-    int_59 = PIPRelease () + 375
-  endif;
-endif;
-if (EventSideAttacksSide (GetPlayerSide (), int_43) == TRUE)
-  int_30 = TRUE
-endif;
-if ((int_66 == TRUE) && (ModelTick () == int_59))
-  if (SideUnitCount (int_43) > 0)
-    Message (39)
-    SideAIAggressive (int_43)
-    EnableUI ()
-    CameraRestore (50)
-  endif;
-endif;
-if ((int_66 == TRUE) && (SideUnitCount (int_43) == 0))
-  if (int_30 == TRUE)
-    Message (42)
-  else;
-    Message (41)
-  endif;
-  int_66 = FALSE
-  int_67 = TRUE
-  int_59 = PIPRelease () + 300
-endif;
-if ((ModelTick () == int_59) && (int_67 == TRUE))
-  Message (48)
-  int_32 = SetValue (45)
-  int_33 = PIPRelease () + 100
-  EnableUI ()
-  CameraRestore (50)
-endif;
-if ((ModelTick () == int_33) && (int_26 == TRUE) && (int_32 == 43))
-  CameraRestore (50)
-  EnableUI ()
-  int_32 = SetValue (44)
-  int_33 = PIPRelease () + 50
-endif;
-if ((SideObjectCount (GetPlayerSide (), "HKStarport") >= 1) && (int_32 == 45))
-  Message (50)
-  int_32 = SetValue (47)
-  obj_68 = NewObject (int_28, "BeaconFlare", pos_38)
-  int_67 = FALSE
-  DisableUI ()
-  CameraStore ()
-  CameraPanToPoint (pos_38, 50)
-  int_33 = PIPRelease () + 100
-  int_26 = TRUE
-endif;
-if ((ModelTick () == int_33) && (int_32 == 47) && (int_67 == FALSE))
-  CameraRestore (50)
-  EnableUI ()
-endif;
-if ((ModelTick () == int_33) && (int_32 == 45))
-  if (SideObjectCount (GetPlayerSide (), "HKStarport") == 0)
-    Message (49)
-    int_33 = PIPRelease () + 1000
-  endif;
-endif;
-if ((ObjectNearToSide (obj_68, GetPlayerSide ()) == TRUE) && (int_69 == FALSE))
-  int_69 = TRUE
-  ObjectSetHealth (obj_68, 0)
-  obj_70 = NewObject (int_28, "BeaconFlare", pos_39)
-  Message (51)
-  DisableUI ()
-  CameraStore ()
-  CameraPanToPoint (pos_39, 50)
-  int_33 = PIPRelease () + 200
-  int_32 = SetValue (48)
-endif;
-if ((ModelTick () == int_33) && (int_32 == 48))
-  EnableUI ()
-  int_32 = SetValue (49)
-  int_33 = PIPRelease () + 100
-endif;
-if ((SideObjectCount (GetPlayerSide (), "HKPalace") >= 10) && (int_32 == 49))
-  int_32 = SetValue (51)
-  int_33 = PIPRelease () + 50
-endif;
-if ((ModelTick () == int_33) && (int_32 == 49))
-  Message (53)
-  int_33 = PIPRelease () + 1000
-endif;
-if ((ModelTick () == int_33) && (int_32 == 51))
-  Message (55)
-  int_32 = SetValue (52)
-endif;
-if ((SideUnitCount (int_45) == 0) && (int_32 == 52))
-  Message (56)
-  int_32 = SetValue (53)
-  int_33 = PIPRelease () + 50
-endif;
-if (((ObjectNearToSide (obj_70, GetPlayerSide ()) == TRUE) || (SideNearToSide (GetPlayerSide (), int_45)) && (int_72 == FALSE)))
-  ObjectSetHealth (obj_70, 0)
-endif;
-if ((ModelTick () == int_33) && (int_32 == 53))
-  Message (58)
-  RemoveShroud (pos_41, 20)
-  DisableUI ()
-  CameraStore ()
-  CameraPanToPoint (pos_41, 50)
-  int_31 = PIPRelease () + 200
-  int_32 = SetValue (56)
-  int_72 = FALSE
-endif;
-if ((ModelTick () == int_31) && (int_32 == 56))
-  Message (59)
-  CameraPanToPoint (GetEntrancePoint (GetPlayerSide ()), 50)
-  int_33 = PIPRelease () + 100
-  int_32 = SetValue (57)
-  NewObject (GetPlayerSide (), "ORHanger", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ORHanger", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ORHanger", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ORHanger", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ORHanger", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ORHanger", GetEntrancePoint (GetPlayerSide ()))
-endif;
-if ((ModelTick () == int_33) && (int_32 == 57))
-  Message (60)
-  EnableUI ()
-  int_32 = SetValue (59)
-endif;
-if ((SideObjectCount (GetPlayerSide (), "ORHanger") == 0) && (int_32 == 59))
-  Message (62)
-  DisableUI ()
-  CameraPanToPoint (GetEntrancePoint (GetPlayerSide ()), 50)
-  NewObject (GetPlayerSide (), "ORHanger", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ORHanger", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ORHanger", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ORHanger", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ORHanger", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ORHanger", GetEntrancePoint (GetPlayerSide ()))
-  int_33 = PIPRelease () + 50
-  int_32 = SetValue (60)
-endif;
-if ((ModelTick () == int_33) && (int_32 == 60))
-  EnableUI ()
-  int_32 = SetValue (59)
-endif;
-if (EventObjectDestroyed (obj_48) == TRUE)
-  Message (66)
-endif;
-if (EventObjectDestroyed (obj_49) == TRUE)
-  Message (63)
-endif;
-if (EventObjectDestroyed (obj_51) == TRUE)
-  Message (64)
-endif;
-if (EventObjectDestroyed (obj_50) == TRUE)
-  Message (65)
-endif;
-if ((SideBuildingCount (int_44) == 0) && (SideUnitCount (int_44) == 0) && (int_76 == FALSE))
-  int_76 = TRUE
-  Message (61)
-  int_59 = PIPRelease () + 275
-endif;
-if ((int_76 == TRUE) && (ModelTick () == int_59))
-  EndGameWin ()
-endif;
-if ((SideObjectCount (GetPlayerSide (), "ATConYard") < 1) && (SideObjectCount (GetPlayerSide (), "ORChemical") < 1))
-  EndGameLose ()
-endif;
-if (SideObjectCount (GetPlayerSide (), "ATSmWindtrap") == TRUE)
-  EndGameLose ()
-endif;
-if (SideObjectCount (GetPlayerSide (), "ATRefinery") < 1)
-  EndGameLose ()
-endif;
-if (ObjectGetHealth (obj_3) < 1000)
-  ObjectSetHealth (obj_3, 1000)
-endif;
-if (ObjectGetHealth (obj_4) < 1000)
-  ObjectSetHealth (obj_4, 1000)
-endif;
-if (ObjectGetHealth (obj_5) < 1000)
-  ObjectSetHealth (obj_5, 1000)
-endif;
-if (ObjectGetHealth (obj_6) < 1000)
-  ObjectSetHealth (obj_6, 1000)
-endif;
-if (ObjectGetHealth (obj_7) < 1000)
-  ObjectSetHealth (obj_7, 1000)
-endif;
-if (ObjectGetHealth (obj_8) < 1000)
-  ObjectSetHealth (obj_8, 1000)
-endif;
-if (ObjectGetHealth (obj_9) < 1000)
-  ObjectSetHealth (obj_9, 1000)
-endif;
-if (ObjectGetHealth (obj_10) < 1000)
-  ObjectSetHealth (obj_10, 1000)
-endif;
-if (ObjectGetHealth (obj_11) < 1000)
-  ObjectSetHealth (obj_11, 1000)
-endif;
-if (ObjectGetHealth (obj_12) < 1000)
-  ObjectSetHealth (obj_12, 1000)
-endif;
-if (ObjectGetHealth (obj_13) < 1000)
-  ObjectSetHealth (obj_13, 1000)
-endif;
-if (ObjectGetHealth (obj_14) < 1000)
-  ObjectSetHealth (obj_14, 1000)
-endif;
-if (ObjectGetHealth (obj_15) < 1000)
-  ObjectSetHealth (obj_15, 1000)
-endif;
-if (ObjectGetHealth (obj_16) < 1000)
-  ObjectSetHealth (obj_16, 1000)
-endif;
-if (ObjectGetHealth (obj_17) < 1000)
-  ObjectSetHealth (obj_17, 1000)
-endif;
-if (ObjectGetHealth (obj_18) < 1000)
-  ObjectSetHealth (obj_18, 1000)
-endif;
-if (ObjectGetHealth (obj_19) < 1000)
-  ObjectSetHealth (obj_19, 1000)
-endif;
-if (ObjectGetHealth (obj_20) < 1000)
-  ObjectSetHealth (obj_20, 1000)
-endif;
-if (ObjectGetHealth (obj_21) < 1000)
-  ObjectSetHealth (obj_21, 1000)
-endif;
-if (ObjectGetHealth (obj_22) < 1000)
-  ObjectSetHealth (obj_22, 1000)
-endif;
-if (ObjectGetHealth (obj_23) < 1000)
-  ObjectSetHealth (obj_23, 1000)
-endif;
+obj(v0)
+obj(v1)
+obj(v2)
+obj(v3)
+obj(v4)
+obj(v5)
+obj(v6)
+obj(v7)
+obj(v8)
+obj(v9)
+obj(v10)
+obj(v11)
+obj(v12)
+obj(v13)
+obj(v14)
+obj(v15)
+obj(v16)
+obj(v17)
+obj(v18)
+obj(v19)
+obj(v20)
+obj(v21)
+obj(v22)
+obj(v23)
+int(v24)
+int(v25)
+int(v26)
+int(v27)
+int(v28)
+int(v29)
+int(v30)
+int(v31)
+int(v32)
+int(v33)
+pos(v34)
+pos(v35)
+pos(v36)
+pos(v37)
+pos(v38)
+pos(v39)
+pos(v40)
+pos(v41)
+int(v42)
+int(v43)
+int(v44)
+int(v45)
+obj(v46)
+obj(v47)
+obj(v48)
+obj(v49)
+obj(v50)
+obj(v51)
+int(v52)
+int(v53)
+int(v54)
+int(v55)
+int(v56)
+int(v57)
+int(v58)
+int(v59)
+int(v60)
+obj(v61)
+int(v62)
+obj(v63)
+obj(v64)
+int(v65)
+int(v66)
+int(v67)
+obj(v68)
+int(v69)
+obj(v70)
+obj(v71)
+int(v72)
+int(v73)
+int(v74)
+int(v75)
+int(v76)
+int(v77)
+if(ModelTick() == 0)
+  v28 = CreateSide()
+  SideFriendTo(v28, GetPlayerSide())
+  SideFriendTo(GetPlayerSide(), v28)
+  v42 = CreateSide()
+  v43 = CreateSide()
+  v44 = CreateSide()
+  v45 = CreateSide()
+  v27 = CreateSide()
+  SideAIControl(v27)
+  SideFriendTo(v27, GetPlayerSide())
+  SideFriendTo(GetPlayerSide(), v27)
+  SideEnemyTo(GetPlayerSide(), v42)
+  SideEnemyTo(GetPlayerSide(), v43)
+  SideEnemyTo(v43, GetPlayerSide())
+  SideEnemyTo(v44, GetPlayerSide())
+  SideEnemyTo(GetPlayerSide(), v44)
+  SideEnemyTo(v45, GetPlayerSide())
+  SideEnemyTo(GetPlayerSide(), v45)
+  v34 = GetScriptPoint(1)
+  v35 = GetScriptPoint(2)
+  v36 = GetScriptPoint(3)
+  v37 = GetScriptPoint(4)
+  v38 = GetScriptPoint(5)
+  v39 = GetScriptPoint(6)
+  v40 = GetScriptPoint(7)
+  v41 = GetScriptPoint(8)
+  NewObjectOffsetOrientation(GetPlayerSide(), "ATConYard", GetUnusedBasePoint(),0,0,0)
+  v0 = NewObjectOffsetOrientation(GetPlayerSide(), "ATSmWindtrap", GetUnusedBasePoint(), Neg(2),8,0)
+  NewObjectOffsetOrientation(GetPlayerSide(), "ATSmWindtrap", GetUnusedBasePoint(),2,8,0)
+  v71 = NewObjectOffsetOrientation(GetPlayerSide(), "ATRefinery", v34, Neg(3),0,2)
+  v1 = NewObjectOffsetOrientation(GetPlayerSide(), "Harvester", v34, Neg(2), Neg(8),0)
+  v2 = NewObjectOffsetOrientation(GetPlayerSide(), "Carryall", v34,0, Neg(9),0)
+  ObjectSetHealth(v0,750)
+  v23 = NewObjectOffsetOrientation(v27, "ATWall", v35, Neg(6), Neg(15),0)
+  v3 = NewObjectOffsetOrientation(v27, "ATWall", v35, Neg(5), Neg(15),0)
+  v4 = NewObjectOffsetOrientation(v27, "ATWall", v35, Neg(4), Neg(15),0)
+  v5 = NewObjectOffsetOrientation(v27, "ATWall", v35, Neg(3), Neg(15),0)
+  v6 = NewObjectOffsetOrientation(v27, "ATWall", v35, Neg(2), Neg(15),0)
+  v7 = NewObjectOffsetOrientation(v27, "ATWall", v35, Neg(1), Neg(15),0)
+  v8 = NewObjectOffsetOrientation(v27, "ATWall", v35,0, Neg(15),0)
+  v9 = NewObjectOffsetOrientation(v27, "ATWall", v35,1, Neg(15),0)
+  v10 = NewObjectOffsetOrientation(v27, "ATWall", v35,2, Neg(15),0)
+  v11 = NewObjectOffsetOrientation(v27, "ATWall", v35,3, Neg(15),0)
+  v12 = NewObjectOffsetOrientation(v27, "ATWall", v35,4, Neg(15),0)
+  v13 = NewObjectOffsetOrientation(v27, "ATWall", v35,5, Neg(15),0)
+  v14 = NewObjectOffsetOrientation(v27, "ATWall", v35,6, Neg(15),0)
+  v15 = NewObjectOffsetOrientation(v27, "ATWall", v35,7, Neg(15),0)
+  v16 = NewObjectOffsetOrientation(v27, "ATWall", v35,8, Neg(15),0)
+  v17 = NewObjectOffsetOrientation(v27, "ATWall", v35,9, Neg(15),0)
+  v18 = NewObjectOffsetOrientation(v27, "ATWall", v35,10, Neg(15),0)
+  v19 = NewObjectOffsetOrientation(v27, "ATWall", v35,11, Neg(15),0)
+  v20 = NewObjectOffsetOrientation(v27, "ATWall", v35,12, Neg(15),0)
+  v21 = NewObjectOffsetOrientation(v27, "ATWall", v35,13, Neg(15),0)
+  v22 = NewObjectOffsetOrientation(v27, "ATWall", v35,14, Neg(15),0)
+  AddSideCash(v27,5000)
+  v51 = NewObject(v44, "HKRefinery", v41)
+  v50 = NewObject(v44, "HKSmWindtrap", v41)
+  v48 = NewObject(v44, "HKConYard", v41)
+  v49 = NewObject(v44, "HKBarracks", v41)
+  NewObjectOffsetOrientation(v45, "INBarrel1", v41, Neg(10),5,3)
+  NewObjectOffsetOrientation(v45, "INBarrel2", v41,5, Neg(5),3)
+  NewObjectOffsetOrientation(v45, "INBarrel1", v41,2,1,1)
+  NewObjectOffsetOrientation(v45, "INBarrel2", v41,3,10,2)
+  NewObjectOffsetOrientation(v45, "INBarrel1", v41,2, Neg(2),2)
+  NewObjectOffsetOrientation(v45, "INBarrel2", v41,9,5,1)
+  NewObjectOffsetOrientation(v45, "INBarrel1", v41, Neg(7), Neg(5),3)
+  NewObjectOffsetOrientation(v45, "INBarrel2", v41,7,4,1)
+  NewObjectOffsetOrientation(v45, "INBarrel1", v41, Neg(8),5,0)
+  NewObjectOffsetOrientation(v45, "INBarrel2", v41,9, Neg(6),3)
+  v46 = NewObjectOffsetOrientation(v44, "HKLightInf", v41,7,10,0)
+  ObjectSetHealth(v46,300)
+  v46 = NewObjectOffsetOrientation(v44, "HKLightInf", v41,6,11,0)
+  ObjectSetHealth(v46,300)
+  v46 = NewObjectOffsetOrientation(v44, "HKLightInf", v41,5,12,0)
+  ObjectSetHealth(v46,300)
+  v46 = NewObjectOffsetOrientation(v44, "HKLightInf", v41,8,10,0)
+  ObjectSetHealth(v46,300)
+  v46 = NewObjectOffsetOrientation(v44, "HKLightInf", v41,9,10,0)
+  ObjectSetHealth(v46,300)
+  v46 = NewObjectOffsetOrientation(v44, "HKLightInf", v41,10,9,0)
+  ObjectSetHealth(v46,300)
+  NewObjectOffsetOrientation(v45, "HKLightInf", v39,1, Neg(8),0)
+  NewObjectOffsetOrientation(v45, "HKLightInf", v39, Neg(8), Neg(7),0)
+  CameraTrackObject(v1)
+  v52 = TRUE
+  Message(ATtutorial1)
+endif
+if(ModelTick() == 1)
+  DisableUI()
+endif
+if(ModelTick() == 150)
+  Message(Attutorial2)
+endif
+if(ModelTick() == 600)
+  Message(ATtutorial3)
+endif
+if(ModelTick() == 675)
+  CameraStopTrack()
+endif
+if(ModelTick() == 900)
+  Message(ATtutorial5)
+endif
+if(ModelTick() == 1200)
+  CameraPanToPoint(GetUnusedBasePoint(),50)
+  Message(ATtutorial6)
+endif
+if(ModelTick() == 1500)
+  Message(ATtutorial8)
+  EnableUI()
+endif
+if(ModelTick() == 2000)
+  Message(ATtutorial9)
+endif
+if(ModelTick() == 2450)
+  DisableUI()
+  CameraPanToPoint(GetUnusedBasePoint(),50)
+endif
+if(ModelTick() == 2500)
+  Message(ATtutorial10)
+  EnableUI()
+  v29 = ModelTick() + 1000
+  v32 = SetValue(11)
+endif
+if((ObjectGetHealth(v0) == ObjectMaxHealth(v0)) && (v24 == FALSE))
+  if(ObjectDestroyed(v0) == FALSE)
+    DisableUI()
+    v61 = NewObjectOffsetOrientation(v28, "BeaconFlare", v35,0, Neg(3),0)
+    RemoveShroud(v35,20)
+    Message(ATtutorial12)
+    CameraPanToPoint(v35,50)
+  endif
+  v24 = TRUE
+  v25 = ModelTick() + 200
+endif
+if((ModelTick() == v25) && (v24 == TRUE))
+  CameraPanToPoint(GetUnusedBasePoint(),50)
+endif
+if((ModelTick() == v25 + 50) && (v24 == TRUE))
+  Message(ATtutorial13)
+  EnableUI()
+endif
+if((ModelTick() == v29) && (v32 == 11))
+  if(ObjectGetHealth(v0) > 50)
+    v32 = SetValue(14)
+  else
+    Message(ATtutorial11)
+    v29 = ModelTick() + 1000
+  endif
+endif
+if((SideObjectCount(GetPlayerSide(), "MCV") == 1) && (v24 == TRUE) && (v26 == FALSE))
+  v26 = TRUE
+  v52 = FALSE
+  v32 = SetValue(15)
+  if(v60 == FALSE)
+    Message(ATtutorial15)
+  else
+    Message(ATtutorial17)
+  endif
+endif
+if((SideObjectCount(GetPlayerSide(), "MCV") == 0) && (v32 == 14) && (ModelTick() == v25 + 2000))
+  Message(ATtutorial14)
+endif
+if((ObjectNearToSide(v61, GetPlayerSide())) && (v60 == FALSE))
+  v60 = TRUE
+  ObjectSetHealth(v61,0)
+  Message(ATtutorial19)
+endif
+if((SideObjectCount(GetPlayerSide(), "ATConYard") == 1) && (v52 == FALSE))
+  v52 = TRUE
+  v26 = FALSE
+  if(v60 == TRUE)
+    Message(ATtutorial22)
+    v59 = ModelTick()
+  else
+    Message(ATtutorial21)
+  endif
+endif
+if((SideObjectCount(GetPlayerSide(), "ATBarracks") == 1) && (v55 == FALSE) && (v32 == 15))
+  Message(ATtutorial25)
+  if(v32 < 25)
+    v32 = SetValue(25)
+  endif
+  v55 = TRUE
+endif
+if((SideObjectCount(GetPlayerSide(), "ATBarracks") == 0) && (v55 == TRUE))
+  Message(Attutorial64)
+  v55 = FALSE
+  v59 = ModelTick() + 1000
+endif
+if((SideObjectCount(GetPlayerSide(), "ATBarracks") == 1) && (v55 == FALSE))
+  v55 = TRUE
+endif
+if((SideObjectCount(GetPlayerSide(), "ATInfantry") >= 1) && (v32 <= 25))
+  Message(ATtutorial26)
+  v32 = SetValue(27)
+endif
+if((SideObjectCount(GetPlayerSide(), "ATInfantry") >= 6) && (v32 == 27))
+  Message(ATtutorial27)
+  v32 = SetValue(28)
+endif
+if((SideObjectCount(GetPlayerSide(), "ATInfantry") >= 10) && (v32 == 28))
+  Message(ATtutorial28)
+  v32 = SetValue(43)
+endif
+if((v55 == TRUE) && (v32 == 43) && (v57 == FALSE))
+  v59 = (ModelTick() + 250)
+  v57 = TRUE
+endif
+if((v57 == TRUE) && (ModelTick() == v59) && (v58 == FALSE))
+  v63 = NewObject(v28, "BeaconFlare", v36)
+  RadarAlert(v36)
+  Message(ATtutorial30)
+  v58 = TRUE
+  DisableUI()
+  CameraStore()
+  CameraPanToPoint(v36,50)
+  v31 = ModelTick() + 100
+endif
+if((v57 == TRUE) && (ModelTick() == v31))
+  CameraRestore(50)
+endif
+if((v57 == TRUE) && (ModelTick() == v31 + 50))
+  EnableUI()
+  v31 = 0
+endif
+if((ObjectNearToSide(v63, GetPlayerSide()) == TRUE) && (v62 == FALSE))
+  Message(ATtutorial31)
+  RemoveShroud(v37,20)
+  DisableUI()
+  CameraPanToPoint(v37,50)
+  NewObject(v43, "HKLightInf", v40)
+  NewObject(v43, "HKLightInf", v40)
+  NewObject(v43, "HKTrooper", v40)
+  NewObject(v43, "HKTrooper", v40)
+  NewObject(v43, "HKFlamer", v40)
+  SideAIMove(v43, v37)
+  v65 = TRUE
+  v62 = TRUE
+  ObjectSell(v3)
+  ObjectSell(v4)
+  ObjectSell(v5)
+  ObjectSell(v6)
+  ObjectSell(v7)
+  ObjectSell(v8)
+  ObjectSell(v9)
+  ObjectSell(v10)
+  ObjectSell(v11)
+  ObjectSell(v12)
+  ObjectSell(v13)
+  ObjectSell(v14)
+  ObjectSell(v15)
+  ObjectSell(v16)
+  ObjectSell(v17)
+  ObjectSell(v18)
+  ObjectSell(v19)
+  ObjectSell(v20)
+  ObjectSell(v21)
+  ObjectSell(v22)
+  ObjectSell(v23)
+  ObjectSetHealth(v63,0)
+endif
+if(v65 == TRUE)
+  if(SideAIDone(v43) == TRUE)
+    ForceWormStrike(GetSidePosition(v43))
+    v65 = FALSE
+    Message(ATtutorial33)
+    v66 = TRUE
+    v59 = ModelTick() + 375
+  endif
+endif
+if(EventSideAttacksSide(GetPlayerSide(), v43) == TRUE)
+  v30 = TRUE
+endif
+if((v66 == TRUE) && (ModelTick() == v59))
+  if(SideUnitCount(v43) > 0)
+    Message(ATtutorial34)
+    SideAIAggressive(v43)
+    EnableUI()
+    CameraRestore(50)
+  endif
+endif
+if((v66 == TRUE) && (SideUnitCount(v43) == 0))
+  if(v30 == TRUE)
+    Message(ATtutorial37)
+  else
+    Message(ATtutorial36)
+  endif
+  v66 = FALSE
+  v67 = TRUE
+  v59 = ModelTick() + 300
+endif
+if((ModelTick() == v59) && (v67 == TRUE))
+  Message(ATtutorial44)
+  v32 = SetValue(45)
+  v33 = ModelTick() + 100
+  EnableUI()
+  CameraRestore(50)
+endif
+if((ModelTick() == v33) && (v26 == TRUE) && (v32 == 43))
+  CameraRestore(50)
+  EnableUI()
+  v32 = SetValue(44)
+  v33 = ModelTick() + 50
+endif
+if((SideObjectCount(GetPlayerSide(), "ATScout") >= 1) && (v32 == 45))
+  Message(ATtutorial46)
+  v32 = SetValue(47)
+  v68 = NewObject(v28, "BeaconFlare", v38)
+  v67 = FALSE
+  DisableUI()
+  CameraStore()
+  CameraPanToPoint(v38,50)
+  v33 = ModelTick() + 100
+  v26 = TRUE
+endif
+if((ModelTick() == v33) && (v32 == 47) && (v67 == FALSE))
+  CameraRestore(50)
+  EnableUI()
+endif
+if((ModelTick() == v33) && (v32 == 45))
+  if(SideObjectCount(GetPlayerSide(), "ATScout") == 0)
+    Message(ATtutorial45)
+    v33 = ModelTick() + 1000
+  endif
+endif
+if((ObjectNearToSide(v68, GetPlayerSide()) == TRUE) && (v69 == FALSE))
+  v69 = TRUE
+  ObjectSetHealth(v68,0)
+  v70 = NewObject(v28, "BeaconFlare", v39)
+  Message(ATtutorial47)
+  DisableUI()
+  CameraStore()
+  CameraPanToPoint(v39,50)
+  v33 = ModelTick() + 200
+  v32 = SetValue(48)
+endif
+if((ModelTick() == v33) && (v32 == 48))
+  EnableUI()
+  v32 = SetValue(49)
+  v33 = ModelTick() + 100
+endif
+if((SideObjectCount(GetPlayerSide(), "ATInfantry") >= 10) && (v32 == 49))
+  v32 = SetValue(51)
+  v33 = ModelTick() + 50
+endif
+if((ModelTick() == v33) && (v32 == 49))
+  Message(ATtutorial49)
+  v33 = ModelTick() + 1000
+endif
+if((ModelTick() == v33) && (v32 == 51))
+  Message(ATtutorial51)
+  v32 = SetValue(52)
+endif
+if((SideUnitCount(v45) == 0) && (v32 == 52))
+  Message(ATtutorial52)
+  v32 = SetValue(53)
+  v33 = ModelTick() + 50
+endif
+if(((ObjectNearToSide(v70, GetPlayerSide()) == TRUE) || (SideNearToSide(GetPlayerSide(), v45)) && (v72 == FALSE)))
+  ObjectSetHealth(v70,0)
+endif
+if((ModelTick() == v33) && (v32 == 53))
+  Message(ATtutorial55)
+  RemoveShroud(v41,20)
+  DisableUI()
+  CameraStore()
+  CameraPanToPoint(v41,50)
+  v31 = ModelTick() + 200
+  v32 = SetValue(56)
+  v72 = FALSE
+endif
+if((ModelTick() == v31) && (v32 == 56))
+  Message(ATtutorial56)
+  CameraPanToPoint(GetEntrancePoint(GetPlayerSide()),50)
+  v33 = ModelTick() + 100
+  v32 = SetValue(57)
+  NewObject(GetPlayerSide(), "ATTrike", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ATTrike", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ATTrike", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ATTrike", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ATTrike", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ATTrike", GetEntrancePoint(GetPlayerSide()))
+endif
+if((ModelTick() == v33) && (v32 == 57))
+  Message(ATtutorial57)
+  EnableUI()
+  v32 = SetValue(59)
+endif
+if((SideObjectCount(GetPlayerSide(), "ATTrike") == 0) && (v32 == 59))
+  Message(ATtutorial59)
+  DisableUI()
+  CameraPanToPoint(GetEntrancePoint(GetPlayerSide()),50)
+  NewObject(GetPlayerSide(), "ATTrike", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ATTrike", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ATTrike", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ATTrike", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ATTrike", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ATTrike", GetEntrancePoint(GetPlayerSide()))
+  v33 = ModelTick() + 50
+  v32 = SetValue(60)
+endif
+if((ModelTick() == v33) && (v32 == 60))
+  EnableUI()
+  v32 = SetValue(59)
+endif
+if(EventObjectDestroyed(v48) == TRUE)
+  Message(ATtutorial63)
+endif
+if(EventObjectDestroyed(v49) == TRUE)
+  Message(ATtutorial60)
+endif
+if(EventObjectDestroyed(v51) == TRUE)
+  Message(ATtutorial61)
+endif
+if(EventObjectDestroyed(v50) == TRUE)
+  Message(ATtutorial62)
+endif
+if((SideBuildingCount(v44) == 0) && (SideUnitCount(v44) == 0) && (v76 == FALSE))
+  v76 = TRUE
+  Message(ATtutorial58)
+  v59 = ModelTick() + 275
+endif
+if((v76 == TRUE) && (ModelTick() == v59))
+  EndGameWin()
+endif
+if((SideObjectCount(GetPlayerSide(), "ATConYard") < 1) && (SideObjectCount(GetPlayerSide(), "MCV") < 1))
+  EndGameLose()
+endif
+if(SideObjectCount(GetPlayerSide(), "ATSmWindtrap") == TRUE)
+  EndGameLose()
+endif
+if(SideObjectCount(GetPlayerSide(), "ATRefinery") < 1)
+  EndGameLose()
+endif
+if(ObjectGetHealth(v3) < 1000)
+  ObjectSetHealth(v3,1000)
+endif
+if(ObjectGetHealth(v4) < 1000)
+  ObjectSetHealth(v4,1000)
+endif
+if(ObjectGetHealth(v5) < 1000)
+  ObjectSetHealth(v5,1000)
+endif
+if(ObjectGetHealth(v6) < 1000)
+  ObjectSetHealth(v6,1000)
+endif
+if(ObjectGetHealth(v7) < 1000)
+  ObjectSetHealth(v7,1000)
+endif
+if(ObjectGetHealth(v8) < 1000)
+  ObjectSetHealth(v8,1000)
+endif
+if(ObjectGetHealth(v9) < 1000)
+  ObjectSetHealth(v9,1000)
+endif
+if(ObjectGetHealth(v10) < 1000)
+  ObjectSetHealth(v10,1000)
+endif
+if(ObjectGetHealth(v11) < 1000)
+  ObjectSetHealth(v11,1000)
+endif
+if(ObjectGetHealth(v12) < 1000)
+  ObjectSetHealth(v12,1000)
+endif
+if(ObjectGetHealth(v13) < 1000)
+  ObjectSetHealth(v13,1000)
+endif
+if(ObjectGetHealth(v14) < 1000)
+  ObjectSetHealth(v14,1000)
+endif
+if(ObjectGetHealth(v15) < 1000)
+  ObjectSetHealth(v15,1000)
+endif
+if(ObjectGetHealth(v16) < 1000)
+  ObjectSetHealth(v16,1000)
+endif
+if(ObjectGetHealth(v17) < 1000)
+  ObjectSetHealth(v17,1000)
+endif
+if(ObjectGetHealth(v18) < 1000)
+  ObjectSetHealth(v18,1000)
+endif
+if(ObjectGetHealth(v19) < 1000)
+  ObjectSetHealth(v19,1000)
+endif
+if(ObjectGetHealth(v20) < 1000)
+  ObjectSetHealth(v20,1000)
+endif
+if(ObjectGetHealth(v21) < 1000)
+  ObjectSetHealth(v21,1000)
+endif
+if(ObjectGetHealth(v22) < 1000)
+  ObjectSetHealth(v22,1000)
+endif
+if(ObjectGetHealth(v23) < 1000)
+  ObjectSetHealth(v23,1000)
+endif

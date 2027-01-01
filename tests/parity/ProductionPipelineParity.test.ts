@@ -200,15 +200,6 @@ describeWithRules('ProductionPipelineParity — production formula verification'
     });
   });
 
-  // --- PR9: Queue limit ---
-  describe('PR9: Production queue limit', () => {
-    it('queue limit is 5 (hardcoded constant in ProductionSystem)', () => {
-      // This is a code-level constant, not from rules.txt
-      const QUEUE_LIMIT = 5;
-      expect(QUEUE_LIMIT).toBe(5);
-    });
-  });
-
   // --- PR10-PR11: Upgrade cost/time scaling ---
   describe('PR10: Upgrade cost from rules.txt', () => {
     it('buildings with upgradeCost > 0 are upgradable', () => {

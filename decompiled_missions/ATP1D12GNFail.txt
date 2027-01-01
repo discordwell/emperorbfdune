@@ -1,7 +1,4 @@
-// File: ATP1D12GNFail.tok
-// Size: 91 bytes, segments: 43, vars: 38
-
-if (ModelTick () == 0)
-  Message (40)
-  AddSideCash (GetEnemySide (), 10000)
-endif;
+if(ModelTick() == 0)
+  Message(ATGenKill)
+  AddSideCash(GetEnemySide(),10000)
+endif

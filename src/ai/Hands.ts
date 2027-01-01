@@ -1,0 +1,72 @@
+import type { GameContext } from '../core/GameContext';
+import { AttackTarget, Body, MoveTarget, Position } from '../core/ECS';
+import { use } from '../simulation/abilities';
+
+/** The orders a computer player gives. The same ones a person gives with the mouse. */
+export class Hands {
+  constructor(private ctx: GameContext) {}
+
+  /** Go there and do not stop to fight. */
+  move(eids: number[], x: number, z: number): void {
+    if (eids.length === 0) return;
+    this.release(eids);
+    this.ctx.movement.orderMove(eids, x, z);
+  }
+
+  /** Go there and fight what comes in the way. */
+  attackMove(eids: number[], x: number, z: number): void {
+    if (eids.length === 0) return;
+    this.release(eids);
+    this.ctx.movement.orderMove(eids, x, z);
+    this.ctx.combatSystem.setAttackMove(eids);
+  }
+
+  /** `force`: also somebody who is no enemy */
+  attack(eids: number[], target: number, force = false): void {
+    const news = eids.filter(eid => (AttackTarget.active[eid] !== 1 || AttackTarget.entityId[eid] !== target) && !isBusy(this.ctx, eid));
+    if (news.length === 0) return;
+    this.release(news);
+    for (const eid of news) this.ctx.combatSystem.attack(eid, target, force);
+  }
+
+  /** Kindjals, mortars and Kobras set their big gun up as soon as it reaches the target, and fire from there. */
+  aim(eids: number[], target: number, reach: (eid: number) => [number, number]): void {
+    const { combatSystem } = this.ctx, others: number[] = [];
+    for (const eid of eids) {
+      const [near, far] = reach(eid), gap = this.distance(eid, Position.x[target], Position.z[target]) - (Body.radius[target] || 0);
+      if (far > near && gap > near && gap < far && !combatSystem.isDeployed(eid)) this.setUp(eid);
+      else others.push(eid);
+    }
+    this.attack(others, target);
+  }
+
+  setUp(eid: number): void {
+    if (!this.ctx.combatSystem.isDeployed(eid) && !this.ctx.specials.settingUp.has(eid)) use(this.ctx, eid);
+  }
+
+  isGoingTo(eid: number, x: number, z: number, within: number): boolean {
+    return MoveTarget.active[eid] === 1 && Math.hypot(MoveTarget.x[eid] - x, MoveTarget.z[eid] - z) < within;
+  }
+
+  private release(eids: number[]): void {
+    this.ctx.combatSystem.clearAttackMove(eids);
+    for (const eid of eids) {
+      this.ctx.combatSystem.clearGuardPosition(eid);
+      this.ctx.combatSystem.clearEscortTarget(eid);
+    }
+  }
+
+  isIdle(eid: number): boolean {
+    return MoveTarget.active[eid] !== 1 && AttackTarget.active[eid] !== 1;
+  }
+
+  distance(eid: number, x: number, z: number): number {
+    return Math.hypot(Position.x[eid] - x, Position.z[eid] - z);
+  }
+}
+
+/** Is it about to do something that an order would spoil? */
+function isBusy(ctx: GameContext, eid: number): boolean {
+  const { fuses, settingUp, asleep, boarding, calling } = ctx.specials;
+  return fuses.has(eid) || settingUp.has(eid) || asleep.has(eid) || boarding.has(eid) || calling.has(eid);
+}

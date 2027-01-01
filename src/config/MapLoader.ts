@@ -5,21 +5,18 @@
  *   Header (12 bytes):
  *     uint16 LE: width (tiles)
  *     uint16 LE: height (tiles)
- *     float32 LE: ambientR
- *     float32 LE: ambientG
+ *     8 bytes unused
  *   Body (3 × W×H bytes):
  *     [W*H bytes] heightMap  — elevation 0-255
- *     [W*H bytes] passability — terrain type 0-15 (CPF nibble values)
+ *     [W*H bytes] terrain    — tile type 0-7 (rules.txt [TerrainTypes]), +128 where spice lies
  *     [W*H bytes] textureIdx — texture palette index 0-255
  */
 
 export interface MapData {
   width: number;
   height: number;
-  ambientR: number;
-  ambientG: number;
   heightMap: Uint8Array;       // W*H elevation values
-  passability: Uint8Array;     // W*H terrain types (0-15)
+  terrain: Uint8Array;         // W*H tile types, see MAP_TERRAIN and MAP_SPICE_BIT
   textureIndices: Uint8Array;  // W*H texture palette refs
 }
 
@@ -34,7 +31,7 @@ export interface MapMetadata {
 }
 
 export interface MapLighting {
-  intensity: number[];                    // 1-3 floats from line 1
+  sunDirection: [number, number, number]; // towards the sun, not normalised
   ambientColor: [number, number, number]; // RGB 0-255
   sunColor: [number, number, number];     // RGB 0-255
   groundColor: [number, number, number];  // RGB 0-255
@@ -123,8 +120,6 @@ export async function loadMap(mapId: string): Promise<MapData | null> {
     const view = new DataView(buffer);
     const width = view.getUint16(0, true);
     const height = view.getUint16(2, true);
-    const ambientR = view.getFloat32(4, true);
-    const ambientG = view.getFloat32(8, true);
 
     const tileCount = width * height;
     const expectedSize = HEADER_SIZE + tileCount * 3;
@@ -133,16 +128,14 @@ export async function loadMap(mapId: string): Promise<MapData | null> {
     }
 
     const heightMap = new Uint8Array(buffer, HEADER_SIZE, tileCount);
-    const passability = new Uint8Array(buffer, HEADER_SIZE + tileCount, tileCount);
+    const terrain = new Uint8Array(buffer, HEADER_SIZE + tileCount, tileCount);
     const textureIndices = new Uint8Array(buffer, HEADER_SIZE + tileCount * 2, tileCount);
 
     const data: MapData = {
       width,
       height,
-      ambientR,
-      ambientG,
       heightMap,
-      passability,
+      terrain,
       textureIndices,
     };
 
@@ -164,48 +157,4 @@ export function getSkirmishMaps(manifest: MapManifest): [string, MapManifestEntr
       if (a[1].players !== b[1].players) return a[1].players - b[1].players;
       return a[1].name.localeCompare(b[1].name);
     });
-}
-
-/** Get the map ID for a campaign territory */
-export function getCampaignMapId(territoryId: number, housePrefix: string): string | null {
-  // Territory IDs 1-33 map directly to T1-T33
-  if (territoryId >= 1 && territoryId <= 33) {
-    return `T${territoryId}`;
-  }
-  return null;
-}
-
-/** Get special mission map IDs by type and house */
-export function getSpecialMissionMapId(
-  missionType: 'heighliner' | 'homeDefense' | 'homeAttack' | 'civilWar' | 'final' | 'tutorial',
-  housePrefix: string
-): string | null {
-  switch (missionType) {
-    case 'heighliner':
-      if (housePrefix === 'AT') return 'H1';
-      if (housePrefix === 'OR') return 'H2';
-      if (housePrefix === 'HK') return 'H3';
-      return null;
-    case 'homeDefense':
-      if (housePrefix === 'AT') return 'D1';
-      if (housePrefix === 'OR') return 'D2';
-      if (housePrefix === 'HK') return 'V1';
-      return null;
-    case 'homeAttack':
-      if (housePrefix === 'AT') return 'A1';
-      if (housePrefix === 'OR') return 'A2'; // Draconis IV
-      if (housePrefix === 'HK') return 'A3';
-      return null;
-    case 'civilWar':
-      return 'C1';
-    case 'final':
-      return 'E1';
-    case 'tutorial':
-      if (housePrefix === 'AT') return 'U1';
-      if (housePrefix === 'OR') return 'U2';
-      if (housePrefix === 'HK') return 'U3';
-      return 'X1';
-    default:
-      return null;
-  }
 }

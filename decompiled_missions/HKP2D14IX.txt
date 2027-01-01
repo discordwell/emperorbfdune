@@ -1,221 +1,218 @@
-// File: HKP2D14IX.tok
-// Size: 3315 bytes, segments: 312, vars: 40
-
-int (v0)
-int (v1)
-obj (v2)
-obj (v3)
-obj (v4)
-obj (v5)
-obj (v6)
-int (v7)
-int (v8)
-int (v9)
-int (v10)
-int (v11)
-int (v12)
-int (v13)
-int (v14)
-int (v15)
-int (v16)
-int (v17)
-int (v18)
-int (v19)
-obj (v20)
-int (v21)
-int (v22)
-int (v23)
-obj (v24)
-obj (v25)
-int (v26)
-int (v27)
-int (v28)
-int (v29)
-int (v30)
-if (ModelTick () == 0)
-  int_0 = CreateSide ()
-  SetSideColor (int_0, 3)
-  int_1 = CreateSide ()
-  SetSideColor (int_1, 5)
-  SideFriendTo (GetPlayerSide (), int_0)
-  SideFriendTo (int_0, GetPlayerSide ())
-  SideEnemyTo (int_0, int_1)
-  SideEnemyTo (int_1, int_0)
-  SideEnemyTo (GetPlayerSide (), int_1)
-  Message (26)
-  int_8 = 4000
-endif;
-if ((ModelTick () == int_8) && (int_7 == FALSE))
-  int_7 = TRUE
-  obj_2 = NewObject (int_0, "ATSonicTank", GetNeutralEntrancePoint ())
-  obj_3 = NewObject (int_0, "ATSonicTank", GetNeutralEntrancePoint ())
-  obj_4 = NewObject (int_0, "ATSonicTank", GetNeutralEntrancePoint ())
-  obj_5 = NewObject (int_0, "ATSonicTank", GetNeutralEntrancePoint ())
-  obj_6 = NewObject (int_0, "ATSonicTank", GetNeutralEntrancePoint ())
-  int_9 = PIPRelease () + 800
-  SideAIMove (int_0, GetSidePosition (GetPlayerSide ()))
-endif;
-if ((ModelTick () == int_8 + 25) && (int_7 == TRUE))
-  PIPCameraTrackObject (obj_4)
-  Message (27)
-endif;
-if ((ModelTick () == int_8 + 250) && (int_7 == TRUE))
-  PIPRelease ()
-endif;
-if ((ModelTick () == int_9) && (int_7 == TRUE) && (int_19 == FALSE) && (SideUnitCount (int_0) > 0))
-  NewObject (int_1, "IMGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_1, "IMGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_1, "IMGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_1, "IMGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_1, "IMGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_1, "IMGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_1, "ORSaboteur", GetNeutralEntrancePoint ())
-  NewObject (int_1, "IMGeneral", GetNeutralEntrancePoint ())
-  obj_20 = NewObject (int_1, "IMGeneral", GetNeutralEntrancePoint ())
-  RadarAlert (GetSidePosition (int_1))
-  SideAIAggressive (int_1)
-  int_21 = TRUE
-endif;
-if ((ModelTick () == int_9 + 25) && (int_21 == TRUE) && (int_19 == FALSE))
-  PIPCameraTrackObject (obj_20)
-  Message (28)
-  int_30 = TRUE
-endif;
-if ((ModelTick () == int_9 + 250) && (int_21 == TRUE) && (int_30 == TRUE))
-  PIPRelease ()
-endif;
-if ((int_21 == TRUE) && (SideUnitCount (int_1) > 0) && (ModelTick () < int_9 + 300))
-  RemoveShroud (GetSidePosition (int_1), 12)
-endif;
-if ((EventSideAttacksSide (GetPlayerSide (), int_1) == TRUE) && (int_17 == FALSE))
-  int_17 = TRUE
-  Message (29)
-  SideEnemyTo (int_1, GetPlayerSide ())
-endif;
-if ((ObjectNearToSideBase (obj_2, GetPlayerSide ()) == TRUE) && (int_10 == FALSE))
-  int_10 = TRUE
-  AddSideCash (GetPlayerSide (), 1000)
-  int_15 = int_15 + 1
-  if ((SideUnitCount (int_0) > int_15) && (int_26 == FALSE))
-    Message (30)
-    int_26 = TRUE
-  endif;
-  NewObject (GetPlayerSide (), "OREngineer", GetObjectPosition (obj_2))
-endif;
-if ((ObjectNearToSideBase (obj_3, GetPlayerSide ()) == TRUE) && (int_11 == FALSE))
-  int_11 = TRUE
-  AddSideCash (GetPlayerSide (), 1000)
-  int_15 = int_15 + 1
-  if ((SideUnitCount (int_0) > int_15) && (int_26 == FALSE))
-    Message (30)
-    int_26 = TRUE
-  endif;
-  NewObject (GetPlayerSide (), "OREngineer", GetObjectPosition (obj_3))
-endif;
-if ((ObjectNearToSideBase (obj_4, GetPlayerSide ()) == TRUE) && (int_12 == FALSE))
-  int_12 = TRUE
-  AddSideCash (GetPlayerSide (), 1000)
-  int_15 = int_15 + 1
-  if ((SideUnitCount (int_0) > int_15) && (int_27 == FALSE))
-    Message (23)
-    int_27 = TRUE
-  endif;
-  NewObject (GetPlayerSide (), "OREngineer", GetObjectPosition (obj_4))
-endif;
-if ((ObjectNearToSideBase (obj_5, GetPlayerSide ()) == TRUE) && (int_13 == FALSE))
-  int_13 = TRUE
-  AddSideCash (GetPlayerSide (), 1000)
-  int_15 = int_15 + 1
-  if ((SideUnitCount (int_0) > int_15) && (int_27 == FALSE))
-    Message (26)
-    int_27 = TRUE
-  endif;
-  NewObject (GetPlayerSide (), "OREngineer", GetObjectPosition (obj_5))
-endif;
-if ((ObjectNearToSideBase (obj_6, GetPlayerSide ()) == TRUE) && (int_14 == FALSE))
-  int_14 = TRUE
-  AddSideCash (GetPlayerSide (), 1000)
-  int_15 = int_15 + 1
-  if ((SideUnitCount (int_0) > int_15) && (int_27 == FALSE))
-    Message (26)
-    int_27 = TRUE
-  endif;
-  NewObject (GetPlayerSide (), "OREngineer", GetObjectPosition (obj_6))
-endif;
-if ((SideUnitCount (int_0) == int_15) && (int_16 == FALSE) && (SideUnitCount (int_0) > 0))
-  int_16 = TRUE
-  SideAIExitMap (int_0)
-  Message (31)
-endif;
-if ((SideUnitCount (int_0) == 0) && (int_7 == TRUE) && (int_29 == FALSE))
-  if ((SideUnitCount (int_1) > 0) && (int_19 == FALSE))
-    SideAIExitMap (int_1)
-    int_19 = TRUE
-    Message (32)
-  endif;
-endif;
-if ((EventSideAttacksSide (GetPlayerSide (), int_0) == TRUE) && (int_18 == FALSE))
-  Message (33)
-  int_18 = TRUE
-  SideAIExitMap (int_0)
-endif;
-if ((int_21 == TRUE) && (int_29 == FALSE))
-  if (SideUnitCount (int_1) == 0)
-    if (int_17 == TRUE)
-      int_29 = TRUE
-    endif;
-    if (int_19 == FALSE)
-      Message (87)
-    endif;
-  endif;
-endif;
-if ((int_16 == TRUE) && (int_22 == FALSE))
-  int_23 = PIPRelease ()
-  int_22 = TRUE
-endif;
-if ((ModelTick () == int_23 + 4000) && (int_22 == TRUE))
-  RadarAlert (GetNeutralEntrancePoint ())
-  obj_25 = NewObject (int_1, "IMGeneral", GetNeutralEntrancePoint ())
-  SetVeterancy (obj_25, 3)
-  NewObject (int_1, "IMGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_1, "IMGeneral", GetNeutralEntrancePoint ())
-  obj_25 = NewObject (int_1, "IMGeneral", GetNeutralEntrancePoint ())
-  SetVeterancy (obj_25, 2)
-  NewObject (int_1, "IMGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_1, "IMGeneral", GetNeutralEntrancePoint ())
-  obj_25 = NewObject (int_1, "IMGeneral", GetNeutralEntrancePoint ())
-  SetVeterancy (obj_25, 1)
-  NewObject (int_1, "IMGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_1, "IMGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_1, "ORSaboteur", GetNeutralEntrancePoint ())
-  obj_24 = NewObject (int_1, "ORSaboteur", GetNeutralEntrancePoint ())
-  NewObject (int_1, "ORSaboteur", GetNeutralEntrancePoint ())
-  NewObject (int_1, "ORSaboteur", GetNeutralEntrancePoint ())
-  obj_25 = NewObject (int_1, "ORSaboteur", GetNeutralEntrancePoint ())
-  SetVeterancy (obj_25, 2)
-  NewObject (int_1, "ORSaboteur", GetNeutralEntrancePoint ())
-  NewObject (int_1, "ORSaboteur", GetNeutralEntrancePoint ())
-  obj_25 = NewObject (int_1, "ORSaboteur", GetNeutralEntrancePoint ())
-  SetVeterancy (obj_25, 1)
-  NewObject (int_1, "ORSaboteur", GetNeutralEntrancePoint ())
-  NewObject (int_1, "ORSaboteur", GetNeutralEntrancePoint ())
-  obj_25 = NewObject (int_1, "ORSaboteur", GetNeutralEntrancePoint ())
-  SetVeterancy (obj_25, 1)
-  NewObject (int_1, "ORSaboteur", GetNeutralEntrancePoint ())
-  SideEnemyTo (int_1, GetPlayerSide ())
-  SideAIAggressive (int_1)
-  int_29 = TRUE
-endif;
-if ((ModelTick () == int_23 + 4025) && (int_22 == TRUE))
-  PIPCameraTrackObject (obj_24)
-  Message (102)
-endif;
-if ((ModelTick () == int_23 + 4205) && (int_22 == TRUE))
-  PIPRelease ()
-endif;
-if ((int_28 == FALSE) && (ModelTick () > int_23 + 4100) && (int_22 == TRUE))
-  if (SideUnitCount (int_1) == 0)
-    int_28 = TRUE
-    Message (87)
-  endif;
-endif;
+int(v0)
+int(v1)
+obj(v2)
+obj(v3)
+obj(v4)
+obj(v5)
+obj(v6)
+int(v7)
+int(v8)
+int(v9)
+int(v10)
+int(v11)
+int(v12)
+int(v13)
+int(v14)
+int(v15)
+int(v16)
+int(v17)
+int(v18)
+int(v19)
+obj(v20)
+int(v21)
+int(v22)
+int(v23)
+obj(v24)
+obj(v25)
+int(v26)
+int(v27)
+int(v28)
+int(v29)
+int(v30)
+if(ModelTick() == 0)
+  v0 = CreateSide()
+  SetSideColor(v0,3)
+  v1 = CreateSide()
+  SetSideColor(v1,5)
+  SideFriendTo(GetPlayerSide(), v0)
+  SideFriendTo(v0, GetPlayerSide())
+  SideEnemyTo(v0, v1)
+  SideEnemyTo(v1, v0)
+  SideEnemyTo(GetPlayerSide(), v1)
+  Message(HKP2D14IXa)
+  v8 = 4000
+endif
+if((ModelTick() == v8) && (v7 == FALSE))
+  v7 = TRUE
+  v2 = NewObject(v0, "INIXTransport", GetNeutralEntrancePoint())
+  v3 = NewObject(v0, "INIXTransport", GetNeutralEntrancePoint())
+  v4 = NewObject(v0, "INIXTransport", GetNeutralEntrancePoint())
+  v5 = NewObject(v0, "INIXTransport", GetNeutralEntrancePoint())
+  v6 = NewObject(v0, "INIXTransport", GetNeutralEntrancePoint())
+  v9 = ModelTick() + 800
+  SideAIMove(v0, GetSidePosition(GetPlayerSide()))
+endif
+if((ModelTick() == v8 + 25) && (v7 == TRUE))
+  PIPCameraTrackObject(v4)
+  Message(HKP2D14IXb)
+endif
+if((ModelTick() == v8 + 250) && (v7 == TRUE))
+  PIPRelease()
+endif
+if((ModelTick() == v9) && (v7 == TRUE) && (v19 == FALSE) && (SideUnitCount(v0) > 0))
+  NewObject(v1, "TLLeech", GetNeutralEntrancePoint())
+  NewObject(v1, "TLLeech", GetNeutralEntrancePoint())
+  NewObject(v1, "TLLeech", GetNeutralEntrancePoint())
+  NewObject(v1, "TLLeech", GetNeutralEntrancePoint())
+  NewObject(v1, "TLLeech", GetNeutralEntrancePoint())
+  NewObject(v1, "TLLeech", GetNeutralEntrancePoint())
+  NewObject(v1, "TLContaminator", GetNeutralEntrancePoint())
+  NewObject(v1, "TLLeech", GetNeutralEntrancePoint())
+  v20 = NewObject(v1, "TLLeech", GetNeutralEntrancePoint())
+  RadarAlert(GetSidePosition(v1))
+  SideAIAggressive(v1)
+  v21 = TRUE
+endif
+if((ModelTick() == v9 + 25) && (v21 == TRUE) && (v19 == FALSE))
+  PIPCameraTrackObject(v20)
+  Message(HKP2D14IXc)
+  v30 = TRUE
+endif
+if((ModelTick() == v9 + 250) && (v21 == TRUE) && (v30 == TRUE))
+  PIPRelease()
+endif
+if((v21 == TRUE) && (SideUnitCount(v1) > 0) && (ModelTick() < v9 + 300))
+  RemoveShroud(GetSidePosition(v1),12)
+endif
+if((EventSideAttacksSide(GetPlayerSide(), v1) == TRUE) && (v17 == FALSE))
+  v17 = TRUE
+  Message(HKP2D14IXd)
+  SideEnemyTo(v1, GetPlayerSide())
+endif
+if((ObjectNearToSideBase(v2, GetPlayerSide()) == TRUE) && (v10 == FALSE))
+  v10 = TRUE
+  AddSideCash(GetPlayerSide(),1000)
+  v15 = v15 + 1
+  if((SideUnitCount(v0) > v15) && (v26 == FALSE))
+    Message(HKP2D14IXe)
+    v26 = TRUE
+  endif
+  NewObject(GetPlayerSide(), "IXInfiltrator", GetObjectPosition(v2))
+endif
+if((ObjectNearToSideBase(v3, GetPlayerSide()) == TRUE) && (v11 == FALSE))
+  v11 = TRUE
+  AddSideCash(GetPlayerSide(),1000)
+  v15 = v15 + 1
+  if((SideUnitCount(v0) > v15) && (v26 == FALSE))
+    Message(HKP2D14IXe)
+    v26 = TRUE
+  endif
+  NewObject(GetPlayerSide(), "IXInfiltrator", GetObjectPosition(v3))
+endif
+if((ObjectNearToSideBase(v4, GetPlayerSide()) == TRUE) && (v12 == FALSE))
+  v12 = TRUE
+  AddSideCash(GetPlayerSide(),1000)
+  v15 = v15 + 1
+  if((SideUnitCount(v0) > v15) && (v27 == FALSE))
+    Message(HKGenIXYours)
+    v27 = TRUE
+  endif
+  NewObject(GetPlayerSide(), "IXInfiltrator", GetObjectPosition(v4))
+endif
+if((ObjectNearToSideBase(v5, GetPlayerSide()) == TRUE) && (v13 == FALSE))
+  v13 = TRUE
+  AddSideCash(GetPlayerSide(),1000)
+  v15 = v15 + 1
+  if((SideUnitCount(v0) > v15) && (v27 == FALSE))
+    Message(HKGenUnitYours)
+    v27 = TRUE
+  endif
+  NewObject(GetPlayerSide(), "IXInfiltrator", GetObjectPosition(v5))
+endif
+if((ObjectNearToSideBase(v6, GetPlayerSide()) == TRUE) && (v14 == FALSE))
+  v14 = TRUE
+  AddSideCash(GetPlayerSide(),1000)
+  v15 = v15 + 1
+  if((SideUnitCount(v0) > v15) && (v27 == FALSE))
+    Message(HKGenUnitYours)
+    v27 = TRUE
+  endif
+  NewObject(GetPlayerSide(), "IXInfiltrator", GetObjectPosition(v6))
+endif
+if((SideUnitCount(v0) == v15) && (v16 == FALSE) && (SideUnitCount(v0) > 0))
+  v16 = TRUE
+  SideAIExitMap(v0)
+  Message(HKP2D14IXf)
+endif
+if((SideUnitCount(v0) == 0) && (v7 == TRUE) && (v29 == FALSE))
+  if((SideUnitCount(v1) > 0) && (v19 == FALSE))
+    SideAIExitMap(v1)
+    v19 = TRUE
+    Message(HKP2D14IXg)
+  endif
+endif
+if((EventSideAttacksSide(GetPlayerSide(), v0) == TRUE) && (v18 == FALSE))
+  Message(HKP2D14IXh)
+  v18 = TRUE
+  SideAIExitMap(v0)
+endif
+if((v21 == TRUE) && (v29 == FALSE))
+  if(SideUnitCount(v1) == 0)
+    if(v17 == TRUE)
+      v29 = TRUE
+    endif
+    if(v19 == FALSE)
+      Message(HKGenTlDead)
+    endif
+  endif
+endif
+if((v16 == TRUE) && (v22 == FALSE))
+  v23 = ModelTick()
+  v22 = TRUE
+endif
+if((ModelTick() == v23 + 4000) && (v22 == TRUE))
+  RadarAlert(GetNeutralEntrancePoint())
+  v25 = NewObject(v1, "TLLeech", GetNeutralEntrancePoint())
+  SetVeterancy(v25,3)
+  NewObject(v1, "TLLeech", GetNeutralEntrancePoint())
+  NewObject(v1, "TLLeech", GetNeutralEntrancePoint())
+  v25 = NewObject(v1, "TLLeech", GetNeutralEntrancePoint())
+  SetVeterancy(v25,2)
+  NewObject(v1, "TLLeech", GetNeutralEntrancePoint())
+  NewObject(v1, "TLLeech", GetNeutralEntrancePoint())
+  v25 = NewObject(v1, "TLLeech", GetNeutralEntrancePoint())
+  SetVeterancy(v25,1)
+  NewObject(v1, "TLLeech", GetNeutralEntrancePoint())
+  NewObject(v1, "TLLeech", GetNeutralEntrancePoint())
+  NewObject(v1, "TLContaminator", GetNeutralEntrancePoint())
+  v24 = NewObject(v1, "TLContaminator", GetNeutralEntrancePoint())
+  NewObject(v1, "TLContaminator", GetNeutralEntrancePoint())
+  NewObject(v1, "TLContaminator", GetNeutralEntrancePoint())
+  v25 = NewObject(v1, "TLContaminator", GetNeutralEntrancePoint())
+  SetVeterancy(v25,2)
+  NewObject(v1, "TLContaminator", GetNeutralEntrancePoint())
+  NewObject(v1, "TLContaminator", GetNeutralEntrancePoint())
+  v25 = NewObject(v1, "TLContaminator", GetNeutralEntrancePoint())
+  SetVeterancy(v25,1)
+  NewObject(v1, "TLContaminator", GetNeutralEntrancePoint())
+  NewObject(v1, "TLContaminator", GetNeutralEntrancePoint())
+  v25 = NewObject(v1, "TLContaminator", GetNeutralEntrancePoint())
+  SetVeterancy(v25,1)
+  NewObject(v1, "TLContaminator", GetNeutralEntrancePoint())
+  SideEnemyTo(v1, GetPlayerSide())
+  SideAIAggressive(v1)
+  v29 = TRUE
+endif
+if((ModelTick() == v23 + 4025) && (v22 == TRUE))
+  PIPCameraTrackObject(v24)
+  Message(HKP2M5Sao)
+endif
+if((ModelTick() == v23 + 4205) && (v22 == TRUE))
+  PIPRelease()
+endif
+if((v28 == FALSE) && (ModelTick() > v23 + 4100) && (v22 == TRUE))
+  if(SideUnitCount(v1) == 0)
+    v28 = TRUE
+    Message(HKGenTlDead)
+  endif
+endif

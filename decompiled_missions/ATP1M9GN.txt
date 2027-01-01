@@ -1,220 +1,217 @@
-// File: ATP1M9GN.tok
-// Size: 3049 bytes, segments: 362, vars: 48
-
-int (v0)
-int (v1)
-int (v2)
-int (v3)
-int (v4)
-int (v5)
-int (v6)
-int (v7)
-int (v8)
-int (v9)
-int (v10)
-int (v11)
-int (v12)
-int (v13)
-int (v14)
-int (v15)
-int (v16)
-int (v17)
-int (v18)
-int (v19)
-pos (v20)
-obj (v21)
-obj (v22)
-obj (v23)
-obj (v24)
-obj (v25)
-obj (v26)
-obj (v27)
-obj (v28)
-obj (v29)
-obj (v30)
-int (v31)
-int (v32)
-int (v33)
-int (v34)
-obj (v35)
-int (v36)
-if (ModelTick () == 0)
-  int_1 = GetPlayerSide ()
-  int_0 = GetEnemySide ()
-  int_3 = CreateSide ()
-  SetSideColor (int_3, 0)
-  int_2 = CreateSide ()
-  SetSideColor (int_2, 0)
-  int_10 = CreateSide ()
-  SetSideColor (int_10, 0)
-  int_12 = CreateSide ()
-  SetSideColor (int_12, 0)
-  SideEnemyTo (int_2, GetEnemySide ())
-  SideEnemyTo (GetEnemySide (), int_2)
-  SideEnemyTo (GetEnemySide (), int_3)
-  SideEnemyTo (int_3, GetEnemySide ())
-  SideEnemyTo (int_10, int_3)
-  SideEnemyTo (int_3, int_10)
-  SideEnemyTo (int_10, int_2)
-  SideEnemyTo (int_2, int_10)
-  SideFriendTo (int_2, GetPlayerSide ())
-  SideFriendTo (GetPlayerSide (), int_2)
-  SideFriendTo (int_3, GetPlayerSide ())
-  SideFriendTo (GetPlayerSide (), int_3)
-  pos_20 = GetUnusedBasePoint ()
-  NewObject (GetNeutralSide (), "HKWall", pos_20)
-  obj_21 = NewObject (int_3, "ATHanger", pos_20)
-  NewObject (int_2, "HKConYard", pos_20)
-  obj_30 = NewObject (int_2, "HKConYard", pos_20)
-  ObjectSetHealth (obj_30, 400)
-  obj_30 = NewObject (int_2, "HKConYard", pos_20)
-  ObjectSetHealth (obj_30, 350)
-  obj_30 = NewObject (int_2, "HKConYard", pos_20)
-  ObjectSetHealth (obj_30, 500)
-  NewObject (int_2, "HKConYard", pos_20)
-  obj_30 = NewObject (int_2, "ORStarport", pos_20)
-  ObjectSetHealth (obj_30, 600)
-  obj_30 = NewObject (int_2, "ORStarport", pos_20)
-  ObjectSetHealth (obj_30, 1200)
-  SideAIControl (int_3)
-  SideAIControl (int_2)
-  Message (55)
-  SideEnemyTo (GetEnemySide (), int_3)
-  SideEnemyTo (GetEnemySide (), int_2)
-  SideFriendTo (int_12, GetPlayerSide ())
-endif;
-if (ModelTick () == 70)
-  FreezeGame ()
-  DisableUI ()
-  CameraPanToPoint (pos_20, 100)
-  RemoveShroud (pos_20, 10)
-endif;
-if (ModelTick () == 170)
-  CameraStartRotate (2, 1)
-endif;
-if (ModelTick () == 350)
-  CameraStopRotate ()
-  CameraPanToPoint (GetSidePosition (GetPlayerSide ()), 100)
-endif;
-if (ModelTick () == 450)
-  UnFreezeGame ()
-  EnableUI ()
-endif;
-if ((SideNearToSide (int_2, GetPlayerSide ()) == TRUE) && (int_4 == FALSE))
-  SideChangeSide (int_2, GetPlayerSide ())
-  Message (24)
-  int_4 = TRUE
-endif;
-if ((EventSideAttacksSide (GetEnemySide (), int_3) == TRUE) || (EventSideAttacksSide (int_0, int_2) == TRUE))
-  if ((int_7 == FALSE) && (int_5 == FALSE))
-    if (int_4 == FALSE)
-      SideAIGuardObject (int_2, obj_21)
-    endif;
-    Message (57)
-    int_7 = TRUE
-  endif;
-endif;
-if ((EventObjectDestroyed (obj_21) == TRUE) && (int_5 == FALSE))
-  Message (58)
-  int_5 = TRUE
-  MissionOutcome (FALSE)
-  int_33 = PIPRelease ()
-endif;
-if ((ModelTick () == int_33 + 200) && (int_5 == TRUE) && (int_19 == TRUE))
-  Message (70)
-endif;
-if ((ObjectNearToSide (obj_21, int_1) == TRUE) && (int_6 == FALSE))
-  ObjectChangeSide (obj_21, GetPlayerSide ())
-  Message (59)
-  int_6 = TRUE
-endif;
-if ((ObjectNearToSideBase (obj_21, GetPlayerSide ()) == TRUE) && (int_6 == TRUE) && (int_8 == FALSE))
-  Message (60)
-  MissionOutcome (TRUE)
-  int_8 = TRUE
-  int_13 = PIPRelease () + 700
-  int_14 = PIPRelease () + 400
-  int_15 = PIPRelease () + 200
-endif;
-if ((int_8 == TRUE) && (ModelTick () == int_13 + 200) && (int_19 == FALSE))
-  if (int_5 == FALSE)
-    Message (74)
-    int_19 = TRUE
-  endif;
-endif;
-if ((int_8 == TRUE) && (ModelTick () == int_15) && (int_17 == FALSE))
-  if (ObjectTypeVisibleToSide ("ORConYard", GetPlayerSide ()) == FALSE)
-  endif;
-  int_17 = TRUE
-endif;
-if ((int_17 == TRUE) && (ModelTick () == int_14) && (int_16 == FALSE))
-  PIPRelease ()
-  Message (11)
-  int_16 = TRUE
-endif;
-if ((ModelTick () == int_13) && (int_16 == TRUE) && (int_31 < 2))
-  if (int_9 == FALSE)
-    AirStrike (int_12, GetEntrancePoint (GetPlayerSide ()), GetEnemySide (), "HKTrooper", "HKTrooper")
-    SideFriendTo (int_12, GetPlayerSide ())
-    SideFriendTo (GetPlayerSide (), int_12)
-    int_9 = TRUE
-    int_31 = int_31 + 1
-    Message (11)
-  endif;
-endif;
-if (int_9 == TRUE)
-  if (AirStrikeDone (int_12) == TRUE)
-    Message (117)
-    SideAIExitMap (int_12)
-    int_13 = PIPRelease () + 500
-    int_9 = FALSE
-  endif;
-endif;
-if (int_34 == FALSE)
-  if (EventSideAttacksSide (int_12, GetEnemySide ()) == TRUE)
-    RadarAlert (GetSidePosition (int_12))
-    int_34 = TRUE
-    int_36 = PIPRelease () + 200
-  endif;
-endif;
-if ((ModelTick () == int_36) && (int_34 == TRUE))
-endif;
-if ((ModelTick () == 2000) && (int_4 == FALSE) && (int_5 == FALSE))
-  NewObject (int_10, "ATRefinery", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_10, "ATRefinery", GetEntrancePoint (GetEnemySide ()))
-  obj_22 = NewObject (int_10, "ATRefinery", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_10, "ATRefinery", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_10, "ATRefinery", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_10, "ATFactory", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_10, "ATFactory", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_10, "ATRefinery", GetEntrancePoint (GetEnemySide ()))
-  SideEnemyTo (GetPlayerSide (), int_10)
-  SideFriendTo (int_10, GetPlayerSide ())
-  SideAIMove (int_10, pos_20)
-  SideAIEncounterAttack (int_10)
-  RadarAlert (GetSidePosition (int_10))
-  RemoveShroud (GetSidePosition (int_10), 12)
-endif;
-if ((ModelTick () == 2025) && (int_8 == TRUE))
-  Message (28)
-endif;
-if ((ModelTick () == 2100) && (int_8 == TRUE))
-  RadarAlert (GetSidePosition (int_10))
-endif;
-if ((ModelTick () == 2200) && (int_8 == TRUE))
-  RadarAlert (GetSidePosition (int_10))
-endif;
-if ((ModelTick () == 2250) && (int_8 == TRUE))
-  RadarAlert (GetSidePosition (int_10))
-  SideEnemyTo (int_10, GetPlayerSide ())
-endif;
-if (int_11 == FALSE)
-  if ((SideVisibleToSide (int_10, int_3) == TRUE) || (SideVisibleToSide (int_10, int_2) == TRUE))
-    SideAIAggressiveTowards (int_10, int_3)
-    SideEnemyTo (int_10, GetPlayerSide ())
-    int_11 = TRUE
-  endif;
-endif;
-if ((int_11 == FALSE) && (EventSideAttacksSide (GetPlayerSide (), int_10) == TRUE))
-  SideEnemyTo (int_10, GetPlayerSide ())
-endif;
+int(v0)
+int(v1)
+int(v2)
+int(v3)
+int(v4)
+int(v5)
+int(v6)
+int(v7)
+int(v8)
+int(v9)
+int(v10)
+int(v11)
+int(v12)
+int(v13)
+int(v14)
+int(v15)
+int(v16)
+int(v17)
+int(v18)
+int(v19)
+pos(v20)
+obj(v21)
+obj(v22)
+obj(v23)
+obj(v24)
+obj(v25)
+obj(v26)
+obj(v27)
+obj(v28)
+obj(v29)
+obj(v30)
+int(v31)
+int(v32)
+int(v33)
+int(v34)
+obj(v35)
+int(v36)
+if(ModelTick() == 0)
+  v1 = GetPlayerSide()
+  v0 = GetEnemySide()
+  v3 = CreateSide()
+  SetSideColor(v3,0)
+  v2 = CreateSide()
+  SetSideColor(v2,0)
+  v10 = CreateSide()
+  SetSideColor(v10,0)
+  v12 = CreateSide()
+  SetSideColor(v12,0)
+  SideEnemyTo(v2, GetEnemySide())
+  SideEnemyTo(GetEnemySide(), v2)
+  SideEnemyTo(GetEnemySide(), v3)
+  SideEnemyTo(v3, GetEnemySide())
+  SideEnemyTo(v10, v3)
+  SideEnemyTo(v3, v10)
+  SideEnemyTo(v10, v2)
+  SideEnemyTo(v2, v10)
+  SideFriendTo(v2, GetPlayerSide())
+  SideFriendTo(GetPlayerSide(), v2)
+  SideFriendTo(v3, GetPlayerSide())
+  SideFriendTo(GetPlayerSide(), v3)
+  v20 = GetUnusedBasePoint()
+  NewObject(GetNeutralSide(), "INCrash", v20)
+  v21 = NewObject(v3, "ATGeneral", v20)
+  NewObject(v2, "ATSniper", v20)
+  v30 = NewObject(v2, "ATSniper", v20)
+  ObjectSetHealth(v30,400)
+  v30 = NewObject(v2, "ATSniper", v20)
+  ObjectSetHealth(v30,350)
+  v30 = NewObject(v2, "ATSniper", v20)
+  ObjectSetHealth(v30,500)
+  NewObject(v2, "ATSniper", v20)
+  v30 = NewObject(v2, "ATMongoose", v20)
+  ObjectSetHealth(v30,600)
+  v30 = NewObject(v2, "ATMongoose", v20)
+  ObjectSetHealth(v30,1200)
+  SideAIControl(v3)
+  SideAIControl(v2)
+  Message(ATP1M9GNa)
+  SideEnemyTo(GetEnemySide(), v3)
+  SideEnemyTo(GetEnemySide(), v2)
+  SideFriendTo(v12, GetPlayerSide())
+endif
+if(ModelTick() == 70)
+  FreezeGame()
+  DisableUI()
+  CameraPanToPoint(v20,100)
+  RemoveShroud(v20,10)
+endif
+if(ModelTick() == 170)
+  CameraStartRotate(2,1)
+endif
+if(ModelTick() == 350)
+  CameraStopRotate()
+  CameraPanToPoint(GetSidePosition(GetPlayerSide()),100)
+endif
+if(ModelTick() == 450)
+  UnFreezeGame()
+  EnableUI()
+endif
+if((SideNearToSide(v2, GetPlayerSide()) == TRUE) && (v4 == FALSE))
+  SideChangeSide(v2, GetPlayerSide())
+  Message(ATGenUnitYours)
+  v4 = TRUE
+endif
+if((EventSideAttacksSide(GetEnemySide(), v3) == TRUE) || (EventSideAttacksSide(v0, v2) == TRUE))
+  if((v7 == FALSE) && (v5 == FALSE))
+    if(v4 == FALSE)
+      SideAIGuardObject(v2, v21)
+    endif
+    Message(ATP1M9GNd)
+    v7 = TRUE
+  endif
+endif
+if((EventObjectDestroyed(v21) == TRUE) && (v5 == FALSE))
+  Message(ATP1M9GNe)
+  v5 = TRUE
+  MissionOutcome(FALSE)
+  v33 = ModelTick()
+endif
+if((ModelTick() == v33 + 200) && (v5 == TRUE) && (v19 == TRUE))
+  Message(ATallybreak1)
+endif
+if((ObjectNearToSide(v21, v1) == TRUE) && (v6 == FALSE))
+  ObjectChangeSide(v21, GetPlayerSide())
+  Message(ATP1M9GNf)
+  v6 = TRUE
+endif
+if((ObjectNearToSideBase(v21, GetPlayerSide()) == TRUE) && (v6 == TRUE) && (v8 == FALSE))
+  Message(ATP1M9GNg)
+  MissionOutcome(TRUE)
+  v8 = TRUE
+  v13 = ModelTick() + 700
+  v14 = ModelTick() + 400
+  v15 = ModelTick() + 200
+endif
+if((v8 == TRUE) && (ModelTick() == v13 + 200) && (v19 == FALSE))
+  if(v5 == FALSE)
+    Message(ATallygain1)
+    v19 = TRUE
+  endif
+endif
+if((v8 == TRUE) && (ModelTick() == v15) && (v17 == FALSE))
+  if(ObjectTypeVisibleToSide("ORConYard", GetPlayerSide()) == FALSE)
+  endif
+  v17 = TRUE
+endif
+if((v17 == TRUE) && (ModelTick() == v14) && (v16 == FALSE))
+  PIPRelease()
+  Message(ATOurAirStrike)
+  v16 = TRUE
+endif
+if((ModelTick() == v13) && (v16 == TRUE) && (v31 < 2))
+  if(v9 == FALSE)
+    AirStrike(v12, GetEntrancePoint(GetPlayerSide()), GetEnemySide(), "ATOrni", "ATOrni")
+    SideFriendTo(v12, GetPlayerSide())
+    SideFriendTo(GetPlayerSide(), v12)
+    v9 = TRUE
+    v31 = v31 + 1
+    Message(ATOurAirStrike)
+  endif
+endif
+if(v9 == TRUE)
+  if(AirStrikeDone(v12) == TRUE)
+    Message(ORGenEnemyLocation)
+    SideAIExitMap(v12)
+    v13 = ModelTick() + 500
+    v9 = FALSE
+  endif
+endif
+if(v34 == FALSE)
+  if(EventSideAttacksSide(v12, GetEnemySide()) == TRUE)
+    RadarAlert(GetSidePosition(v12))
+    v34 = TRUE
+    v36 = ModelTick() + 200
+  endif
+endif
+if((ModelTick() == v36) && (v34 == TRUE))
+endif
+if((ModelTick() == 2000) && (v4 == FALSE) && (v5 == FALSE))
+  NewObject(v10, "ORChemical", GetEntrancePoint(GetEnemySide()))
+  NewObject(v10, "ORChemical", GetEntrancePoint(GetEnemySide()))
+  v22 = NewObject(v10, "ORChemical", GetEntrancePoint(GetEnemySide()))
+  NewObject(v10, "ORChemical", GetEntrancePoint(GetEnemySide()))
+  NewObject(v10, "ORChemical", GetEntrancePoint(GetEnemySide()))
+  NewObject(v10, "ORAATrooper", GetEntrancePoint(GetEnemySide()))
+  NewObject(v10, "ORAATrooper", GetEntrancePoint(GetEnemySide()))
+  NewObject(v10, "ORChemical", GetEntrancePoint(GetEnemySide()))
+  SideEnemyTo(GetPlayerSide(), v10)
+  SideFriendTo(v10, GetPlayerSide())
+  SideAIMove(v10, v20)
+  SideAIEncounterAttack(v10)
+  RadarAlert(GetSidePosition(v10))
+  RemoveShroud(GetSidePosition(v10),12)
+endif
+if((ModelTick() == 2025) && (v8 == TRUE))
+  Message(ATGenRaiderDetect)
+endif
+if((ModelTick() == 2100) && (v8 == TRUE))
+  RadarAlert(GetSidePosition(v10))
+endif
+if((ModelTick() == 2200) && (v8 == TRUE))
+  RadarAlert(GetSidePosition(v10))
+endif
+if((ModelTick() == 2250) && (v8 == TRUE))
+  RadarAlert(GetSidePosition(v10))
+  SideEnemyTo(v10, GetPlayerSide())
+endif
+if(v11 == FALSE)
+  if((SideVisibleToSide(v10, v3) == TRUE) || (SideVisibleToSide(v10, v2) == TRUE))
+    SideAIAggressiveTowards(v10, v3)
+    SideEnemyTo(v10, GetPlayerSide())
+    v11 = TRUE
+  endif
+endif
+if((v11 == FALSE) && (EventSideAttacksSide(GetPlayerSide(), v10) == TRUE))
+  SideEnemyTo(v10, GetPlayerSide())
+endif

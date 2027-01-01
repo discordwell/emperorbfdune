@@ -1,776 +1,1155 @@
-import { simRng } from '../utils/DeterministicRNG';
 import type { GameSystem } from '../core/Game';
+import type { GameContext } from '../core/GameContext';
 import type { World } from '../core/ECS';
 import {
-  Position, Harvester, MoveTarget, Owner, Health, BuildingType,
-  harvestQuery, buildingQuery, unitQuery, hasComponent,
+  Body, Combat, Harvester, Health, MoveTarget, Owner, Position, Rotation, Speed,
+  buildingQuery, harvestQuery, hasComponent,
 } from '../core/ECS';
 import type { TerrainRenderer } from '../rendering/TerrainRenderer';
-import { TerrainType } from '../rendering/TerrainRenderer';
-import { worldToTile, tileToWorld, distance2D } from '../utils/MathUtils';
-import { GameConstants } from '../utils/Constants';
 import { EventBus } from '../core/EventBus';
+import { GameConstants } from '../utils/Constants';
+import { TILE_SIZE, angleBetween, stepAngle } from '../utils/MathUtils';
+import { freeSpot, spawnCarryall } from './Doors';
+import { CRUMB, PATCH, Spice } from './Spice';
+import { Carryalls } from './Carryalls';
+import { Refineries, type Dock, type Point, type Refinery } from './Refineries';
+import { HOSTILE } from './Diplomacy';
 
-// Harvester states
-const IDLE = 0;
-const MOVING_TO_SPICE = 1;
-const HARVESTING = 2;
-const RETURNING = 3;
-const UNLOADING = 4;
+/** What a harvester does (`Harvester.state`) */
+export const HarvesterState = {
+  Idle: 0, ToSpice: 1, Harvesting: 2, Returning: 3, Unloading: 4, Waiting: 5, Leaving: 6, Fleeing: 7, Ordered: 8, Carried: 9, Mending: 10, Searching: 11,
+} as const;
+const S = HarvesterState;
+
+/** Worth of the spice taken in per step: 700 credits in about 19 seconds */
+const HARVEST_RATE = 1.5;
+/** A harvester takes in spice from this far, in world units: it is five tiles long */
+const REACH = 3;
+/** Harvesters keep this far from each other's tiles, in tiles */
+const ELBOW_ROOM = 4;
+/** Where one was shot at, the others do not go for a minute and a half */
+const DANGER_STEPS = 2250;
+/** Extra seconds a field may cost before a harvester goes elsewhere */
+const DANGER_COST = 60, CROWD_COST = 4;
+/** How near a sandworm or a whirlwind may come, in world units */
+const WORM_REACH = 44, GREAT_WORM_REACH = 14, STORM_REACH = 24;
+/** So near to an enemy's buildings the spice is his, in world units; unless one's own are nearer */
+const ENEMY_GROUND = 20 * TILE_SIZE;
+/** Below this share of its health a harvester goes home, and out again with this much */
+const HURT = 0.4, MENDED = 0.8;
+/** A known field with less than this is no reason not to look for a better one: 200 credits */
+const POOR = 1;
+/** How far around the tile the player pointed at his harvester stays, in tiles */
+const CHOSEN_FIELD = 12;
+/** Who looks for spice stops for so many steps out of so many, to look around */
+const LOOK_AROUND = 50, LOOK_EVERY = 125;
+/** Nearer than this to its refinery a harvester asks for a pad */
+const DOCK_CALL = 24;
+const TICKS = 25;
+/** So long after a hit, or after a worm came near, a harvester is in danger */
+const UNDER_FIRE = 4 * TICKS;
+
+interface Job {
+  /** Tile it works on or drives to, -1 for none */
+  tx: number;
+  tz: number;
+  /** Refinery and pad it has reserved, -1 for none */
+  refinery: number;
+  pad: number;
+  /** Has been on the line before its pad already */
+  linedUp: boolean;
+  /** Its way off the pad */
+  out: Point | null;
+  /** Step at which it began to wait for a pad, and where it waits */
+  waiting: number;
+  place: number;
+  /** Where it was sent last by this system */
+  goal: Point | null;
+  tries: number;
+  /** For noticing that it does not get on */
+  seen: Point;
+  still: number;
+  /** A few steps aside when it is wedged in, and until when */
+  detour: Point | null;
+  detourUntil: number;
+  /** Tiles it could not get to, and until when it leaves them alone */
+  avoid: { tx: number; tz: number; until: number }[];
+  /** The refinery the player sent it to, -1 for none */
+  wanted: number;
+  /** The field the player chose for it: there it harvests also under the enemy's eyes, and hurt until it has unloaded */
+  field: { tx: number; tz: number } | null;
+  sent: boolean;
+  /** Where the player sent it while it hung in the air */
+  sentTo: Point | null;
+  /** The player told it to stay where it is */
+  stay: boolean;
+  /** Being shot at: last step, and health when it began */
+  hitAt: number;
+  /** Last step in which a worm or a storm was near */
+  scaredAt: number;
+  healthBefore: number;
+  until: number;
+  delivered: number;
+}
 
 export class HarvestSystem implements GameSystem {
-  private terrain: TerrainRenderer;
-  // Player resources
-  private solaris = new Map<number, number>(); // playerId -> credits
-  private harvestTimers = new Map<number, number>(); // eid -> ticks spent harvesting
-  private tickCounter = 0;
-  // Spice mound lifecycle (faithful to original rules.txt [SpiceMound])
-  // A mound appears, lives for Size+random(Cost) ticks, then erupts creating spice bloom
-  private activeMound: { tx: number; tz: number; ticksLeft: number; totalLife: number } | null = null;
-  // Regrow cooldown: MinRange to MaxRange ticks after eruption before next mound spawns
-  private regrowCooldown = 0;
-  // Appear delay: BuildTime ticks after eruption before spice deposit materializes
-  private bloomPending: { tx: number; tz: number; ticksLeft: number } | null = null;
-  // Cash fallback: when all spice is gone, deliver credits periodically
-  private noSpiceTimer = 0;
-  private noSpiceDeliveryInterval = 0; // randomized each cycle
+  readonly spice: Spice;
+  refineries!: Refineries;
+  carryalls!: Carryalls;
+  private ctx: GameContext | null = null;
+  private solaris = new Map<number, number>();
   private playerCount = 2;
-  // Spice spread/growth tracking
-  private spiceDirty = false; // Splatmap needs update flag
-  // Carryall: players that have a Hanger get auto-airlift for harvesters
-  private playersWithCarryall = new Set<number>();
-  // Harvesters being airlifted: eid -> ticks remaining
-  private airlifting = new Map<number, number>();
+  private tick = 0;
+  private jobs = new Map<number, Job>();
+  /** Per player: step until which a patch is dangerous */
+  private danger = new Map<number, Float64Array>();
+  /** Per player: patches whose spice somebody of his has seen */
+  private known = new Map<number, Uint8Array>();
 
-  // Income rate tracking
-  private lastSolarisSnapshot = 0;
-  private displayedSolaris = 0;
-  // Tracked harvester entity IDs
-  private knownHarvesters = new Set<number>();
-  // Harvesters that recently took damage - flee to refinery (eid -> expiry tick)
-  private fleeing = new Map<number, number>();
-  // Building lookup for refinery reassignment
-  private world: World | null = null;
-  private buildingTypeNames: string[] = [];
-
-  /** Validate that a stored refinery entity ID is still a living refinery (guards against ID recycling) */
-  private isValidRefinery(refEntity: number, owner: number): boolean {
-    if (refEntity <= 0) return false;
-    if (!this.world || !hasComponent(this.world, BuildingType, refEntity)) return false;
-    if (Health.current[refEntity] <= 0) return false;
-    // Ownership can flip in place with no eid recycle and no event when an enemy
-    // engineer captures the building (AbilitySystem.updateEngineerCapture). Without
-    // this check a harvester stays bound to its now-enemy refinery and never retasks
-    // to a surviving own one — mirrors the owner filter in findRefinery and in the
-    // returnToRefinery reassignment loop below.
-    if (Owner.playerId[refEntity] !== owner) return false;
-    const bTypeId = BuildingType.id[refEntity];
-    const bName = this.buildingTypeNames[bTypeId] ?? '';
-    return bName.includes('Refinery');
+  /** Has somebody of this player seen the spice there? His harvesters know of no other. */
+  knowsSpice(player: number, tx: number, tz: number): boolean {
+    return this.known.get(player)?.[this.spice.patchOf(tx, tz)] === 1;
   }
 
-  constructor(terrain: TerrainRenderer) {
-    this.terrain = terrain;
+  private replacements: { owner: number; due: number }[] = [];
 
-    // Harvesters flee when damaged (unless already returning/unloading)
-    // Only flee if health drops below 50% — a stray bullet shouldn't send them home.
-    // Listen to combat:hit (fired for ALL owners) rather than unit:damaged (which the
-    // CombatSystem only emits for the local player) — otherwise AI harvesters never flee.
-    EventBus.on('combat:hit', ({ entityId }) => {
-      if (!this.knownHarvesters.has(entityId)) return;
-      const state = Harvester.state[entityId];
-      if (state === RETURNING || state === UNLOADING) return;
-      // Debounce: skip if already fleeing (prevents rapid hits from spamming return commands)
-      if (this.fleeing.has(entityId)) return;
-      // Only flee if health is below 50%
-      const healthRatio = Health.current[entityId] / Health.max[entityId];
-      if (healthRatio < 0.5) {
-        Harvester.state[entityId] = RETURNING;
-        this.returnToRefinery(entityId);
-        this.fleeing.set(entityId, this.tickCounter + 250); // ~10 seconds at 25 tps
-      }
-    });
+  constructor(private terrain: TerrainRenderer) {
+    this.spice = new Spice(terrain);
+    EventBus.on('unit:attacked', ({ attackerEid, targetEid }) => this.onHit(attackerEid, targetEid));
+    EventBus.on('unit:move', ({ entityIds, x, z }) => { for (const eid of entityIds) this.order(eid, x, z); });
+    EventBus.on('unit:stop', ({ entityIds }) => { for (const eid of entityIds) this.stop(eid); });
+    EventBus.on('unit:died', ({ entityId, silent }) => this.onDeath(entityId, silent === true));
+    EventBus.on('bloom:eruption', ({ x, z, radius }) => this.forget(x, z, radius));
   }
 
-  /** Force a harvester to return to refinery immediately (e.g. R key) */
-  forceReturn(eid: number): void {
-    if (!this.knownHarvesters.has(eid)) return;
-    Harvester.state[eid] = RETURNING;
-    this.returnToRefinery(eid);
-    MoveTarget.active[eid] = 1;
-  }
-
-  /** Provide building context for refinery reassignment when a refinery is destroyed */
-  setBuildingContext(world: World, buildingTypeNames: string[]): void {
-    this.world = world;
-    this.buildingTypeNames = buildingTypeNames;
-  }
-
-  /** Mark a player as having carryall support (owns a Hanger) */
-  setCarryallAvailable(playerId: number, available: boolean): void {
-    if (available) this.playersWithCarryall.add(playerId);
-    else this.playersWithCarryall.delete(playerId);
-  }
-
-  hasCarryall(playerId: number): boolean {
-    return this.playersWithCarryall.has(playerId);
-  }
-
-  /** Get airlift state for visual rendering */
-  getAirliftingEntities(): ReadonlyMap<number, number> {
-    return this.airlifting;
+  /** Called once the map is loaded and the world exists. */
+  connect(ctx: GameContext): void {
+    this.ctx = ctx;
+    this.refineries = new Refineries(ctx.gameRules, ctx.typeRegistry.buildingTypeNames, ctx.movement, ctx.productionSystem);
+    this.carryalls = new Carryalls(ctx, this);
+    this.spice.setPlaces(ctx.mapMetadata?.spiceFields ?? []);
+    this.spice.survey();
+    ctx.productionSystem.setBarren(this.spice.isBarren);
   }
 
   init(_world: World, playerCount = 2): void {
     this.playerCount = playerCount;
-    // Start all players with initial credits
-    for (let i = 0; i < playerCount; i++) {
-      this.solaris.set(i, 5000);
-    }
+    for (let i = 0; i < playerCount; i++) this.solaris.set(i, 5000);
   }
 
-  setPlayerCount(count: number): void {
-    this.playerCount = count;
-  }
-
-  getSolaris(playerId: number): number {
-    return this.solaris.get(playerId) ?? 0;
-  }
+  setPlayerCount(count: number): void { this.playerCount = count; }
+  getSolaris(playerId: number): number { return this.solaris.get(playerId) ?? 0; }
 
   addSolaris(playerId: number, amount: number): void {
-    this.solaris.set(playerId, (this.solaris.get(playerId) ?? 0) + amount);
+    this.solaris.set(playerId, this.getSolaris(playerId) + amount);
   }
 
   spendSolaris(playerId: number, amount: number): boolean {
-    const current = this.solaris.get(playerId) ?? 0;
-    if (current < amount) return false;
-    this.solaris.set(playerId, current - amount);
+    if (this.getSolaris(playerId) < amount) return false;
+    this.addSolaris(playerId, -amount);
     return true;
   }
 
   update(world: World, _dt: number): void {
-    const entities = harvestQuery(world);
+    if (!this.ctx) return;
+    this.tick++;
+    if (!this.spice.ready) this.spice.survey();
+    this.refineries.update(world, this.ctx.rising);
+    if (this.tick % 10 === 0) this.watchDesert(world);
+    if (this.tick % 4 === 0) this.look(this.tick / 4 % this.playerCount);
+    for (const eid of harvestQuery(world)) {
+      if (Health.current[eid] > 0) this.work(world, eid);
+    }
+    for (const eid of [...this.jobs.keys()]) {
+      if (!hasComponent(world, Harvester, eid) || Health.current[eid] <= 0) this.jobs.delete(eid);
+    }
+    this.carryalls.update(world, this.tick);
+    this.replaceLost(world);
+    this.spice.update(world, this.playerCount, amount => {
+      for (let i = 0; i < this.playerCount; i++) this.addSolaris(i, amount);
+    });
+  }
 
-    // Track known harvesters for damage detection
-    this.knownHarvesters.clear();
-    for (const eid of entities) this.knownHarvesters.add(eid);
+  // --- Orders of the player, as in Red Alert 2 ---
 
-    // Expire flee timers
-    for (const [eid, expiry] of this.fleeing) {
-      if (this.tickCounter >= expiry || !this.knownHarvesters.has(eid)) {
-        this.fleeing.delete(eid);
+  /** On a refinery: unload there, at a friend's also from then on. On spice: harvest there. Elsewhere: drive there and stay. */
+  order(eid: number, x: number, z: number): void {
+    const world = this.ctx?.game.getWorld();
+    if (!world || !hasComponent(world, Harvester, eid)) return;
+    const job = this.jobOf(eid);
+    job.stay = false;
+    if (Harvester.state[eid] === S.Carried) {
+      job.sentTo = { x, z };
+      return;
+    }
+    this.release(job);
+    job.tx = job.tz = job.wanted = -1;
+    job.field = null;
+    const refinery = this.refineries.at(x, z);
+    if (refinery && this.takesFrom(eid, refinery)) {
+      job.wanted = refinery.eid;
+      this.sendHome(eid, job, refinery);
+      return;
+    }
+    const tile = this.tileNear(eid, x, z, 3);
+    if (tile) {
+      job.field = tile;
+      job.sent = true;
+      this.sendToTile(eid, job, tile);
+      return;
+    }
+    Harvester.state[eid] = S.Ordered;
+    job.stay = true;
+    job.goal = null;
+  }
+
+  private stop(eid: number): void {
+    const world = this.ctx?.game.getWorld();
+    if (!world || !hasComponent(world, Harvester, eid)) return;
+    const job = this.jobOf(eid);
+    if (Harvester.state[eid] === S.Carried) {
+      job.sentTo = { x: Position.x[eid], z: Position.z[eid] };
+      return;
+    }
+    this.release(job);
+    this.halt(eid, job);
+    job.stay = true;
+    Harvester.state[eid] = S.Idle;
+  }
+
+  /** Home at once with what it has, then back to work. */
+  forceReturn(eid: number): void {
+    const job = this.jobOf(eid);
+    job.stay = false;
+    if (Harvester.state[eid] !== S.Unloading && Harvester.state[eid] !== S.Carried) this.sendHome(eid, job, null);
+  }
+
+  // --- One harvester, one step ---
+
+  private work(world: World, eid: number): void {
+    if (Harvester.state[eid] === S.Carried) return;
+    const job = this.jobOf(eid);
+    this.watch(eid, job);
+    if (job.detour) {
+      if (this.tick < job.detourUntil && this.distance(eid, job.detour) > 2.5) return;
+      job.detour = null;
+      job.goal = null;
+    }
+    if (this.isHurt(eid) && !job.sent && [S.ToSpice, S.Harvesting, S.Searching].includes(Harvester.state[eid] as 1)) this.takeHome(eid, job);
+    switch (Harvester.state[eid]) {
+      case S.Idle: return this.idle(eid, job);
+      case S.ToSpice: return this.driveToSpice(eid, job);
+      case S.Harvesting: return this.harvest(eid, job);
+      case S.Returning: return this.driveHome(eid, job);
+      case S.Waiting: return this.waitForPad(eid, job);
+      case S.Unloading: return this.unload(eid, job);
+      case S.Leaving: return this.leave(eid, job);
+      case S.Fleeing: return this.flee(eid, job);
+      case S.Mending: return this.mend(eid, job);
+      case S.Searching: return this.search(eid, job);
+      case S.Ordered:
+        if (MoveTarget.active[eid] !== 1) Harvester.state[eid] = S.Idle;
+    }
+  }
+
+  private jobOf(eid: number): Job {
+    let job = this.jobs.get(eid);
+    if (!job) {
+      job = {
+        tx: -1, tz: -1, refinery: -1, pad: -1, linedUp: false, out: null, waiting: -1, place: -1, goal: null, tries: 0,
+        seen: { x: Position.x[eid], z: Position.z[eid] }, still: 0, detour: null, detourUntil: 0, avoid: [], wanted: -1, field: null, sent: false, sentTo: null, stay: false,
+        hitAt: -1e9, scaredAt: -1e9, healthBefore: 0, until: 0, delivered: 0,
+      };
+      this.jobs.set(eid, job);
+    }
+    return job;
+  }
+
+  /** Counts how long a harvester that wants to drive has not moved. */
+  private watch(eid: number, job: Job): void {
+    if ((this.tick + eid) % TICKS !== 0) return;
+    const moved = Math.hypot(Position.x[eid] - job.seen.x, Position.z[eid] - job.seen.z);
+    job.still = job.goal && moved < 0.5 ? job.still + TICKS : 0;
+    job.seen = { x: Position.x[eid], z: Position.z[eid] };
+    if (job.avoid.length > 0) job.avoid = job.avoid.filter(a => a.until > this.tick);
+    if (job.still >= 6 * TICKS && job.still % (6 * TICKS) === 0 && job.pad < 0 && Harvester.state[eid] !== S.Harvesting && MoveTarget.active[eid] === 1) this.stepAside(eid, job);
+  }
+
+  /** Wedged in: a few steps to another side each time, then on. */
+  private stepAside(eid: number, job: Job): void {
+    const first = Rotation.y[eid] + Math.PI + (this.tick % 7);
+    for (let k = 0; k < 8; k++) {
+      const turn = first + k * Math.PI / 4;
+      const p = { x: Position.x[eid] + Math.sin(turn) * 10, z: Position.z[eid] + Math.cos(turn) * 10 };
+      if (!this.refineries.isFree(p)) continue;
+      job.detour = p;
+      job.detourUntil = this.tick + 5 * TICKS;
+      this.goTo(eid, job, p);
+      return;
+    }
+  }
+
+  private goTo(eid: number, job: Job, goal: Point): void {
+    if (job.goal && Math.hypot(job.goal.x - goal.x, job.goal.z - goal.z) < 0.5 && MoveTarget.active[eid] === 1) return;
+    job.goal = goal;
+    MoveTarget.x[eid] = goal.x;
+    MoveTarget.z[eid] = goal.z;
+    MoveTarget.active[eid] = 1;
+  }
+
+  private halt(eid: number, job: Job): void {
+    job.goal = job.detour = null;
+    job.still = 0;
+    MoveTarget.active[eid] = 0;
+  }
+
+  private distance(eid: number, p: Point): number {
+    return Math.hypot(Position.x[eid] - p.x, Position.z[eid] - p.z);
+  }
+
+  /** Drives to a goal; true when it is within `reach`. Sets out anew when the movement gave up on the way. */
+  private arrives(eid: number, job: Job, goal: Point, reach: number): boolean {
+    if (this.distance(eid, goal) <= reach) return true;
+    if (job.goal !== goal && MoveTarget.active[eid] !== 1) job.tries++;
+    this.goTo(eid, job, goal);
+    return false;
+  }
+
+  private idle(eid: number, job: Job): void {
+    if (job.stay || (this.tick + eid) % TICKS !== 0) return;
+    this.sendToWork(eid, job);
+  }
+
+  /** To the best field that its player knows, or home when it is full. If he knows none worth the way, it looks for one itself. */
+  private sendToWork(eid: number, job: Job): void {
+    if (this.isHurt(eid) && !job.sent && this.goMending(eid, job)) return;
+    const full = this.room(eid) <= 0.001;
+    const field = full ? null : this.chooseField(eid);
+    const unseen = this.room(eid) < Harvester.maxCapacity[eid] / 2 || this.isRich(field) ? null : this.chooseField(eid, true);
+    if (unseen && unseen.worth * (1 - LOOK_AROUND / LOOK_EVERY) > (field?.worth ?? 0)) {
+      this.sendToTile(eid, job, unseen);
+      Harvester.state[eid] = S.Searching;
+    } else if (field) this.sendToTile(eid, job, field);
+    else if (Harvester.spiceCarried[eid] > 0 && this.chooseRefinery(eid)) this.sendHome(eid, job, null);
+    else {
+      this.halt(eid, job);
+      Harvester.state[eid] = S.Idle;
+    }
+  }
+
+  private isRich(field: { tx: number; tz: number } | null): boolean {
+    return field !== null && this.spice.inPatch(this.spice.patchOf(field.tx, field.tz)) >= POOR;
+  }
+
+  /** Slowly to spice that nobody has seen yet, until its player knows a good field: his scouts are faster. */
+  private search(eid: number, job: Job): void {
+    const beat = (this.tick + eid) % LOOK_EVERY;
+    if (beat === 0) {
+      const field = this.chooseField(eid);
+      if (this.isRich(field)) return this.sendToTile(eid, job, field!);
+    }
+    if (beat < LOOK_AROUND) MoveTarget.active[eid] = 0;
+    else if (this.arrives(eid, job, middleOf(job), REACH) || job.still >= 8 * TICKS) this.sendToWork(eid, job);
+  }
+
+  // --- What a player knows ---
+
+  /** What his units and buildings see now of the spice is known from then on. */
+  private look(owner: number): void {
+    const { sight } = this.ctx!.combatSystem, known = this.knownBy(owner);
+    for (let patch = 0; patch < known.length; patch++) {
+      if (known[patch] === 1 || this.spice.inPatch(patch) < CRUMB) continue;
+      const middle = this.spice.middleOf(patch);
+      if (!middle) continue;
+      const at = middleOf(middle);
+      if (sight.sees(owner, at.x, at.z)) known[patch] = 1;
+    }
+  }
+
+  private knownBy(owner: number): Uint8Array {
+    let known = this.known.get(owner);
+    if (known?.length !== this.spice.patches) this.known.set(owner, known = new Uint8Array(this.spice.patches));
+    return known;
+  }
+
+  /** Spice that has just come up where none lay has been seen by nobody yet. */
+  private forget(x: number, z: number, radius = 0): void {
+    for (const known of this.known.values()) {
+      for (let patch = 0; patch < known.length; patch++) {
+        const corner = this.spice.patchTile(patch), half = PATCH / 2;
+        const far = Math.hypot(corner.tx + half - x / TILE_SIZE, corner.tz + half - z / TILE_SIZE);
+        if (far < radius + PATCH && this.spice.inPatch(patch) < CRUMB) known[patch] = 0;
       }
     }
+  }
 
-    for (const eid of entities) {
-      // Skip dead harvesters (in death animation)
-      if (Health.current[eid] <= 0) {
-        this.harvestTimers.delete(eid);
-        this.airlifting.delete(eid);
-        // Clear flee state too: the expiry loop only purges entries whose id has
-        // left harvestQuery, but bitecs recycles ids — a fresh harvester reusing
-        // this id would otherwise inherit a stale "fleeing" flag and sit idle.
-        this.fleeing.delete(eid);
-        continue;
+  /** Does spice lie anywhere that this harvester could fetch? */
+  hasWork(eid: number): boolean {
+    return this.chooseField(eid) !== null;
+  }
+
+  private room(eid: number): number {
+    return Harvester.maxCapacity[eid] - Harvester.spiceCarried[eid];
+  }
+
+  private sendToTile(eid: number, job: Job, tile: { tx: number; tz: number }): void {
+    this.release(job);
+    job.tx = tile.tx;
+    job.tz = tile.tz;
+    job.tries = 0;
+    job.still = 0;
+    Harvester.state[eid] = S.ToSpice;
+    this.goTo(eid, job, middleOf(tile));
+  }
+
+  private driveToSpice(eid: number, job: Job): void {
+    if (this.spice.at(job.tx, job.tz) <= 0.01) {
+      this.nextTile(eid, job);
+      return;
+    }
+    if (this.arrives(eid, job, middleOf(job), REACH)) {
+      Harvester.state[eid] = S.Harvesting;
+      return;
+    }
+    if (job.still >= 4 * TICKS || job.tries > 60) {
+      job.avoid.push({ tx: job.tx, tz: job.tz, until: this.tick + 750 });
+      this.nextTile(eid, job);
+    }
+  }
+
+  private harvest(eid: number, job: Job): void {
+    if (this.room(eid) <= 0.001) {
+      this.sendHome(eid, job, null);
+      return;
+    }
+    if (this.distance(eid, middleOf(job)) > REACH + 1) {
+      Harvester.state[eid] = S.ToSpice;
+      return;
+    }
+    const taken = this.spice.take(job.tx, job.tz, Math.min(this.room(eid), HARVEST_RATE / GameConstants.SPICE_VALUE));
+    Harvester.spiceCarried[eid] += taken;
+    if (this.spice.at(job.tx, job.tz) <= 0) this.nextTile(eid, job);
+  }
+
+  /** On across the field: the nearest tile, straight on rather than back, clear of the others. */
+  private nextTile(eid: number, job: Job): void {
+    if (this.room(eid) <= 0.001) {
+      this.sendHome(eid, job, null);
+      return;
+    }
+    const facing = Rotation.y[eid], fx = Math.sin(facing), fz = Math.cos(facing);
+    const others = this.tilesOfOthers(eid), ground = this.groundAround(Owner.playerId[eid]);
+    let best: { tx: number; tz: number } | null = null, bestCost = Infinity;
+    for (let dz = -6; dz <= 6; dz++) {
+      for (let dx = -6; dx <= 6; dx++) {
+        const spice = this.spice.at(job.tx + dx, job.tz + dz);
+        if (spice < CRUMB) continue;
+        const tile = { tx: job.tx + dx, tz: job.tz + dz };
+        if (this.avoids(job, tile) || !this.refineries.isFree(middleOf(tile))) continue;
+        if (!isChosen(job, tile) && isHostile(ground, middleOf(tile))) continue;
+        const dist = Math.hypot(dx, dz);
+        const turn = dist > 0 ? 1 - (dx * fx + dz * fz) / dist : 0;
+        const crowd = others.some(o => Math.hypot(o.tx - tile.tx, o.tz - tile.tz) < ELBOW_ROOM) ? 8 : 0;
+        const cost = dist + turn + crowd - Math.min(1, spice);
+        if (cost < bestCost) { best = tile; bestCost = cost; }
       }
+    }
+    if (!best) {
+      this.sendToWork(eid, job);
+      return;
+    }
+    job.tx = best.tx;
+    job.tz = best.tz;
+    job.tries = 0;
+    Harvester.state[eid] = S.ToSpice;
+    this.goTo(eid, job, middleOf(best));
+  }
 
+  private avoids(job: Job, tile: { tx: number; tz: number }): boolean {
+    return job.avoid.some(a => Math.abs(a.tx - tile.tx) <= 1 && Math.abs(a.tz - tile.tz) <= 1);
+  }
+
+  private tilesOfOthers(eid: number): { tx: number; tz: number }[] {
+    const tiles: { tx: number; tz: number }[] = [];
+    for (const [other, job] of this.jobs) {
+      const state = Harvester.state[other];
+      if (other !== eid && job.tx >= 0 && (state === S.ToSpice || state === S.Harvesting || state === S.Carried)) tiles.push(job);
+    }
+    return tiles;
+  }
+
+  /**
+   * The field that brings most credits per second: way there and back, what lies there, who works there, who shoots there.
+   * Only what its player has seen, or only what he has not seen; the field he chose before all others; none beside an enemy's buildings.
+   */
+  private chooseField(eid: number, unseen = false): { tx: number; tz: number; worth: number } | null {
+    const owner = Owner.playerId[eid], job = this.jobOf(eid), speed = Math.max(0.5, Speed.max[eid]), need = this.room(eid);
+    const homes = this.homesOf(owner);
+    const isHome = homes.some(h => this.distance(eid, h) < DOCK_CALL);
+    const others = this.tilesOfOthers(eid), ground = this.groundAround(owner), danger = this.danger.get(owner), threats = this.threats();
+    const fields: { patch: number; at: Point; lies: number; extra: number; atBest: number; chosen: boolean }[] = [];
+    const known = this.knownBy(owner);
+    const value = (lies: number, extra: number, there: number, back: number) =>
+      (lies + Harvester.spiceCarried[eid]) / ((there + back) / speed + extra);
+    for (let patch = 0; patch < this.spice.patches; patch++) {
+      if (this.spice.inPatch(patch) < CRUMB || (known[patch] === 1) === unseen) continue;
+      const middle = this.spice.middleOf(patch);
+      if (!middle) continue;
+      const at = middleOf(middle), chosen = isChosen(job, middle), isDangerous = danger !== undefined && danger[patch] > this.tick;
+      if ((unseen && isDangerous) || (!chosen && isHostile(ground, at))) continue;
+      if (threats.some(t => Math.hypot(t.x - at.x, t.z - at.z) < t.reach + 20)) continue;
+      let crowd = 0;
+      for (const o of others) if (Math.abs(o.tx - middle.tx) < PATCH && Math.abs(o.tz - middle.tz) < PATCH) crowd++;
+      const lies = Math.max(0.05, Math.min(need, this.spice.inPatch(patch) - crowd * 2));
+      let extra = 19 * lies / Harvester.maxCapacity[eid] + 20 + crowd * CROWD_COST;
+      if (isDangerous) extra += DANGER_COST;
+      let near = homes.length > 0 ? Infinity : 0;
+      for (const home of homes) near = Math.min(near, Math.hypot(home.gate.x - at.x, home.gate.z - at.z));
+      fields.push({ patch, at, lies, extra, chosen, atBest: value(lies, extra, isHome ? near : this.distance(eid, at) * 1.2, near) });
+    }
+    // Real ways are dear to find: only as long as a field could still be the best
+    fields.sort((a, b) => Number(b.chosen) - Number(a.chosen) || b.atBest - a.atBest || a.patch - b.patch);
+    let best: { tx: number; tz: number; worth: number } | null = null, bestValue = 0;
+    for (const { patch, at, lies, extra, atBest, chosen } of fields) {
+      if (atBest <= bestValue || (best && isChosen(job, best) && !chosen)) break;
+      let back = homes.length > 0 ? Infinity : 0;
+      for (const home of homes) back = Math.min(back, this.way(at, home));
+      if (back === Infinity) continue;
+      const worth = value(lies, extra, isHome ? back : this.distance(eid, at) * 1.2, back);
+      if (worth <= bestValue) continue;
+      const tile = this.tileOfPatch(patch, eid, job, others);
+      if (tile) { best = { ...tile, worth }; bestValue = worth; }
+    }
+    return best;
+  }
+
+  /** Where to begin in a field: near, and clear of the others */
+  private tileOfPatch(patch: number, eid: number, job: Job, others: { tx: number; tz: number }[]): { tx: number; tz: number } | null {
+    const corner = this.spice.patchTile(patch), px = Position.x[eid] / TILE_SIZE, pz = Position.z[eid] / TILE_SIZE;
+    let best: { tx: number; tz: number } | null = null, bestCost = Infinity;
+    for (let tz = corner.tz; tz < corner.tz + PATCH; tz++) {
+      for (let tx = corner.tx; tx < corner.tx + PATCH; tx++) {
+        const spice = this.spice.at(tx, tz);
+        if (spice < CRUMB) continue;
+        const crowd = others.some(o => Math.hypot(o.tx - tx, o.tz - tz) < ELBOW_ROOM) ? 20 : 0;
+        const cost = Math.hypot(tx - px, tz - pz) + crowd - Math.min(1, spice);
+        if (cost >= bestCost) continue;
+        const tile = { tx, tz };
+        if (this.avoids(job, tile) || !this.refineries.isFree(middleOf(tile))) continue;
+        best = tile;
+        bestCost = cost;
+      }
+    }
+    return best;
+  }
+
+  private tileNear(eid: number, x: number, z: number, tiles: number): { tx: number; tz: number } | null {
+    const cx = Math.floor(x / TILE_SIZE), cz = Math.floor(z / TILE_SIZE), job = this.jobOf(eid);
+    let best: { tx: number; tz: number } | null = null, bestDist = Infinity;
+    for (let dz = -tiles; dz <= tiles; dz++) {
+      for (let dx = -tiles; dx <= tiles; dx++) {
+        const tile = { tx: cx + dx, tz: cz + dz }, dist = dx * dx + dz * dz;
+        if (dist >= bestDist || this.spice.at(tile.tx, tile.tz) < CRUMB || this.avoids(job, tile)) continue;
+        best = tile;
+        bestDist = dist;
+      }
+    }
+    return best;
+  }
+
+  /** How far one drives from a point to a refinery; Infinity when no way leads there */
+  private way(from: Point, home: Refinery): number {
+    return this.ctx!.movement.travelDistance(from.x, from.z, home.gate.x, home.gate.z);
+  }
+
+  /** One's own buildings and those of enemies, with what they take up around their middle. Wrecks and barrels frighten nobody. */
+  private groundAround(owner: number): Ground[] {
+    const { game, diplomacy } = this.ctx!, world = game.getWorld(), ground: Ground[] = [];
+    for (const eid of buildingQuery(world)) {
+      const other = Owner.playerId[eid];
+      if (Health.current[eid] <= 0 || (other !== owner && !diplomacy.isEnemy(owner, other)) || (other === HOSTILE && !hasComponent(world, Combat, eid))) continue;
+      ground.push({ eid, x: Position.x[eid], z: Position.z[eid], half: Math.max(Body.halfX[eid], Body.halfZ[eid]), own: other === owner });
+    }
+    return ground;
+  }
+
+  /** Refineries of a player. One that stands among an enemy's buildings, as after engineers took it, counts only when he has no other. */
+  private homesOf(owner: number): Refinery[] {
+    const homes = this.refineries.all.filter(refinery => refinery.owner === owner);
+    if (homes.length < 2) return homes;
+    const ground = this.groundAround(owner);
+    const safe = homes.filter(home => !isHostile(ground.filter(building => building.eid !== home.eid), home));
+    return safe.length > 0 ? safe : homes;
+  }
+
+  // --- Home ---
+
+  /** The own refinery where it is empty again soonest: way, and those before it. */
+  private chooseRefinery(eid: number): Refinery | null {
+    const owner = Owner.playerId[eid], speed = Math.max(0.5, Speed.max[eid]);
+    let best: Refinery | null = null, bestSeconds = Infinity;
+    for (const refinery of this.homesOf(owner)) {
+      let before = 0;
+      for (const [other, job] of this.jobs) {
+        if (other === eid || job.refinery !== refinery.eid) continue;
+        const state = Harvester.state[other];
+        if (state === S.Returning || state === S.Waiting || state === S.Unloading || state === S.Carried) before++;
+      }
+      const road = this.way({ x: Position.x[eid], z: Position.z[eid] }, refinery);
+      const way = road === Infinity ? this.distance(eid, refinery) * 3 : road;
+      const seconds = way / speed + Math.floor(before / refinery.docks.length) * 18;
+      if (seconds < bestSeconds) { best = refinery; bestSeconds = seconds; }
+    }
+    return best;
+  }
+
+  private sendHome(eid: number, job: Job, refinery: Refinery | null): void {
+    const home = refinery ?? this.wantedBy(eid, job) ?? this.chooseRefinery(eid);
+    this.release(job);
+    job.tx = job.tz = -1;
+    if (!home) {
+      this.halt(eid, job);
+      Harvester.state[eid] = S.Idle;
+      return;
+    }
+    job.refinery = home.eid;
+    Harvester.state[eid] = S.Returning;
+    this.goTo(eid, job, home.gate);
+  }
+
+  private wantedBy(eid: number, job: Job): Refinery | null {
+    const refinery = this.refineries.get(job.wanted);
+    return refinery && this.takesFrom(eid, refinery) ? refinery : null;
+  }
+
+  /** One's own refinery, or a friend's, who gets the money then: some missions ask for it. */
+  private takesFrom(eid: number, { owner }: Refinery): boolean {
+    return owner === Owner.playerId[eid] || this.ctx!.diplomacy.isFriend(Owner.playerId[eid], owner);
+  }
+
+  private release(job: Job): void {
+    job.refinery = job.pad = job.place = job.waiting = -1;
+    job.linedUp = false;
+    job.out = job.detour = null;
+    job.tries = 0;
+  }
+
+  private homeOf(eid: number, job: Job): Refinery | null {
+    const home = this.refineries.get(job.refinery);
+    return home && this.takesFrom(eid, home) ? home : null;
+  }
+
+  private driveHome(eid: number, job: Job): void {
+    const home = this.homeOf(eid, job);
+    if (!home) return this.sendHome(eid, job, null);
+    if (job.pad < 0) {
+      if (this.distance(eid, home.gate) > DOCK_CALL) {
+        this.arrives(eid, job, home.gate, 1);
+        return;
+      }
+      if (job.waiting < 0) job.waiting = this.tick;
+      if (!this.reservePad(eid, job, home)) {
+        Harvester.state[eid] = S.Waiting;
+        return;
+      }
+    }
+    const dock = home.docks.find(d => d.pad === job.pad);
+    if (!dock) {
+      job.pad = -1;
+      return;
+    }
+    if (!job.linedUp) {
+      if (this.arrives(eid, job, dock.enter, 5) || job.still >= 4 * TICKS) {
+        job.linedUp = true;
+        job.still = 0;
+      }
+      return;
+    }
+    if (this.arrives(eid, job, dock, 1.6)) {
+      this.halt(eid, job);
+      Harvester.state[eid] = S.Unloading;
+    } else if (job.still >= 8 * TICKS) {
+      job.linedUp = false;
+      job.still = 0;
+    }
+  }
+
+  /** The pad goes to whoever has waited longest at this refinery. */
+  private reservePad(eid: number, job: Job, home: Refinery): boolean {
+    const free = home.docks.filter(dock => {
+      for (const [other, o] of this.jobs) {
+        if (other !== eid && o.refinery === home.eid && o.pad === dock.pad) return false;
+      }
+      return true;
+    });
+    if (this.waitingBefore(eid, job) >= free.length) return false;
+    free.sort((a, b) => this.distance(eid, a.enter) - this.distance(eid, b.enter));
+    job.pad = free[0].pad;
+    job.place = -1;
+    job.linedUp = false;
+    return true;
+  }
+
+  private waitingBefore(eid: number, job: Job): number {
+    let before = 0;
+    for (const [other, o] of this.jobs) {
+      if (other !== eid && o.refinery === job.refinery && o.pad < 0 && o.waiting >= 0
+        && (o.waiting < job.waiting || (o.waiting === job.waiting && other < eid))) before++;
+    }
+    return before;
+  }
+
+  private waitForPad(eid: number, job: Job): void {
+    const home = this.homeOf(eid, job);
+    if (!home) return this.sendHome(eid, job, null);
+    if (this.reservePad(eid, job, home)) {
+      Harvester.state[eid] = S.Returning;
+      job.still = 0;
+      return;
+    }
+    const next = this.waitingBefore(eid, job) === 0 ? this.nextFree(home) : null;
+    if (next) {
+      job.place = -1;
+      if (this.arrives(eid, job, next.enter, 1.5)) this.halt(eid, job);
+      return;
+    }
+    const places = this.refineries.waitingPlaces(home);
+    if (job.place < 0 || job.still >= 6 * TICKS) {
+      const taken = new Set<number>([job.place]);
+      for (const [other, o] of this.jobs) if (other !== eid && o.refinery === home.eid) taken.add(o.place);
+      let place = 0;
+      while (place < places.length - 1 && taken.has(place)) place++;
+      job.place = place;
+      job.still = 0;
+    }
+    if (this.arrives(eid, job, places[Math.min(job.place, places.length - 1)], 2)) this.halt(eid, job);
+  }
+
+  /** The pad that will be free first. None while those who have the pads are still on their way: the line is theirs. */
+  private nextFree(home: Refinery): Dock | null {
+    let next: Dock | null = null, least = Infinity;
+    for (const [eid, job] of this.jobs) {
+      const dock = job.refinery === home.eid ? home.docks.find(d => d.pad === job.pad) : undefined;
+      if (!dock || Harvester.state[eid] === S.Returning || Harvester.spiceCarried[eid] >= least) continue;
+      next = dock;
+      least = Harvester.spiceCarried[eid];
+    }
+    return next;
+  }
+
+  private unload(eid: number, job: Job): void {
+    const home = this.homeOf(eid, job), dock = home?.docks.find(d => d.pad === job.pad);
+    if (!home || !dock) return this.sendHome(eid, job, null);
+    MoveTarget.active[eid] = 0;
+    Position.x[eid] += clamp(dock.x - Position.x[eid], 0.1);
+    Position.z[eid] += clamp(dock.z - Position.z[eid], 0.1);
+    Rotation.y[eid] = stepAngle(Rotation.y[eid], dock.angle, Math.max(0.05, Speed.turnRate[eid]));
+    if (Math.abs(angleGap(Rotation.y[eid], dock.angle)) > 0.05) return;
+
+    const { owner } = home;
+    const poured = Math.min(Harvester.spiceCarried[eid], Harvester.unloadRate[eid]);
+    Harvester.spiceCarried[eid] -= poured;
+    this.addSolaris(owner, poured * GameConstants.SPICE_VALUE);
+    job.delivered += poured * GameConstants.SPICE_VALUE;
+    if (Harvester.spiceCarried[eid] > 0.0001) return;
+    Harvester.spiceCarried[eid] = 0;
+    const amount = Math.round(job.delivered);
+    job.delivered = 0;
+    if (owner === Owner.playerId[eid]) job.wanted = -1;
+    job.sent = false;
+    if (amount > 0) EventBus.emit('harvest:delivered', { amount, owner });
+    Harvester.state[eid] = S.Leaving;
+    job.still = 0;
+  }
+
+  /** Hurt in the field: home with what it has, or straight to the mending. */
+  private takeHome(eid: number, job: Job): void {
+    if (Harvester.spiceCarried[eid] <= 0) this.goMending(eid, job);
+    else if (this.chooseRefinery(eid)) this.sendHome(eid, job, null);
+  }
+
+  private isHurt(eid: number): boolean {
+    return Health.current[eid] < Health.max[eid] * HURT;
+  }
+
+  /** Beside the refinery, out of the way of those who wait for a pad. False without a refinery. */
+  private goMending(eid: number, job: Job): boolean {
+    const home = this.chooseRefinery(eid);
+    if (!home) return false;
+    this.release(job);
+    job.refinery = home.eid;
+    job.tx = job.tz = -1;
+    const places = this.refineries.waitingPlaces(home), taken = new Set<number>();
+    for (const [other, o] of this.jobs) if (other !== eid && o.refinery === home.eid) taken.add(o.place);
+    job.place = places.length - 1;
+    while (job.place > 0 && (taken.has(job.place) || Math.hypot(places[job.place].x - home.gate.x, places[job.place].z - home.gate.z) > DOCK_CALL)) job.place--;
+    Harvester.state[eid] = S.Mending;
+    return true;
+  }
+
+  /** At a refinery a harvester is mended as fast as a building: `RepairRate` in ten steps. */
+  private mend(eid: number, job: Job): void {
+    const home = this.homeOf(eid, job);
+    if (!home || Health.current[eid] >= Health.max[eid] * MENDED) return this.sendToWork(eid, job);
+    const places = this.refineries.waitingPlaces(home);
+    if (this.arrives(eid, job, places[Math.min(job.place, places.length - 1)], 3)) this.halt(eid, job);
+    if ((this.tick + eid) % 10 !== 0 || this.distance(eid, home.gate) > DOCK_CALL + 4) return;
+    Health.current[eid] = Math.min(Health.max[eid], Health.current[eid] + GameConstants.REPAIR_RATE * this.ctx!.combatSystem.damage.mending(eid));
+    EventBus.emit('unit:repaired', { entityId: eid, by: home.eid, x: Position.x[eid], z: Position.z[eid] });
+  }
+
+  /** Off the pad by another way than it came, so that the next can drive in. */
+  private leave(eid: number, job: Job): void {
+    // The carryall is right above: it takes the harvester from the pad
+    if (!job.out && this.carryalls.of(eid)?.near) {
+      this.halt(eid, job);
+      return;
+    }
+    if (!job.out) {
+      const home = this.homeOf(eid, job), dock = home?.docks.find(d => d.pad === job.pad);
+      if (!home || !dock) return this.sendToWork(eid, job);
+      job.out = this.wayOut(eid, home, dock);
+    }
+    const dock = this.refineries.get(job.refinery)?.docks.find(d => d.pad === job.pad);
+    if (dock && this.distance(eid, dock) > 5) job.refinery = job.pad = -1;
+    if (this.arrives(eid, job, job.out, 2.5) || job.still >= 4 * TICKS) this.sendToWork(eid, job);
+  }
+
+  /** The nearest way out that no waiting harvester stands in. */
+  private wayOut(eid: number, home: Refinery, dock: Dock): Point {
+    for (const way of dock.leave) {
+      let blocked = false;
+      for (const [other, o] of this.jobs) {
+        if (other !== eid && o.refinery === home.eid && this.distance(other, way) < 5) blocked = true;
+      }
+      if (!blocked) return way;
+    }
+    return dock.leave[0];
+  }
+
+  // --- Under fire ---
+
+  private onHit(attacker: number, eid: number): void {
+    const world = this.ctx?.game.getWorld();
+    if (!world || !this.jobs.has(eid) || Health.current[eid] <= 0) return;
+    if (this.ctx!.diplomacy.isFriend(Owner.playerId[eid], Owner.playerId[attacker])) return;
+    const job = this.jobOf(eid), owner = Owner.playerId[eid];
+    if (this.tick - job.hitAt > 5 * TICKS) job.healthBefore = Health.current[eid];
+    job.hitAt = this.tick;
+    const state = Harvester.state[eid];
+    if (state === S.ToSpice || state === S.Harvesting || state === S.Searching) this.markDanger(owner, eid);
+    if (state === S.Unloading || state === S.Mending || state === S.Leaving || state === S.Fleeing || state === S.Ordered) return;
+    const lost = job.healthBefore - Health.current[eid];
+    if (lost < Health.max[eid] * 0.06 && Health.current[eid] > Health.max[eid] * 0.5) return;
+    this.runFrom(eid, job, { x: Position.x[attacker], z: Position.z[attacker] });
+  }
+
+  /** Worms and whirlwinds: whoever has a carryall is lifted, the others run. */
+  private watchDesert(world: World): void {
+    const threats = this.threats();
+    if (threats.length === 0) return;
+    for (const eid of harvestQuery(world)) {
       const state = Harvester.state[eid];
-
-      // Clean up airlift state if harvester left RETURNING
-      if (state !== RETURNING && this.airlifting.has(eid)) {
-        this.airlifting.delete(eid);
-        Position.y[eid] = 0.1;
-      }
-
-      switch (state) {
-        case IDLE:
-          this.handleIdle(eid);
-          break;
-        case MOVING_TO_SPICE:
-          this.handleMovingToSpice(eid);
-          break;
-        case HARVESTING:
-          this.handleHarvesting(eid);
-          break;
-        case RETURNING:
-          this.handleReturning(eid);
-          break;
-        case UNLOADING:
-          this.handleUnloading(eid);
-          break;
-      }
-    }
-
-    // Dynamic spice system (faithful to original Emperor: Battle for Dune)
-    this.tickCounter++;
-
-    // 1) Spice mound lifecycle: mound appears → warning → tremors → eruption → bloom
-    if (this.activeMound) {
-      this.activeMound.ticksLeft--;
-      const totalLife = this.activeMound.totalLife;
-      const progress = 1 - this.activeMound.ticksLeft / totalLife;
-
-      // Warning phase: emit tremors as mound nears eruption (last 30% of life)
-      if (this.activeMound.ticksLeft < totalLife * 0.3 && this.activeMound.ticksLeft % 25 === 0) {
-        const wx = tileToWorld(this.activeMound.tx, this.activeMound.tz);
-        EventBus.emit('bloom:tremor', { x: wx.x, z: wx.z, intensity: progress });
-      }
-
-      if (this.activeMound.ticksLeft <= 0) {
-        // Eruption! Deal AoE damage immediately, defer spice deposit by BuildTime ticks
-        this.executeBloomDamage(this.activeMound.tx, this.activeMound.tz);
-        // Queue the spice deposit to appear after BuildTime delay
-        this.bloomPending = {
-          tx: this.activeMound.tx,
-          tz: this.activeMound.tz,
-          ticksLeft: GameConstants.SPICE_MOUND_APPEAR_DELAY,
-        };
-        this.activeMound = null;
-        // Set regrow cooldown: MinRange to MaxRange ticks from rules.txt [SpiceMound]
-        this.regrowCooldown = GameConstants.SPICE_MOUND_REGROW_MIN +
-          Math.floor(simRng.random() * (GameConstants.SPICE_MOUND_REGROW_MAX - GameConstants.SPICE_MOUND_REGROW_MIN));
-      }
-    } else if (this.regrowCooldown > 0) {
-      this.regrowCooldown--;
-    } else if (this.tickCounter % 250 === 0) {
-      // Try to spawn a new spice mound
-      this.spawnMound();
-    }
-
-    // 1b) Pending bloom: spice deposit appears after BuildTime delay post-eruption
-    if (this.bloomPending) {
-      this.bloomPending.ticksLeft--;
-      if (this.bloomPending.ticksLeft <= 0) {
-        this.executeBloomSpice(this.bloomPending.tx, this.bloomPending.tz);
-        this.bloomPending = null;
-      }
-    }
-
-    // 2) Spice spreading: existing spice tiles grow outward to adjacent sand
-    if (this.tickCounter % GameConstants.SPICE_SPREAD_INTERVAL === 0) {
-      this.spreadSpice();
-    }
-
-    // 3) Spice growth: existing spice tiles slowly increase in density
-    if (this.tickCounter % 50 === 0) {
-      this.growSpice();
-    }
-
-    // 4) Cash fallback when all spice is depleted (from rules.txt [General])
-    this.updateCashFallback();
-
-    // 5) Update 3D visuals if spice changed
-    if (this.spiceDirty && this.tickCounter % 25 === 0) {
-      this.terrain.updateSpiceVisuals();
-      this.spiceDirty = false;
-    }
-
-    // Update UI with smooth count-up/count-down ticker
-    const p0Credits = this.solaris.get(0) ?? 0;
-    const el = document.getElementById('solaris-count');
-    if (el) {
-      const current = Math.floor(p0Credits);
-      // Snap on first update to avoid counting up from 0
-      if (this.displayedSolaris === 0 && current > 0 && this.tickCounter <= 1) {
-        this.displayedSolaris = current;
-      }
-      const displayed = this.displayedSolaris;
-      if (displayed !== current) {
-        // Animate toward target: move ~10% of difference per tick, minimum 1
-        const diff = current - displayed;
-        const step = Math.sign(diff) * Math.max(1, Math.floor(Math.abs(diff) * 0.15));
-        const next = Math.abs(step) >= Math.abs(diff) ? current : displayed + step;
-        this.displayedSolaris = next;
-        el.textContent = String(next);
-        if (diff > 0) {
-          el.classList.remove('flash-red');
-          if (!el.classList.contains('flash-green')) el.classList.add('flash-green');
-        } else {
-          el.classList.remove('flash-green');
-          if (!el.classList.contains('flash-red')) el.classList.add('flash-red');
-        }
-      } else {
-        el.classList.remove('flash-green');
-        el.classList.remove('flash-red');
-      }
-    }
-
-    // Income rate display (update every 2 seconds / 50 ticks)
-    if (this.tickCounter % 50 === 0) {
-      const rate = Math.floor(p0Credits) - this.lastSolarisSnapshot;
-      this.lastSolarisSnapshot = Math.floor(p0Credits);
-      const rateEl = document.getElementById('income-rate');
-      if (rateEl) {
-        if (rate > 0) {
-          rateEl.textContent = `+${rate}/2s`;
-          rateEl.style.color = '#44ff44';
-        } else if (rate < 0) {
-          rateEl.textContent = `${rate}/2s`;
-          rateEl.style.color = '#ff4444';
-        } else {
-          rateEl.textContent = '';
-        }
-      }
+      if (Health.current[eid] <= 0 || (state !== S.ToSpice && state !== S.Harvesting && state !== S.Searching && state !== S.Idle && state !== S.Fleeing)) continue;
+      const threat = threats.find(t => this.distance(eid, t) < t.reach);
+      if (!threat) continue;
+      const job = this.jobOf(eid), onSand = this.terrain.isSand(Math.floor(Position.x[eid] / TILE_SIZE), Math.floor(Position.z[eid] / TILE_SIZE));
+      if (job.stay || (!onSand && state !== S.Fleeing)) continue;
+      if (this.tick - job.scaredAt > 5 * TICKS) this.markDanger(Owner.playerId[eid], eid);
+      job.scaredAt = this.tick;
+      if (!onSand) continue;
+      // The great worm comes up where it saw somebody: only driving off helps. From the others one is safe in the air or on rock.
+      if (threat.great) this.runAway(eid, job, this.placeAway(eid, threat));
+      else if (!this.carryalls.of(eid)?.near) this.runAway(eid, job, this.nearestRock(eid) ?? this.placeAway(eid, threat));
     }
   }
 
-  /** Spawn a spice mound on a sand tile if conditions are met */
-  private spawnMound(): void {
-    const mw = this.terrain.getMapWidth(), mh = this.terrain.getMapHeight();
+  private isDangerous(at: Point): boolean {
+    return this.threats().some(t => Math.hypot(t.x - at.x, t.z - at.z) < t.reach + 20);
+  }
 
-    // Find a valid sand tile away from edges
-    for (let attempt = 0; attempt < 50; attempt++) {
-      const margin = Math.min(10, Math.floor(Math.min(mw, mh) * 0.1));
-      const tx = margin + Math.floor(simRng.random() * Math.max(1, mw - margin * 2));
-      const tz = margin + Math.floor(simRng.random() * Math.max(1, mh - margin * 2));
-      const type = this.terrain.getTerrainType(tx, tz);
-      // Mound can appear on sand or existing spice
-      if (type === TerrainType.Sand || type === TerrainType.Dunes ||
-          type === TerrainType.SpiceLow || type === TerrainType.SpiceHigh) {
-        // Lifespan: Size + random(Cost) from rules.txt [SpiceMound]
-        // Original: 1000 + random(500) = 1000-1500 ticks before eruption
-        const duration = GameConstants.SPICE_MOUND_MIN_DURATION +
-          Math.floor(simRng.random() * GameConstants.SPICE_MOUND_RANDOM_DURATION);
-        this.activeMound = { tx, tz, ticksLeft: duration, totalLife: duration };
-        const wx = tileToWorld(tx, tz);
-        EventBus.emit('bloom:warning', { x: wx.x, z: wx.z });
+  private threats(): { x: number; z: number; reach: number; great: boolean }[] {
+    const threats = this.ctx!.sandwormSystem.getWorms().filter(worm => worm.kind !== 'ridden')
+      .map(worm => ({ x: worm.x, z: worm.z, reach: worm.kind === 'great' ? GREAT_WORM_REACH : WORM_REACH, great: worm.kind === 'great' }));
+    const storm = this.ctx!.sandstorm.at;
+    if (storm) threats.push({ x: storm.x, z: storm.z, reach: STORM_REACH, great: false });
+    return threats;
+  }
+
+  private markDanger(owner: number, eid: number): void {
+    let map = this.danger.get(owner);
+    if (!map || map.length !== this.spice.patches) {
+      map = new Float64Array(this.spice.patches);
+      this.danger.set(owner, map);
+    }
+    const tx = Position.x[eid] / TILE_SIZE, tz = Position.z[eid] / TILE_SIZE;
+    for (let patch = 0; patch < map.length; patch++) {
+      const corner = this.spice.patchTile(patch);
+      if (Math.hypot(corner.tx + PATCH / 2 - tx, corner.tz + PATCH / 2 - tz) < 12) map[patch] = this.tick + DANGER_STEPS;
+    }
+  }
+
+  /** Home, unless the attacker stands in the way: then away from him first. */
+  private runFrom(eid: number, job: Job, from: Point): void {
+    const home = this.chooseRefinery(eid);
+    if (home) {
+      const toHome = angleBetween(Position.x[eid], Position.z[eid], home.gate.x, home.gate.z);
+      const toEnemy = angleBetween(Position.x[eid], Position.z[eid], from.x, from.z);
+      const past = Math.abs(angleGap(toHome, toEnemy)) < Math.PI / 4 && this.distance(eid, from) < this.distance(eid, home.gate);
+      if (!past) {
+        if (Harvester.state[eid] !== S.Returning && Harvester.state[eid] !== S.Waiting) this.sendHome(eid, job, home);
         return;
       }
     }
+    this.runAway(eid, job, this.placeAway(eid, from));
   }
 
-  /** Execute the immediate effects of a spice bloom eruption: AoE damage + visual event */
-  private executeBloomDamage(tx: number, tz: number): void {
-    const radius = GameConstants.SPICE_BLOOM_RADIUS;
-    const wx = tileToWorld(tx, tz);
-
-    // AoE damage to units/buildings near the eruption (faithful to original)
-    if (this.world) {
-      const bloomDamage = GameConstants.SPICE_BLOOM_DAMAGE;
-      const worldRadius = GameConstants.SPICE_BLOOM_DAMAGE_RADIUS;
-      const r2 = worldRadius * worldRadius;
-      const allEntities = [...unitQuery(this.world), ...buildingQuery(this.world)];
-      for (const eid of allEntities) {
-        if (Health.current[eid] <= 0) continue;
-        const dx = Position.x[eid] - wx.x;
-        const dz = Position.z[eid] - wx.z;
-        const dist2 = dx * dx + dz * dz;
-        if (dist2 < r2) {
-          const dist = Math.sqrt(dist2);
-          const dmg = Math.floor(bloomDamage * (1 - dist / worldRadius));
-          if (dmg > 0) {
-            Health.current[eid] = Math.max(0, Health.current[eid] - dmg);
-            if (Health.current[eid] <= 0) {
-              EventBus.emit('unit:died', { entityId: eid, killerEntity: -1 });
-            }
-          }
-        }
-      }
-    }
-
-    EventBus.emit('bloom:eruption', { x: wx.x, z: wx.z, radius });
+  private runAway(eid: number, job: Job, to: Point | null): void {
+    if (!to) return;
+    this.release(job);
+    Harvester.state[eid] = S.Fleeing;
+    job.until = this.tick + 12 * TICKS;
+    this.goTo(eid, job, to);
   }
 
-  /** Execute the delayed spice deposit after a bloom eruption (called BuildTime ticks after eruption) */
-  private executeBloomSpice(tx: number, tz: number): void {
-    const radius = GameConstants.SPICE_BLOOM_RADIUS;
-    const mw = this.terrain.getMapWidth(), mh = this.terrain.getMapHeight();
-
-    // Derive per-tile spice density from SpiceCapacity and bloom area
-    // SpiceCapacity is the total spice value; distribute across bloom tiles with falloff
-    // Count how many valid tiles are in the bloom area and their total weight
-    let totalWeight = 0;
-    const tiles: { stx: number; stz: number; weight: number }[] = [];
-
-    for (let dz = -radius; dz <= radius; dz++) {
-      for (let dx = -radius; dx <= radius; dx++) {
-        const dist = Math.sqrt(dx * dx + dz * dz);
-        if (dist > radius) continue;
-
-        const stx = tx + dx;
-        const stz = tz + dz;
-        if (stx < 0 || stx >= mw || stz < 0 || stz >= mh) continue;
-
-        const type = this.terrain.getTerrainType(stx, stz);
-        // Only place spice on sand/dunes (not on rock/cliff/concrete)
-        if (type !== TerrainType.Sand && type !== TerrainType.Dunes &&
-            type !== TerrainType.SpiceLow && type !== TerrainType.SpiceHigh) continue;
-
-        // Weight falls off from center: center is richest, edges are thinnest
-        const weight = 1 - (dist / radius);
-        tiles.push({ stx, stz, weight });
-        totalWeight += weight;
+  private nearestRock(eid: number): Point | null {
+    const cx = Math.floor(Position.x[eid] / TILE_SIZE), cz = Math.floor(Position.z[eid] / TILE_SIZE);
+    let best: Point | null = null, bestDist = Infinity;
+    for (let dz = -14; dz <= 14; dz++) {
+      for (let dx = -14; dx <= 14; dx++) {
+        const dist = dx * dx + dz * dz;
+        if (dist >= bestDist || this.terrain.isSand(cx + dx, cz + dz)) continue;
+        const at = middleOf({ tx: cx + dx, tz: cz + dz });
+        if (!this.refineries.isFree(at)) continue;
+        best = at;
+        bestDist = dist;
       }
     }
-
-    // Distribute SpiceCapacity across tiles proportional to their weight
-    // Normalize to 0.0-1.0 density range (1.0 = max density tile)
-    // Use SpiceCapacity / SpiceValue to get total harvestable "units" worth of credits
-    // Then scale so center tiles are near-full and edge tiles are thin
-    const maxDensityWeight = totalWeight > 0 ? totalWeight : 1;
-    for (const tile of tiles) {
-      const fraction = tile.weight / maxDensityWeight;
-      // Scale: center tiles get density ~1.0, edges get ~0.15-0.3
-      const density = 0.15 + fraction * 0.85;
-      const existing = this.terrain.getSpice(tile.stx, tile.stz);
-      const amount = Math.min(1.0, existing + density);
-      this.terrain.setSpice(tile.stx, tile.stz, amount);
-    }
-
-    this.spiceDirty = true;
+    return best;
   }
 
-  /** Spice spreading: each spice tile has a chance to grow into adjacent sand */
-  private spreadSpice(): void {
-    const mw = this.terrain.getMapWidth(), mh = this.terrain.getMapHeight();
-    const chance = GameConstants.SPICE_SPREAD_CHANCE;
-    // Collect spread targets to avoid modifying during iteration
-    const newSpice: { tx: number; tz: number; amount: number }[] = [];
-
-    for (let tz = 1; tz < mh - 1; tz++) {
-      for (let tx = 1; tx < mw - 1; tx++) {
-        const spice = this.terrain.getSpice(tx, tz);
-        if (spice <= 0.2) continue; // Only spread from established tiles
-
-        if (simRng.random() > chance) continue;
-
-        // Pick a random adjacent tile (4-directional)
-        const dirs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
-        const [ddx, ddz] = dirs[Math.floor(simRng.random() * 4)];
-        const ntx = tx + ddx;
-        const ntz = tz + ddz;
-
-        if (ntx < 0 || ntx >= mw || ntz < 0 || ntz >= mh) continue;
-        const nType = this.terrain.getTerrainType(ntx, ntz);
-        // Only spread to sand or dunes
-        if (nType !== TerrainType.Sand && nType !== TerrainType.Dunes) continue;
-
-        // New spice starts thin
-        newSpice.push({ tx: ntx, tz: ntz, amount: 0.1 + simRng.random() * 0.15 });
+  private placeAway(eid: number, from: Point): Point | null {
+    const back = angleBetween(from.x, from.z, Position.x[eid], Position.z[eid]);
+    for (const turn of [0, 0.5, -0.5, 1, -1]) {
+      for (const far of [30, 20, 12]) {
+        const p = { x: Position.x[eid] + Math.sin(back + turn) * far, z: Position.z[eid] + Math.cos(back + turn) * far };
+        if (this.refineries.isFree(p)) return p;
       }
     }
-
-    for (const s of newSpice) {
-      const existing = this.terrain.getSpice(s.tx, s.tz);
-      if (existing <= 0) {
-        this.terrain.setSpice(s.tx, s.tz, s.amount);
-        this.spiceDirty = true;
-      }
-    }
-  }
-
-  /** Spice growth: existing spice tiles slowly increase in density */
-  private growSpice(): void {
-    const mw = this.terrain.getMapWidth(), mh = this.terrain.getMapHeight();
-    const rate = GameConstants.SPICE_GROWTH_RATE;
-    let changed = false;
-
-    for (let tz = 0; tz < mh; tz++) {
-      for (let tx = 0; tx < mw; tx++) {
-        const spice = this.terrain.getSpice(tx, tz);
-        if (spice <= 0 || spice >= 1.0) continue;
-
-        // Grow towards max density, faster when surrounded by more spice
-        let neighbors = 0;
-        if (this.terrain.getSpice(tx - 1, tz) > 0) neighbors++;
-        if (this.terrain.getSpice(tx + 1, tz) > 0) neighbors++;
-        if (this.terrain.getSpice(tx, tz - 1) > 0) neighbors++;
-        if (this.terrain.getSpice(tx, tz + 1) > 0) neighbors++;
-
-        const growAmount = rate * (1 + neighbors * 0.25);
-        const newAmount = Math.min(1.0, spice + growAmount);
-        if (newAmount !== spice) {
-          this.terrain.setSpice(tx, tz, newAmount);
-          changed = true;
-        }
-      }
-    }
-
-    if (changed) this.spiceDirty = true;
-  }
-
-  /** Cash fallback: deliver credits to all players when no spice exists */
-  private updateCashFallback(): void {
-    // Only check every 100 ticks (cash delivery is on 4000-8000 tick intervals)
-    if (this.tickCounter % 100 !== 0) {
-      if (this.noSpiceTimer > 0) this.noSpiceTimer++;
-      return;
-    }
-
-    // Full scan to check if ANY spice exists
-    const mw = this.terrain.getMapWidth(), mh = this.terrain.getMapHeight();
-    let hasSpice = false;
-    for (let tz = 0; tz < mh && !hasSpice; tz++) {
-      for (let tx = 0; tx < mw && !hasSpice; tx++) {
-        if (this.terrain.getSpice(tx, tz) > 0) hasSpice = true;
-      }
-    }
-
-    if (hasSpice) {
-      this.noSpiceTimer = 0;
-      return;
-    }
-
-    // No spice on map - count towards delivery
-    this.noSpiceTimer++;
-
-    if (this.noSpiceDeliveryInterval === 0) {
-      // Randomize next delivery interval
-      this.noSpiceDeliveryInterval = GameConstants.CASH_NO_SPICE_FREQ_MIN +
-        Math.floor(simRng.random() * (GameConstants.CASH_NO_SPICE_FREQ_MAX - GameConstants.CASH_NO_SPICE_FREQ_MIN));
-    }
-
-    if (this.noSpiceTimer >= this.noSpiceDeliveryInterval) {
-      const amount = GameConstants.CASH_NO_SPICE_AMOUNT_MIN +
-        Math.floor(simRng.random() * (GameConstants.CASH_NO_SPICE_AMOUNT_MAX - GameConstants.CASH_NO_SPICE_AMOUNT_MIN));
-      // Deliver to all players
-      for (let i = 0; i < this.playerCount; i++) {
-        this.addSolaris(i, amount);
-      }
-      EventBus.emit('spice:cashFallback', { amount });
-      this.noSpiceTimer = 0;
-      this.noSpiceDeliveryInterval = 0; // Re-randomize next time
-    }
-  }
-
-  /** Get current spice tile count for UI/debug */
-  getSpiceTileCount(): number {
-    const mw = this.terrain.getMapWidth(), mh = this.terrain.getMapHeight();
-    let count = 0;
-    for (let tz = 0; tz < mh; tz++) {
-      for (let tx = 0; tx < mw; tx++) {
-        if (this.terrain.getSpice(tx, tz) > 0) count++;
-      }
-    }
-    return count;
-  }
-
-  private handleIdle(eid: number): void {
-    // Don't go back to spice while fleeing from damage
-    if (this.fleeing.has(eid)) return;
-    // Find nearest spice
-    const spiceTile = this.findNearestSpice(eid);
-    if (!spiceTile) return;
-
-    const worldPos = tileToWorld(spiceTile.tx, spiceTile.tz);
-    MoveTarget.x[eid] = worldPos.x + 1;
-    MoveTarget.z[eid] = worldPos.z + 1;
-    MoveTarget.active[eid] = 1;
-    Harvester.state[eid] = MOVING_TO_SPICE;
-  }
-
-  private handleMovingToSpice(eid: number): void {
-    if (MoveTarget.active[eid] === 1) return; // Still moving
-
-    // Check if we're on spice
-    const tile = worldToTile(Position.x[eid], Position.z[eid]);
-    const spice = this.terrain.getSpice(tile.tx, tile.tz);
-    if (spice > 0) {
-      Harvester.state[eid] = HARVESTING;
-      this.harvestTimers.set(eid, 0);
-    } else {
-      // Try again
-      Harvester.state[eid] = IDLE;
-    }
-  }
-
-  private handleHarvesting(eid: number): void {
-    const timer = (this.harvestTimers.get(eid) ?? 0) + 1;
-    this.harvestTimers.set(eid, timer);
-
-    // Harvest every 5 ticks
-    if (timer % 5 !== 0) return;
-
-    const tile = worldToTile(Position.x[eid], Position.z[eid]);
-    const spice = this.terrain.getSpice(tile.tx, tile.tz);
-
-    if (spice <= 0 || Harvester.spiceCarried[eid] >= Harvester.maxCapacity[eid]) {
-      // Full or no more spice - return to refinery
-      Harvester.state[eid] = RETURNING;
-      this.returnToRefinery(eid);
-      return;
-    }
-
-    // Harvest a chunk
-    const harvestAmount = Math.min(0.05, spice);
-    this.terrain.setSpice(tile.tx, tile.tz, spice - harvestAmount);
-    Harvester.spiceCarried[eid] += harvestAmount;
-    this.spiceDirty = true;
-  }
-
-  private handleReturning(eid: number): void {
-    // Carryall airlift: skip walking, teleport after short delay
-    const owner = Owner.playerId[eid];
-    if (this.playersWithCarryall.has(owner)) {
-      const airTimer = this.airlifting.get(eid);
-      if (airTimer === undefined) {
-        // Start airlift - stop ground movement
-        MoveTarget.active[eid] = 0;
-        this.airlifting.set(eid, 0);
-        return;
-      }
-      if (airTimer < 50) { // ~2 seconds airlift time
-        this.airlifting.set(eid, airTimer + 1);
-        // Lift harvester up during airlift
-        Position.y[eid] = 0.1 + (airTimer / 50) * 4;
-        return;
-      }
-      // Airlift complete - land adjacent to refinery (try cardinal directions to avoid obstacles)
-      this.airlifting.delete(eid);
-      const refEntity = Harvester.refineryEntity[eid];
-      if (this.isValidRefinery(refEntity, owner)) {
-        const rx = Position.x[refEntity];
-        const rz = Position.z[refEntity];
-        // Try 4 cardinal offsets outside 3x3 building footprint
-        const offsets = [[0, 4], [4, 0], [0, -4], [-4, 0]];
-        let placed = false;
-        for (const [ox, oz] of offsets) {
-          const tx = rx + ox;
-          const tz = rz + oz;
-          const tile = worldToTile(tx, tz);
-          if (this.terrain.isPassable(tile.tx, tile.tz)) {
-            Position.x[eid] = tx;
-            Position.z[eid] = tz;
-            placed = true;
-            break;
-          }
-        }
-        if (!placed) {
-          // Fallback: land south of refinery
-          Position.x[eid] = rx;
-          Position.z[eid] = rz + 4;
-        }
-      } else {
-        // Refinery died during airlift — find another or go idle
-        Position.y[eid] = 0.1;
-        this.returnToRefinery(eid); // Sets state to IDLE if no refineries found
-        if (Harvester.state[eid] !== IDLE) {
-          Harvester.state[eid] = RETURNING;
-        }
-        return;
-      }
-      Position.y[eid] = 0.1;
-      Harvester.state[eid] = UNLOADING;
-      this.harvestTimers.set(eid, 0);
-      return;
-    }
-
-    // Lost carryall support mid-airlift (e.g. the Hanger was destroyed while the
-    // harvester was airborne). The airlift zeroed MoveTarget.active, so without
-    // this guard the unit would fall straight through to UNLOADING and deliver
-    // spice from its in-air position. Drop the airlift and resume a ground return.
-    if (this.airlifting.has(eid)) {
-      this.airlifting.delete(eid);
-      Position.y[eid] = 0.1;
-      this.returnToRefinery(eid); // re-issues a ground path (sets MoveTarget.active = 1)
-      return;
-    }
-
-    if (MoveTarget.active[eid] === 1) return; // Still moving
-
-    // At refinery - unload
-    Harvester.state[eid] = UNLOADING;
-    this.harvestTimers.set(eid, 0);
-  }
-
-  private handleUnloading(eid: number): void {
-    // Verify refinery is still alive during unload
-    const refEntity = Harvester.refineryEntity[eid];
-    if (!this.isValidRefinery(refEntity, Owner.playerId[eid])) {
-      this.harvestTimers.delete(eid);
-      Harvester.state[eid] = RETURNING;
-      this.returnToRefinery(eid);
-      return;
-    }
-
-    // Transfer spice at UnloadRate per tick (e.g. UnloadRate=2 means 2 spice units per tick)
-    // unloadRate is already normalized to internal spice units (divided by SPICE_VALUE)
-    const rate = Harvester.unloadRate[eid] || (2 / GameConstants.SPICE_VALUE);
-    const carried = Harvester.spiceCarried[eid];
-
-    if (carried <= 0) {
-      // Fully unloaded - go find more spice
-      this.harvestTimers.delete(eid);
-      Harvester.spiceCarried[eid] = 0;
-      Harvester.state[eid] = IDLE;
-      return;
-    }
-
-    // Transfer a chunk this tick (capped to remaining spice)
-    const transferred = Math.min(rate, carried);
-    Harvester.spiceCarried[eid] = carried - transferred;
-
-    const spiceValue = transferred * GameConstants.SPICE_VALUE;
-    const owner = Owner.playerId[eid];
-    this.addSolaris(owner, spiceValue);
-    EventBus.emit('harvest:delivered', { amount: spiceValue, owner });
-  }
-
-  private returnToRefinery(eid: number): void {
-    const refineryEntity = Harvester.refineryEntity[eid];
-    // Validate refinery is alive and still a refinery (guards against entity ID recycling)
-    if (this.isValidRefinery(refineryEntity, Owner.playerId[eid])) {
-      MoveTarget.x[eid] = Position.x[refineryEntity];
-      MoveTarget.z[eid] = Position.z[refineryEntity];
-    } else {
-      // Refinery destroyed — try to find another refinery owned by same player
-      const owner = Owner.playerId[eid];
-      if (this.world) {
-        const blds = buildingQuery(this.world);
-        let bestDist = Infinity;
-        let bestRef = -1;
-        for (const bid of blds) {
-          if (Owner.playerId[bid] !== owner || Health.current[bid] <= 0) continue;
-          const bTypeId = BuildingType.id[bid];
-          const bName = this.buildingTypeNames[bTypeId] ?? '';
-          if (!bName.includes('Refinery')) continue;
-          const dx = Position.x[bid] - Position.x[eid];
-          const dz = Position.z[bid] - Position.z[eid];
-          const dist = dx * dx + dz * dz;
-          if (dist < bestDist) { bestDist = dist; bestRef = bid; }
-        }
-        if (bestRef >= 0) {
-          Harvester.refineryEntity[eid] = bestRef;
-          MoveTarget.x[eid] = Position.x[bestRef];
-          MoveTarget.z[eid] = Position.z[bestRef];
-        } else {
-          // No refineries at all — go idle
-          Harvester.state[eid] = IDLE;
-          return;
-        }
-      } else {
-        // Fallback: return to map center
-        MoveTarget.x[eid] = 60;
-        MoveTarget.z[eid] = 60;
-      }
-    }
-    MoveTarget.active[eid] = 1;
-  }
-
-  private findNearestSpice(eid: number): { tx: number; tz: number } | null {
-    const tile = worldToTile(Position.x[eid], Position.z[eid]);
-    let bestDist = Infinity;
-    let bestTile: { tx: number; tz: number } | null = null;
-
-    // Search in expanding rings
-    for (let r = 0; r < 30; r++) {
-      for (let dz = -r; dz <= r; dz++) {
-        for (let dx = -r; dx <= r; dx++) {
-          if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
-          const tx = tile.tx + dx;
-          const tz = tile.tz + dz;
-          if (this.terrain.getSpice(tx, tz) > 0) {
-            const dist = Math.abs(dx) + Math.abs(dz);
-            if (dist < bestDist) {
-              bestDist = dist;
-              bestTile = { tx, tz };
-            }
-          }
-        }
-      }
-      if (bestTile) return bestTile;
-    }
-
     return null;
   }
+
+  private flee(eid: number, job: Job): void {
+    if (this.tick - job.scaredAt < 3 * TICKS && this.tick < job.until + 30 * TICKS) {
+      // Safe on the rock: wait there until the worm has gone
+      if (MoveTarget.active[eid] !== 1) this.halt(eid, job);
+      return;
+    }
+    if (this.tick < job.until && this.tick - job.hitAt < 6 * TICKS && MoveTarget.active[eid] === 1 && job.still < 2 * TICKS) return;
+    if (Harvester.spiceCarried[eid] > 0 || Health.current[eid] < Health.max[eid] * 0.5) this.sendHome(eid, job, null);
+    else this.sendToWork(eid, job);
+  }
+
+  // --- What carryalls want to know ---
+
+  /** Harvesters that want to be carried, those in danger first; `seconds` is what they would need without. */
+  wantLift(world: World): { eid: number; urgent: boolean; way: number; seconds: number }[] {
+    const wants: { eid: number; urgent: boolean; way: number; seconds: number }[] = [];
+    for (const eid of harvestQuery(world)) {
+      if (Health.current[eid] <= 0 || !this.stillWantsLift(eid)) continue;
+      const job = this.jobOf(eid), urgent = this.inDanger(eid, job);
+      const way = this.wayAhead(eid, job), driving = way / Math.max(0.5, Speed.max[eid]);
+      // Called ahead of time, so that the carryall is there when the harvester is full or empty
+      const busy = Harvester.state[eid] === S.Harvesting ? this.room(eid) * GameConstants.SPICE_VALUE / HARVEST_RATE / TICKS
+        : Harvester.state[eid] === S.Unloading ? Harvester.spiceCarried[eid] / Harvester.unloadRate[eid] / TICKS : 0;
+      if (way >= GameConstants.MIN_CARRY_TILE_DIST * TILE_SIZE || urgent) wants.push({ eid, urgent, way, seconds: driving + busy });
+    }
+    return wants.sort((a, b) => Number(b.urgent) - Number(a.urgent) || b.seconds - a.seconds);
+  }
+
+  private inDanger(eid: number, job: Job): boolean {
+    return Math.max(job.hitAt, job.scaredAt) > this.tick - UNDER_FIRE && Harvester.state[eid] !== S.Unloading;
+  }
+
+  /** The refinery it is bound for, if any */
+  boundFor(eid: number): Refinery | null {
+    const job = this.jobs.get(eid);
+    return job ? this.homeOf(eid, job) : null;
+  }
+
+  private wayAhead(eid: number, job: Job): number {
+    const at = { x: Position.x[eid], z: Position.z[eid] };
+    const home = Harvester.state[eid] === S.ToSpice ? null : this.homeOf(eid, job) ?? this.chooseRefinery(eid);
+    const way = Harvester.state[eid] === S.ToSpice ? this.distance(eid, middleOf(job))
+      // From the pad to a field one does not know yet: far enough as a rule
+      : Harvester.state[eid] === S.Unloading || Harvester.state[eid] === S.Leaving ? 60 : home ? this.way(at, home) : 0;
+    return Number.isFinite(way) ? way : 200;
+  }
+
+  stillWantsLift(eid: number): boolean {
+    const job = this.jobOf(eid), state = Harvester.state[eid];
+    if (job.stay) return false;
+    if (state === S.Harvesting) return this.room(eid) < Harvester.maxCapacity[eid] * 0.25 || this.inDanger(eid, job);
+    if (state === S.Unloading) return Harvester.spiceCarried[eid] < Harvester.maxCapacity[eid] * 0.35;
+    if (state === S.ToSpice) return this.distance(eid, middleOf(job)) > 16;
+    if (state === S.Returning) return job.pad < 0;
+    return (state === S.Leaving && !this.isHurt(eid)) || state === S.Fleeing;
+  }
+
+  /** Not while somebody shoots at it: it has to get away from him, or its friends drive him off. */
+  readyForLift(eid: number): boolean {
+    const job = this.jobOf(eid);
+    return Harvester.state[eid] !== S.Unloading && this.tick - job.hitAt > UNDER_FIRE
+      && (Harvester.state[eid] !== S.Harvesting || this.inDanger(eid, job));
+  }
+
+  /** The carryall is above it: stand still. */
+  hooked(eid: number): void {
+    const job = this.jobOf(eid);
+    this.halt(eid, job);
+    if (Harvester.state[eid] !== S.ToSpice) job.tx = job.tz = -1;
+    Harvester.state[eid] = S.Carried;
+  }
+
+  /** In the air, off the pad: where to? */
+  lifted(eid: number): void {
+    const job = this.jobOf(eid);
+    this.release(job);
+    if (job.tx < 0 && !this.wantedBy(eid, job) && !this.isHurt(eid) && this.room(eid) > Harvester.maxCapacity[eid] * 0.4 && this.tick - job.hitAt > 10 * TICKS) {
+      // Where nobody knows a good field there is nowhere to fly to: it is set down and looks for one itself
+      const tile = this.chooseField(eid);
+      job.tx = this.isRich(tile) ? tile!.tx : -1;
+      job.tz = this.isRich(tile) ? tile!.tz : -1;
+    }
+  }
+
+  /** Where to set it down. `wait`: hold it above, the pad is not free yet. */
+  landing(eid: number): { at: Point; angle: number | null; wait: boolean } {
+    const job = this.jobOf(eid);
+    if (job.sentTo) {
+      const refinery = this.refineries.at(job.sentTo.x, job.sentTo.z);
+      if (!refinery || !this.takesFrom(eid, refinery)) {
+        const ground = this.refineries.isFree(job.sentTo) ? job.sentTo : freeSpot(this.ctx!, job.sentTo.x, job.sentTo.z, false, 4);
+        return { at: ground, angle: null, wait: false };
+      }
+      this.release(job);
+      job.sentTo = null;
+      job.tx = job.tz = -1;
+      job.wanted = job.refinery = refinery.eid;
+    }
+    if (job.tx >= 0 && this.spice.at(job.tx, job.tz) > 0 && !this.isDangerous(middleOf(job))) return { at: middleOf(job), angle: null, wait: false };
+    let home = this.homeOf(eid, job);
+    if (!home) {
+      home = this.wantedBy(eid, job) ?? this.chooseRefinery(eid);
+      if (!home) return { at: { x: Position.x[eid], z: Position.z[eid] }, angle: null, wait: this.refineries.isFree({ x: Position.x[eid], z: Position.z[eid] }) === false };
+      this.release(job);
+      job.refinery = home.eid;
+      job.tx = job.tz = -1;
+    }
+    if (Harvester.spiceCarried[eid] <= 0.001) return { at: this.refineries.waitingPlaces(home)[0], angle: null, wait: false };
+    if (job.waiting < 0 && this.distance(eid, home) < 40) job.waiting = this.tick;
+    if (job.pad < 0 && job.waiting >= 0) this.reservePad(eid, job, home);
+    const dock = home.docks.find(d => d.pad === job.pad);
+    return dock ? { at: dock, angle: dock.angle, wait: false } : { at: home.gate, angle: null, wait: true };
+  }
+
+  landed(eid: number): void {
+    const job = this.jobOf(eid);
+    job.still = 0;
+    const sentTo = job.sentTo;
+    job.sentTo = null;
+    if (sentTo) {
+      Harvester.state[eid] = S.Idle;
+      this.order(eid, sentTo.x, sentTo.z);
+      return;
+    }
+    if (job.tx >= 0) Harvester.state[eid] = S.ToSpice;
+    else if (job.pad >= 0) Harvester.state[eid] = S.Unloading;
+    else Harvester.state[eid] = S.Idle;
+  }
+
+  /** Its carryall was shot down. */
+  fell(eid: number): void {
+    const job = this.jobOf(eid);
+    this.release(job);
+    job.tx = job.tz = -1;
+    Harvester.state[eid] = S.Idle;
+  }
+
+  /** Where a carryall without work waits */
+  nearestHome(eid: number): Point | null {
+    let best: Point | null = null, bestDist = Infinity;
+    for (const refinery of this.refineries.all) {
+      if (refinery.owner !== Owner.playerId[eid]) continue;
+      const dist = this.distance(eid, refinery);
+      if (dist < bestDist) { best = refinery.gate; bestDist = dist; }
+    }
+    return best;
+  }
+
+  // --- Lost harvesters ---
+
+  /** `HarvReplacementDelay` in rules.txt: every refinery and pad gets back the harvester it came with. */
+  private onDeath(eid: number, silent: boolean): void {
+    if (silent || !this.jobs.has(eid)) return;
+    this.replacements.push({ owner: Owner.playerId[eid], due: this.tick + GameConstants.HARV_REPLACEMENT_DELAY });
+  }
+
+  /** Steps until this side gets one back, or null */
+  nextReplacement(owner: number): number | null {
+    const due = this.replacements.filter(lost => lost.owner === owner).map(lost => lost.due);
+    return due.length > 0 ? Math.max(0, Math.min(...due) - this.tick) : null;
+  }
+
+  private replaceLost(world: World): void {
+    if (this.replacements.length === 0) return;
+    for (const lost of this.replacements.filter(r => r.due <= this.tick)) {
+      this.replacements.splice(this.replacements.indexOf(lost), 1);
+      const homes = this.refineries.all.filter(r => r.owner === lost.owner);
+      const pads = homes.reduce((sum, r) => sum + r.docks.length, 0);
+      const alive = harvestQuery(world).filter(eid => Owner.playerId[eid] === lost.owner && Health.current[eid] > 0).length;
+      if (alive >= pads) continue;
+      this.bringHarvester(world, homes[0]);
+      EventBus.emit('harvester:replaced', { owner: lost.owner });
+    }
+  }
+
+  private bringHarvester(world: World, home: Refinery): void {
+    this.ctx!.spawnUnit(world, home.def.getUnitWhenBuilt || 'Harvester', home.owner, home.gate.x, home.gate.z);
+    const pads = this.refineries.all.reduce((sum, r) => sum + (r.owner === home.owner ? r.docks.length : 0), 0);
+    if (this.carryalls.count(home.owner) < pads) spawnCarryall(this.ctx!, home.owner, home.gate);
+  }
+
+  // --- Save and load ---
+}
+
+interface Ground { eid: number; x: number; z: number; half: number; own: boolean; }
+
+/** Does this place belong to an enemy: near to his buildings, and not nearer to one's own? */
+function isHostile(ground: Ground[], at: Point): boolean {
+  let own = Infinity, enemy = Infinity;
+  for (const b of ground) {
+    const gap = Math.max(Math.abs(b.x - at.x), Math.abs(b.z - at.z)) - b.half;
+    if (b.own) own = Math.min(own, gap); else enemy = Math.min(enemy, gap);
+  }
+  return enemy < ENEMY_GROUND && enemy < own;
+}
+
+function isChosen(job: Job, tile: { tx: number; tz: number }): boolean {
+  return job.field !== null && Math.hypot(job.field.tx - tile.tx, job.field.tz - tile.tz) < CHOSEN_FIELD;
+}
+
+function middleOf(tile: { tx: number; tz: number }): Point {
+  return { x: (tile.tx + 0.5) * TILE_SIZE, z: (tile.tz + 0.5) * TILE_SIZE };
+}
+
+function clamp(v: number, limit: number): number {
+  return Math.max(-limit, Math.min(limit, v));
+}
+
+function angleGap(a: number, b: number): number {
+  let gap = (a - b) % (2 * Math.PI);
+  if (gap > Math.PI) gap -= 2 * Math.PI;
+  if (gap < -Math.PI) gap += 2 * Math.PI;
+  return gap;
 }

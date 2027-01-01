@@ -2,345 +2,58 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#1a1a2e">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#15110e">
   <meta name="description" content="Real-time strategy on Arrakis. Command Atreides, Harkonnen, or Ordos forces in the battle for Dune.">
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/svg+xml" href="/icons/icon-192.svg">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="modulepreload" href="/dist/game.js">
+  <link rel="stylesheet" href="/start.css">
   <title>Emperor: Battle for Dune</title>
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
-
-    #game-container {
-      position: relative;
-      width: 100%;
-      height: 100%;
-    }
-
-    #game-canvas {
-      display: block;
-      width: 100%;
-      height: 100%;
-    }
-
-    /* UI Overlay Layer */
-    #ui-overlay {
-      position: absolute;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      pointer-events: none;
-    }
-
-    /* Resource Bar - Top */
-    #resource-bar {
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      height: 32px;
-      background: linear-gradient(180deg, #1a1a2e 0%, #0d0d1a 100%);
-      border-bottom: 1px solid #333;
-      display: flex;
-      align-items: center;
-      padding: 0 16px;
-      font-family: 'Segoe UI', Tahoma, sans-serif;
-      font-size: 13px;
-      color: #ccc;
-      pointer-events: auto;
-      z-index: 10;
-    }
-
-    .resource-item {
-      display: flex;
-      align-items: center;
-      margin-right: 24px;
-    }
-
-    .resource-label {
-      color: #888;
-      margin-right: 6px;
-    }
-
-    .resource-value {
-      color: #f0c040;
-      font-weight: bold;
-      transition: color 0.3s, text-shadow 0.3s;
-    }
-
-    .resource-value.flash-green {
-      color: #44ff44 !important;
-      text-shadow: 0 0 8px #44ff4488;
-    }
-
-    .resource-value.flash-red {
-      color: #ff4444 !important;
-      text-shadow: 0 0 8px #ff444488;
-    }
-
-    @keyframes minimap-pulse {
-      0%, 100% { border-color: #333; }
-      50% { border-color: #ff4444; }
-    }
-    @keyframes pulse {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.4; }
-    }
-
-    #minimap-container.under-attack {
-      animation: minimap-pulse 0.8s ease-in-out 3;
-    }
-
-    @keyframes attack-flash-fade {
-      0% { opacity: 0.6; }
-      100% { opacity: 0; }
-    }
-
-    #attack-flash {
-      position: absolute;
-      top: 0; left: 0; right: 0; bottom: 0;
-      pointer-events: none;
-      z-index: 20;
-      opacity: 0;
-      box-shadow: inset 0 0 60px 20px rgba(255,0,0,0.5);
-    }
-
-    #attack-flash.active {
-      animation: attack-flash-fade 1.5s ease-out forwards;
-    }
-
-    #fps-counter {
-      margin-left: auto;
-      color: #0f0;
-      font-family: monospace;
-      font-size: 12px;
-    }
-
-    /* Sidebar - Right */
-    #sidebar {
-      position: absolute;
-      top: 32px;
-      right: 0;
-      width: 200px;
-      bottom: 0;
-      background: linear-gradient(90deg, #0d0d1a 0%, #1a1a2e 100%);
-      border-left: 1px solid #333;
-      pointer-events: auto;
-      z-index: 10;
-      overflow-y: auto;
-    }
-
-    /* Minimap - Bottom Left */
-    #minimap-container {
-      position: absolute;
-      bottom: 0;
-      left: 0;
-      width: 200px;
-      height: 200px;
-      background: #0a0a0a;
-      border-top: 1px solid #333;
-      border-right: 1px solid #333;
-      pointer-events: auto;
-      z-index: 10;
-    }
-
-    #minimap-canvas {
-      width: 100%;
-      height: 100%;
-    }
-
-    /* Selection info - Bottom center */
-    #selection-info {
-      position: absolute;
-      bottom: 0;
-      left: 200px;
-      right: 200px;
-      height: 120px;
-      background: linear-gradient(0deg, #1a1a2e 0%, transparent 100%);
-      pointer-events: auto;
-      z-index: 10;
-      display: none;
-    }
-
-    /* Tooltip */
-    #tooltip {
-      position: absolute;
-      background: rgba(10, 10, 20, 0.9);
-      border: 1px solid #555;
-      padding: 6px 10px;
-      font-family: 'Segoe UI', Tahoma, sans-serif;
-      font-size: 12px;
-      color: #ddd;
-      pointer-events: none;
-      z-index: 100;
-      display: none;
-      max-width: 250px;
-    }
-  </style>
+  <link rel="stylesheet" href="/dist/game.css">
 </head>
 <body>
-  <div id="loading-screen" style="
-    position:fixed;top:0;left:0;width:100%;height:100%;z-index:9999;
-    background:linear-gradient(180deg,#0a0a1a 0%,#1a0a0a 50%,#0a0a1a 100%);
-    display:flex;flex-direction:column;align-items:center;justify-content:center;
-    font-family:'Segoe UI',Tahoma,sans-serif;color:#ccc;
-  ">
-    <div style="font-size:36px;font-weight:bold;color:#f0c040;letter-spacing:4px;margin-bottom:8px;">EMPEROR</div>
-    <div style="font-size:14px;color:#c08020;letter-spacing:6px;margin-bottom:40px;">BATTLE FOR DUNE</div>
-    <div style="width:300px;height:6px;background:#222;border-radius:3px;overflow:hidden;margin-bottom:12px;">
-      <div id="loading-bar" style="height:100%;width:0%;background:linear-gradient(90deg,#f0c040,#ff6600);transition:width 0.3s;"></div>
+  <main id="start" hidden>
+    <div id="start-area">
+      <h1>Emperor: Battle for Dune</h1>
+      <ul id="start-parts"></ul>
+      <button id="start-play" type="button" class="main" hidden>Play</button>
+      <p id="start-lacks" hidden></p>
+      <div id="start-choose" class="buttons">
+        <button id="start-choose-images" type="button">Choose disc images</button>
+        <button id="start-choose-folder" type="button">Choose a folder</button>
+      </div>
+      <p id="start-help">EMPEROR1.iso is enough to play. Discs 2 to 4 add films, music and speech. <span id="start-help-folder">A folder can be the installed game or a disc.</span></p>
+      <p id="start-note" role="status"></p>
+      <button id="start-forget" type="button" class="link" hidden>Remove the files from this browser</button>
+      <input id="start-images" type="file" multiple hidden>
+      <input id="start-folder" type="file" webkitdirectory multiple hidden>
     </div>
-    <div id="loading-text" style="font-size:12px;color:#888;">Initializing...</div>
-    <div id="loading-detail" style="font-size:10px;color:#555;margin-top:4px;height:14px;"></div>
-    <div id="loading-tip" style="font-size:11px;color:#666;margin-top:20px;max-width:300px;text-align:center;font-style:italic;"></div>
-    <script>
-      const tips = [
-        'Shift+click to queue 5 units at once',
-        'Double-click a unit to select all of that type',
-        'Press H to snap camera to your base',
-        'Use [ and ] to rotate the camera',
-        'Right-click a building to set a rally point',
-        'Press G to make units guard their position',
-        'Build Windtraps to keep your power supply up',
-        'Ctrl+1-9 to create control groups',
-        'Harvesters auto-return when full — build more!',
-        'Press ? during gameplay for all keyboard shortcuts',
-        'Use attack-move (A) to engage enemies along a path',
-        'Spice is your lifeline — control the fields!',
-      ];
-      const tipEl = document.getElementById('loading-tip');
-      if (tipEl) tipEl.textContent = tips[Math.floor(Math.random() * tips.length)];
-    </script>
-  </div>
+    <footer>Nothing leaves this computer. Unofficial, not made or endorsed by Electronic Arts.</footer>
+  </main>
+  <div id="loading-screen" class="loading"><div class="loading-bar"><i id="loading-bar"></i></div></div>
   <div id="game-container">
     <canvas id="game-canvas"></canvas>
     <div id="ui-overlay">
-      <div id="resource-bar">
-        <div class="resource-item">
-          <span class="resource-label">Solaris:</span>
-          <span class="resource-value" id="solaris-count">5000</span>
-          <span id="income-rate" style="font-size:10px;margin-left:4px;"></span>
-        </div>
-        <div class="resource-item" style="position:relative;">
-          <span class="resource-label">Power:</span>
-          <span class="resource-value" id="power-status">0/0</span>
-          <div id="power-bar" style="position:absolute;bottom:-2px;left:0;right:0;height:5px;background:#222;border-radius:1px;overflow:hidden;display:flex;">
-            <div id="power-bar-gen" style="height:100%;width:50%;background:#4f4;transition:width 0.3s;"></div>
-            <div id="power-bar-use" style="height:100%;width:50%;background:#f44;transition:width 0.3s;"></div>
-          </div>
-        </div>
-        <div class="resource-item">
-          <span class="resource-label">Units:</span>
-          <span class="resource-value" id="unit-count">0</span>
-          <span id="unit-breakdown" style="font-size:10px;color:#888;margin-left:4px;"></span>
-        </div>
-        <div class="resource-item">
-          <span class="resource-label">Tech:</span>
-          <span class="resource-value" id="tech-level" style="color:#8cf;">1</span>
-        </div>
-        <div id="control-groups" style="display:flex;gap:2px;margin-left:auto;margin-right:12px;"></div>
-        <span style="color:#666;font-size:11px;margin-right:12px;">Press ? for help</span>
-        <span id="music-track" style="color:#666;font-size:10px;margin-right:12px;font-style:italic;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
-        <span id="game-timer" style="color:#aaa;font-size:11px;margin-right:12px;font-family:monospace;">00:00</span>
-        <span id="game-speed" style="color:#888;font-size:11px;margin-right:12px;">1x</span>
-        <span id="fps-counter">0 FPS | 0 TPS</span>
-      </div>
-      <div id="sidebar"></div>
-      <div id="minimap-container">
-        <canvas id="minimap-canvas"></canvas>
-      </div>
-      <div id="selection-info"></div>
-      <div id="tooltip"></div>
       <div id="attack-flash"></div>
-      <div id="command-mode" style="
-        display:none;position:absolute;top:40px;left:50%;transform:translateX(-50%);
-        background:rgba(255,100,0,0.85);padding:4px 16px;border-radius:4px;
-        font-family:'Segoe UI',Tahoma,sans-serif;font-size:13px;font-weight:bold;
-        color:#fff;pointer-events:none;z-index:15;
-      "></div>
-      <div id="low-power-warning" style="
-        display:none;position:absolute;top:28px;right:220px;
-        background:rgba(200,0,0,0.8);padding:3px 12px;border-radius:3px;
-        font-family:'Segoe UI',Tahoma,sans-serif;font-size:11px;font-weight:bold;
-        color:#ff8;pointer-events:none;z-index:15;
-        animation:pulse 1.5s infinite;
-      ">LOW POWER</div>
-      <div id="help-overlay" style="
-        display:none;position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
-        background:rgba(10,10,30,0.95);border:1px solid #555;padding:24px 32px;
-        font-family:'Segoe UI',Tahoma,sans-serif;color:#ddd;z-index:200;
-        pointer-events:auto;min-width:340px;border-radius:4px;
-      ">
-        <h2 style="color:#f0c040;margin-bottom:12px;font-size:16px;">Controls</h2>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 24px;">
-        <table style="border-collapse:collapse;font-size:12px;">
-          <tr><td colspan="2" style="color:#f0c040;font-weight:bold;padding:4px 0 2px;">Camera</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">WASD / Arrows</td><td>Scroll</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">[ / ]</td><td>Rotate camera</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Scroll Wheel</td><td>Zoom in/out</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Middle Drag</td><td>Pan camera</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Shift+Mid Drag</td><td>Rotate camera</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">H</td><td>Snap to base</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Space</td><td>Cycle recent events</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">F1-F4</td><td>Camera bookmark</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Ctrl+F1-F4</td><td>Save bookmark</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Minimap DblClk</td><td>Snap camera</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Minimap Click</td><td>Pick unit / Pan</td></tr>
-          <tr><td colspan="2" style="color:#f0c040;font-weight:bold;padding:8px 0 2px;">Selection</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Left Click</td><td>Select</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Drag</td><td>Box select</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Double Click</td><td>Select same type (screen)</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Ctrl+DblClick</td><td>Select same type (all)</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Ctrl+A</td><td>Select all combat units</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Tab</td><td>Cycle idle units</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Shift+Tab</td><td>Select all idle units</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Ctrl+H</td><td>Select all harvesters</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Ctrl+1-9</td><td>Assign group</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">1-9</td><td>Recall group</td></tr>
-        </table>
-        <table style="border-collapse:collapse;font-size:12px;">
-          <tr><td colspan="2" style="color:#f0c040;font-weight:bold;padding:4px 0 2px;">Commands</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Right Click</td><td>Move / Attack</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Shift+RClick</td><td>Add waypoint</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">A</td><td>Attack-move</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">S</td><td>Stop</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">G</td><td>Guard position</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">R</td><td>Return harvesters</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">RClick ally</td><td>Escort unit</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">P</td><td>Patrol</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">V</td><td>Cycle stance</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">D</td><td>Deploy MCV / Kobra</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">T</td><td>Teleport (NIAB) / Hologram</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">X</td><td>Self-destruct</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">L</td><td>Load infantry (APC)</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">U</td><td>Unload infantry (APC)</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">W</td><td>Mount/dismount worm (Fremen)</td></tr>
-          <tr><td colspan="2" style="color:#f0c040;font-weight:bold;padding:8px 0 2px;">Production</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Q/E/R/F/T/Y</td><td>Build hotkeys</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Shift+Hotkey</td><td>Queue 5 units</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Ctrl+Hotkey</td><td>Toggle repeat</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Z</td><td>Cycle sidebar tab</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Right-click queue</td><td>Cancel item</td></tr>
-          <tr><td colspan="2" style="color:#f0c040;font-weight:bold;padding:8px 0 2px;">System</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">- / =</td><td>Speed down/up</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">F5 / F8</td><td>Save / Load</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">F9</td><td>Pause</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">Escape</td><td>Menu</td></tr>
-          <tr><td style="padding:2px 8px 2px 0;color:#8cf;font-weight:bold;">M</td><td>Mute music</td></tr>
-        </table>
-        </div>
-        <p style="color:#888;font-size:11px;margin-top:12px;">Press ? to close | Autosaves every 2 min</p>
+      <div id="feed"><div id="alerts" hidden></div><div id="objective" hidden></div><div id="states"></div><div id="messages"></div></div>
+      <div id="command-mode"></div>
+      <div id="hud">
+        <div id="clock" class="lift"><span id="game-timer">00:00</span><span id="game-speed"></span></div>
+        <div id="minimap-container"><canvas id="minimap-canvas"></canvas></div>
+        <div id="commands"></div>
+        <div id="purse" class="lift"><span id="power-status"></span><span id="income-rate"></span><span id="solaris-count">0</span></div>
+        <div id="sidebar"></div>
       </div>
+      <div id="lower"><div id="selection-info"></div><div id="control-groups"></div></div>
+      <div id="place-bar"></div>
+      <div id="tooltip"></div>
+      <div id="fps-counter"></div>
+      <div id="help-overlay" class="panel live" hidden></div>
     </div>
   </div>
-  <script type="module" src="/dist/game.js"></script>
-  <script>
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').catch((e) => console.warn('SW:', e));
-    }
-  </script>
+  <!-- Looks for the game's files and starts /dist/game.js when they are there. -->
+  <script type="module" src="/dist/start.js"></script>
 </body>
 </html>

@@ -4,7 +4,7 @@
  * Input delay buffer absorbs network jitter.
  */
 
-import type { ReplayCommand } from '../core/ReplaySystem';
+import type { GivenOrder } from '../core/Orders';
 import type { SessionManager } from './SessionManager';
 import type { PeerMessage } from './PeerConnection';
 import { computeSimulationHash } from '../core/SimulationHash';
@@ -15,7 +15,7 @@ const HASH_CHECK_INTERVAL = 25; // Compare hashes every N ticks
 
 export interface LockstepEvents {
   /** Called when all inputs for a tick are ready and it can be simulated */
-  onTickReady: (tick: number, commands: ReplayCommand[]) => void;
+  onTickReady: (tick: number, commands: GivenOrder[]) => void;
   /** Called when a desync is detected */
   onDesync: (tick: number, localHash: number, remoteHashes: Map<string, number>) => void;
   /** Called when waiting for remote input (stall) */
@@ -25,7 +25,7 @@ export interface LockstepEvents {
 }
 
 interface TickInput {
-  commands: ReplayCommand[];
+  commands: GivenOrder[];
   hash?: number;
 }
 
@@ -76,7 +76,7 @@ export class LockstepManager {
    * Queue local commands for the current tick.
    * Commands are scheduled INPUT_DELAY ticks ahead.
    */
-  queueLocalInput(commands: ReplayCommand[], world?: World, playerCredits?: number[]): void {
+  queueLocalInput(commands: GivenOrder[], world?: World, playerCredits?: number[]): void {
     const targetTick = this.localTick + INPUT_DELAY;
 
     const input: TickInput = { commands };
@@ -108,7 +108,7 @@ export class LockstepManager {
     if (msg.type !== 'lockstep:input') return;
 
     const tick = msg.tick as number;
-    const commands = msg.commands as ReplayCommand[];
+    const commands = msg.commands as GivenOrder[];
     const hash = msg.hash as number | undefined;
 
     this.getOrCreateTickBuffer(tick).set(peerId, { commands, hash });
@@ -151,7 +151,7 @@ export class LockstepManager {
     }
 
     // Merge all commands for this tick
-    const merged: ReplayCommand[] = [];
+    const merged: GivenOrder[] = [];
     for (const input of buffer.values()) {
       merged.push(...input.commands);
     }

@@ -5,13 +5,17 @@ export interface TurretDef {
   muzzleFlash: string;
   minYRotation: number;
   maxYRotation: number;
+  /** Degrees each tick; 0: the gun is fixed and its bearer turns. */
   yRotationAngle: number;
   minXRotation: number;
   maxXRotation: number;
   xRotationAngle: number;
   nextJoint: string;
+  acceptableAim: number; // Fires when it points this near to the target, in degrees
+  bulletCount: number; // Shots an aircraft carries, 0 = no end
   turretDisableIfUnitDeployed: boolean; // Turret only fires when unit is undeployed
   turretDisableIfUnitUndeployed: boolean; // Turret only fires when unit is deployed
+  turns: boolean; // All round; without rotation limits in the rules the gun points where the unit does
 }
 
 export interface BulletDef {
@@ -31,15 +35,27 @@ export interface BulletDef {
   reduceDamageWithDistance: boolean; // Linear falloff from center to edge
   damageFriendly: boolean; // Whether AoE damages friendly units
   friendlyDamageAmount: number; // 0-100, percentage of damage applied to friendlies
-  continuous: boolean; // Fires every tick while in range (flame/sonic weapons)
+  continuous: boolean; // Flies on through its targets and hurts them in every tick on the way (flame, gas, sound)
   minRange: number; // Minimum firing distance (game units, like maxRange)
   trajectory: boolean; // Arcing trajectory (mortar-style)
   homingDelay: number; // Ticks before homing kicks in
   antiGround: boolean; // Can target ground units
+  deviate: boolean;
+  leech: boolean; // Leaves something that lives on in the target
+  leechDamage: number; // per tick
+  leechHealth: number;
   lingerDuration: number; // Ticks of lingering damage after impact
   lingerDamage: number; // Damage per linger tick
   infantryDeathType: string; // Death animation for infantry: 'Shot', 'BlowUp', 'Burnt', 'Gassed', or '' (default/none)
+  /** A Leech's larva: what it takes from its host each tick. 0 for every other bullet. */
+  larvaBite: number;
+  /** The trail behind it; column is one of the eight in systemmissiletrail_32.tga. Length in points, delta in ticks between two. */
+  trail: { column: number; size: number; wiggle: number; length: number; delta: number } | null;
 }
+
+/** Blasts, flames and gas that do not spare the shooter's own side. */
+export const hurtsOwn = (bullet: BulletDef): boolean =>
+  bullet.damageFriendly && bullet.friendlyDamageAmount > 0 && (bullet.blastRadius > 0 || bullet.continuous);
 
 // Warhead damage multipliers per armor type (percentage 0-100)
 export interface WarheadDef {
@@ -61,13 +77,16 @@ export function createDefaultTurretDef(name: string): TurretDef {
     muzzleFlash: '',
     minYRotation: -180,
     maxYRotation: 180,
-    yRotationAngle: 4,
+    yRotationAngle: 0,
     minXRotation: -90,
     maxXRotation: 90,
     xRotationAngle: 4,
     nextJoint: '',
+    acceptableAim: 10,
+    bulletCount: 0,
     turretDisableIfUnitDeployed: false,
     turretDisableIfUnitUndeployed: false,
+    turns: false,
   };
 }
 
@@ -87,16 +106,22 @@ export function createDefaultBulletDef(name: string): BulletDef {
     blowUp: false,
     blastRadius: 0,
     reduceDamageWithDistance: true,
-    damageFriendly: false,
-    friendlyDamageAmount: 0,
+    damageFriendly: true,
+    friendlyDamageAmount: 100,
     continuous: false,
     minRange: 0,
     trajectory: false,
     homingDelay: 0,
     antiGround: true,
+    deviate: false,
+    leech: false,
+    leechDamage: 0,
+    leechHealth: 0,
     lingerDuration: 0,
     lingerDamage: 0,
     infantryDeathType: '',
+    larvaBite: 0,
+    trail: null,
   };
 }
 

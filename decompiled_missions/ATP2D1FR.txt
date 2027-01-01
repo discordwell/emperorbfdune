@@ -1,76 +1,73 @@
-// File: ATP2D1FR.tok
-// Size: 1129 bytes, segments: 182, vars: 46
-
-pos (v0)
-pos (v1)
-obj (v2)
-int (v3)
-int (v4)
-int (v5)
-int (v6)
-int (v7)
-int (v8)
-obj (v9)
-if (ModelTick () == 0)
-  int_5 = CreateSide ()
-  int_6 = CreateSide ()
-  SetSideColor (int_6, 2)
-  pos_0 = GetNeutralEntrancePoint ()
-  pos_1 = GetEntrancePoint (GetEnemySide ())
-  SideEnemyTo (int_6, GetPlayerSide ())
-  SideEnemyTo (GetPlayerSide (), int_6)
-  int_3 = 4000
-  Message (69)
-endif;
-if (ModelTick () == int_3)
-  obj_2 = NewObject (int_5, "ATRepairUnit", pos_0)
-  SideAIMove (int_5, pos_1)
-  PIPCameraTrackObject (obj_2)
-endif;
-if ((ModelTick () == int_3 + 25) && (int_7 == TRUE))
-  Message (70)
-endif;
-if ((ModelTick () == int_3 + 250) && (int_7 == TRUE))
-  PIPRelease ()
-endif;
-if ((ModelTick () < int_3 + 275) && (ObjectValid (obj_2) == TRUE))
-  RemoveShroud (GetObjectPosition (obj_2), 12)
-endif;
-if ((int_8 == FALSE) && (SideNearToPoint (int_5, pos_1) == TRUE) && (int_7 == FALSE))
-  Message (79)
-  SideAIExitMap (int_5)
-  int_8 = TRUE
-  int_7 = TRUE
-endif;
-if ((int_7 == FALSE) && (ObjectNearToSide (obj_2, GetPlayerSide ()) == TRUE))
-  int_7 = TRUE
-  Message (72)
-  ObjectChangeSide (obj_2, GetPlayerSide ())
-  int_4 = PIPRelease () + 3500
-  MissionOutcome (TRUE)
-endif;
-if ((ModelTick () == int_4) && (int_7 == TRUE))
-  obj_9 = NewObject (int_6, "IMBarracks", GetNeutralEntrancePoint ())
-  NewObject (int_6, "IMBarracks", GetNeutralEntrancePoint ())
-  NewObject (int_6, "IMBarracks", GetNeutralEntrancePoint ())
-  NewObject (int_6, "FRCamp", GetNeutralEntrancePoint ())
-  NewObject (int_6, "IXResCentre", GetNeutralEntrancePoint ())
-  NewObject (int_6, "IXResCentre", GetNeutralEntrancePoint ())
-  NewObject (int_6, "IXResCentre", GetNeutralEntrancePoint ())
-  NewObject (int_6, "IXResCentre", GetNeutralEntrancePoint ())
-  SideAIAggressive (int_6)
-  PIPCameraTrackObject (obj_9)
-endif;
-if ((ModelTick () == int_4 + 25) && (int_7 == TRUE))
-  Message (28)
-endif;
-if ((ModelTick () == int_4 + 250) && (int_7 == TRUE))
-  PIPRelease ()
-endif;
-if ((ModelTick () < int_4 + 275) && (ObjectValid (obj_9) == TRUE))
-  RemoveShroud (GetObjectPosition (obj_9), 12)
-endif;
-if (EventObjectDestroyed (obj_2) == TRUE)
-  Message (16)
-  MissionOutcome (FALSE)
-endif;
+pos(v0)
+pos(v1)
+obj(v2)
+int(v3)
+int(v4)
+int(v5)
+int(v6)
+int(v7)
+int(v8)
+obj(v9)
+if(ModelTick() == 0)
+  v5 = CreateSide()
+  v6 = CreateSide()
+  SetSideColor(v6,2)
+  v0 = GetNeutralEntrancePoint()
+  v1 = GetEntrancePoint(GetEnemySide())
+  SideEnemyTo(v6, GetPlayerSide())
+  SideEnemyTo(GetPlayerSide(), v6)
+  v3 = 4000
+  Message(ATp1m11ora)
+endif
+if(ModelTick() == v3)
+  v2 = NewObject(v5, "INMaleCiv", v0)
+  SideAIMove(v5, v1)
+  PIPCameraTrackObject(v2)
+endif
+if((ModelTick() == v3 + 25) && (v7 == TRUE))
+  Message(ATp1m11orb)
+endif
+if((ModelTick() == v3 + 250) && (v7 == TRUE))
+  PIPRelease()
+endif
+if((ModelTick() < v3 + 275) && (ObjectValid(v2) == TRUE))
+  RemoveShroud(GetObjectPosition(v2),12)
+endif
+if((v8 == FALSE) && (SideNearToPoint(v5, v1) == TRUE) && (v7 == FALSE))
+  Message(ATP2M14IXh)
+  SideAIExitMap(v5)
+  v8 = TRUE
+  v7 = TRUE
+endif
+if((v7 == FALSE) && (ObjectNearToSide(v2, GetPlayerSide()) == TRUE))
+  v7 = TRUE
+  Message(ATp1m11orc)
+  ObjectChangeSide(v2, GetPlayerSide())
+  v4 = ModelTick() + 3500
+  MissionOutcome(TRUE)
+endif
+if((ModelTick() == v4) && (v7 == TRUE))
+  v9 = NewObject(v6, "ORLaserTank", GetNeutralEntrancePoint())
+  NewObject(v6, "ORLaserTank", GetNeutralEntrancePoint())
+  NewObject(v6, "ORLaserTank", GetNeutralEntrancePoint())
+  NewObject(v6, "ORAPC", GetNeutralEntrancePoint())
+  NewObject(v6, "ORDustScout", GetNeutralEntrancePoint())
+  NewObject(v6, "ORDustScout", GetNeutralEntrancePoint())
+  NewObject(v6, "ORDustScout", GetNeutralEntrancePoint())
+  NewObject(v6, "ORDustScout", GetNeutralEntrancePoint())
+  SideAIAggressive(v6)
+  PIPCameraTrackObject(v9)
+endif
+if((ModelTick() == v4 + 25) && (v7 == TRUE))
+  Message(ATGenRaiderDetect)
+endif
+if((ModelTick() == v4 + 250) && (v7 == TRUE))
+  PIPRelease()
+endif
+if((ModelTick() < v4 + 275) && (ObjectValid(v9) == TRUE))
+  RemoveShroud(GetObjectPosition(v9),12)
+endif
+if(EventObjectDestroyed(v2) == TRUE)
+  Message(ATP1M11ORf)
+  MissionOutcome(FALSE)
+endif

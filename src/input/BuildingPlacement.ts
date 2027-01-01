@@ -1,631 +1,346 @@
-import * as THREE from 'three';
-import type { SceneManager } from '../rendering/SceneManager';
-import type { TerrainRenderer } from '../rendering/TerrainRenderer';
-import { TerrainType } from '../rendering/TerrainRenderer';
-import { Position, Owner, Health, BuildingType, buildingQuery, type World } from '../core/ECS';
-import { worldToTile, tileToWorld, TILE_SIZE } from '../utils/MathUtils';
-import { GameConstants } from '../utils/Constants';
+import type { GameContext } from '../core/GameContext';
+import type { BuildingDef } from '../config/BuildingDefs';
+import { getShortName } from '../config/DisplayNames';
+import { Health, Owner, Position, unitQuery } from '../core/ECS';
 import { EventBus } from '../core/EventBus';
-import type { AudioManager } from '../audio/AudioManager';
+import { BuildingGhost } from '../rendering/BuildingGhost';
+import { GroundRing } from '../rendering/GroundRing';
+import { SiteMarks, type Tile } from '../rendering/SiteMarks';
+import { APRON, FREE, SOLID, footprintOf, positionOf, type Footprint } from '../simulation/BuildingGrid';
+import { byFinger } from '../ui/hand';
+import { TILE_SIZE } from '../utils/MathUtils';
+import { Sites } from './Sites';
 
-type PlaceCallback = (typeName: string, x: number, z: number) => void;
+const ONE_TILE: Footprint = { w: 1, h: 1, apron: 0, middle: { x: 0.5, z: 0.5 }, cells: new Uint8Array([SOLID]) };
+const PLAYER = 0;
+/** A building goes to the nearest place where it fits, so many tiles beyond its own half; farther for a finger, which has a button to agree */
+const LEASH = 6, FINGER_LEASH = 8;
+/** From so many tiles on a line shows from the pointer to where it will stand. */
+const ASIDE = 3;
 
+/** What the player holds over the ground: one building or a line of walls. */
+interface Hand {
+  typeName: string;
+  def: BuildingDef;
+  footprint: Footprint;
+  ghost: BuildingGhost | null;
+  sites: Sites;
+  /** The piece of wall that waited has been used; more of it can be laid. */
+  isUsed: boolean;
+}
+
+/** For the line at the top of the screen, the pointer and the buttons for fingers */
+export interface InHand {
+  typeName: string;
+  isWall: boolean;
+  cost: number;
+  /** Why a click does not place it; empty when it does */
+  problem: string;
+  /** It fits, but: not under the pointer, or something loses its way out */
+  note: string;
+  /** How long the wall is that is being drawn */
+  line: number | null;
+  /** It fits nowhere at all: only its money can be had back. */
+  hasNoRoom: boolean;
+}
+
+/** Finds the place for a building that is finished. Those that wait are in `ctx.finishedBuildings`; what is in the hand still is one of them. */
 export class BuildingPlacement {
-  private sceneManager: SceneManager;
-  private terrain: TerrainRenderer;
-  private audioManager: AudioManager;
-  private onPlace: PlaceCallback;
+  private hand: Hand | null = null;
+  /** First tile of where it would stand now, whether it can, and whether it would shut something in */
+  private at = { tx: 0, tz: 0, fits: false, shutsIn: false };
+  /** Where the player holds it, which is not always where it fits; and whether that is some way off */
+  private held = { x: 0, z: 0 };
+  private isAside = false;
+  /** Are its marks on the ground those of `at` and of the buildings that stand now? */
+  private isDrawn = false;
+  /** The mouse, as soon as it has moved */
+  private pointer: { x: number; y: number } | null = null;
+  /** From the finger that holds the building to its middle */
+  private grip = { x: 0, z: 0 };
+  private isOverUnit = false;
+  private lineFrom: Tile | null = null;
+  /** Orders that the rules have not carried out yet: those buildings do not wait any more */
+  private sent: { typeName: string; tick: number }[] = [];
+  private readonly marks: SiteMarks;
+  private readonly reach: GroundRing;
 
-  private active = false;
-  private typeName = '';
-  private buildingSize = { w: 3, h: 3 }; // Tiles
-  private allowedTerrain = new Set<TerrainType>(); // Per-building terrain requirements
-  private concreteMode = false; // Special mode for placing concrete slabs
-  private onConcrete: ((tx: number, tz: number) => boolean) | null = null;
-
-  // Wall drag-to-build mode
-  private wallMode = false;
-  private wallDragging = false;
-  private wallDragStart = { tx: -1, tz: -1 };
-  private wallPreviewGroup: THREE.Group | null = null;
-  private onWallLine: ((tiles: { tx: number; tz: number }[]) => void) | null = null;
-
-  // Ghost preview
-  private ghostMesh: THREE.Mesh | null = null;
-  private gridHelper: THREE.Group | null = null;
-  private validColor = new THREE.Color(0x00ff00);
-  private invalidColor = new THREE.Color(0xff0000);
-  private currentTile = { tx: -1, tz: -1 };
-  private isValidPlacement = false;
-
-  // Occupied tiles tracking
-  private occupiedTiles = new Set<string>(); // All buildings (for overlap check)
-  private ownedTiles = new Set<string>(); // Player-owned buildings (for proximity check)
-
-  // Building context for footprint lookup
-  private buildingTypeNames: string[] = [];
-  private buildingFootprints = new Map<string, { w: number; h: number }>(); // typeName -> size
-
-  constructor(
-    sceneManager: SceneManager,
-    terrain: TerrainRenderer,
-    audioManager: AudioManager,
-    onPlace: PlaceCallback
-  ) {
-    this.sceneManager = sceneManager;
-    this.terrain = terrain;
-    this.audioManager = audioManager;
-    this.onPlace = onPlace;
-
-    window.addEventListener('mousemove', this.onMouseMove);
-    window.addEventListener('mousedown', this.onMouseDown);
-    window.addEventListener('keydown', this.onKeyDown);
+  constructor(private ctx: GameContext) {
+    const { scene, terrain } = ctx, groundAt = (x: number, z: number): number => terrain.getHeightAt(x, z);
+    this.marks = new SiteMarks(scene, groundAt);
+    this.reach = new GroundRing(scene.scene, groundAt, 0xffd257);
   }
 
-  setBuildingContext(buildingTypeNames: string[], footprints: Map<string, { w: number; h: number }>): void {
-    this.buildingTypeNames = buildingTypeNames;
-    this.buildingFootprints = footprints;
+  isActive(): boolean { return this.hand !== null; }
+
+  /** The finished buildings that wait to be taken in the hand, the oldest first */
+  waiting(): string[] {
+    const tick = this.ctx.game.getTickCount();
+    this.sent = this.sent.filter(one => one.tick === tick);
+    const list = [...this.ctx.finishedBuildings[PLAYER] ?? []];
+    for (const name of [...this.sent.map(one => one.typeName), ...(this.hand && !this.hand.isUsed ? [this.hand.typeName] : [])]) {
+      const at = list.indexOf(name);
+      if (at >= 0) list.splice(at, 1);
+    }
+    return list;
   }
 
-  startPlacement(typeName: string, sizeW = 3, sizeH = 3, terrainTypes?: string[]): void {
-    this.cancel();
-    this.concreteMode = false;
-    this.onConcrete = null;
-    this.active = true;
-    this.typeName = typeName;
-    this.buildingSize = { w: sizeW, h: sizeH };
-
-    // Map terrain requirement strings to TerrainType enum values
-    this.allowedTerrain.clear();
-    const terrainList = terrainTypes ?? ['Rock'];
-    for (const t of terrainList) {
-      const lower = t.trim().toLowerCase();
-      if (lower === 'rock' || lower === 'nbrock' || lower === 'ramp') {
-        this.allowedTerrain.add(TerrainType.Rock);
-        this.allowedTerrain.add(TerrainType.InfantryRock);
-      } else if (lower === 'sand' || lower === 'dustbowl') {
-        this.allowedTerrain.add(TerrainType.Sand);
-        this.allowedTerrain.add(TerrainType.Dunes);
-      } else if (lower === 'infrock') {
-        this.allowedTerrain.add(TerrainType.InfantryRock);
-      }
-    }
-    // Concrete slab is always valid terrain for building placement
-    this.allowedTerrain.add(TerrainType.ConcreteSlab);
-
-    // Create ghost preview mesh
-    const geo = new THREE.BoxGeometry(
-      sizeW * TILE_SIZE,
-      TILE_SIZE,
-      sizeH * TILE_SIZE
-    );
-    const mat = new THREE.MeshBasicMaterial({
-      color: this.validColor,
-      transparent: true,
-      opacity: 0.4,
-      side: THREE.DoubleSide,
-    });
-    this.ghostMesh = new THREE.Mesh(geo, mat);
-    this.ghostMesh.position.y = TILE_SIZE / 2;
-    this.sceneManager.scene.add(this.ghostMesh);
-
-    // Create grid overlay
-    this.gridHelper = new THREE.Group();
-    for (let dz = 0; dz < sizeH; dz++) {
-      for (let dx = 0; dx < sizeW; dx++) {
-        const cellGeo = new THREE.PlaneGeometry(TILE_SIZE * 0.95, TILE_SIZE * 0.95);
-        cellGeo.rotateX(-Math.PI / 2);
-        const cellMat = new THREE.MeshBasicMaterial({
-          color: this.validColor,
-          transparent: true,
-          opacity: 0.2,
-          side: THREE.DoubleSide,
-        });
-        const cell = new THREE.Mesh(cellGeo, cellMat);
-        cell.position.set(
-          dx * TILE_SIZE - (sizeW - 1) * TILE_SIZE / 2,
-          0.1,
-          dz * TILE_SIZE - (sizeH - 1) * TILE_SIZE / 2
-        );
-        this.gridHelper.add(cell);
-      }
-    }
-    this.sceneManager.scene.add(this.gridHelper);
-
-    document.body.style.cursor = 'crosshair';
+  /** The one that has waited longest; with one in the hand the next kind */
+  takeNext(): void {
+    const waiting = this.waiting(), order = [...new Set(this.ctx.finishedBuildings[PLAYER] ?? [])], from = order.indexOf(this.hand?.typeName ?? '');
+    const next = [...order.slice(from + 1), ...order.slice(0, from + 1)].find(name => waiting.includes(name));
+    if (next && next !== this.hand?.typeName) this.take(next);
   }
 
-  cancel(): void {
-    if (!this.active) return;
-    const cancelledType = this.typeName;
-    this.active = false;
-    this.typeName = '';
-    this.concreteMode = false;
-    this.wallMode = false;
-    this.wallDragging = false;
-    this.onConcrete = null;
-    this.onWallLine = null;
-
-    // Emit cancel event so cost can be refunded
-    if (cancelledType) {
-      EventBus.emit('placement:cancelled', { typeName: cancelledType });
-    }
-
-    if (this.ghostMesh) {
-      this.sceneManager.scene.remove(this.ghostMesh);
-      this.ghostMesh.geometry.dispose();
-      (this.ghostMesh.material as THREE.Material).dispose();
-      this.ghostMesh = null;
-    }
-    this.disposeGridHelper();
-    this.disposeWallPreview();
-
-    document.body.style.cursor = 'default';
+  take(typeName: string): void {
+    this.layAside();
+    const def = this.ctx.gameRules.buildings.get(typeName);
+    if (!def || !this.waiting().includes(typeName)) return;
+    this.ctx.commandManager.setMode(null);
+    const { scene, artMap } = this.ctx;
+    // A refinery pad has no model of its own: its refinery pushes it out
+    const ghost = def.wall || def.dockable ? null : new BuildingGhost(scene.stage, artMap.get(typeName));
+    this.hand = { typeName, def, footprint: def.wall ? ONE_TILE : footprintOf(def), ghost, sites: this.sitesFor(def), isUsed: false };
+    this.grip = { x: 0, z: 0 };
+    if (byFinger()) this.bringIntoView();
+    else this.move(this.pointer?.x ?? innerWidth / 2, this.pointer?.y ?? innerHeight / 2);
   }
 
-  private disposeGridHelper(): void {
-    if (this.gridHelper) {
-      this.sceneManager.scene.remove(this.gridHelper);
-      for (const child of this.gridHelper.children) {
-        if (child instanceof THREE.Mesh) {
-          child.geometry.dispose();
-          (child.material as THREE.Material).dispose();
-        }
-      }
-      this.gridHelper = null;
+  private search(def: BuildingDef): Sites {
+    const { game, buildingGrid, terrain, commands } = this.ctx, { fighters } = this.ctx.combatSystem;
+    const vehicles = unitQuery(game.getWorld()).filter(eid => Owner.playerId[eid] === PLAYER && Health.current[eid] > 0 && !fighters.infantry[eid] && !fighters.flies[eid])
+      .map(eid => ({ x: Position.x[eid], z: Position.z[eid] }));
+    return new Sites(buildingGrid, terrain, def, PLAYER, building => getShortName(commands.buildingDef(building)?.name ?? ''), vehicles);
+  }
+
+  private sitesFor(def: BuildingDef): Sites {
+    const sites = this.search(def), ground = sites.ground(), { fogOfWar, combatSystem: { sight } } = this.ctx;
+    // Under the shroud nobody knows of rocks
+    const isKnown = ({ tx, tz }: Tile): boolean => !fogOfWar.isEnabled() || sight.hasExplored(PLAYER, (tx + 0.5) * TILE_SIZE, (tz + 0.5) * TILE_SIZE);
+    this.marks.showLand(ground, sites.rocks().filter(isKnown));
+    this.ctx.minimapRenderer.land = ground;
+    return sites;
+  }
+
+  /** Could it stand anywhere now? */
+  hasRoomFor(def: BuildingDef): boolean { return this.search(def).all.length > 0; }
+
+  /** A finger has no pointer: begin at the place nearest to what is on the screen. */
+  private bringIntoView(): void {
+    const { sites, footprint: fp } = this.hand!, { scene } = this.ctx, middle = scene.getCameraTarget(), site = sites.nearest(...this.firstTileFor(middle), Infinity);
+    const at = site ? positionOf(fp, site.tx, site.tz) : middle;
+    if (Math.hypot(at.x - middle.x, at.z - middle.z) > 4 * TILE_SIZE) scene.panTo(at.x, at.z);
+    this.hangOver(at);
+  }
+
+  /** Once a picture: the map may have moved under the pointer, and other buildings may have come or gone. */
+  render(): void {
+    if (!this.hand) return;
+    if (this.hand.sites.version !== this.ctx.buildingGrid.version) {
+      this.hand.sites = this.sitesFor(this.hand.def);
+      this.isDrawn = false;
+      this.hangOver(this.held);
+    }
+    if (!byFinger() && this.pointer) this.move(this.pointer.x, this.pointer.y);
+  }
+
+  /** The money for it comes back. */
+  giveBack(typeName: string): void {
+    if (!this.waiting().includes(typeName)) return;
+    this.send(typeName);
+    this.ctx.orders.give({ type: 'giveBack', name: typeName });
+  }
+
+  move(x: number, y: number): void {
+    if (!byFinger()) this.pointer = { x, y };
+    const at = this.hand && this.ctx.scene.screenToWorld(x, y);
+    if (at) this.hangOver({ x: at.x + this.grip.x, z: at.z + this.grip.z });
+  }
+
+  private hangOver(held: { x: number; z: number }): void {
+    const { sites, def, footprint: fp } = this.hand!, [x, z] = this.firstTileFor(held), { at: was, isAside: wasAside } = this;
+    this.held = { x: held.x, z: held.z };
+    const site = def.wall ? null : sites.nearest(x, z, (byFinger() ? FINGER_LEASH : LEASH) + Math.max(fp.w, fp.h) / 2);
+    const { tx, tz } = site ?? { tx: Math.round(x), tz: Math.round(z) };
+    this.at = { tx, tz, fits: site !== null || this.isFree({ tx, tz }), shutsIn: site?.shutsIn === true };
+    this.isAside = site !== null && Math.hypot(tx - x, tz - z) > ASIDE;
+    this.marks.showLead(this.isAside && !this.isOverUnit ? this.held : null, positionOf(fp, tx, tz));
+    if (tx !== was.tx || tz !== was.tz || this.at.fits !== was.fits || this.at.shutsIn !== was.shutsIn || this.isAside !== wasAside || !this.isDrawn) this.draw();
+  }
+
+  /** It hangs by the middle of its walls. In parts of tiles. */
+  private firstTileFor({ x, z }: { x: number; z: number }): [number, number] {
+    const { middle } = this.hand!.footprint;
+    return [x / TILE_SIZE - middle.x, z / TILE_SIZE - middle.z];
+  }
+
+  press(x: number, y: number): void {
+    this.move(x, y);
+    if (!this.hand) return;
+    if (!this.hand.def.wall) this.place();
+    else if (this.lineFrom) this.layLine();
+    else {
+      this.lineFrom = this.at;
+      this.draw();
     }
   }
 
-  isActive(): boolean {
-    return this.active;
+  /** A finger: walls go where it taps, a building first moves there and is placed with a tap on itself. */
+  tap(x: number, y: number): void {
+    if (this.hand && !this.hand.def.wall && !this.isUnder(x, y)) this.move(x, y);
+    else if (this.hand?.def.wall) this.press(x, y);
+    else this.place();
   }
 
-  getOccupiedTiles(): Set<string> {
-    return this.occupiedTiles;
-  }
-
-  // Call from game tick to update occupied tiles from ECS
-  updateOccupiedTiles(world: World): void {
-    this.occupiedTiles.clear();
-    this.ownedTiles.clear();
-    const buildings = buildingQuery(world);
-    for (const eid of buildings) {
-      if (Health.current[eid] <= 0) continue;
-      const tile = worldToTile(Position.x[eid], Position.z[eid]);
-      const isOwned = Owner.playerId[eid] === 0;
-      const typeName = this.buildingTypeNames[BuildingType.id[eid]] ?? '';
-      const fp = this.buildingFootprints.get(typeName) ?? { w: 3, h: 3 };
-      const startX = -Math.floor((fp.w - 1) / 2);
-      const startZ = -Math.floor((fp.h - 1) / 2);
-      for (let dz = startZ; dz < startZ + fp.h; dz++) {
-        for (let dx = startX; dx < startX + fp.w; dx++) {
-          const key = `${tile.tx + dx},${tile.tz + dz}`;
-          this.occupiedTiles.add(key);
-          if (isOwned) this.ownedTiles.add(key);
-        }
-      }
+  /** The button for fingers */
+  confirm(): void {
+    if (!this.hand) return;
+    if (!this.hand.def.wall) this.place();
+    else if (this.lineFrom) this.layLine();
+    else {
+      this.lineFrom = this.at;
+      this.draw();
     }
   }
 
-  private checkValidity(tx: number, tz: number): boolean {
-    const { w, h } = this.buildingSize;
-    const startX = -Math.floor((w - 1) / 2);
-    const startZ = -Math.floor((h - 1) / 2);
-
-    for (let dz = startZ; dz < startZ + h; dz++) {
-      for (let dx = startX; dx < startX + w; dx++) {
-        const checkX = tx + dx;
-        const checkZ = tz + dz;
-
-        // Bounds check
-        if (checkX < 2 || checkX >= this.terrain.getMapWidth() - 2 || checkZ < 2 || checkZ >= this.terrain.getMapHeight() - 2) {
-          return false;
-        }
-
-        // Terrain must match building's allowed terrain types
-        const terrain = this.terrain.getTerrainType(checkX, checkZ);
-        if (!this.allowedTerrain.has(terrain)) {
-          return false;
-        }
-
-        // Can't overlap existing buildings
-        if (this.occupiedTiles.has(`${checkX},${checkZ}`)) {
-          return false;
-        }
-      }
-    }
-
-    // Must be within range of existing player-owned buildings
-    const maxDist = GameConstants.MAX_BUILDING_PLACEMENT_TILE_DIST;
-    let nearBuilding = false;
-    for (const key of this.ownedTiles) {
-      const [bx, bz] = key.split(',').map(Number);
-      const dist = Math.abs(bx - tx) + Math.abs(bz - tz);
-      if (dist <= maxDist + 3) { // +3 for building footprint
-        nearBuilding = true;
-        break;
-      }
-    }
-
-    return nearBuilding;
+  /** Does the building in the hand hang over this point of the window? */
+  isUnder(x: number, y: number): boolean {
+    const at = this.hand && this.ctx.scene.screenToWorld(x, y);
+    if (!at || !this.hand) return false;
+    const tx = at.x / TILE_SIZE - this.at.tx, tz = at.z / TILE_SIZE - this.at.tz;
+    return tx >= 0 && tz >= 0 && tx <= this.hand.footprint.w && tz <= this.hand.footprint.h;
   }
 
-  private onMouseMove = (e: MouseEvent): void => {
-    if (!this.active || !this.ghostMesh) return;
-
-    const worldPos = this.sceneManager.screenToWorld(e.clientX, e.clientY);
-    if (!worldPos) return;
-
-    const tile = worldToTile(worldPos.x, worldPos.z);
-    if (tile.tx === this.currentTile.tx && tile.tz === this.currentTile.tz) return;
-
-    this.currentTile = tile;
-    const snapped = tileToWorld(tile.tx, tile.tz);
-
-    this.ghostMesh.position.x = snapped.x;
-    this.ghostMesh.position.z = snapped.z;
-    if (this.gridHelper) {
-      this.gridHelper.position.x = snapped.x;
-      this.gridHelper.position.z = snapped.z;
-    }
-
-    // Wall mode: update drag preview
-    if (this.wallMode) {
-      this.isValidPlacement = this.isWallTileValid(tile.tx, tile.tz);
-      const ghostColor = this.isValidPlacement ? this.validColor : this.invalidColor;
-      (this.ghostMesh.material as THREE.MeshBasicMaterial).color.copy(ghostColor);
-      if (this.wallDragging) {
-        this.updateWallPreview();
-      }
-      return;
-    }
-
-    this.isValidPlacement = this.concreteMode
-      ? this.checkConcreteValidity(tile.tx, tile.tz)
-      : this.checkValidity(tile.tx, tile.tz);
-
-    // Per-tile validity coloring for detailed feedback
-    if (!this.concreteMode && this.gridHelper) {
-      const { w, h } = this.buildingSize;
-      const startX = -Math.floor((w - 1) / 2);
-      const startZ = -Math.floor((h - 1) / 2);
-      let idx = 0;
-      for (let dz = 0; dz < h; dz++) {
-        for (let dx = 0; dx < w; dx++) {
-          const child = this.gridHelper.children[idx++];
-          if (child instanceof THREE.Mesh) {
-            const checkTx = tile.tx + startX + dx;
-            const checkTz = tile.tz + startZ + dz;
-            (child.material as THREE.MeshBasicMaterial).color.copy(
-              this.isTileValid(checkTx, checkTz) ? this.validColor : this.invalidColor
-            );
-          }
-        }
-      }
-    } else if (this.gridHelper) {
-      const color = this.isValidPlacement ? this.validColor : this.invalidColor;
-      this.gridHelper.children.forEach(child => {
-        if (child instanceof THREE.Mesh) {
-          (child.material as THREE.MeshBasicMaterial).color.copy(color);
-        }
-      });
-    }
-
-    // Ghost mesh overall color
-    const ghostColor = this.isValidPlacement ? this.validColor : this.invalidColor;
-    (this.ghostMesh.material as THREE.MeshBasicMaterial).color.copy(ghostColor);
-  };
-
-  private onMouseDown = (e: MouseEvent): void => {
-    if (!this.active) return;
-
-    // Wall mode: start or end drag
-    if (this.wallMode && e.button === 0) {
-      if (!this.wallDragging) {
-        // Start drag from current tile
-        this.wallDragging = true;
-        this.wallDragStart = { ...this.currentTile };
-        this.updateWallPreview();
-      } else {
-        // End drag: place all valid wall tiles in the line
-        const tiles = BuildingPlacement.getWallLineTiles(
-          this.wallDragStart.tx, this.wallDragStart.tz,
-          this.currentTile.tx, this.currentTile.tz
-        );
-        const validTiles = tiles.filter(t => this.isWallTileValid(t.tx, t.tz));
-        if (validTiles.length > 0 && this.onWallLine) {
-          this.onWallLine(validTiles);
-          this.audioManager.playSfx('build');
-        } else {
-          this.audioManager.playSfx('error');
-        }
-        // Reset drag but stay in wall mode
-        this.wallDragging = false;
-        this.updateWallPreview();
-      }
-      e.preventDefault();
-      e.stopPropagation();
-      return;
-    }
-
-    if (this.wallMode && e.button === 2) {
-      if (this.wallDragging) {
-        // Cancel current drag
-        this.wallDragging = false;
-        this.updateWallPreview();
-      } else {
-        // Exit wall mode
-        this.active = false;
-        this.wallMode = false;
-        this.onWallLine = null;
-        this.typeName = '';
-        if (this.ghostMesh) {
-          this.sceneManager.scene.remove(this.ghostMesh);
-          this.ghostMesh.geometry.dispose();
-          (this.ghostMesh.material as THREE.Material).dispose();
-          this.ghostMesh = null;
-        }
-        this.disposeGridHelper();
-        this.disposeWallPreview();
-        document.body.style.cursor = 'default';
-      }
-      e.preventDefault();
-      e.stopPropagation();
-      return;
-    }
-
-    if (e.button === 0 && this.isValidPlacement) {
-      if (this.concreteMode && this.onConcrete) {
-        // Concrete: place slab and stay in placement mode
-        if (this.onConcrete(this.currentTile.tx, this.currentTile.tz)) {
-          this.audioManager.playSfx('build');
-        } else {
-          this.audioManager.playSfx('error');
-        }
-        e.preventDefault();
-        e.stopPropagation();
-      } else {
-        // Place the building
-        const snapped = tileToWorld(this.currentTile.tx, this.currentTile.tz);
-        this.onPlace(this.typeName, snapped.x, snapped.z);
-        this.audioManager.playSfx('build');
-        // Clean up placement ghost without emitting placement:cancelled (cost already spent)
-        this.active = false;
-        this.typeName = '';
-        if (this.ghostMesh) {
-          this.sceneManager.scene.remove(this.ghostMesh);
-          this.ghostMesh.geometry.dispose();
-          (this.ghostMesh.material as THREE.Material).dispose();
-          this.ghostMesh = null;
-        }
-        this.disposeGridHelper();
-        document.body.style.cursor = 'default';
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    } else if (e.button === 2) {
-      // Cancel on right-click
-      if (this.concreteMode) {
-        // Exit concrete mode without refund event
-        this.active = false;
-        this.concreteMode = false;
-        this.onConcrete = null;
-        this.typeName = '';
-        if (this.ghostMesh) {
-          this.sceneManager.scene.remove(this.ghostMesh);
-          this.ghostMesh.geometry.dispose();
-          (this.ghostMesh.material as THREE.Material).dispose();
-          this.ghostMesh = null;
-        }
-        this.disposeGridHelper();
-        document.body.style.cursor = 'default';
-      } else {
-        this.audioManager.playSfx('error');
-        this.cancel();
-      }
-      e.preventDefault();
-      e.stopPropagation();
-    } else if (e.button === 0 && !this.isValidPlacement) {
-      this.audioManager.playSfx('error');
-      this.audioManager.getDialogManager()?.trigger('cannotBuild');
-      e.preventDefault();
-      e.stopPropagation();
-    }
-  };
-
-  /** Start concrete slab placement mode — can place multiple slabs */
-  startConcretePlacement(onPlace: (tx: number, tz: number) => boolean): void {
-    this.cancel();
-    this.concreteMode = true;
-    this.onConcrete = onPlace;
-    this.active = true;
-    this.typeName = '__concrete__';
-    this.buildingSize = { w: 1, h: 1 };
-
-    // Small single-tile ghost
-    const geo = new THREE.BoxGeometry(TILE_SIZE, 0.15, TILE_SIZE);
-    const mat = new THREE.MeshBasicMaterial({
-      color: this.validColor,
-      transparent: true,
-      opacity: 0.5,
-      side: THREE.DoubleSide,
-    });
-    this.ghostMesh = new THREE.Mesh(geo, mat);
-    this.ghostMesh.position.y = 0.1;
-    this.sceneManager.scene.add(this.ghostMesh);
-
-    this.gridHelper = new THREE.Group();
-    this.sceneManager.scene.add(this.gridHelper);
-
-    document.body.style.cursor = 'crosshair';
-  }
-
-  private isTileValid(tx: number, tz: number): boolean {
-    if (tx < 2 || tx >= this.terrain.getMapWidth() - 2 || tz < 2 || tz >= this.terrain.getMapHeight() - 2) return false;
-    const terrain = this.terrain.getTerrainType(tx, tz);
-    if (!this.allowedTerrain.has(terrain)) return false;
-    if (this.occupiedTiles.has(`${tx},${tz}`)) return false;
+  /** A finger takes hold of the building where it is. False when it is beside it. */
+  grab(x: number, y: number): boolean {
+    const at = this.hand && !this.hand.def.wall && this.isUnder(x, y) && this.ctx.scene.screenToWorld(x, y);
+    if (!at) return false;
+    const middle = positionOf(this.hand!.footprint, this.at.tx, this.at.tz);
+    this.grip = { x: middle.x - at.x, z: middle.z - at.z };
     return true;
   }
 
-  private checkConcreteValidity(tx: number, tz: number): boolean {
-    if (tx < 2 || tx >= this.terrain.getMapWidth() - 2 || tz < 2 || tz >= this.terrain.getMapHeight() - 2) return false;
-    const t = this.terrain.getTerrainType(tx, tz);
-    // Can place on sand, dunes — not on rock, cliff, spice, or existing concrete
-    return t === TerrainType.Sand || t === TerrainType.Dunes;
+  letGo(): void { this.grip = { x: 0, z: 0 }; }
+
+  release(x: number, y: number): void {
+    this.move(x, y);
+    if (this.lineFrom && (this.lineFrom.tx !== this.at.tx || this.lineFrom.tz !== this.at.tz)) this.layLine();
   }
 
-  /** Start wall drag-to-build mode. Click and drag to place a line of wall segments. */
-  startWallPlacement(
-    typeName: string,
-    terrainTypes: string[],
-    onWallLine: (tiles: { tx: number; tz: number }[]) => void,
-  ): void {
-    this.cancel();
-    this.wallMode = true;
-    this.wallDragging = false;
-    this.onWallLine = onWallLine;
-    this.active = true;
-    this.typeName = typeName;
-    this.buildingSize = { w: 1, h: 1 };
+  /** A click on an own unit takes the unit: the building is not shown then. */
+  yieldToUnit(isOver: boolean): void {
+    if (!this.hand || this.lineFrom || isOver === this.isOverUnit) return;
+    this.isOverUnit = isOver;
+    this.draw();
+  }
 
-    // Map terrain requirements
-    this.allowedTerrain.clear();
-    for (const t of terrainTypes) {
-      const lower = t.trim().toLowerCase();
-      if (lower === 'rock') { this.allowedTerrain.add(TerrainType.Rock); this.allowedTerrain.add(TerrainType.InfantryRock); }
-      else if (lower === 'sand') { this.allowedTerrain.add(TerrainType.Sand); this.allowedTerrain.add(TerrainType.Dunes); }
+  /** Right click: take back the start of a line, or lay the building aside. It is not lost. */
+  back(): void {
+    if (this.lineFrom) {
+      this.lineFrom = null;
+      this.draw();
+    } else this.layAside();
+  }
+
+  describe(): InHand | null {
+    if (!this.hand) return null;
+    const { typeName, def, sites } = this.hand, { at } = this, line = this.lineFrom ? lineOf(this.lineFrom, at).length : null, hasNoRoom = sites.all.length === 0;
+    return {
+      typeName, line, isWall: def.wall, cost: this.ctx.productionSystem.getAdjustedCost(PLAYER, typeName, true), hasNoRoom,
+      problem: hasNoRoom ? noRoom(def) : at.fits ? '' : sites.why(at.tx, at.tz),
+      note: this.isOverUnit ? 'Click takes the unit' : at.shutsIn ? 'Would shut something in' : this.isAside ? 'Nearest place' : '',
+    };
+  }
+
+  /** It goes on waiting. */
+  layAside(): void {
+    if (!this.hand) return;
+    this.hand.ghost?.remove();
+    this.hand = null;
+    this.lineFrom = null;
+    this.isOverUnit = this.isDrawn = false;
+    this.marks.hide();
+    this.reach.hide();
+    this.ctx.minimapRenderer.land = null;
+  }
+
+  private send(typeName: string): void {
+    this.sent.push({ typeName, tick: this.ctx.game.getTickCount() });
+  }
+
+  private place(): void {
+    if (!this.at.fits) return this.refuse();
+    const { typeName, footprint } = this.hand!;
+    const { x, z } = positionOf(footprint, this.at.tx, this.at.tz);
+    this.layAside();
+    this.send(typeName);
+    this.ctx.orders.give({ type: 'place', name: typeName, x, z });
+    EventBus.emit('ui:sound', { cue: 'place' });
+  }
+
+  /** The hand keeps the wall until it is put away: every further piece is paid when it is laid. */
+  private layLine(): void {
+    const free = lineOf(this.lineFrom!, this.at).filter(tile => this.isFree(tile));
+    this.lineFrom = null;
+    if (free.length > 0) {
+      const { typeName, isUsed } = this.hand!;
+      if (!isUsed) this.send(typeName);
+      this.hand!.isUsed = true;
+      this.ctx.orders.give({ type: 'wall', name: typeName, tiles: free });
+      EventBus.emit('ui:sound', { cue: 'place' });
+    } else this.refuse();
+    this.draw();
+  }
+
+  private refuse(): void {
+    EventBus.emit('ui:sound', { cue: 'cannotPlace' });
+    this.ctx.audioManager.getDialogManager()?.trigger('cannotBuild');
+  }
+
+  private isFree({ tx, tz }: Tile): boolean {
+    const { def } = this.hand!, { buildingGrid: grid } = this.ctx;
+    return grid.fits(def, tx, tz) && grid.isNearOwn(def, tx, tz, PLAYER);
+  }
+
+  private draw(): void {
+    const { typeName, def, footprint: fp, ghost } = this.hand!, { buildingGrid: grid, terrain, combatSystem } = this.ctx, { at, marks } = this;
+    this.isDrawn = true;
+    if (def.wall) {
+      const tiles = lineOf(this.lineFrom ?? at, at), free = tiles.filter(tile => this.isFree(tile));
+      marks.showTiles(free, [], tiles.filter(tile => !free.includes(tile)));
+      marks.hideTiles(this.isOverUnit);
+      return;
     }
-    this.allowedTerrain.add(TerrainType.ConcreteSlab);
-
-    // Single-tile ghost for cursor position
-    const geo = new THREE.BoxGeometry(TILE_SIZE, TILE_SIZE * 0.5, TILE_SIZE);
-    const mat = new THREE.MeshBasicMaterial({
-      color: this.validColor,
-      transparent: true,
-      opacity: 0.4,
-      side: THREE.DoubleSide,
+    const walls: Tile[] = [], apron: Tile[] = [], bad: Tile[] = [], isNear = at.fits || grid.isNearOwn(def, at.tx, at.tz, PLAYER);
+    fp.cells.forEach((cell, i) => {
+      if (cell === FREE) return;
+      const tile = { tx: at.tx + i % fp.w, tz: at.tz + Math.floor(i / fp.w) };
+      (!at.fits && !(isNear && grid.tileFits(def, cell, tile.tx, tile.tz)) ? bad : cell === APRON ? apron : walls).push(tile);
     });
-    this.ghostMesh = new THREE.Mesh(geo, mat);
-    this.ghostMesh.position.y = TILE_SIZE * 0.25;
-    this.sceneManager.scene.add(this.ghostMesh);
-
-    this.gridHelper = new THREE.Group();
-    this.sceneManager.scene.add(this.gridHelper);
-
-    // Preview group for the drag line
-    this.wallPreviewGroup = new THREE.Group();
-    this.sceneManager.scene.add(this.wallPreviewGroup);
-
-    document.body.style.cursor = 'crosshair';
+    marks.showTiles(walls, apron, bad);
+    marks.hideTiles(this.isOverUnit);
+    const middle = positionOf(fp, at.tx, at.tz), reach = combatSystem.arsenal.reachOf(typeName);
+    if (reach > 0 && !this.isOverUnit) this.reach.show(middle.x, middle.z, reach);
+    else this.reach.hide();
+    ghost?.moveTo(middle.x, terrain.getHeightAt(middle.x, middle.z), middle.z);
+    ghost?.show(!this.isOverUnit);
   }
+}
 
-  /** Bresenham line algorithm for wall tile line (shared with WallSystem) */
-  static getWallLineTiles(startTx: number, startTz: number, endTx: number, endTz: number): { tx: number; tz: number }[] {
-    const tiles: { tx: number; tz: number }[] = [];
-    let dx = Math.abs(endTx - startTx);
-    let dz = Math.abs(endTz - startTz);
-    const sx = startTx < endTx ? 1 : -1;
-    const sz = startTz < endTz ? 1 : -1;
-    let err = dx - dz;
-    let tx = startTx;
-    let tz = startTz;
-    while (true) {
-      tiles.push({ tx, tz });
-      if (tx === endTx && tz === endTz) break;
-      const e2 = 2 * err;
-      if (e2 > -dz) { err -= dz; tx += sx; }
-      if (e2 < dx) { err += dx; tz += sz; }
-    }
-    return tiles;
+/** What a player reads when a building fits nowhere. A yard from an MCV makes room on other rock. */
+export function noRoom(def: BuildingDef): string {
+  return def.dockable ? 'No free place at your refineries' : 'No room: sell something or set up an MCV';
+}
+
+/** The tiles from one to another, side by side, so that a wall has no gaps. */
+function lineOf(from: Tile, to: Tile): Tile[] {
+  let { tx, tz } = from;
+  const tiles: Tile[] = [{ tx, tz }];
+  const stepX = Math.sign(to.tx - tx), stepZ = Math.sign(to.tz - tz);
+  const wide = Math.abs(to.tx - from.tx), deep = Math.abs(to.tz - from.tz);
+  for (let x = 0, z = 0; x + z < wide + deep;) {
+    if ((1 + 2 * x) * deep < (1 + 2 * z) * wide) { tx += stepX; x++; } else { tz += stepZ; z++; }
+    tiles.push({ tx, tz });
   }
-
-  private updateWallPreview(): void {
-    if (!this.wallPreviewGroup) return;
-
-    // Clear previous preview
-    for (const child of [...this.wallPreviewGroup.children]) {
-      if (child instanceof THREE.Mesh) {
-        child.geometry.dispose();
-        (child.material as THREE.Material).dispose();
-      }
-      this.wallPreviewGroup.remove(child);
-    }
-
-    if (!this.wallDragging) return;
-
-    const tiles = BuildingPlacement.getWallLineTiles(
-      this.wallDragStart.tx, this.wallDragStart.tz,
-      this.currentTile.tx, this.currentTile.tz
-    );
-
-    for (const t of tiles) {
-      const isValid = this.isWallTileValid(t.tx, t.tz);
-      const geo = new THREE.BoxGeometry(TILE_SIZE * 0.9, TILE_SIZE * 0.4, TILE_SIZE * 0.9);
-      const mat = new THREE.MeshBasicMaterial({
-        color: isValid ? this.validColor : this.invalidColor,
-        transparent: true,
-        opacity: 0.35,
-        side: THREE.DoubleSide,
-      });
-      const mesh = new THREE.Mesh(geo, mat);
-      const worldPos = tileToWorld(t.tx, t.tz);
-      mesh.position.set(worldPos.x, TILE_SIZE * 0.2, worldPos.z);
-      this.wallPreviewGroup.add(mesh);
-    }
-  }
-
-  private isWallTileValid(tx: number, tz: number): boolean {
-    if (tx < 2 || tx >= this.terrain.getMapWidth() - 2 || tz < 2 || tz >= this.terrain.getMapHeight() - 2) return false;
-    const terrain = this.terrain.getTerrainType(tx, tz);
-    if (!this.allowedTerrain.has(terrain)) return false;
-    if (this.occupiedTiles.has(`${tx},${tz}`)) return false;
-    // Proximity check
-    const maxDist = GameConstants.MAX_BUILDING_PLACEMENT_TILE_DIST;
-    for (const key of this.ownedTiles) {
-      const [bx, bz] = key.split(',').map(Number);
-      if (Math.abs(bx - tx) + Math.abs(bz - tz) <= maxDist + 3) return true;
-    }
-    return false;
-  }
-
-  private disposeWallPreview(): void {
-    if (this.wallPreviewGroup) {
-      for (const child of [...this.wallPreviewGroup.children]) {
-        if (child instanceof THREE.Mesh) {
-          child.geometry.dispose();
-          (child.material as THREE.Material).dispose();
-        }
-      }
-      this.sceneManager.scene.remove(this.wallPreviewGroup);
-      this.wallPreviewGroup = null;
-    }
-  }
-
-  private onKeyDown = (e: KeyboardEvent): void => {
-    if (!this.active) return;
-    if (e.key === 'Escape') {
-      if (this.concreteMode || this.wallMode) {
-        // Exit special mode without refund event
-        this.active = false;
-        this.concreteMode = false;
-        this.wallMode = false;
-        this.wallDragging = false;
-        this.onConcrete = null;
-        this.onWallLine = null;
-        this.typeName = '';
-        if (this.ghostMesh) {
-          this.sceneManager.scene.remove(this.ghostMesh);
-          this.ghostMesh.geometry.dispose();
-          (this.ghostMesh.material as THREE.Material).dispose();
-          this.ghostMesh = null;
-        }
-        this.disposeGridHelper();
-        this.disposeWallPreview();
-        document.body.style.cursor = 'default';
-      } else {
-        this.cancel();
-      }
-    }
-  };
+  return tiles;
 }

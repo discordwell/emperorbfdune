@@ -1,5 +1,7 @@
 # Missing Features Audit
 
+> State of July 2026, before the game was rebuilt at the turn of the year 2027. What holds now stands in `claudepad.md` (Key Findings) and in `docs/`.
+
 Living audit of Emperor: Battle for Dune parity features. Status codes:
 - `[x]` Verified — test exists and passes
 - `[~]` Approximated — implemented but not exact match to original

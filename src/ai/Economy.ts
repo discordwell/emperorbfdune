@@ -1,0 +1,434 @@
+import type { GameContext } from '../core/GameContext';
+import type { BuildingDef } from '../config/BuildingDefs';
+import { isForSale } from '../config/UnitDefs';
+import { simRng } from '../utils/DeterministicRNG';
+import { Health } from '../core/ECS';
+import { startRepair } from '../simulation/Repairs';
+import type { Book, Kind } from './Book';
+import type { Point } from './Ground';
+import type { Roster } from './Roster';
+import type { Sight } from './Sight';
+import { MINUTE, type Skill } from './Skill';
+import type { Opening, Step } from './Openings';
+import type { Settlers } from './Settlers';
+import type { Specials } from './Specials';
+import { spiceNear, siteFor } from './Sites';
+
+const SUB_BUILDING: Record<string, string> = { FR: 'FRCamp', IM: 'IMBarracks', IX: 'IXResCentre', TL: 'TLFleshVat', GU: 'GUPalace' };
+const TURRETS: Record<string, string[]> = {
+  AT: ['ATRocketTurret', 'ATPillbox'], HK: ['HKGunTurret', 'HKFlameTurret'], OR: ['ORPopUpTurret', 'ORGasTurret'],
+};
+/** What it goes on to after the opening, in this order. */
+const LATER: Step[] = [
+  'RefineryDock', 'RefineryDock', 'upgrade Factory', 'sub', 'upgrade Barracks', 'turret', 'Refinery', 'RefineryDock', 'Hanger', 'RefineryDock', 'upgrade sub',
+  'Barracks', 'MCV', 'Refinery', 'RefineryDock', 'Starport', 'turret', 'Factory', 'upgrade ConYard', 'Palace', 'Refinery', 'RefineryDock', 'RefineryDock', 'upgrade Hanger', 'turret', 'Refinery',
+];
+/** Solaris that a harvester brings in a minute, carefully reckoned. */
+const HARVESTER_INCOME = 600;
+/** The enemy that a player expects who has seen nothing: worth in Solaris by armour. */
+const EXPECTED: Record<string, number> = { None: 1200, Light: 500, Medium: 800, Heavy: 900, Building: 600 };
+
+interface EnemyMix {
+  /** Worth by armour */
+  armour: Float32Array;
+  /** What its weapons do to each armour */
+  hits: Float32Array;
+  /** Worth of its armed aircraft */
+  air: number;
+}
+
+/**
+ * The price counts to this power: in a fight of many not everybody gets to shoot, so one good unit is better than its price
+ * in cheap ones. Found by comparing with two things: what each unit destroyed in some fifty battles, and armies of equal price.
+ */
+const PRICE_COUNTS = 0.75;
+/** Worth of fighters for each minute that it keeps up with cheap men while everything else goes into spice: the first attack may come at minute 3. */
+const FIRST_GUARD = 1300;
+/** So much in the bank, and another factory is built. */
+const MORE_DOORS = 2500;
+/** Units on a ship; what it leaves in the bank; and how much dearer than usual something may be. */
+const SHIP = 6, SPARE = 1200, FAIR = 1.15;
+/** Who costs no more than this does not wait for a building that is saved for. */
+const CHEAP = 200;
+/** Units below this share of the best value are left alone while money is short. */
+const DECENT = 0.5;
+
+interface Purchase { sort: 'building' | 'unit' | 'upgrade'; name: string; cost: number; }
+
+/** So many pads, and a refinery for every two of them. */
+function spiceFirst(pads: number): Step[] {
+  return Array.from({ length: pads }, (_x, i): Step[] => i > 0 && i % 2 === 0 ? ['Refinery', 'RefineryDock'] : ['RefineryDock']).flat();
+}
+
+/** Buys everything: power, refineries, harvesters, upgrades, turrets and the army, and finds places for the buildings. */
+export class Economy {
+  /** Solaris spent on growth and on the army; the opening says how they should stand to each other. */
+  private growthSpent = 0;
+  private armySpent = 0;
+  private catalogue: Kind[];
+  /** Places where the base was hit: turrets go there */
+  private hits: { x: number; z: number; step: number }[] = [];
+  private nextUnitAt = 0;
+  private nextShip = 0;
+  /** Step after which it buys the next scout */
+  private scoutsAgain = MINUTE;
+  /** Buildings that found no place, with the step after which it tries again */
+  private noRoom = new Map<string, number>();
+
+  constructor(
+    private ctx: GameContext, private player: number, private house: string, private subhouse: string,
+    private skill: Skill, private opening: Opening,
+    private book: Book, private roster: Roster, private sight: Sight,
+    private settlers: Settlers, private specials: Specials,
+  ) {
+    this.catalogue = [...ctx.gameRules.units.values()]
+      .filter(def => isForSale(def) && (def.name.startsWith(house) || (subhouse && def.name.startsWith(subhouse))))
+      .map(def => book.named(def.name))
+      .filter(kind => kind.armed && !kind.unit!.engineer);
+  }
+
+  /** The base was hit here. */
+  hitAt(x: number, z: number, step: number): void {
+    this.hits.push({ x, z, step });
+    if (this.hits.length > 12) this.hits.shift();
+  }
+
+  think(step: number, inDanger: boolean): void {
+    if (this.roster.buildings.length === 0) return;
+    this.mend();
+    let budget = this.money();
+    const must = this.mustHave();
+    if (must) {
+      if (this.buy(must, budget)) return;
+      budget -= must.cost;
+      if (!inDanger && budget <= 0) return;
+      if (inDanger) budget = this.money();
+    }
+    if (this.skill.shrewd && step > this.nextShip) this.buyByShip(step);
+    const army = this.nextUnits(step);
+    if (inDanger) { for (const purchase of army) if (this.buyForArmy(purchase, budget)) budget -= purchase.cost; return; }
+
+    const outgunned = this.skill.shrewd && this.enemyArmy(step) > this.roster.worth(this.roster.fighters) * 1.2 + 500;
+    const firstPads = this.skill.boom;
+    const boom = !outgunned && this.roster.has(`${this.house}Refinery`) > 0 && this.roster.has(`${this.house}RefineryDock`) < firstPads;
+    const { purchase: growth, saving } = this.nextGrowth(step, boom ? firstPads : 0);
+    const share = outgunned ? 0.2 : this.growthShare(step);
+    if (boom || this.growthSpent <= share * (this.growthSpent + this.armySpent)) {
+      // What cannot be paid or built yet is saved for: the army may only have what is left over. But a few good men cost next to nothing
+      while (army.length > 0 && army[0].cost <= CHEAP && (!boom || this.roster.worth(this.roster.fighters) < FIRST_GUARD * step / MINUTE)) { const men = army.shift()!; if (this.buyForArmy(men, budget)) budget -= men.cost; }
+      budget -= saving;
+      if (growth && this.buy(growth, budget)) this.growthSpent += growth.cost;
+      if (growth) budget -= growth.cost;
+      for (const purchase of army) { this.buyForArmy(purchase, budget); budget -= purchase.cost; }
+    } else {
+      for (const purchase of army) { this.buyForArmy(purchase, budget); budget -= purchase.cost; }
+      if (growth && this.buy(growth, budget)) this.growthSpent += growth.cost;
+    }
+  }
+
+  private buyForArmy(purchase: Purchase, budget: number): boolean {
+    const step = this.ctx.game.getTickCount();
+    if (step < this.nextUnitAt || !this.buy(purchase, budget)) return false;
+    this.nextUnitAt = step + this.skill.trainEvery;
+    this.armySpent += purchase.cost;
+    return true;
+  }
+
+  /** Worth of the enemy fighters it saw lately. */
+  private enemyArmy(step: number): number {
+    let worth = 0;
+    for (const known of this.sight.enemies.values()) if (known.kind.unit && known.kind.armed && step - known.step < 2.5 * MINUTE) worth += known.kind.cost;
+    return worth;
+  }
+
+  private money(): number {
+    const purse = this.roster.fighters.length < 6 ? 0 : this.skill.purse; // what it left lying is for bad days
+    return this.ctx.harvestSystem.getSolaris(this.player) - this.ctx.productionSystem.getOwed(this.player) - purse;
+  }
+
+  private growthShare(step: number): number {
+    const minute = step / MINUTE;
+    return Math.max(0.2, this.skill.growth - Math.max(0, minute - 10) * 0.03);
+  }
+
+  private buy(purchase: Purchase, budget: number): boolean {
+    if (purchase.cost > budget) return false;
+    const { productionSystem } = this.ctx;
+    if (purchase.sort === 'upgrade') return productionSystem.startUpgrade(this.player, purchase.name);
+    return productionSystem.startProduction(this.player, purchase.name, purchase.sort === 'building');
+  }
+
+  // --- What to buy ---
+
+  /** What comes before everything else: power, a harvester, a refinery, a yard. */
+  private mustHave(): Purchase | null {
+    const { house, roster } = this;
+    if (!roster.has(`${house}ConYard`)) {
+      if (roster.has(`${house}Refinery`) && roster.harvesters.length === 0) return this.unit('Harvester');
+      return roster.has('MCV') ? null : this.unit('MCV');
+    }
+    if (this.isBuildingBusy()) return roster.harvesters.length === 0 ? this.unit('Harvester') : null;
+    const power = this.ctx.productionSystem.getPowerInfo(this.player);
+    // A yard that has just unpacked needs no power itself, but nothing else can be built without a windtrap
+    if (power.produced < power.consumed || !roster.has(`${house}SmWindtrap`)) return this.building(`${house}SmWindtrap`);
+    const refinery = roster.has(`${house}Refinery`) ? null : this.building(`${house}Refinery`);
+    const harvester = roster.harvesters.length > 0 ? null : this.unit('Harvester');
+    if (refinery ?? harvester) return refinery ?? harvester;
+    for (const type of ['Barracks', 'Factory']) if (!roster.has(house + type)) return this.building(house + type);
+    return null;
+  }
+
+  /**
+   * The next step of the opening, and after it of the common list, that is not done yet. While the yard is busy the next
+   * building has to wait; `saving` is what must be put aside now to pay for it then, and only what is over buys an upgrade.
+   */
+  private nextGrowth(step: number, firstPads: number): { purchase: Purchase | null; saving: number } {
+    const busy = this.isBuildingBusy();
+    let saving = 0;
+    // Who has more money than his doors can turn into an army needs more doors: a second and a third work at full speed
+    const doors: Step[] = this.skill.shrewd && this.money() > MORE_DOORS && firstPads === 0 ? ['Factory', 'Barracks', 'Factory', 'Barracks'] : [];
+    for (const plan of [spiceFirst(firstPads), doors, [...this.opening.steps, ...LATER]]) {
+      const wanted = new Map<Step, number>();
+      for (const next of plan) {
+        const n = (wanted.get(next) ?? 0) + 1;
+        wanted.set(next, n);
+        if (this.isDone(next, n)) continue;
+        const purchase = this.purchaseFor(next, step);
+        if (!purchase) continue;
+        if (purchase.sort !== 'building' || !busy) return { purchase, saving };
+        if (saving === 0) saving = Math.max(0, purchase.cost - this.incomeUntilYardIsFree()) || 1;
+      }
+    }
+    return { purchase: null, saving };
+  }
+
+  private incomeUntilYardIsFree(): number {
+    const [item] = this.ctx.productionSystem.getQueue(this.player, true);
+    const left = (1 - item.progress) * (this.ctx.gameRules.buildings.get(item.typeName)?.buildTime ?? 0);
+    return left / MINUTE * this.roster.harvesters.length * HARVESTER_INCOME;
+  }
+
+  /** Is the n-th wish for this step fulfilled, or not worth fulfilling? */
+  private isDone(next: Step, n: number): boolean {
+    const { house, roster, skill } = this, refineries = roster.has(`${house}Refinery`);
+    if (next === 'RefineryDock') return roster.has(`${house}RefineryDock`) >= Math.min(n, 2 * refineries, skill.pads);
+    if (next === 'Refinery') return refineries >= Math.min(1 + n, skill.refineries);
+    if (next === 'turret') return this.turrets() >= Math.min(n + Math.floor(this.hits.length / 4), skill.turrets);
+    if (next.startsWith('upgrade ')) {
+      const name = this.nameOf(next.slice(8) as Step);
+      return !roster.has(name) || !this.ctx.gameRules.buildings.get(name)?.upgradable || this.ctx.productionSystem.isUpgraded(this.player, name)
+        || this.ctx.productionSystem.getUpgradeProgress(this.player, name) !== null;
+    }
+    if (next === 'MCV') {
+      return this.roster.has(`${house}ConYard`) + roster.has('MCV') + this.queued('MCV') >= Math.min(1 + n, skill.bases) || !this.settlers.place;
+    }
+    const name = this.nameOf(next);
+    // A second barracks or factory works faster; of the others one is enough
+    return !name || roster.has(name) >= (next === 'Barracks' || next === 'Factory' ? 1 + n : next === 'SmWindtrap' ? n : 1);
+  }
+
+  private isLarge(): boolean {
+    return this.roster.buildings.filter(({ kind: { building } }) => !building!.wall && !building!.dockable && building!.powerGenerated === 0).length >= this.skill.maxBuildings;
+  }
+
+  private nameOf(next: Step): string {
+    return next === 'sub' ? SUB_BUILDING[this.subhouse] ?? '' : this.house + next;
+  }
+
+  private purchaseFor(next: Step, step: number): Purchase | null {
+    if (next.startsWith('upgrade ')) return this.upgrade(this.nameOf(next.slice(8) as Step));
+    if (next !== 'RefineryDock' && next !== 'SmWindtrap' && this.isLarge()) return null;
+    if (next === 'MCV') return this.unit('MCV');
+    const names = next === 'turret' ? TURRETS[this.house] ?? [] : [this.nameOf(next)];
+    for (const name of names) {
+      if ((this.noRoom.get(name) ?? 0) > step) continue;
+      const purchase = this.building(name);
+      if (purchase) return purchase;
+    }
+    return null;
+  }
+
+  private building(name: string): Purchase | null {
+    const { gameRules, productionSystem } = this.ctx, def = gameRules.buildings.get(name);
+    if (!def || !this.isOpen(name, true)) return null;
+    const power = productionSystem.getPowerInfo(this.player);
+    if (def.powerUsed > 0 && power.produced < power.consumed + def.powerUsed) return this.building(`${this.house}SmWindtrap`);
+    return { sort: 'building', name, cost: productionSystem.getAdjustedCost(this.player, name, true) };
+  }
+
+  private unit(name: string): Purchase | null {
+    if (!this.isOpen(name, false)) return null;
+    return { sort: 'unit', name, cost: this.ctx.productionSystem.getAdjustedCost(this.player, name, false) };
+  }
+
+  private upgrade(name: string): Purchase | null {
+    const def = this.ctx.gameRules.buildings.get(name);
+    if (!def?.upgradable || !this.roster.has(name)) return null;
+    if (def.upgradeTechLevel > this.ctx.productionSystem.getPlayerTechLevel(this.player)) return null;
+    return { sort: 'upgrade', name, cost: this.ctx.productionSystem.getUpgradeCost(name) };
+  }
+
+  /** Could it be bought if money were no question? */
+  private isOpen(name: string, building: boolean): boolean {
+    return this.ctx.productionSystem.canBuild(this.player, name, building);
+  }
+
+  private isBuildingBusy(): boolean {
+    return this.ctx.productionSystem.getQueue(this.player, true).length > 0;
+  }
+
+  private queued(name: string): number {
+    return this.ctx.productionSystem.getQueue(this.player, false).filter(item => item.typeName === name).length;
+  }
+
+  private turrets(): number {
+    return this.roster.buildings.filter(b => b.kind.armed).length;
+  }
+
+  // --- The army ---
+
+  private nextUnits(step: number): Purchase[] {
+    const { roster, skill, ctx } = this, list: Purchase[] = [];
+    const scouts = `${this.house}Scout`, lookouts = skill.scouts + (skill.spotters ? skill.fronts : 0);
+    if (step > this.scoutsAgain && roster.has(scouts) + this.queued(scouts) < lookouts && this.isOpen(scouts, false)) {
+      this.scoutsAgain = step + 20 * 25;
+      list.push(this.unit(scouts)!);
+    }
+    if (roster.fighters.length >= skill.maxUnits) return list;
+    // Both queues at once, and the one with the better unit first: nobody saves for a tank while better men could be had
+    const enemy = this.enemyMix(step), picks: { kind: Kind; value: number }[] = [];
+    for (const sort of ['vehicle', 'infantry'] as const) {
+      // Three barracks have a man ready sooner than it looks again
+      const doors = Math.min(3, roster.has(this.house + (sort === 'infantry' ? 'Barracks' : 'Factory')));
+      if (ctx.productionSystem.getQueue(this.player, false, sort).length >= skill.queue * doors + (sort === 'infantry' && skill.shrewd ? 1 : 0)) continue;
+      const pick = this.bestUnit(this.catalogue.filter(k => k.infantry === (sort === 'infantry')), enemy);
+      if (pick) picks.push(pick);
+    }
+    picks.sort((a, b) => b.value - a.value);
+    for (const { kind } of picks) list.push({ sort: 'unit', name: kind.name, cost: ctx.productionSystem.getAdjustedCost(this.player, kind.name, false) });
+    const wish = this.specials.wishes(step).find(name => !this.queued(name) && this.isOpen(name, false));
+    if (wish) list.push(this.unit(wish)!);
+    return list;
+  }
+
+  /** Worth of what it knows of the enemy by armour, mixed with what one has to expect. */
+  private enemyMix(step: number): EnemyMix {
+    const types = this.ctx.gameRules.armourTypes;
+    const armour = new Float32Array(types.length), hits = new Float32Array(types.length).fill(100);
+    let air = 0;
+    types.forEach((type, i) => { armour[i] = EXPECTED[type] ?? 0; });
+    if (this.skill.counters) {
+      for (const known of this.sight.enemies.values()) {
+        if (known.kind.unit && step - known.step > 3 * MINUTE) continue;
+        // What does not fight back does not decide what to buy: harvesters and carryalls are everywhere
+        const worth = known.kind.armed ? known.kind.cost : 100;
+        armour[known.kind.armour] += worth;
+        if (known.kind.flies && known.kind.armed) air += worth;
+        if (known.kind.armed) for (let i = 0; i < hits.length; i++) hits[i] += known.kind.ground[i] * known.kind.cost / 500;
+      }
+    }
+    return { armour, hits, air };
+  }
+
+  /** What a unit does to this enemy for its price, whichever queue it comes from. */
+  private valueOf(kind: Kind, enemy: EnemyMix, wealth: number): number {
+    const total = enemy.armour.reduce((a, b) => a + b, 0), usual = enemy.hits.reduce((a, b) => a + b, 0) / enemy.hits.length;
+    let damage = 0;
+    for (let i = 0; i < kind.ground.length; i++) damage += kind.ground[i] * enemy.armour[i] / total;
+    const health = kind.health * usual / Math.max(1, enemy.hits[kind.armour]);
+    return Math.sqrt(damage * health * kind.edge) / kind.cost ** (PRICE_COUNTS * (1 - 0.75 * wealth));
+  }
+
+  private bestUnit(kinds: Kind[], enemy: EnemyMix): { kind: Kind; value: number } | null {
+    const army = Math.max(1, this.roster.worth(this.roster.fighters));
+    // The more money, the less the price counts and the more what one unit and one place in the queue can do
+    const wealth = Math.max(0, Math.min(1, (this.money() - 1500) / 6000));
+    const open = this.catalogue.filter(kind => this.isOpen(kind.name, false));
+    // Who has to count his money does not fill a queue only because it is free: what does less than half of the best waits
+    const least = wealth > 0.3 ? 0 : Math.max(...open.map(kind => this.valueOf(kind, enemy, wealth))) * DECENT;
+    let best: { kind: Kind; value: number } | null = null, bestScore = 0;
+    for (const kind of kinds) {
+      if (!open.includes(kind)) continue;
+      const value = this.valueOf(kind, enemy, wealth), taste = this.taste(kind);
+      if (value * Math.max(1, taste) < least) continue;
+      const share = this.roster.has(kind.name) * kind.cost / army;
+      let score = value * taste / (1 + 2.5 * share) * simRng.float(0.6, 1.4);
+      if (enemy.air > 0 && kind.hitsAir) score *= 1 + Math.min(1.5, enemy.air / 1500);
+      if (score > bestScore) { best = { kind, value: value * taste }; bestScore = score; }
+    }
+    return best;
+  }
+
+  private taste(kind: Kind): number {
+    const { infantry, light, tank } = this.opening.taste;
+    return kind.infantry ? infantry : kind.speed >= 12 && kind.cost < 600 ? light : tank;
+  }
+
+  // --- The Guild's ship ---
+
+  /** With money to spare, and while a ship is being loaded, it takes the best of what the Guild sells at a fair price. */
+  private buyByShip(step: number): void {
+    const { productionSystem } = this.ctx, offers = productionSystem.getStarportOffers('', this.player);
+    if (offers.length === 0 || step < this.nextUnitAt || this.roster.fighters.length >= this.skill.maxUnits) return;
+    const enemy = this.enemyMix(step);
+    const wares = offers.filter(offer => offer.stock > 0 && offer.price <= this.book.named(offer.name).cost * FAIR)
+      .map(offer => ({ ...offer, kind: this.catalogue.find(kind => kind.name === offer.name) }))
+      .filter((ware): ware is typeof ware & { kind: Kind } => ware.kind !== undefined)
+      .sort((a, b) => this.valueOf(b.kind, enemy, 1) / b.price * b.kind.cost - this.valueOf(a.kind, enemy, 1) / a.price * a.kind.cost);
+    let left = SHIP;
+    for (const ware of wares.slice(0, 3)) {
+      for (let i = 0; i < ware.stock && left > 0 && this.money() > ware.price + SPARE; i++) {
+        if (!productionSystem.buyFromStarport(this.player, ware.name)) break;
+        this.armySpent += ware.price;
+        this.nextUnitAt = Math.max(step, this.nextUnitAt) + this.skill.trainEvery;
+        left--;
+      }
+    }
+    if (left < SHIP) this.nextShip = step + 30 * 25;
+  }
+
+  // --- Where to build ---
+
+  /** Where a finished building goes; null when there is no room. */
+  placeFor(def: BuildingDef, home: Point, front: Point): Point | null {
+    const step = this.ctx.game.getTickCount();
+    const dir = Math.hypot(front.x - home.x, front.z - home.z) || 1;
+    const ahead = (d: number): Point => ({ x: home.x + (front.x - home.x) / dir * d, z: home.z + (front.z - home.z) / dir * d });
+    const bases = this.roster.buildings.filter(b => b.kind.name.endsWith('ConYard'));
+    let base = home, wish: Point = { x: home.x + simRng.float(-16, 16), z: home.z + simRng.float(-16, 16) };
+    if (def.refinery) {
+      const best = spiceNear(this.ctx, this.player, bases.length > 0 ? bases : [home], this.roster.buildings.filter(b => b.kind.building!.refinery));
+      if (best) { wish = best.spice; base = best.base; }
+    } else if (def.turretAttach) {
+      const hit = this.hits.length > 0 && simRng.random() < 0.6 ? this.hits[Math.floor(simRng.random() * this.hits.length)] : null;
+      const side = simRng.float(-24, 24), at = ahead(30);
+      if (hit) base = this.roster.buildings.reduce((a, b) => Math.hypot(a.x - hit.x, a.z - hit.z) < Math.hypot(b.x - hit.x, b.z - hit.z) ? a : b);
+      wish = hit ?? { x: at.x - (front.z - home.z) / dir * side, z: at.z + (front.x - home.x) / dir * side };
+    } else if (def.powerGenerated > 0) {
+      wish = ahead(-24);
+    } else if (def.canBePrimary) {
+      wish = ahead(12);
+    }
+    if (def.dockable) return this.ctx.buildingGrid.findSite(def, home.x, home.z, this.player);
+    // The rock at home fills up: then the other bases have room, the nearest first
+    const others = this.roster.buildings.filter(b => (b.kind.name.endsWith('ConYard') || b.kind.building!.refinery) && Math.hypot(b.x - base.x, b.z - base.z) > 30)
+      .sort((a, b) => Math.hypot(a.x - home.x, a.z - home.z) - Math.hypot(b.x - home.x, b.z - home.z));
+    let site = siteFor(this.ctx, def, wish, base, this.player);
+    for (const other of others) site ??= siteFor(this.ctx, def, other, other, this.player);
+    if (!site) this.noRoom.set(def.name, step + 2 * MINUTE);
+    return site;
+  }
+
+  // --- Repairs ---
+
+  /** The hurt buildings, the dear ones first. */
+  private mend(): void {
+    const { repairingBuildings } = this.ctx;
+    let hands = this.skill.repairs - this.roster.buildings.filter(b => repairingBuildings.has(b.eid)).length;
+    if (hands <= 0 || this.money() < 300) return;
+    const hurt = this.roster.buildings
+      .filter(b => Health.current[b.eid] < Health.max[b.eid] * 0.8 && !repairingBuildings.has(b.eid))
+      .sort((a, b) => b.kind.cost - a.kind.cost);
+    for (const { eid } of hurt) if (hands-- > 0) startRepair(this.ctx, eid);
+  }
+}

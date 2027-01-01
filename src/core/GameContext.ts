@@ -1,207 +1,129 @@
-import * as THREE from 'three';
 import type { Game } from './Game';
+import type { BattleSetup } from './Session';
+import type { DeferredAction, DeferredWork } from './Deferred';
+import type { TypeRegistry } from './TypeRegistry';
+import type { SimulationHashTracker } from './SimulationHash';
+import type { Orders } from './Orders';
+import type { World } from './ECS';
+import type { GameRules } from '../config/RulesParser';
+import type { ArtEntry } from '../config/ArtIniParser';
+import type { MapMetadata } from '../config/MapLoader';
+import type { HouseChoice, OpponentConfig } from '../ui/HouseSelect';
 import type { SceneManager } from '../rendering/SceneManager';
 import type { TerrainRenderer } from '../rendering/TerrainRenderer';
-import type { InputManager } from '../input/InputManager';
-import type { ModelManager } from '../rendering/ModelManager';
-import type { UnitRenderer } from '../rendering/UnitRenderer';
-import type { SelectionManager } from '../input/SelectionManager';
-import type { CommandManager } from '../input/CommandManager';
+import type { View } from '../rendering/createView';
+import type { Controls } from '../ui/createControls';
+import type { AudioManager } from '../audio/AudioManager';
+import type { Commands } from '../simulation/Commands';
 import type { MovementSystem } from '../simulation/MovementSystem';
-import type { PathfindingSystem } from '../simulation/PathfindingSystem';
-import type { AsyncPathfinder } from '../simulation/AsyncPathfinder';
+import type { BuildingGrid } from '../simulation/BuildingGrid';
 import type { CombatSystem } from '../simulation/CombatSystem';
 import type { HarvestSystem } from '../simulation/HarvestSystem';
 import type { ProductionSystem } from '../simulation/ProductionSystem';
-import type { MinimapRenderer } from '../rendering/MinimapRenderer';
-import type { FogOfWar } from '../rendering/FogOfWar';
-import type { EffectsManager } from '../rendering/EffectsManager';
-import type { DamageNumbers } from '../rendering/DamageNumbers';
-import type { SandwormSystem, SandwormSaveState } from '../simulation/SandwormSystem';
-import type { AbilitySystem } from '../simulation/AbilitySystem';
+import type { SandwormSystem } from '../simulation/SandwormSystem';
+import type { Specials } from '../simulation/abilities/Specials';
 import type { SuperweaponSystem } from '../simulation/SuperweaponSystem';
-import type { WallSystem } from '../simulation/WallSystem';
-import type { AIPlayer } from '../ai/AIPlayer';
-import type { AudioManager } from '../audio/AudioManager';
-import type { BuildingPlacement } from '../input/BuildingPlacement';
-import type { VictorySystem, GameStats } from '../ui/VictoryScreen';
-import type { SelectionPanel } from '../ui/SelectionPanel';
-import type { Sidebar } from '../ui/Sidebar';
-import type { IconRenderer } from '../rendering/IconRenderer';
-import type { PIPRenderer } from '../rendering/PIPRenderer';
-import type { GameRules } from '../config/RulesParser';
-import type { ArtEntry } from '../config/ArtIniParser';
-import type { HouseChoice, OpponentConfig } from '../ui/HouseSelect';
-import type { MissionConfigData } from '../campaign/MissionConfig';
-import type { MissionRuntimeSettings } from '../campaign/MissionRuntime';
-import type { TypeRegistry } from './TypeRegistry';
-import type { SimulationHashTracker } from './SimulationHash';
-import type { ReplayRecorder, ReplayPlayer } from './ReplaySystem';
-import type { MissionScriptRunnerInterface } from '../campaign/scripting/MissionScriptTypes';
-import type { MapMetadata } from '../config/MapLoader';
+import type { Sandstorm } from '../simulation/Sandstorm';
 import type { DeliverySystem } from '../simulation/DeliverySystem';
-import type { FormationSystem } from '../simulation/FormationSystem';
-import type { BuildingDestructionSystem } from '../simulation/BuildingDestructionSystem';
-
-// Save/Load types
-export interface SavedEntity {
-  x: number; z: number; y: number; rotY: number;
-  hp: number; maxHp: number; owner: number;
-  unitTypeId?: number; buildingTypeId?: number;
-  harvester?: { spice: number; maxCap: number; state: number; refEid: number };
-  moveTarget?: { x: number; z: number; active: number };
-  speed?: { max: number; turn: number; accel?: number; cur?: number };
-  vet?: { xp: number; rank: number };
-  ammo?: number;
-  passengerTypeIds?: number[];
-  stance?: number;
-  guardPos?: { x: number; z: number };
-  attackMoveDest?: { x: number; z: number };
-  shield?: { current: number; max: number };
-}
-
-export interface SaveData {
-  version: number;
-  tick: number;
-  housePrefix: string;
-  enemyPrefix: string;
-  houseName: string;
-  enemyName: string;
-  gameMode?: string;
-  difficulty?: string;
-  mapChoice?: any;
-  skirmishOptions?: any;
-  opponents?: OpponentConfig[];
-  campaignTerritoryId?: number;
-  subhouse?: any;
-  mapId?: string;
-  missionConfig?: MissionConfigData;
-  solaris: number[];
-  entities: SavedEntity[];
-  spice: number[][];
-  production?: any;
-  fogExplored?: number[];
-  superweaponCharge?: Array<{ playerId: number; palaceType: string; charge: number }>;
-  victoryTick?: number;
-  controlGroups?: Record<number, number[]>;
-  groundSplats?: Array<{ x: number; z: number; ticksLeft: number; ownerPlayerId: number; type: string }>;
-  abilityState?: {
-    deviated?: Array<{ eid: number; originalOwner: number; revertTick: number }>;
-    leech?: Array<{ leechEid: number; targetEid: number }>;
-    kobraDeployed?: number[];
-    kobraBaseRange?: Array<{ eid: number; range: number }>;
-  };
-  rngState?: [number, number, number, number];
-  stormWaitTimer?: number;
-  crates?: Array<{ id: number; x: number; z: number; type: string }>;
-  nextCrateId?: number;
-  sandworm?: SandwormSaveState;
-  scriptState?: import('../campaign/scripting/MissionScriptTypes').MissionScriptState;
-  scriptId?: string;
-}
+import type { Crates } from '../simulation/Crates';
+import type { Diplomacy } from '../simulation/Diplomacy';
+import type { AIPlayer } from '../ai/AIPlayer';
+import type { VictorySystem, GameStats } from '../simulation/Victory';
+import type { CampaignMission } from '../campaign/CampaignMission';
+import type { SideOrders } from '../campaign/scripting/SideOrders';
+import type { TokInterpreter } from '../campaign/scripting/tok/TokInterpreter';
 
 export interface GroundSplat {
   x: number; z: number;
   ticksLeft: number;
   ownerPlayerId: number;
-  type: 'inkvine' | 'fallout';
+  type: 'inkvine' | 'burning' | 'fallout';
 }
 
 /**
- * GameContext holds all instantiated systems and shared mutable state.
- * Passed to each extracted module's setup function.
+ * What decides a battle: its data, its systems and what they share. All of it runs without a picture (tools/battle,
+ * tools/missions), and a save writes all of it down: a new field has to say in core/save/GameState.ts what it is.
  */
-export interface GameContext {
-  // Core
+export interface Rules {
   game: Game;
   gameRules: GameRules;
   artMap: Map<string, ArtEntry>;
   typeRegistry: TypeRegistry;
+  /** How this battle was started; a save keeps it. */
+  setup: BattleSetup;
   house: HouseChoice;
+  /** The computer's houses, players 1 and up */
   opponents: OpponentConfig[];
+  /** The person and the computer's houses. Mission scripts make further sides, see Diplomacy. */
   totalPlayers: number;
-  activeMissionConfig: MissionConfigData | null;
-  activeMapId: string | null;
+  activeMapId: string;
   mapMetadata: MapMetadata | null;
-  missionRuntime: MissionRuntimeSettings | null;
 
-  // Systems
-  scene: SceneManager;
-  terrain: TerrainRenderer;
-  input: InputManager;
-  modelManager: ModelManager;
-  unitRenderer: UnitRenderer;
-  selectionManager: SelectionManager;
-  commandManager: CommandManager;
-  pathfinder: PathfindingSystem;
-  asyncPathfinder: AsyncPathfinder;
+  /** Everything a person orders goes through here. */
+  orders: Orders;
+  commands: Commands;
+  buildingGrid: BuildingGrid;
   movement: MovementSystem;
   combatSystem: CombatSystem;
   harvestSystem: HarvestSystem;
   productionSystem: ProductionSystem;
-  minimapRenderer: MinimapRenderer;
-  fogOfWar: FogOfWar;
-  effectsManager: EffectsManager;
-  damageNumbers: DamageNumbers;
   sandwormSystem: SandwormSystem;
-  abilitySystem: AbilitySystem;
+  specials: Specials;
   superweaponSystem: SuperweaponSystem;
-  wallSystem: WallSystem;
-  audioManager: AudioManager;
-  buildingPlacement: BuildingPlacement;
+  deliverySystem: DeliverySystem;
+  sandstorm: Sandstorm;
+  crates: Crates;
+  diplomacy: Diplomacy;
+  aiPlayers: AIPlayer[];
   victorySystem: VictorySystem;
   gameStats: GameStats;
-  selectionPanel: SelectionPanel;
-  sidebar: Sidebar;
-  iconRenderer: IconRenderer;
-  pipRenderer: PIPRenderer;
-  aiPlayers: AIPlayer[];
-  agentAI: AIPlayer | null; // Agent mode: AIPlayer controlling player 0
-  deliverySystem: DeliverySystem;
-  formationSystem: FormationSystem;
-  buildingDestructionSystem: BuildingDestructionSystem;
 
-  // Mission scripting
-  missionScriptRunner: MissionScriptRunnerInterface | null;
+  // Campaign
+  mission: CampaignMission | null;
+  missionScriptRunner: TokInterpreter | null;
+  /** Orders that mission scripts give to whole sides */
+  sideOrders: SideOrders;
+  /** Places in world units that the map offers for bases, in the order of its players */
+  startPositions: { x: number; z: number }[];
+  /** Numbers of the colours that scripts give their sides */
+  sideColours: Map<number, number>;
+  /** A mission shows something: units and shots stand still, everything else goes on. */
+  frozen: boolean;
+  /** A script gives radar without an outpost. */
+  radarGiven: boolean;
 
-  // Shared mutable state
   aircraftAmmo: Map<number, number>;
   rearmingAircraft: Set<number>;
-  descendingUnits: Map<number, { startTick: number; duration: number }>;
-  dyingTilts: Map<number, { obj: THREE.Object3D; tiltDir: number; startTick: number; startY: number; isBuilding?: boolean; deathType?: import('./EventBus').DeathType }>;
+  descendingUnits: Map<number, { startTick: number; duration: number; from?: number }>;
+  /** Dead, but still lying there. */
   processedDeaths: Set<number>;
-  deferredActions: Array<{ tick: number; action: () => void }>;
+  deferredActions: DeferredAction[];
   repairingBuildings: Set<number>;
+  /** For each person the buildings that are paid and finished and wait for their place */
+  finishedBuildings: string[][];
+  /** Buildings that still rise, and the step in which they are finished */
+  rising: Map<number, number>;
   groundSplats: GroundSplat[];
-  bloomMarkers: Map<string, { mesh: THREE.Mesh; ticks: number }>;
-  activeCrates: Map<number, { x: number; z: number; type: string }>;
-  nextCrateId: number;
-  stormWaitTimer: number;
-  activeStormListener: ((data: { tick: number }) => void) | null;
+  /** Turrets that can hide in the ground; true for those that are up. */
+  popupTurrets: Map<number, boolean>;
 
-  // Entity factory functions (set after EntityFactory is created)
-  spawnUnit: (world: any, typeName: string, owner: number, x: number, z: number) => number;
-  spawnBuilding: (world: any, typeName: string, owner: number, x: number, z: number) => number;
+  spawnUnit: (world: World, typeName: string, owner: number, x: number, z: number) => number;
+  /** `turns`: quarter turns against the clock, as some battlefields of the campaign have them */
+  spawnBuilding: (world: World, typeName: string, owner: number, x: number, z: number, turns?: number) => number;
   sellBuilding: (eid: number) => void;
-  repairBuilding: (eid: number) => void;
-  tickRepairs: () => void;
-  findRefinery: (world: any, owner: number, nearX?: number, nearZ?: number) => number | null;
-  findNearestLandingPad: (world: any, owner: number, fromX: number, fromZ: number) => { eid: number; x: number; z: number } | null;
-  deferAction: (delayTicks: number, action: () => void) => void;
+  deferAction: (delayTicks: number, work: DeferredWork) => void;
 
-  // Save/Load
-  buildSaveData: () => SaveData;
-  saveGame: () => void;
-
-  // Determinism & Replay
   hashTracker: SimulationHashTracker;
-  replayRecorder: ReplayRecorder;
-  replayPlayer: ReplayPlayer;
-
-  // UI callbacks
-  pushGameEvent: (x: number, z: number, type: string) => void;
-  updateSpeedIndicator: (speed: number) => void;
-
-  // Constants
-  MAX_AMMO: number;
+  /** Step and check number of every second since the game began */
+  checks: [step: number, hash: number][];
 }
+
+/** The ground is rules and picture at once: both ask it for heights, rock, sand and spice. */
+export interface Ground {
+  scene: SceneManager;
+  terrain: TerrainRenderer;
+  audioManager: AudioManager;
+}
+
+/** A battle with its picture and its controls. */
+export type GameContext = Rules & Ground & View & Controls;

@@ -1,237 +1,234 @@
-// File: HKP2M16IX.tok
-// Size: 3326 bytes, segments: 357, vars: 48
-
-int (v0)
-int (v1)
-int (v2)
-int (v3)
-int (v4)
-int (v5)
-pos (v6)
-pos (v7)
-obj (v8)
-obj (v9)
-obj (v10)
-int (v11)
-int (v12)
-int (v13)
-int (v14)
-int (v15)
-int (v16)
-int (v17)
-int (v18)
-int (v19)
-obj (v20)
-int (v21)
-int (v22)
-int (v23)
-obj (v24)
-int (v25)
-int (v26)
-obj (v27)
-int (v28)
-int (v29)
-int (v30)
-if (ModelTick () == 0)
-  int_14 = CreateSide ()
-  int_0 = CreateSide ()
-  int_25 = CreateSide ()
-  pos_6 = GetUnusedBasePoint ()
-  obj_24 = NewObject (int_0, "IXResCentre", pos_6)
-  NewObject (int_0, "ORMortar", pos_6)
-  NewObject (int_0, "ORMortar", pos_6)
-  NewObject (int_0, "ORMortar", pos_6)
-  NewObject (int_0, "ORMortar", pos_6)
-  NewObject (int_0, "ORMortar", pos_6)
-  NewObject (int_0, "OREngineer", pos_6)
-  NewObject (int_0, "OREngineer", pos_6)
-  NewObject (int_0, "OREngineer", pos_6)
-  NewObject (int_0, "ATPalace", pos_6)
-  SideAIControl (int_0)
-  SideFriendTo (int_0, GetPlayerSide ())
-  SideFriendTo (GetPlayerSide (), int_0)
-  Message (36)
-endif;
-if (ModelTick () == 20)
-  pos_7 = GetEntrancePoint (GetPlayerSide ())
-  obj_8 = NewObject (GetPlayerSide (), "ATSonicTank", pos_7)
-  ObjectToolTip (obj_8, 61)
-  FreezeGame ()
-  DisableUI ()
-  CameraStore ()
-  CameraPanToPoint (pos_6, 100)
-  RadarAlert (pos_7)
-endif;
-if (ModelTick () == 120)
-  CameraStartRotate (2, 1)
-  int_22 = PIPRelease ()
-endif;
-if (ModelTick () == int_22 + 180)
-  CameraStopRotate ()
-  CameraRestore (100)
-endif;
-if (ModelTick () == int_22 + 280)
-  UnFreezeGame ()
-  EnableUI ()
-endif;
-if ((ObjectNearToSide (obj_8, int_0) == TRUE) && (int_2 == FALSE))
-  Message (37)
-  int_2 = TRUE
-  ObjectChangeSide (obj_8, int_0)
-  obj_9 = NewObject (GetPlayerSide (), "ATSonicTank", pos_7)
-  ObjectToolTip (obj_9, 61)
-  RadarAlert (pos_7)
-endif;
-if ((ObjectNearToSide (obj_9, int_0) == TRUE) && (int_3 == FALSE))
-  Message (38)
-  int_3 = TRUE
-  ObjectChangeSide (obj_9, int_0)
-  obj_10 = NewObject (GetPlayerSide (), "ATSonicTank", pos_7)
-  ObjectToolTip (obj_10, 61)
-  int_12 = PIPRelease () + 600
-  RadarAlert (pos_7)
-endif;
-if ((ObjectNearToSide (obj_10, int_0) == TRUE) && (int_4 == FALSE) && (int_11 == TRUE))
-  int_4 = TRUE
-  ObjectChangeSide (obj_10, int_0)
-endif;
-if ((int_2 == TRUE) && (int_3 == TRUE) && (int_4 == TRUE))
-  if (int_5 == FALSE)
-    MissionOutcome (TRUE)
-    int_5 = TRUE
-    Message (39)
-    AddSideCash (int_0, 8000)
-    BuildObject (int_0, "OREngineer")
-    int_28 = PIPRelease ()
-  endif;
-endif;
-if ((ModelTick () == int_28 + 400) && (int_5 == TRUE))
-  Message (17)
-endif;
-if (((EventObjectDestroyed (obj_8) == TRUE) && (int_2 == FALSE)) || ((EventObjectDestroyed (obj_9) == TRUE) && int_3 == FALSE))
-  Message (40)
-  int_30 = PIPRelease ()
-  int_29 = TRUE
-endif;
-if ((ModelTick () == int_30 + 400) && (int_29 == TRUE))
-  Message (13)
-endif;
-if ((int_3 == TRUE) && (ModelTick () == int_12))
-  Message (41)
-  int_13 = PIPRelease () + 4000
-endif;
-if ((int_3 == TRUE) && (ModelTick () == int_12 + 600))
-  Message (42)
-endif;
-if (int_23 == FALSE)
-  if ((ObjectNearToSide (obj_10, int_0) == TRUE) && (int_11 == FALSE))
-    RadarAlert (GetObjectPosition (obj_10))
-    ObjectDetonate (obj_10, "ORADVCarryall")
-    Message (43)
-    int_23 = TRUE
-    if (SideUnitCount (int_14) > 0)
-      SideAIExitMap (int_14)
-    endif;
-  endif;
-endif;
-if ((ModelTick () == int_13) && (int_3 == TRUE) && (int_17 == FALSE))
-  if (int_23 == FALSE)
-    NewObject (int_14, "ORSaboteur", GetNeutralEntrancePoint ())
-    NewObject (int_14, "ORSaboteur", GetNeutralEntrancePoint ())
-    NewObject (int_14, "ORSaboteur", GetNeutralEntrancePoint ())
-    NewObject (int_14, "ORSaboteur", GetNeutralEntrancePoint ())
-    NewObject (int_14, "ORSaboteur", GetNeutralEntrancePoint ())
-    NewObject (int_14, "ORSaboteur", GetNeutralEntrancePoint ())
-    NewObject (int_14, "ORSaboteur", GetNeutralEntrancePoint ())
-    NewObject (int_14, "ORSaboteur", GetNeutralEntrancePoint ())
-    obj_27 = NewObject (int_14, "ORSaboteur", GetNeutralEntrancePoint ())
-    NewObject (int_14, "ORSaboteur", GetNeutralEntrancePoint ())
-    NewObject (int_14, "ORSaboteur", GetNeutralEntrancePoint ())
-    NewObject (int_14, "ORSaboteur", GetNeutralEntrancePoint ())
-    NewObject (int_14, "ORSaboteur", GetNeutralEntrancePoint ())
-    NewObject (int_14, "ORSaboteur", GetNeutralEntrancePoint ())
-    NewObject (int_14, "ORSaboteur", GetNeutralEntrancePoint ())
-    NewObject (int_14, "ORSaboteur", GetNeutralEntrancePoint ())
-    NewObject (int_14, "ORSaboteur", GetNeutralEntrancePoint ())
-    NewObject (int_14, "ORSaboteur", GetNeutralEntrancePoint ())
-    RadarAlert (GetNeutralEntrancePoint ())
-    Message (44)
-    SideEnemyTo (int_14, GetPlayerSide ())
-    SideEnemyTo (GetPlayerSide (), int_14)
-    SideEnemyTo (int_0, int_14)
-    SideEnemyTo (int_14, int_0)
-    SideAIAttackObject (int_14, obj_10)
-    int_17 = TRUE
-  endif;
-endif;
-if ((ModelTick () == int_13 + 25) && (int_17 == TRUE))
-  PIPCameraTrackObject (obj_27)
-endif;
-if ((ModelTick () == int_13 + 205) && (int_17 == TRUE))
-  PIPRelease ()
-endif;
-if ((int_17 == TRUE) && (SideUnitCount (int_14) > 0))
-  RemoveShroud (GetSidePosition (int_14), 20)
-endif;
-if ((EventSideAttacksSide (GetPlayerSide (), int_14) == TRUE) && (int_15 == FALSE))
-  int_15 = TRUE
-endif;
-if ((SideVisibleToSide (int_14, GetPlayerSide ()) == TRUE) && (int_16 == FALSE))
-  int_16 = TRUE
-  Message (45)
-endif;
-if ((ObjectNearToSide (obj_10, int_14) == TRUE) && (int_23 == FALSE))
-  ObjectDetonate (obj_10, "ORADVCarryall")
-  Message (46)
-  int_23 = TRUE
-  if (SideUnitCount (int_14) > 0)
-    SideAIExitMap (int_14)
-  endif;
-endif;
-if (EventObjectDestroyed (obj_10) == TRUE)
-  Message (47)
-  int_23 = TRUE
-  if (int_15 == TRUE)
-    SideAIAggressive (int_14)
-  else;
-    SideAIExitMap (int_14)
-  endif;
-endif;
-if ((SideUnitCount (int_14) == 0) && (int_17 == TRUE) && (int_18 == FALSE))
-  int_18 = TRUE
-  int_19 = PIPRelease () + 400
-endif;
-if ((ModelTick () == int_19) && (int_11 == FALSE) && (int_3 == TRUE) && (int_23 == FALSE))
-  int_11 = TRUE
-  Message (48)
-endif;
-if ((EventObjectConstructed (int_0, obj_20) == TRUE) && (int_21 < 8) && (int_5 == TRUE))
-  ObjectChangeSide (obj_20, GetPlayerSide ())
-  BuildObject (int_0, "OREngineer")
-  int_21 = int_21 + 1
-  Message (49)
-  RadarAlert (GetObjectPosition (obj_20))
-endif;
-if (EventObjectDestroyed (obj_24) == TRUE)
-  int_2 = FALSE
-  int_3 = FALSE
-  MissionOutcome (FALSE)
-  SideChangeSide (int_0, int_1)
-  Message (7)
-endif;
-if (ModelTick () == 6000)
-  RadarAlert (GetSidePosition (GetPlayerSide ()))
-  NewObject (int_25, "ORLaserTank", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_25, "ORLaserTank", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_25, "ORLaserTank", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_25, "ORLaserTank", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_25, "ORLaserTank", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_25, "ORLaserTank", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_25, "ORLaserTank", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_25, "ORLaserTank", GetEntrancePoint (GetPlayerSide ()))
-  SideAIMove (int_25, GetEntrancePoint (GetEnemySide ()))
-endif;
-if ((SideNearToPoint (int_25, GetEntrancePoint (GetEnemySide ())) == TRUE) && (int_26 == FALSE))
-  SideAIExitMap (int_25)
-  int_26 = TRUE
-endif;
+int(v0)
+int(v1)
+int(v2)
+int(v3)
+int(v4)
+int(v5)
+pos(v6)
+pos(v7)
+obj(v8)
+obj(v9)
+obj(v10)
+int(v11)
+int(v12)
+int(v13)
+int(v14)
+int(v15)
+int(v16)
+int(v17)
+int(v18)
+int(v19)
+obj(v20)
+int(v21)
+int(v22)
+int(v23)
+obj(v24)
+int(v25)
+int(v26)
+obj(v27)
+int(v28)
+int(v29)
+int(v30)
+if(ModelTick() == 0)
+  v14 = CreateSide()
+  v0 = CreateSide()
+  v25 = CreateSide()
+  v6 = GetUnusedBasePoint()
+  v24 = NewObject(v0, "IXResCentre", v6)
+  NewObject(v0, "IXProjector", v6)
+  NewObject(v0, "IXProjector", v6)
+  NewObject(v0, "IXProjector", v6)
+  NewObject(v0, "IXProjector", v6)
+  NewObject(v0, "IXProjector", v6)
+  NewObject(v0, "IXInfiltrator", v6)
+  NewObject(v0, "IXInfiltrator", v6)
+  NewObject(v0, "IXInfiltrator", v6)
+  NewObject(v0, "IXScientist", v6)
+  SideAIControl(v0)
+  SideFriendTo(v0, GetPlayerSide())
+  SideFriendTo(GetPlayerSide(), v0)
+  Message(HKP2M16IXa)
+endif
+if(ModelTick() == 20)
+  v7 = GetEntrancePoint(GetPlayerSide())
+  v8 = NewObject(GetPlayerSide(), "INIXTransport", v7)
+  ObjectToolTip(v8, INSandCrawler)
+  FreezeGame()
+  DisableUI()
+  CameraStore()
+  CameraPanToPoint(v6,100)
+  RadarAlert(v7)
+endif
+if(ModelTick() == 120)
+  CameraStartRotate(2,1)
+  v22 = ModelTick()
+endif
+if(ModelTick() == v22 + 180)
+  CameraStopRotate()
+  CameraRestore(100)
+endif
+if(ModelTick() == v22 + 280)
+  UnFreezeGame()
+  EnableUI()
+endif
+if((ObjectNearToSide(v8, v0) == TRUE) && (v2 == FALSE))
+  Message(HKP2M16IXb)
+  v2 = TRUE
+  ObjectChangeSide(v8, v0)
+  v9 = NewObject(GetPlayerSide(), "INIXTransport", v7)
+  ObjectToolTip(v9, INSandCrawler)
+  RadarAlert(v7)
+endif
+if((ObjectNearToSide(v9, v0) == TRUE) && (v3 == FALSE))
+  Message(HKP2M16IXc)
+  v3 = TRUE
+  ObjectChangeSide(v9, v0)
+  v10 = NewObject(GetPlayerSide(), "INIXTransport", v7)
+  ObjectToolTip(v10, INSandCrawler)
+  v12 = ModelTick() + 600
+  RadarAlert(v7)
+endif
+if((ObjectNearToSide(v10, v0) == TRUE) && (v4 == FALSE) && (v11 == TRUE))
+  v4 = TRUE
+  ObjectChangeSide(v10, v0)
+endif
+if((v2 == TRUE) && (v3 == TRUE) && (v4 == TRUE))
+  if(v5 == FALSE)
+    MissionOutcome(TRUE)
+    v5 = TRUE
+    Message(HKP2M16IXd)
+    AddSideCash(v0,8000)
+    BuildObject(v0, "IXInfiltrator")
+    v28 = ModelTick()
+  endif
+endif
+if((ModelTick() == v28 + 400) && (v5 == TRUE))
+  Message(HKallygain3)
+endif
+if(((EventObjectDestroyed(v8) == TRUE) && (v2 == FALSE)) || ((EventObjectDestroyed(v9) == TRUE) && v3 == FALSE))
+  Message(HKP2M16IXe)
+  v30 = ModelTick()
+  v29 = TRUE
+endif
+if((ModelTick() == v30 + 400) && (v29 == TRUE))
+  Message(HKallybreak3)
+endif
+if((v3 == TRUE) && (ModelTick() == v12))
+  Message(HKP2M16IXf)
+  v13 = ModelTick() + 4000
+endif
+if((v3 == TRUE) && (ModelTick() == v12 + 600))
+  Message(HKP2M16IXg)
+endif
+if(v23 == FALSE)
+  if((ObjectNearToSide(v10, v0) == TRUE) && (v11 == FALSE))
+    RadarAlert(GetObjectPosition(v10))
+    ObjectDetonate(v10, "BombBomb")
+    Message(HKP2M16IXh)
+    v23 = TRUE
+    if(SideUnitCount(v14) > 0)
+      SideAIExitMap(v14)
+    endif
+  endif
+endif
+if((ModelTick() == v13) && (v3 == TRUE) && (v17 == FALSE))
+  if(v23 == FALSE)
+    NewObject(v14, "TLContaminator", GetNeutralEntrancePoint())
+    NewObject(v14, "TLContaminator", GetNeutralEntrancePoint())
+    NewObject(v14, "TLContaminator", GetNeutralEntrancePoint())
+    NewObject(v14, "TLContaminator", GetNeutralEntrancePoint())
+    NewObject(v14, "TLContaminator", GetNeutralEntrancePoint())
+    NewObject(v14, "TLContaminator", GetNeutralEntrancePoint())
+    NewObject(v14, "TLContaminator", GetNeutralEntrancePoint())
+    NewObject(v14, "TLContaminator", GetNeutralEntrancePoint())
+    v27 = NewObject(v14, "TLContaminator", GetNeutralEntrancePoint())
+    NewObject(v14, "TLContaminator", GetNeutralEntrancePoint())
+    NewObject(v14, "TLContaminator", GetNeutralEntrancePoint())
+    NewObject(v14, "TLContaminator", GetNeutralEntrancePoint())
+    NewObject(v14, "TLContaminator", GetNeutralEntrancePoint())
+    NewObject(v14, "TLContaminator", GetNeutralEntrancePoint())
+    NewObject(v14, "TLContaminator", GetNeutralEntrancePoint())
+    NewObject(v14, "TLContaminator", GetNeutralEntrancePoint())
+    NewObject(v14, "TLContaminator", GetNeutralEntrancePoint())
+    NewObject(v14, "TLContaminator", GetNeutralEntrancePoint())
+    RadarAlert(GetNeutralEntrancePoint())
+    Message(HKP2M16IXi)
+    SideEnemyTo(v14, GetPlayerSide())
+    SideEnemyTo(GetPlayerSide(), v14)
+    SideEnemyTo(v0, v14)
+    SideEnemyTo(v14, v0)
+    SideAIAttackObject(v14, v10)
+    v17 = TRUE
+  endif
+endif
+if((ModelTick() == v13 + 25) && (v17 == TRUE))
+  PIPCameraTrackObject(v27)
+endif
+if((ModelTick() == v13 + 205) && (v17 == TRUE))
+  PIPRelease()
+endif
+if((v17 == TRUE) && (SideUnitCount(v14) > 0))
+  RemoveShroud(GetSidePosition(v14),20)
+endif
+if((EventSideAttacksSide(GetPlayerSide(), v14) == TRUE) && (v15 == FALSE))
+  v15 = TRUE
+endif
+if((SideVisibleToSide(v14, GetPlayerSide()) == TRUE) && (v16 == FALSE))
+  v16 = TRUE
+  Message(HKP2M16IXj)
+endif
+if((ObjectNearToSide(v10, v14) == TRUE) && (v23 == FALSE))
+  ObjectDetonate(v10, "BombBomb")
+  Message(HKP2M16IXk)
+  v23 = TRUE
+  if(SideUnitCount(v14) > 0)
+    SideAIExitMap(v14)
+  endif
+endif
+if(EventObjectDestroyed(v10) == TRUE)
+  Message(HKP2M16IXl)
+  v23 = TRUE
+  if(v15 == TRUE)
+    SideAIAggressive(v14)
+  else
+    SideAIExitMap(v14)
+  endif
+endif
+if((SideUnitCount(v14) == 0) && (v17 == TRUE) && (v18 == FALSE))
+  v18 = TRUE
+  v19 = ModelTick() + 400
+endif
+if((ModelTick() == v19) && (v11 == FALSE) && (v3 == TRUE) && (v23 == FALSE))
+  v11 = TRUE
+  Message(HKP2M16IXm)
+endif
+if((EventObjectConstructed(v0, v20) == TRUE) && (v21 < 8) && (v5 == TRUE))
+  ObjectChangeSide(v20, GetPlayerSide())
+  BuildObject(v0, "IXInfiltrator")
+  v21 = v21 + 1
+  Message(HKP2M16IXn)
+  RadarAlert(GetObjectPosition(v20))
+endif
+if(EventObjectDestroyed(v24) == TRUE)
+  v2 = FALSE
+  v3 = FALSE
+  MissionOutcome(FALSE)
+  SideChangeSide(v0, v1)
+  Message(HKGenFail)
+endif
+if(ModelTick() == 6000)
+  RadarAlert(GetSidePosition(GetPlayerSide()))
+  NewObject(v25, "INFRBiker", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v25, "INFRBiker", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v25, "INFRBiker", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v25, "INFRBiker", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v25, "INFRBiker", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v25, "INFRBiker", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v25, "INFRBiker", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v25, "INFRBiker", GetEntrancePoint(GetPlayerSide()))
+  SideAIMove(v25, GetEntrancePoint(GetEnemySide()))
+endif
+if((SideNearToPoint(v25, GetEntrancePoint(GetEnemySide())) == TRUE) && (v26 == FALSE))
+  SideAIExitMap(v25)
+  v26 = TRUE
+endif

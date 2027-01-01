@@ -9,16 +9,17 @@ Binary format (.bin):
   Header (12 bytes):
     uint16 LE: width (tiles)
     uint16 LE: height (tiles)
-    float32 LE: ambientR (0.0-1.0, from test.lit)
-    float32 LE: ambientG (0.0-1.0, from test.lit)
+    8 bytes unused (the light is in manifest.json)
   Body (3 × W×H bytes):
     [W*H bytes] heightMap  — CPT elevation 0-255, averaged from 8×8 blocks
-    [W*H bytes] passability — CPF terrain type 0-15, mode of 2×2 cells
+    [W*H bytes] terrain    — type per tile, 0-7 as in rules.txt [TerrainTypes]:
+                             0 Sand, 1 Rock, 2 Cliff, 3 NBRock, 4 InfRock,
+                             5 DustBowl, 6 MapEdge, 7 Ramp; +128 where spice lies
     [W*H bytes] textureIdx — texture.dat index 0-255, center of 8×8 block
 
 Scale relationships:
   CPT / texture.dat: 2048×2048, 8 cells per game tile
-  CPF: 512×512 nibbles, 2 cells per game tile
+  test.xbf FXData sections 3 and 4: one byte per game tile
   map.inf W×H: game tile dimensions
 """
 
@@ -30,7 +31,8 @@ import struct
 import sys
 import numpy as np
 
-from parse_xbf_map import parse_map as parse_xbf_map
+from xanlib import load_xbf
+from parse_xbf_map import parse_fxdata_sections, parse_map as parse_xbf_map
 
 try:
     from PIL import Image
@@ -39,7 +41,9 @@ except ImportError:
     HAS_PIL = False
 
 MAPS_DIR = os.path.join(os.path.dirname(__file__), '..', 'extracted', 'MAPS0001')
-OUTPUT_DIR = os.path.join(os.path.dirname(__file__), '..', 'assets', 'maps')
+OUTPUT_DIR = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), '..', 'assets', 'maps')
+
+SPICE_BIT = 128
 
 # Map name prefix → type classification
 MAP_TYPES = {
@@ -113,33 +117,22 @@ def parse_map_inf(path: str) -> tuple[int, int]:
     with open(path, 'rb') as f:
         data = f.read()
     lines = data.split(b'\r\n')
-    w = int(lines[0])
+    w = int(lines[0].split()[-1])
     h = int(lines[1].split()[-1])
     return w, h
-
-
-def parse_lit(path: str) -> tuple[float, float]:
-    """Parse test.lit for ambient lighting values (backward compat).
-
-    Returns (ambientR, ambientG) as floats 0.0-1.0.
-    """
-    lighting = parse_lit_full(path)
-    if lighting:
-        return lighting['intensity'][0], lighting['intensity'][-1]
-    return 0.5, 0.5
 
 
 def parse_lit_full(path: str) -> dict | None:
     """Parse test.lit for full lighting data.
 
     Format (text lines before binary data):
-      Line 1: 1-3 floats (intensity multiplier(s))
+      Line 1: X Y Z — direction towards the sun
       Line 2: R G B (0-255) — ambient/shadow color
       Line 3: R G B (0-255) — sun/directional color
       Line 4: R G B (0-255) — ground color
       Line 5: R G B (0-255) — sky/hemisphere color (optional)
 
-    Returns dict with intensity, ambientColor, sunColor, groundColor, skyColor.
+    Returns dict with sunDirection, ambientColor, sunColor, groundColor, skyColor.
     """
     try:
         with open(path, 'rb') as f:
@@ -178,8 +171,9 @@ def parse_lit_full(path: str) -> dict | None:
         if len(lines) < 4:
             return None
 
-        # Line 1: intensity (1-3 floats)
-        intensity = [float(v) for v in lines[0].split()]
+        sun_direction = [float(v) for v in lines[0].split()]
+        if len(sun_direction) != 3:
+            return None
 
         def parse_rgb(line: str) -> list[int]:
             return [int(v) for v in line.split()[:3]]
@@ -189,7 +183,7 @@ def parse_lit_full(path: str) -> dict | None:
         ground_color = parse_rgb(lines[3])
 
         result: dict = {
-            'intensity': intensity,
+            'sunDirection': sun_direction,
             'ambientColor': ambient_color,
             'sunColor': sun_color,
             'groundColor': ground_color,
@@ -225,33 +219,13 @@ def read_cpt(path: str, w: int, h: int) -> np.ndarray:
     return out
 
 
-def read_cpf(path: str, w: int, h: int) -> np.ndarray:
-    """Read CPF passability nibbles and downsample to W×H."""
-    with open(path, 'rb') as f:
-        raw = np.frombuffer(f.read(131072), dtype=np.uint8)
-
-    # Unpack nibbles into 512×512 grid
-    cpf = np.zeros((512, 512), dtype=np.uint8)
-    for row in range(512):
-        base = row * 256
-        for col in range(256):
-            byte = raw[base + col]
-            cpf[row, col * 2] = byte & 0x0F
-            cpf[row, col * 2 + 1] = (byte >> 4) & 0x0F
-
-    # Downsample to W×H: take mode of 2×2 block (most common value)
-    out = np.zeros((h, w), dtype=np.uint8)
-    for r in range(h):
-        for c in range(w):
-            r0 = r * 2
-            c0 = c * 2
-            r1 = min(r0 + 2, 512)
-            c1 = min(c0 + 2, 512)
-            block = cpf[r0:r1, c0:c1].flatten()
-            # Use mode (most common value in 2×2)
-            vals, counts = np.unique(block, return_counts=True)
-            out[r, c] = vals[counts.argmax()]
-    return out
+def read_terrain(xbf_path: str, w: int, h: int) -> np.ndarray:
+    """Terrain per tile from FXData of test.xbf: section 3 is the terrain type
+    (rules.txt [TerrainTypes]), section 4 is 255 where spice lies."""
+    sections = parse_fxdata_sections(load_xbf(xbf_path).FXData)
+    terrain = np.frombuffer(sections[3], dtype=np.uint8).reshape(h, w)
+    spice = np.frombuffer(sections[4], dtype=np.uint8).reshape(h, w)
+    return terrain | np.where(spice > 0, SPICE_BIT, 0).astype(np.uint8)
 
 
 def read_texture(path: str, w: int, h: int) -> np.ndarray:
@@ -287,16 +261,16 @@ def convert_thumbnail(map_dir: str, output_path: str) -> bool:
     return False
 
 
-def write_bin(output_path: str, w: int, h: int, ambient_r: float, ambient_g: float,
-              height_map: np.ndarray, passability: np.ndarray, texture_idx: np.ndarray):
+def write_bin(output_path: str, w: int, h: int,
+              height_map: np.ndarray, terrain: np.ndarray, texture_idx: np.ndarray):
     """Write web-optimized binary map file."""
     with open(output_path, 'wb') as f:
         # Header: 12 bytes
         f.write(struct.pack('<HH', w, h))
-        f.write(struct.pack('<ff', ambient_r, ambient_g))
+        f.write(bytes(8))  # unused; the light is in manifest.json
         # Body: 3 × W×H bytes
         f.write(height_map.tobytes())
-        f.write(passability.tobytes())
+        f.write(terrain.tobytes())
         f.write(texture_idx.tobytes())
 
 
@@ -374,11 +348,10 @@ def convert_map(map_dir: str, dirname: str, output_dir: str) -> dict | None:
     """Convert a single map. Returns manifest entry or None."""
     inf_path = os.path.join(map_dir, 'map.inf')
     cpt_path = os.path.join(map_dir, 'test.CPT')
-    cpf_path = os.path.join(map_dir, 'test.CPF')
     tex_path = os.path.join(map_dir, 'texture.dat')
     lit_path = os.path.join(map_dir, 'test.lit')
 
-    required = [inf_path, cpt_path, cpf_path, tex_path]
+    required = [inf_path, cpt_path, tex_path]
     if not all(os.path.exists(p) for p in required):
         print(f'  SKIP {dirname}: missing required files')
         return None
@@ -389,7 +362,6 @@ def convert_map(map_dir: str, dirname: str, output_dir: str) -> dict | None:
         return None
 
     w, h = parse_map_inf(inf_path)
-    ambient_r, ambient_g = parse_lit(lit_path) if os.path.exists(lit_path) else (0.5, 0.5)
     players = parse_player_count(dirname)
 
     # Determine map type
@@ -400,12 +372,12 @@ def convert_map(map_dir: str, dirname: str, output_dir: str) -> dict | None:
 
     # Read and downsample data
     height_map = read_cpt(cpt_path, w, h)
-    passability = read_cpf(cpf_path, w, h)
+    terrain = read_terrain(os.path.join(map_dir, 'test.xbf'), w, h)
     texture_idx = read_texture(tex_path, w, h)
 
     # Write binary
     bin_path = os.path.join(output_dir, f'{map_id}.bin')
-    write_bin(bin_path, w, h, ambient_r, ambient_g, height_map, passability, texture_idx)
+    write_bin(bin_path, w, h, height_map, terrain, texture_idx)
 
     # Convert thumbnail
     thumb_path = os.path.join(output_dir, f'{map_id}.thumb.png')

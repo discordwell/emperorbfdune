@@ -1,0 +1,55 @@
+/**
+ * The battles that the player has left and not ended, by the slot of their autosave. This lies apart from the saves and
+ * can be read and written at once, since a page that goes away waits for nothing.
+ */
+const KEY = 'ebfd_open_battles';
+const AUTO = 'auto-', EARLIER = '-earlier';
+
+export const isAutosave = (slot: string): boolean => slot.startsWith(AUTO);
+/** An older autosave of the same battle. It never counts as open: who loads it goes on with an autosave of its own. */
+export const earlierSlot = (slot: string): string => `${slot}${EARLIER}`;
+export const isEarlier = (slot: string): boolean => slot.endsWith(EARLIER);
+
+/** From the slot to what the main menu says about it */
+type Open = Record<string, string>;
+
+function read(): Open {
+  try { return JSON.parse(localStorage.getItem(KEY) ?? '{}'); } catch { return {}; }
+}
+
+export const isOpen = (slot: string): boolean => slot in read();
+
+export function openBattle(slot: string, note: string): void {
+  const { [slot]: _before, ...others } = read();
+  localStorage.setItem(KEY, JSON.stringify({ ...others, [slot]: note }));
+}
+
+/** Nobody wants to go back to it: it was won, lost or begun again. The save itself stays in the list. */
+export function closeBattle(slot: string): void {
+  const { [slot]: _closed, ...others } = read();
+  localStorage.setItem(KEY, JSON.stringify(others));
+}
+
+/** The one that was left last */
+export function lastOpenBattle(): { slot: string; note: string } | null {
+  const last = Object.entries(read()).at(-1);
+  return last ? { slot: last[0], note: last[1] } : null;
+}
+
+/** This page's place in the browser's history is marked with its battle; a reload or the browser's Back finds it again. */
+export function slotOfThisPage(): string {
+  const slot = battleOfThisPage() ?? `${AUTO}${Date.now()}`;
+  history.replaceState({ ...history.state, battle: slot }, '');
+  return slot;
+}
+
+/** Who goes back to an open battle from the main menu goes on with it, and with its autosave. */
+export function goOnWith(slot: string): void {
+  if (isOpen(slot)) history.replaceState({ ...history.state, battle: slot }, '');
+}
+
+/** Null also when it is over or was begun again. */
+export function battleOfThisPage(): string | null {
+  const slot: string | undefined = history.state?.battle;
+  return slot !== undefined && isOpen(slot) ? slot : null;
+}

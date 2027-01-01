@@ -1,128 +1,90 @@
 /**
- * Per-tick simulation state hash for desync detection.
- * Uses a fast FNV-1a-inspired hash over key ECS component data.
- * Lightweight enough to run every 25 ticks in multiplayer/replay mode.
+ * One number for everything that decides how a game goes on. Two computers, or a game and its replay, that have the same
+ * number in the same step are still the same game. Cheap enough for every second: about 0.1 ms with 600 bodies.
  */
 
 import {
   Position, Rotation, TurretRotation, Health, Owner, UnitType, BuildingType,
-  MoveTarget, AttackTarget, Harvester, Veterancy, Combat, Shield,
-  Speed, Production,
+  MoveTarget, AttackTarget, Harvester, Veterancy, Combat, Shield, Speed,
   unitQuery, buildingQuery, hasComponent,
 } from './ECS';
 import type { World } from './ECS';
+import type { GameContext } from './GameContext';
 import { simRng } from '../utils/DeterministicRNG';
 
-/**
- * Compute a 32-bit hash of the current simulation state.
- * Hashes: RNG state, entity positions, health, owners, movement, combat,
- * harvester state, attack targets, production, credits.
- * Does NOT hash rendering-only state (Renderable, Selectable, etc.).
- */
-export function computeSimulationHash(world: World, playerCredits?: number[]): number {
-  let h = 0x811c9dc5; // FNV offset basis
+let h = 0;
+const float = new Float64Array(1), words = new Int32Array(float.buffer);
 
-  // Hash RNG state (most important — if this diverges, everything diverges)
-  const rngState = simRng.getState();
-  h = fnvMix(h, rngState[0]);
-  h = fnvMix(h, rngState[1]);
-  h = fnvMix(h, rngState[2]);
-  h = fnvMix(h, rngState[3]);
+function mixInt(value: number): void {
+  h = Math.imul(h ^ value, 0x5bd1e995);
+  h ^= h >>> 15;
+}
 
-  // Hash player credits
-  if (playerCredits) {
-    for (let i = 0; i < playerCredits.length; i++) {
-      h = fnvMixF32(h, playerCredits[i]);
-    }
-  }
+function mix(value: number): void {
+  float[0] = value;
+  mixInt(words[0]);
+  mixInt(words[1]);
+}
 
-  // Hash all units
-  const units = unitQuery(world);
-  for (let i = 0; i < units.length; i++) {
-    const eid = units[i];
-    h = fnvMix(h, eid);
-    h = fnvMixF32(h, Position.x[eid]);
-    h = fnvMixF32(h, Position.z[eid]);
-    h = fnvMixF32(h, Health.current[eid]);
-    h = fnvMix(h, Owner.playerId[eid]);
-    h = fnvMix(h, UnitType.id[eid]);
-    h = fnvMix(h, MoveTarget.active[eid]);
-    if (MoveTarget.active[eid]) {
-      h = fnvMixF32(h, MoveTarget.x[eid]);
-      h = fnvMixF32(h, MoveTarget.z[eid]);
-    }
-    h = fnvMix(h, AttackTarget.active[eid]);
-    if (AttackTarget.active[eid]) {
-      h = fnvMix(h, AttackTarget.entityId[eid]);
-    }
-    h = fnvMixF32(h, Combat.fireTimer[eid]);
-    // Facing/turret aim gate firing (CombatSystem rejects shots until aligned),
-    // so two states that differ only in aim must hash differently.
-    h = fnvMixF32(h, Rotation.y[eid]);
-    if (hasComponent(world, TurretRotation, eid)) h = fnvMixF32(h, TurretRotation.y[eid]);
-    h = fnvMixF32(h, Speed.max[eid]);
-    h = fnvMixF32(h, Speed.current[eid]);
-    h = fnvMix(h, Veterancy.rank[eid]);
-    // Harvester state
+/** `besides`: numbers that are not in the world of units and buildings, like the players' credits. */
+export function computeSimulationHash(world: World, besides: number[] = []): number {
+  h = 0x811c9dc5 | 0;
+  for (const word of simRng.getState()) mixInt(word);
+  for (const value of besides) mix(value);
+  for (const eid of unitQuery(world)) {
+    mixBody(world, eid, UnitType.id[eid]);
+    mix(Position.y[eid]);
+    mix(Speed.max[eid]);
+    mix(Speed.current[eid]);
+    mixInt(Veterancy.xp[eid]);
     if (hasComponent(world, Harvester, eid)) {
-      h = fnvMix(h, Harvester.state[eid]);
-      h = fnvMixF32(h, Harvester.spiceCarried[eid]);
+      mixInt(Harvester.state[eid]);
+      mix(Harvester.spiceCarried[eid]);
     }
-    // Shield
-    h = fnvMixF32(h, Shield.current[eid]);
-    h = fnvMixF32(h, Shield.max[eid]);
+    if (hasComponent(world, Shield, eid)) mix(Shield.current[eid]);
   }
-
-  // Hash all buildings
-  const buildings = buildingQuery(world);
-  for (let i = 0; i < buildings.length; i++) {
-    const eid = buildings[i];
-    h = fnvMix(h, eid);
-    h = fnvMixF32(h, Position.x[eid]);
-    h = fnvMixF32(h, Position.z[eid]);
-    h = fnvMixF32(h, Health.current[eid]);
-    h = fnvMix(h, Owner.playerId[eid]);
-    h = fnvMix(h, BuildingType.id[eid]);
-    // Turreted buildings fire too: their fire timer, turret aim, and target are
-    // gameplay state. Omitting them let two diverged turret states hash equal.
-    if (hasComponent(world, Combat, eid)) h = fnvMixF32(h, Combat.fireTimer[eid]);
-    if (hasComponent(world, Rotation, eid)) h = fnvMixF32(h, Rotation.y[eid]);
-    if (hasComponent(world, TurretRotation, eid)) h = fnvMixF32(h, TurretRotation.y[eid]);
-    if (hasComponent(world, AttackTarget, eid)) {
-      h = fnvMix(h, AttackTarget.active[eid]);
-      if (AttackTarget.active[eid]) h = fnvMix(h, AttackTarget.entityId[eid]);
-    }
-    // Production state
-    if (hasComponent(world, Production, eid)) {
-      h = fnvMix(h, Production.queueSlot0[eid]);
-      h = fnvMixF32(h, Production.progress[eid]);
-      h = fnvMix(h, Production.active[eid]);
-    }
-  }
-
-  return h >>> 0; // Ensure unsigned
+  for (const eid of buildingQuery(world)) mixBody(world, eid, BuildingType.id[eid]);
+  return h >>> 0;
 }
 
-/** FNV-1a mix step for a 32-bit integer */
-function fnvMix(h: number, val: number): number {
-  h ^= val & 0xff;
-  h = Math.imul(h, 0x01000193);
-  h ^= (val >>> 8) & 0xff;
-  h = Math.imul(h, 0x01000193);
-  h ^= (val >>> 16) & 0xff;
-  h = Math.imul(h, 0x01000193);
-  h ^= (val >>> 24) & 0xff;
-  h = Math.imul(h, 0x01000193);
-  return h;
+function mixBody(world: World, eid: number, type: number): void {
+  mixInt(eid);
+  mixInt(type);
+  mixInt(Owner.playerId[eid]);
+  mix(Position.x[eid]);
+  mix(Position.z[eid]);
+  mix(Health.current[eid]);
+  mix(Rotation.y[eid]);
+  if (hasComponent(world, MoveTarget, eid) && MoveTarget.active[eid]) {
+    mix(MoveTarget.x[eid]);
+    mix(MoveTarget.z[eid]);
+  }
+  if (!hasComponent(world, Combat, eid)) return;
+  mix(Combat.fireTimer[eid]);
+  if (hasComponent(world, TurretRotation, eid)) mix(TurretRotation.y[eid]);
+  if (AttackTarget.active[eid]) mixInt(AttackTarget.entityId[eid]);
 }
 
-/** FNV-1a mix step for a float32 (reinterpret bits as u32) */
-const f32Buf = new Float32Array(1);
-const u32View = new Uint32Array(f32Buf.buffer);
-
-function fnvMixF32(h: number, val: number): number {
-  f32Buf[0] = val;
-  return fnvMix(h, u32View[0]);
+/** The whole game: the world and what each player owns, builds and waits for. */
+export function hashGame(ctx: GameContext): number {
+  const besides = [ctx.game.getTickCount(), ctx.deferredActions.length];
+  for (let player = 0; player < ctx.totalPlayers; player++) {
+    const { produced, consumed } = ctx.productionSystem.getPowerInfo(player);
+    besides.push(ctx.harvestSystem.getSolaris(player), produced, consumed);
+    for (const queue of [
+      ctx.productionSystem.getQueue(player, true),
+      ctx.productionSystem.getQueue(player, false, 'infantry'),
+      ctx.productionSystem.getQueue(player, false, 'vehicle'),
+    ]) besides.push(queue.length, queue[0]?.progress ?? 0);
+    for (const ship of ctx.productionSystem.getShips(player)) besides.push(ship.ticksLeft, ship.goods.length);
+  }
+  for (const { id, x, z } of ctx.crates.lying()) besides.push(id, x, z);
+  for (const { x, z, ticksLeft } of ctx.groundSplats) besides.push(x, z, ticksLeft);
+  for (const { playerId, charge } of ctx.superweaponSystem.getChargeState()) besides.push(playerId, charge);
+  for (const [eid, shots] of ctx.aircraftAmmo) besides.push(eid, shots);
+  const storm = ctx.sandstorm.at;
+  if (storm) besides.push(storm.x, storm.z);
+  return computeSimulationHash(ctx.game.getWorld(), besides);
 }
 
 /**

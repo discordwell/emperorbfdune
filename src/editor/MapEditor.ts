@@ -5,7 +5,7 @@
  * grid overlay, undo/redo, and map save/load (.bin + JSON).
  */
 
-import { TerrainType, type TerrainRenderer } from '../rendering/TerrainRenderer';
+import { MAP_SPICE_BIT, MAP_TERRAIN, TerrainType, type TerrainRenderer } from '../rendering/TerrainRenderer';
 import type { SceneManager } from '../rendering/SceneManager';
 import { TILE_SIZE } from '../utils/MathUtils';
 import * as THREE from 'three';
@@ -94,6 +94,8 @@ const TERRAIN_COLORS: Record<TerrainType, string> = {
   [TerrainType.Cliff]: '#6B5B45',
   [TerrainType.ConcreteSlab]: '#808080',
   [TerrainType.InfantryRock]: '#9B8B6B',
+  [TerrainType.NBRock]: '#A08968',
+  [TerrainType.Ramp]: '#B09A68',
 };
 
 const TERRAIN_NAMES: Record<number, string> = {
@@ -102,6 +104,8 @@ const TERRAIN_NAMES: Record<number, string> = {
   [TerrainType.Dunes]: 'Dunes',
   [TerrainType.Cliff]: 'Cliff',
   [TerrainType.InfantryRock]: 'Inf. Rock',
+  [TerrainType.NBRock]: 'Rough Rock',
+  [TerrainType.Ramp]: 'Ramp',
   [TerrainType.ConcreteSlab]: 'Concrete',
 };
 
@@ -111,6 +115,8 @@ const PAINTABLE_TERRAINS = [
   TerrainType.Dunes,
   TerrainType.Cliff,
   TerrainType.InfantryRock,
+  TerrainType.NBRock,
+  TerrainType.Ramp,
   TerrainType.ConcreteSlab,
 ];
 
@@ -126,9 +132,6 @@ const PLAYER_HEX = [
 
 // .bin header: uint16 width, uint16 height, float32 ambientR, float32 ambientG = 12 bytes
 const BIN_HEADER_SIZE = 12;
-
-// Max terrain height from heightmap 0-255 (matches TerrainRenderer)
-const MAX_ELEVATION = 3.0;
 
 // Common building and unit names for placement palette
 const BUILDING_NAMES = [
@@ -1426,7 +1429,7 @@ export class MapEditor {
    * Save current map as a .bin file.
    * Binary format:
    *   Header (12 bytes): uint16 width, uint16 height, float32 ambientR, float32 ambientG
-   *   Body: [W*H] heightMap + [W*H] passability + [W*H] textureIdx
+   *   Body: [W*H] heightMap + [W*H] terrain + [W*H] textureIdx
    */
   saveBin(): void {
     const w = this.terrain.getMapWidth();
@@ -1446,10 +1449,9 @@ export class MapEditor {
     const heightArr = new Uint8Array(buffer, BIN_HEADER_SIZE, tileCount);
     heightArr.set(this.editorHeightmap);
 
-    // passability (convert TerrainType back to CPF-like values)
-    const passArr = new Uint8Array(buffer, BIN_HEADER_SIZE + tileCount, tileCount);
+    const tileArr = new Uint8Array(buffer, BIN_HEADER_SIZE + tileCount, tileCount);
     for (let i = 0; i < tileCount; i++) {
-      passArr[i] = this.terrainToCpf(this.terrain.getTerrainType(
+      tileArr[i] = this.terrainToMapTile(this.terrain.getTerrainType(
         i % w, Math.floor(i / w)
       ));
     }
@@ -1500,31 +1502,13 @@ export class MapEditor {
       this.pushUndoState();
 
       const heightMap = new Uint8Array(buffer, BIN_HEADER_SIZE, tileCount);
-      const passability = new Uint8Array(buffer, BIN_HEADER_SIZE + tileCount, tileCount);
-
-      // CPF → TerrainType conversion (same table as TerrainRenderer)
-      const CPF_TO_TERRAIN: TerrainType[] = [
-        TerrainType.Cliff, TerrainType.Cliff, TerrainType.Sand, TerrainType.Sand,
-        TerrainType.Dunes, TerrainType.Rock, TerrainType.Sand, TerrainType.InfantryRock,
-        TerrainType.Dunes, TerrainType.Dunes, TerrainType.Sand, TerrainType.Sand,
-        TerrainType.SpiceLow, TerrainType.SpiceLow, TerrainType.SpiceHigh, TerrainType.SpiceHigh,
-      ];
+      const tiles = new Uint8Array(buffer, BIN_HEADER_SIZE + tileCount, tileCount);
 
       for (let z = 0; z < h; z++) {
         for (let x = 0; x < w; x++) {
           const idx = z * w + x;
-          const cpf = passability[idx];
-          const terrainType = CPF_TO_TERRAIN[cpf] ?? TerrainType.Sand;
-          this.terrain.setTerrainType(x, z, terrainType);
-
-          if (terrainType === TerrainType.SpiceLow) {
-            this.terrain.setSpice(x, z, 0.4);
-          } else if (terrainType === TerrainType.SpiceHigh) {
-            this.terrain.setSpice(x, z, 0.8);
-          } else {
-            this.terrain.setSpice(x, z, 0);
-          }
-
+          this.terrain.setTerrainType(x, z, MAP_TERRAIN[tiles[idx] & ~MAP_SPICE_BIT] ?? TerrainType.Sand);
+          this.terrain.setSpice(x, z, tiles[idx] & MAP_SPICE_BIT ? 0.8 : 0);
           this.editorHeightmap[idx] = heightMap[idx];
         }
       }
@@ -1538,22 +1522,10 @@ export class MapEditor {
     }
   }
 
-  /**
-   * Convert TerrainType back to a CPF-like passability nibble.
-   * This is the inverse of CPF_TO_TERRAIN used during loading.
-   */
-  private terrainToCpf(type: TerrainType): number {
-    switch (type) {
-      case TerrainType.Cliff: return 0;
-      case TerrainType.Sand: return 6;
-      case TerrainType.Dunes: return 4;
-      case TerrainType.Rock: return 5;
-      case TerrainType.InfantryRock: return 7;
-      case TerrainType.ConcreteSlab: return 6; // Treat as open
-      case TerrainType.SpiceLow: return 12;
-      case TerrainType.SpiceHigh: return 14;
-      default: return 6;
-    }
+  /** The tile type of the map files for a TerrainType. */
+  private terrainToMapTile(type: TerrainType): number {
+    if (type === TerrainType.SpiceLow || type === TerrainType.SpiceHigh) return MAP_SPICE_BIT;
+    return Math.max(0, MAP_TERRAIN.indexOf(type));
   }
 
   // =========================================================================

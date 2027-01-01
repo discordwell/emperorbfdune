@@ -1,90 +1,87 @@
-// File: HKP1M10OR.tok
-// Size: 1275 bytes, segments: 193, vars: 39
-
-pos (v0)
-pos (v1)
-obj (v2)
-int (v3)
-int (v4)
-int (v5)
-int (v6)
-int (v7)
-int (v8)
-obj (v9)
-obj (v10)
-int (v11)
-int (v12)
-int (v13)
-if (ModelTick () == 0)
-  int_5 = CreateSide ()
-  int_6 = CreateSide ()
-  pos_0 = GetNeutralEntrancePoint ()
-  pos_1 = GetEntrancePoint (GetEnemySide ())
-  SideEnemyTo (int_6, GetPlayerSide ())
-  SideEnemyTo (GetPlayerSide (), int_6)
-  int_3 = 4000
-  Message (34)
-endif;
-if (ModelTick () == int_3)
-  obj_2 = NewObject (int_5, "ATRepairUnit", pos_0)
-  ObjectToolTip (obj_2, 69)
-  SetThreatLevel ("ATRepairUnit", 100)
-  SideAIMove (int_5, pos_1)
-  int_11 = TRUE
-  PIPCameraTrackObject (obj_2)
-endif;
-if ((ModelTick () == int_3 + 25) && (int_11 == TRUE))
-  Message (35)
-endif;
-if ((ModelTick () == int_3 + 250) && (int_11 == TRUE))
-  PIPRelease ()
-endif;
-if ((int_11 == TRUE) && (ObjectValid (obj_2) == TRUE))
-  RemoveShroud (GetObjectPosition (obj_2), 12)
-endif;
-if ((int_8 == FALSE) && (SideNearToPoint (int_5, pos_1) == TRUE) && (int_7 == FALSE))
-  Message (38)
-  SideAIExitMap (int_5)
-  MissionOutcome (FALSE)
-  int_8 = TRUE
-  int_7 = TRUE
-endif;
-if ((int_7 == FALSE) && (ObjectNearToSide (obj_2, GetPlayerSide ()) == TRUE))
-  int_7 = TRUE
-  Message (36)
-  ObjectChangeSide (obj_2, GetPlayerSide ())
-  int_4 = PIPRelease () + 3500
-  MissionOutcome (TRUE)
-endif;
-if ((ModelTick () == int_4) && (int_7 == TRUE))
-  obj_10 = NewObject (int_6, "IMBarracks", GetNeutralEntrancePoint ())
-  SetVeterancy (obj_10, 3)
-  obj_10 = NewObject (int_6, "IMBarracks", GetNeutralEntrancePoint ())
-  SetVeterancy (obj_10, 3)
-  obj_9 = NewObject (int_6, "IMBarracks", GetNeutralEntrancePoint ())
-  SetVeterancy (obj_9, 3)
-  obj_10 = NewObject (int_6, "IMBarracks", GetNeutralEntrancePoint ())
-  SetVeterancy (obj_10, 3)
-  obj_10 = NewObject (int_6, "IMBarracks", GetNeutralEntrancePoint ())
-  SetVeterancy (obj_10, 3)
-  SideAIAggressive (int_6)
-  int_12 = TRUE
-  PIPCameraTrackObject (obj_9)
-endif;
-if ((ModelTick () == int_4 + 25) && (int_7 == TRUE))
-  Message (37)
-endif;
-if ((ModelTick () == int_4 + 250) && (int_7 == TRUE))
-  PIPRelease ()
-endif;
-if ((ModelTick () < int_4 + 275) && (ObjectValid (obj_9) == TRUE))
-  RemoveShroud (GetObjectPosition (obj_9), 12)
-endif;
-if (EventObjectDestroyed (obj_2) == TRUE)
-  Message (7)
-  MissionOutcome (FALSE)
-endif;
-if ((int_12 == TRUE) && (SideUnitCount (int_6) == 0) && (int_13 == FALSE))
-  int_13 = TRUE
-  Message (29)
-endif;
+pos(v0)
+pos(v1)
+obj(v2)
+int(v3)
+int(v4)
+int(v5)
+int(v6)
+int(v7)
+int(v8)
+obj(v9)
+obj(v10)
+int(v11)
+int(v12)
+int(v13)
+if(ModelTick() == 0)
+  v5 = CreateSide()
+  v6 = CreateSide()
+  v0 = GetNeutralEntrancePoint()
+  v1 = GetEntrancePoint(GetEnemySide())
+  SideEnemyTo(v6, GetPlayerSide())
+  SideEnemyTo(GetPlayerSide(), v6)
+  v3 = 4000
+  Message(HKP1M10ORa)
+endif
+if(ModelTick() == v3)
+  v2 = NewObject(v5, "INMaleCiv", v0)
+  ObjectToolTip(v2, Ghola)
+  SetThreatLevel("INMaleCiv",100)
+  SideAIMove(v5, v1)
+  v11 = TRUE
+  PIPCameraTrackObject(v2)
+endif
+if((ModelTick() == v3 + 25) && (v11 == TRUE))
+  Message(HKP1M10ORb)
+endif
+if((ModelTick() == v3 + 250) && (v11 == TRUE))
+  PIPRelease()
+endif
+if((v11 == TRUE) && (ObjectValid(v2) == TRUE))
+  RemoveShroud(GetObjectPosition(v2),12)
+endif
+if((v8 == FALSE) && (SideNearToPoint(v5, v1) == TRUE) && (v7 == FALSE))
+  Message(HKP1M10ORcc)
+  SideAIExitMap(v5)
+  MissionOutcome(FALSE)
+  v8 = TRUE
+  v7 = TRUE
+endif
+if((v7 == FALSE) && (ObjectNearToSide(v2, GetPlayerSide()) == TRUE))
+  v7 = TRUE
+  Message(HKP1M10ORc)
+  ObjectChangeSide(v2, GetPlayerSide())
+  v4 = ModelTick() + 3500
+  MissionOutcome(TRUE)
+endif
+if((ModelTick() == v4) && (v7 == TRUE))
+  v10 = NewObject(v6, "ORLaserTank", GetNeutralEntrancePoint())
+  SetVeterancy(v10,3)
+  v10 = NewObject(v6, "ORLaserTank", GetNeutralEntrancePoint())
+  SetVeterancy(v10,3)
+  v9 = NewObject(v6, "ORLaserTank", GetNeutralEntrancePoint())
+  SetVeterancy(v9,3)
+  v10 = NewObject(v6, "ORLaserTank", GetNeutralEntrancePoint())
+  SetVeterancy(v10,3)
+  v10 = NewObject(v6, "ORLaserTank", GetNeutralEntrancePoint())
+  SetVeterancy(v10,3)
+  SideAIAggressive(v6)
+  v12 = TRUE
+  PIPCameraTrackObject(v9)
+endif
+if((ModelTick() == v4 + 25) && (v7 == TRUE))
+  Message(HKP1M10ORbb)
+endif
+if((ModelTick() == v4 + 250) && (v7 == TRUE))
+  PIPRelease()
+endif
+if((ModelTick() < v4 + 275) && (ObjectValid(v9) == TRUE))
+  RemoveShroud(GetObjectPosition(v9),12)
+endif
+if(EventObjectDestroyed(v2) == TRUE)
+  Message(HKGenFail)
+  MissionOutcome(FALSE)
+endif
+if((v12 == TRUE) && (SideUnitCount(v6) == 0) && (v13 == FALSE))
+  v13 = TRUE
+  Message(HKGenRaiderDefeat)
+endif

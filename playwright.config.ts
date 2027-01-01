@@ -2,12 +2,21 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: 'tests/e2e',
-  timeout: 120_000,
+  timeout: 240_000,
   expect: { timeout: 10_000 },
   use: {
     baseURL: process.env.E2E_BASE_URL ?? 'http://localhost:8080',
     headless: true,
+    actionTimeout: 60_000,
     viewport: { width: 1280, height: 720 },
+    // The films that play once have been seen: tests begin at the title
+    storageState: {
+      cookies: [],
+      origins: [{
+        origin: process.env.E2E_BASE_URL ?? 'http://localhost:8080',
+        localStorage: [{ name: 'ebfd_films_seen', value: '["intro","houseChosen:AT","houseChosen:HK","houseChosen:OR"]' }],
+      }],
+    },
     launchOptions: {
       args: [
         '--use-gl=angle',

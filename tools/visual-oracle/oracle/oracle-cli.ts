@@ -13,10 +13,10 @@ import { RemakeAdapter } from './adapters/RemakeAdapter.js';
 import type { GameAdapter } from './adapters/GameAdapter.js';
 import type { HousePrefix } from './brain/BuildOrders.js';
 
-const HOUSE_MAP: Record<string, { name: string; prefix: HousePrefix; subhouse: string }> = {
-  AT: { name: 'Atreides', prefix: 'AT', subhouse: 'Fremen' },
-  HK: { name: 'Harkonnen', prefix: 'HK', subhouse: 'Sardaukar' },
-  OR: { name: 'Ordos', prefix: 'OR', subhouse: 'Ix' },
+const HOUSE_MAP: Record<string, { name: string; prefix: HousePrefix; side: 'FR' | 'IM' | 'IX' }> = {
+  AT: { name: 'Atreides', prefix: 'AT', side: 'FR' },
+  HK: { name: 'Harkonnen', prefix: 'HK', side: 'IM' },
+  OR: { name: 'Ordos', prefix: 'OR', side: 'IX' },
 };
 
 async function main() {
@@ -24,8 +24,8 @@ async function main() {
     options: {
       backend: { type: 'string', default: 'remake' },
       house: { type: 'string', default: 'AT' },
-      difficulty: { type: 'string', default: 'Easy' },
-      map: { type: 'string', default: 'KOTH1' },
+      difficulty: { type: 'string', default: 'easy' },
+      map: { type: 'string', default: 'M1' },
       'no-llm': { type: 'boolean', default: false },
       'max-iterations': { type: 'string', default: '0' },
       'interval-ms': { type: 'string', default: '2000' },
@@ -57,9 +57,9 @@ async function main() {
   if (backend === 'remake') {
     adapter = new RemakeAdapter({
       url: values.url,
-      house: house.name,
-      subhouse: house.subhouse,
-      difficulty: values.difficulty as 'Easy' | 'Normal' | 'Hard',
+      house: house.prefix,
+      side: house.side,
+      strength: values.difficulty as 'easy' | 'normal' | 'hard',
       map: values.map,
       skipNavigation: values['skip-nav'],
     });

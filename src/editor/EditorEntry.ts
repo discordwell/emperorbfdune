@@ -9,7 +9,7 @@
 
 import * as THREE from 'three';
 import { SceneManager } from '../rendering/SceneManager';
-import { TerrainRenderer } from '../rendering/TerrainRenderer';
+import { MAP_TERRAIN, TerrainRenderer, TerrainType } from '../rendering/TerrainRenderer';
 import { MapEditor } from './MapEditor';
 import { TILE_SIZE } from '../utils/MathUtils';
 import { loadMap } from '../config/MapLoader';
@@ -69,7 +69,7 @@ export async function launchEditor(): Promise<void> {
         try {
           await terrain.loadTerrainMesh(mapId);
         } catch {
-          // XBF mesh not available — splatmap fallback is fine
+          terrain.updateSpiceVisuals();
         }
         mapLoaded = true;
         console.log(`Editor: Loaded map ${mapId} (${mapData.width}x${mapData.height})`);
@@ -87,7 +87,7 @@ export async function launchEditor(): Promise<void> {
   }
 
   if (!mapLoaded) {
-    // Create a blank map with the splatmap-based terrain
+    // Create a blank map
     await initBlankMap(terrain, scene);
   }
 
@@ -96,7 +96,7 @@ export async function launchEditor(): Promise<void> {
   editor.show();
 
   // Setup camera controls (pan, zoom, rotate) without full InputManager
-  setupEditorCameraControls(scene, terrain);
+  setupEditorCameraControls(scene);
 
   // Start a minimal render loop
   startEditorRenderLoop(scene);
@@ -118,30 +118,26 @@ async function initBlankMap(terrain: TerrainRenderer, scene: SceneManager): Prom
   const tileCount = w * h;
 
   const heightMap = new Uint8Array(tileCount);
-  const passability = new Uint8Array(tileCount);
+  const tiles = new Uint8Array(tileCount);
   const textureIndices = new Uint8Array(tileCount);
 
-  // Fill with open sand (CPF 6 = sand)
   for (let z = 0; z < h; z++) {
     for (let x = 0; x < w; x++) {
       const idx = z * w + x;
-      if (x < 2 || x >= w - 2 || z < 2 || z >= h - 2) {
-        passability[idx] = 0; // Cliff border
-      } else {
-        passability[idx] = 6; // Open sand
-      }
+      const border = x < 2 || x >= w - 2 || z < 2 || z >= h - 2;
+      tiles[idx] = MAP_TERRAIN.indexOf(border ? TerrainType.Cliff : TerrainType.Sand);
     }
   }
 
   await terrain.loadFromMapData({
     width: w,
     height: h,
-    ambientR: 1.0,
-    ambientG: 1.0,
     heightMap,
-    passability,
+    terrain: tiles,
     textureIndices,
   });
+
+  terrain.updateSpiceVisuals();
 
   scene.setMapBounds(w * TILE_SIZE, h * TILE_SIZE);
   scene.snapTo((w * TILE_SIZE) / 2, (h * TILE_SIZE) / 2);
@@ -154,7 +150,7 @@ async function initBlankMap(terrain: TerrainRenderer, scene: SceneManager): Prom
 // Camera controls (stripped-down version without game input system)
 // ---------------------------------------------------------------------------
 
-function setupEditorCameraControls(scene: SceneManager, terrain: TerrainRenderer): void {
+function setupEditorCameraControls(scene: SceneManager): void {
   const keys = new Set<string>();
   const PAN_SPEED = 0.8;
   const ROTATE_SPEED = 0.03;

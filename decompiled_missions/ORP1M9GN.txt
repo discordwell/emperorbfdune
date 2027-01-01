@@ -1,168 +1,165 @@
-// File: ORP1M9GN.tok
-// Size: 2697 bytes, segments: 266, vars: 53
-
-obj (v0)
-obj (v1)
-int (v2)
-int (v3)
-int (v4)
-int (v5)
-int (v6)
-int (v7)
-int (v8)
-int (v9)
-pos (v10)
-pos (v11)
-int (v12)
-int (v13)
-int (v14)
-int (v15)
-int (v16)
-int (v17)
-int (v18)
-if (ModelTick () == 0)
-  int_2 = CreateSide ()
-  int_3 = CreateSide ()
-  int_12 = CreateSide ()
-  SideFriendTo (int_2, GetEnemySide ())
-  SideFriendTo (GetEnemySide (), int_2)
-  SideEnemyTo (int_2, GetPlayerSide ())
-  SideEnemyTo (GetPlayerSide (), int_2)
-  pos_11 = GetSideBasePoint (GetEnemySide ())
-  Message (80)
-  SideEnemyTo (int_3, GetPlayerSide ())
-  SideEnemyTo (GetPlayerSide (), int_3)
-  SideEnemyTo (int_12, GetPlayerSide ())
-  SideEnemyTo (GetPlayerSide (), int_12)
-  int_13 = 8000
-endif;
-if (ModelTick () == int_13)
-  obj_1 = NewObject (int_2, "ATMongoose", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_3, "HKGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_3, "ATGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_3, "ATGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_3, "ATGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_3, "ATGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_12, "ATGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_12, "ATGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_12, "ATGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_12, "ATGeneral", GetNeutralEntrancePoint ())
-  SideAIMove (int_2, pos_11)
-  SideAIEncounterIgnore (int_2)
-  SideAIGuardObject (int_3, obj_1)
-  SideAIGuardObject (int_12, obj_1)
-  SideEnemyTo (int_12, GetPlayerSide ())
-  SideEnemyTo (GetPlayerSide (), int_12)
-  SideEnemyTo (int_3, GetPlayerSide ())
-  SideEnemyTo (GetPlayerSide (), int_3)
-  int_9 = TRUE
-endif;
-if ((ModelTick () == int_13 + 25) && (int_9 == TRUE))
-  PIPCameraTrackObject (obj_1)
-  Message (81)
-endif;
-if ((ModelTick () == int_13 + 175) && (int_9 == TRUE))
-  PIPRelease ()
-endif;
-if ((int_9 == TRUE) && (SideUnitCount (int_2) > 0) && (ModelTick () <= int_13 + 185))
-  RemoveShroud (GetObjectPosition (obj_1), 12)
-endif;
-if (EventObjectDestroyed (obj_1) == TRUE)
-  int_4 = TRUE
-  int_9 = FALSE
-  if (ModelTick () < int_13 + 175)
-    PIPRelease ()
-  endif;
-  if (int_7 == FALSE)
-    MissionOutcome (TRUE)
-    Message (82)
-    int_14 = PIPRelease () + 10000
-    AddSideCash (GetEnemySide (), 10000)
-    SideAIBehaviourAggressive (GetEnemySide ())
-    int_15 = PIPRelease () + 800
-  endif;
-endif;
-if ((ModelTick () == int_14) && (int_4 == TRUE))
-  SideAIBehaviourRetreat (GetEnemySide ())
-endif;
-if (int_9 == TRUE)
-  if (int_7 == FALSE)
-    if ((SideAIDone (int_2) == TRUE) && (ModelTick () > int_13))
-      int_7 = TRUE
-      MissionOutcome (FALSE)
-      Message (83)
-      SideAIMove (int_2, GetEntrancePoint (GetEnemySide ()))
-      int_8 = TRUE
-    endif;
-  endif;
-endif;
-if ((int_4 == TRUE) && (int_17 == FALSE))
-  int_17 = TRUE
-  SideAIAggressive (int_3)
-  SideAIAggressive (int_12)
-endif;
-if (int_9 == TRUE)
-  if (int_8 == TRUE)
-    if ((SideAIDone (int_2) == TRUE) && (ModelTick () > int_13))
-      int_8 = FALSE
-      SideAIExitMap (int_2)
-      SideAIExitMap (int_3)
-      Message (75)
-      int_9 = FALSE
-    endif;
-  endif;
-endif;
-if ((ModelTick () >= 35001) && (int_16 == FALSE) && (int_4 == TRUE))
-  int_16 = TRUE
-  RadarAlert (GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATFactory", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATFactory", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATFactory", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATFactory", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATFactory", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATOutpost", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATOutpost", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATOutpost", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATOutpost", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATOutpost", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATPillbox", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATPillbox", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATPillbox", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATPillbox", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATPillbox", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATPillbox", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATRefinery", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATRefinery", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATRefinery", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATRefinery", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATRefinery", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "IMBarracks", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "IMBarracks", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "IMBarracks", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "IMBarracks", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATRefineryDock", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATRefineryDock", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATRefineryDock", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ATRefineryDock", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "HKRefineryDock", GetSidePosition (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "HKRefineryDock", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "HKRefineryDock", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "IXResCentre", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "IXResCentre", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "IXResCentre", GetEntrancePoint (GetPlayerSide ()))
-  int_18 = PIPRelease ()
-endif;
-if ((ModelTick () == int_18 + 25) && (int_16 == TRUE))
-  PIPCameraLookAtPoint (GetEntrancePoint (GetPlayerSide ()))
-  Message (100)
-endif;
-if ((ModelTick () == int_18 + 35) && (int_16 == TRUE))
-  PIPCameraStartRotate (2, 1)
-endif;
-if ((ModelTick () == int_18 + 185) && (int_16 == TRUE))
-  PIPCameraStopRotate ()
-endif;
-if ((ModelTick () == int_18 + 200) && (int_16 == TRUE))
-  PIPRelease ()
-endif;
+obj(v0)
+obj(v1)
+int(v2)
+int(v3)
+int(v4)
+int(v5)
+int(v6)
+int(v7)
+int(v8)
+int(v9)
+pos(v10)
+pos(v11)
+int(v12)
+int(v13)
+int(v14)
+int(v15)
+int(v16)
+int(v17)
+int(v18)
+if(ModelTick() == 0)
+  v2 = CreateSide()
+  v3 = CreateSide()
+  v12 = CreateSide()
+  SideFriendTo(v2, GetEnemySide())
+  SideFriendTo(GetEnemySide(), v2)
+  SideEnemyTo(v2, GetPlayerSide())
+  SideEnemyTo(GetPlayerSide(), v2)
+  v11 = GetSideBasePoint(GetEnemySide())
+  Message(ORP1M9GNa)
+  SideEnemyTo(v3, GetPlayerSide())
+  SideEnemyTo(GetPlayerSide(), v3)
+  SideEnemyTo(v12, GetPlayerSide())
+  SideEnemyTo(GetPlayerSide(), v12)
+  v13 = 8000
+endif
+if(ModelTick() == v13)
+  v1 = NewObject(v2, "INMedicalVehicle", GetNeutralEntrancePoint())
+  NewObject(v3, "IMADVSardaukar", GetNeutralEntrancePoint())
+  NewObject(v3, "IMADVSardaukar", GetNeutralEntrancePoint())
+  NewObject(v3, "IMSardaukar", GetNeutralEntrancePoint())
+  NewObject(v3, "IMSardaukar", GetNeutralEntrancePoint())
+  NewObject(v3, "IMSardaukar", GetNeutralEntrancePoint())
+  NewObject(v3, "IMSardaukar", GetNeutralEntrancePoint())
+  NewObject(v12, "IMSardaukar", GetNeutralEntrancePoint())
+  NewObject(v12, "IMSardaukar", GetNeutralEntrancePoint())
+  NewObject(v12, "IMSardaukar", GetNeutralEntrancePoint())
+  NewObject(v12, "IMSardaukar", GetNeutralEntrancePoint())
+  SideAIMove(v2, v11)
+  SideAIEncounterIgnore(v2)
+  SideAIGuardObject(v3, v1)
+  SideAIGuardObject(v12, v1)
+  SideEnemyTo(v12, GetPlayerSide())
+  SideEnemyTo(GetPlayerSide(), v12)
+  SideEnemyTo(v3, GetPlayerSide())
+  SideEnemyTo(GetPlayerSide(), v3)
+  v9 = TRUE
+endif
+if((ModelTick() == v13 + 25) && (v9 == TRUE))
+  PIPCameraTrackObject(v1)
+  Message(ORP1M9GNb)
+endif
+if((ModelTick() == v13 + 175) && (v9 == TRUE))
+  PIPRelease()
+endif
+if((v9 == TRUE) && (SideUnitCount(v2) > 0) && (ModelTick() <= v13 + 185))
+  RemoveShroud(GetObjectPosition(v1),12)
+endif
+if(EventObjectDestroyed(v1) == TRUE)
+  v4 = TRUE
+  v9 = FALSE
+  if(ModelTick() < v13 + 175)
+    PIPRelease()
+  endif
+  if(v7 == FALSE)
+    MissionOutcome(TRUE)
+    Message(ORP1M9GNc)
+    v14 = ModelTick() + 10000
+    AddSideCash(GetEnemySide(),10000)
+    SideAIBehaviourAggressive(GetEnemySide())
+    v15 = ModelTick() + 800
+  endif
+endif
+if((ModelTick() == v14) && (v4 == TRUE))
+  SideAIBehaviourRetreat(GetEnemySide())
+endif
+if(v9 == TRUE)
+  if(v7 == FALSE)
+    if((SideAIDone(v2) == TRUE) && (ModelTick() > v13))
+      v7 = TRUE
+      MissionOutcome(FALSE)
+      Message(ORP1M9GNd)
+      SideAIMove(v2, GetEntrancePoint(GetEnemySide()))
+      v8 = TRUE
+    endif
+  endif
+endif
+if((v4 == TRUE) && (v17 == FALSE))
+  v17 = TRUE
+  SideAIAggressive(v3)
+  SideAIAggressive(v12)
+endif
+if(v9 == TRUE)
+  if(v8 == TRUE)
+    if((SideAIDone(v2) == TRUE) && (ModelTick() > v13))
+      v8 = FALSE
+      SideAIExitMap(v2)
+      SideAIExitMap(v3)
+      Message(ORGenFail)
+      v9 = FALSE
+    endif
+  endif
+endif
+if((ModelTick() >= 35001) && (v16 == FALSE) && (v4 == TRUE))
+  v16 = TRUE
+  RadarAlert(GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORAATrooper", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORAATrooper", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORAATrooper", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORAATrooper", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORAATrooper", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORMortar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORMortar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORMortar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORMortar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORMortar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORSaboteur", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORSaboteur", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORSaboteur", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORSaboteur", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORSaboteur", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORSaboteur", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORChemical", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORChemical", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORChemical", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORChemical", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORChemical", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORLaserTank", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORLaserTank", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORLaserTank", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORLaserTank", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORDeviator", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORDeviator", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORDeviator", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORDeviator", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORKobra", GetSidePosition(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORKobra", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORKobra", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORDustScout", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORDustScout", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "ORDustScout", GetEntrancePoint(GetPlayerSide()))
+  v18 = ModelTick()
+endif
+if((ModelTick() == v18 + 25) && (v16 == TRUE))
+  PIPCameraLookAtPoint(GetEntrancePoint(GetPlayerSide()))
+  Message(ORGenAttackNow)
+endif
+if((ModelTick() == v18 + 35) && (v16 == TRUE))
+  PIPCameraStartRotate(2,1)
+endif
+if((ModelTick() == v18 + 185) && (v16 == TRUE))
+  PIPCameraStopRotate()
+endif
+if((ModelTick() == v18 + 200) && (v16 == TRUE))
+  PIPRelease()
+endif

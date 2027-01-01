@@ -1,156 +1,153 @@
-// File: HKP1D6SA.tok
-// Size: 2178 bytes, segments: 255, vars: 43
-
-int (v0)
-int (v1)
-int (v2)
-pos (v3)
-pos (v4)
-int (v5)
-int (v6)
-int (v7)
-int (v8)
-int (v9)
-int (v10)
-int (v11)
-int (v12)
-int (v13)
-int (v14)
-int (v15)
-obj (v16)
-obj (v17)
-int (v18)
-if (ModelTick () == 0)
-  int_0 = CreateSide ()
-  int_1 = CreateSide ()
-  SetSideColor (int_1, 2)
-  SideEnemyTo (int_0, int_1)
-  SideEnemyTo (int_1, int_0)
-  SideFriendTo (int_0, GetPlayerSide ())
-  SideFriendTo (GetPlayerSide (), int_0)
-  SideEnemyTo (GetPlayerSide (), int_1)
-  int_2 = 3500
-  Message (106)
-endif;
-if (ModelTick () == int_2)
-  pos_3 = GetNeutralEntrancePoint ()
-  pos_4 = GetNeutralExitPoint (pos_3)
-  NewObject (int_1, "HKDevastator", pos_3)
-  NewObject (int_1, "HKDevastator", pos_3)
-  NewObject (int_1, "HKDevastator", pos_3)
-  SetThreatLevel ("HKDevastator", 20)
-  NewObject (int_1, "IMBarracks", pos_3)
-  NewObject (int_1, "IXResCentre", pos_3)
-  NewObject (int_1, "IXResCentre", pos_3)
-  NewObject (int_1, "IXResCentre", pos_3)
-  NewObject (int_1, "ATTrike", pos_3)
-  NewObject (int_1, "ATTrike", pos_3)
-  NewObject (int_1, "ATRefinery", pos_3)
-  NewObject (int_1, "ATRefinery", pos_3)
-  NewObject (int_1, "ATRefinery", pos_3)
-  obj_16 = NewObject (int_1, "ATRefinery", pos_3)
-  NewObject (int_1, "ATRefinery", pos_3)
-  NewObject (int_1, "ATRefinery", pos_3)
-  NewObject (int_1, "ATRefinery", pos_3)
-  NewObject (int_1, "ATRefinery", pos_3)
-  NewObject (int_1, "ATFactory", pos_3)
-  NewObject (int_1, "ATFactory", pos_3)
-  NewObject (int_1, "ATFactory", pos_3)
-  NewObject (int_1, "ATFactory", pos_3)
-  NewObject (int_1, "ATTrike", pos_3)
-  SetThreatLevel ("ATTrike", 20)
-  SideAIMove (int_1, pos_4)
-  SideAIEncounterAttack (int_1)
-  RadarAlert (GetSidePosition (int_1))
-  int_14 = TRUE
-  int_5 = TRUE
-  PIPCameraTrackObject (obj_16)
-  int_18 = PIPRelease () + 2000
-endif;
-if ((ModelTick () == int_2 + 25) && (int_14 == TRUE))
-  Message (107)
-endif;
-if ((ModelTick () == int_2 + 250) && (int_14 == TRUE))
-  PIPRelease ()
-endif;
-if ((int_14 == TRUE) && (SideUnitCount (int_1) > 0))
-  RemoveShroud (GetSidePosition (int_1), 12)
-endif;
-if (ModelTick () == int_2 + 500)
-  int_15 = TRUE
-  NewObject (int_0, "ATGeneral", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_0, "ATGeneral", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_0, "ATGeneral", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_0, "ATGeneral", GetEntrancePoint (GetPlayerSide ()))
-  obj_17 = NewObject (int_0, "ATGeneral", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_0, "ATGeneral", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_0, "HKGeneral", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (int_0, "HKGeneral", GetEntrancePoint (GetPlayerSide ()))
-  SideAIAggressive (int_0)
-  PIPCameraTrackObject (obj_17)
-endif;
-if ((ModelTick () == int_2 + 525) && (int_15 == TRUE))
-  Message (108)
-endif;
-if ((ModelTick () == int_2 + 700) && (int_15 == TRUE))
-  PIPRelease ()
-endif;
-if ((ModelTick () == int_2 + 880) && (SideUnitCount (int_1) > 0))
-  Message (109)
-endif;
-if ((ModelTick () == int_2 + 1065) && (SideUnitCount (int_1) > 0))
-  int_6 = PIPRelease () + 100
-endif;
-if ((int_5 == TRUE) && (ModelTick () == int_6) && (SideUnitCount (int_1) > 0))
-  RadarAlert (GetSidePosition (int_1))
-  int_6 = PIPRelease () + 200
-endif;
-if ((int_7 == FALSE) && (EventSideAttacksSide (GetPlayerSide (), int_1) == TRUE))
-  Message (110)
-  SideEnemyTo (int_1, GetPlayerSide ())
-  int_7 = TRUE
-endif;
-if ((int_5 == TRUE) && (SideUnitCount (int_1) == 0))
-  int_5 = FALSE
-  int_8 = TRUE
-  if (SideUnitCount (int_0) > 0)
-    if (int_7 == TRUE)
-      MissionOutcome (TRUE)
-      int_9 = PIPRelease () + 1500
-      Message (111)
-      int_10 = TRUE
-      int_13 = PIPRelease () + 300
-    else;
-      Message (112)
-      int_11 = TRUE
-      int_12 = PIPRelease () + 300
-    endif;
-    SideAIExitMap (int_0)
-  else;
-    Message (113)
-  endif;
-endif;
-if (int_5 == TRUE)
-  if (SideNearToPoint (int_1, pos_4) == TRUE)
-    SideAIExitMap (int_1)
-    SideAIExitMap (int_0)
-    MissionOutcome (FALSE)
-    Message (114)
-    int_5 = FALSE
-    int_11 = TRUE
-    int_12 = PIPRelease () + 300
-  endif;
-endif;
-if ((ModelTick () == int_12) && (int_11 == TRUE))
-  Message (7)
-endif;
-if ((ModelTick () == int_13) && (int_10 == TRUE))
-  Message (5)
-endif;
-if ((ModelTick () == int_18) && (int_14 == TRUE) && (int_5 == TRUE))
-  if ((int_8 == FALSE) && (int_11 == FALSE) && (int_10 == FALSE))
-    SideAIMove (int_1, pos_4)
-    SideAIEncounterAttack (int_1)
-    int_18 = PIPRelease () + 2000
-  endif;
-endif;
+int(v0)
+int(v1)
+int(v2)
+pos(v3)
+pos(v4)
+int(v5)
+int(v6)
+int(v7)
+int(v8)
+int(v9)
+int(v10)
+int(v11)
+int(v12)
+int(v13)
+int(v14)
+int(v15)
+obj(v16)
+obj(v17)
+int(v18)
+if(ModelTick() == 0)
+  v0 = CreateSide()
+  v1 = CreateSide()
+  SetSideColor(v1,2)
+  SideEnemyTo(v0, v1)
+  SideEnemyTo(v1, v0)
+  SideFriendTo(v0, GetPlayerSide())
+  SideFriendTo(GetPlayerSide(), v0)
+  SideEnemyTo(GetPlayerSide(), v1)
+  v2 = 3500
+  Message(HKP1D6SAa)
+endif
+if(ModelTick() == v2)
+  v3 = GetNeutralEntrancePoint()
+  v4 = GetNeutralExitPoint(v3)
+  NewObject(v1, "INSandCrawler", v3)
+  NewObject(v1, "INSandCrawler", v3)
+  NewObject(v1, "INSandCrawler", v3)
+  SetThreatLevel("INSandCrawler",20)
+  NewObject(v1, "ORLaserTank", v3)
+  NewObject(v1, "ORDustScout", v3)
+  NewObject(v1, "ORDustScout", v3)
+  NewObject(v1, "ORDustScout", v3)
+  NewObject(v1, "INBuggy", v3)
+  NewObject(v1, "INBuggy", v3)
+  NewObject(v1, "ORChemical", v3)
+  NewObject(v1, "ORChemical", v3)
+  NewObject(v1, "ORChemical", v3)
+  v16 = NewObject(v1, "ORChemical", v3)
+  NewObject(v1, "ORChemical", v3)
+  NewObject(v1, "ORChemical", v3)
+  NewObject(v1, "ORChemical", v3)
+  NewObject(v1, "ORChemical", v3)
+  NewObject(v1, "ORAATrooper", v3)
+  NewObject(v1, "ORAATrooper", v3)
+  NewObject(v1, "ORAATrooper", v3)
+  NewObject(v1, "ORAATrooper", v3)
+  NewObject(v1, "INBuggy", v3)
+  SetThreatLevel("INBuggy",20)
+  SideAIMove(v1, v4)
+  SideAIEncounterAttack(v1)
+  RadarAlert(GetSidePosition(v1))
+  v14 = TRUE
+  v5 = TRUE
+  PIPCameraTrackObject(v16)
+  v18 = ModelTick() + 2000
+endif
+if((ModelTick() == v2 + 25) && (v14 == TRUE))
+  Message(HKP1D6SAb)
+endif
+if((ModelTick() == v2 + 250) && (v14 == TRUE))
+  PIPRelease()
+endif
+if((v14 == TRUE) && (SideUnitCount(v1) > 0))
+  RemoveShroud(GetSidePosition(v1),12)
+endif
+if(ModelTick() == v2 + 500)
+  v15 = TRUE
+  NewObject(v0, "IMSardaukar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v0, "IMSardaukar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v0, "IMSardaukar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v0, "IMSardaukar", GetEntrancePoint(GetPlayerSide()))
+  v17 = NewObject(v0, "IMSardaukar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v0, "IMSardaukar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v0, "IMADVSardaukar", GetEntrancePoint(GetPlayerSide()))
+  NewObject(v0, "IMADVSardaukar", GetEntrancePoint(GetPlayerSide()))
+  SideAIAggressive(v0)
+  PIPCameraTrackObject(v17)
+endif
+if((ModelTick() == v2 + 525) && (v15 == TRUE))
+  Message(HKP1D6SAc)
+endif
+if((ModelTick() == v2 + 700) && (v15 == TRUE))
+  PIPRelease()
+endif
+if((ModelTick() == v2 + 880) && (SideUnitCount(v1) > 0))
+  Message(HKP1D6SAd)
+endif
+if((ModelTick() == v2 + 1065) && (SideUnitCount(v1) > 0))
+  v6 = ModelTick() + 100
+endif
+if((v5 == TRUE) && (ModelTick() == v6) && (SideUnitCount(v1) > 0))
+  RadarAlert(GetSidePosition(v1))
+  v6 = ModelTick() + 200
+endif
+if((v7 == FALSE) && (EventSideAttacksSide(GetPlayerSide(), v1) == TRUE))
+  Message(HKP1D6SAe)
+  SideEnemyTo(v1, GetPlayerSide())
+  v7 = TRUE
+endif
+if((v5 == TRUE) && (SideUnitCount(v1) == 0))
+  v5 = FALSE
+  v8 = TRUE
+  if(SideUnitCount(v0) > 0)
+    if(v7 == TRUE)
+      MissionOutcome(TRUE)
+      v9 = ModelTick() + 1500
+      Message(HKP1D6SAf)
+      v10 = TRUE
+      v13 = ModelTick() + 300
+    else
+      Message(HKP1D6SAg)
+      v11 = TRUE
+      v12 = ModelTick() + 300
+    endif
+    SideAIExitMap(v0)
+  else
+    Message(HKP1D6SAh)
+  endif
+endif
+if(v5 == TRUE)
+  if(SideNearToPoint(v1, v4) == TRUE)
+    SideAIExitMap(v1)
+    SideAIExitMap(v0)
+    MissionOutcome(FALSE)
+    Message(HKP1D6SAi)
+    v5 = FALSE
+    v11 = TRUE
+    v12 = ModelTick() + 300
+  endif
+endif
+if((ModelTick() == v12) && (v11 == TRUE))
+  Message(HKGenFail)
+endif
+if((ModelTick() == v13) && (v10 == TRUE))
+  Message(HKGenSucceed)
+endif
+if((ModelTick() == v18) && (v14 == TRUE) && (v5 == TRUE))
+  if((v8 == FALSE) && (v11 == FALSE) && (v10 == FALSE))
+    SideAIMove(v1, v4)
+    SideAIEncounterAttack(v1)
+    v18 = ModelTick() + 2000
+  endif
+endif

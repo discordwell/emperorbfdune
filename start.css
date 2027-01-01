@@ -1,0 +1,39 @@
+/* The start page: src/import/start.ts */
+#start {
+  --ink: #efe6d3; --dim: #a5957a; --edge: #6b5a40; --mark: #e39a2d;
+  position: fixed; inset: 0; z-index: 10000; overflow: auto;
+  display: grid; grid-template: 1fr auto / min(38rem, 100%); justify-content: center; gap: 1.5rem;
+  padding: 2rem 1.25rem 1.25rem;
+  background: radial-gradient(120% 60% at 50% 105%, #7a4316 0, #3b2110 38%, #15100b 75%) #15100b;
+  color: var(--ink); font: 1rem/1.5 system-ui, sans-serif;
+}
+#start [hidden], #start[hidden] { display: none }
+#start.over { outline: 3px dashed var(--mark); outline-offset: -.75rem }
+#start-area { align-self: center; display: grid; gap: 1.1rem }
+#start h1 { font-size: clamp(1.5rem, 6vw, 2rem); font-weight: 500; line-height: 1.2 }
+
+#start button { font: inherit; font-weight: 600; color: inherit; cursor: pointer; padding: .9rem 1.2rem; border: 1px solid var(--edge); border-radius: .4rem; background: #0004 }
+#start button:hover:enabled { border-color: var(--ink) }
+#start :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px }
+#start button:disabled { cursor: default; opacity: .55 }
+#start .buttons { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr)); gap: .75rem }
+#start .main, #start.empty .buttons button:first-child { background: var(--mark); border-color: var(--mark); color: #1f1304 }
+#start.empty .buttons button { padding-block: 1.6rem; font-size: 1.15rem }
+#start .main { font-size: 1.5rem; padding-block: 1.6rem }
+#start .main:hover:enabled { background: #f3b04b }
+#start .main:disabled:not(.copying) { color: var(--dim); font-weight: 400; border-style: dashed }
+#start .main.copying { color: var(--ink) }
+#start .main:disabled { opacity: 1; background: linear-gradient(#8a5a1c, #8a5a1c) no-repeat 0 / calc(var(--done, 0) * 100%) #0006; border-color: var(--edge) }
+#start .link { justify-self: start; padding: .4rem 0; border: 0; background: none; font-weight: 400; color: var(--dim); text-decoration: underline; text-underline-offset: .25em }
+
+#start-parts { list-style: none; border-top: 1px solid var(--edge) }
+#start-parts:empty { display: none }
+#start-parts li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; padding: .5rem 0; border-bottom: 1px solid var(--edge); font-variant-numeric: tabular-nums }
+#start-parts li span { color: var(--dim); overflow-wrap: anywhere }
+#start-parts .there span { color: #9fd27c }
+#start-parts .copying span, #start-parts .incomplete span { color: var(--mark) }
+#start-lacks { color: var(--mark); font-weight: 600 }
+#start-help { color: var(--dim) }
+#start-note { user-select: text; -webkit-user-select: text }
+#start-note:empty { display: none }
+#start footer { font-size: .8rem; color: var(--dim) }

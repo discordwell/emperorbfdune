@@ -2,6 +2,44 @@
 
 ## Session Summaries
 
+### 2027-01-01T07:30UTC - Three rebuilds become one game (branch love-join)
+- `in-love` (look, sound, menus, the player's own discs), `in-battle` (rules of the fight, computer players, mouse and fingers) and `in-campaign` (missions, map, saving) are one game. Who decided: the rules and everything that one does in a battle from battle; how it looks and sounds, side bar, menus from love; scripts, campaign, saving from campaign.
+- **One way into a battle:** `src/core/Session.ts startSession()`, for the page, `tools/battle` and `tools/missions`. `src/core/SystemInit.ts` builds the rules, then the picture (`src/rendering/createView.ts`), then side bar and input (`src/ui/createControls.ts`). `GameContext` is `Rules & Ground & View & Controls`.
+- **The rules ask nothing of the picture.** `src/core/Step.ts`, `src/simulation` and `src/ai` tell it by events (`showBattle.ts` draws them, `tellBattle.ts` says them). A person's orders go through `ctx.orders`, those of a mission script through `ctx.sideOrders`. Work for later is data (`src/core/Deferred.ts`), so that it can be saved.
+- **Proof that the fight stayed battle's:** the same battles in both checkouts, position, health and money of everybody every 1,500 steps, equal over 15,000 steps, heights left out. Three things differ on purpose: where crates land, attack runs of aircraft, how the Guild unloads.
+- **Saving:** each new field of a system has to be named in its `static state` or `static transient`, a new system in `FIELDS` of `src/core/save/GameState.ts`; raise `SAVE_VERSION` when an old save would be read wrongly. `node tools/battle/same.mjs --saved 15` proves it (less than ten minutes prove nothing).
+- **Testing by playing:** `tools/play/table.mjs` lets the battle stand still while the player thinks and answers in text. What only playing found: two Heighliners that went white (light-adding smoke ignores alpha), black opening films (scripts that forget to lift the shroud), an end page hidden by a running film, ink vine that looked like a torch.
+- Speed with 500 units and four computers: 1.0 ms a step without a picture, 2.9 ms with everything but the drawing. First step 1.7 s after the address.
+
+### 2027-01-01T05:30UTC - The campaign works: scripts, map, saving, missions (branch love-campaign)
+- **Mission scripts were misread since the beginning** (names and messages with 7 bits instead of 14, clock started at 1, relations between sides ignored, AiSpecial taken for "campaign only"). Now: `src/campaign/scripting/tok/*`, all 162 functions, by the original's rules. `tools/tok_scripts.py` writes the name tables and `decompiled_missions/`.
+- **Campaign between battles** is new: rules in `src/campaign/CampaignGame.ts` (steps), screens in `src/ui/campaign/`, flow in `CampaignFlow.ts`. Rules in words: `docs/CAMPAIGN.md`. A battle is a `CampaignBattle` (src/campaign/Battle.ts) that `startSession()` sets up, in the browser and in the robots alike.
+- **Saving** takes the whole state of all systems (`src/core/save/`). A new field of GameContext does not compile until GameState.ts says what it is; a class lists what is not state in `static transient`. Proof: `npx tsx tools/missions/saves.ts` (228 of 228 missions equal).
+- **Robots instead of oracles**: `tools/missions/{play,table,war,saves,campaigns}.ts`. Run `saves.ts` on two or three missions after every merge: it found a dozen real faults that no test had seen.
+- **Combat by the original's numbers**: salvos (src/config/Salvos.ts), flying shells, ranks, shields, sight of 12 tiles, two men to eight vehicles for the computer. Names in rules.txt are case-insensitive.
+- **The game's own texts and map objects are not in the repository**: `tools/campaign_data.sh` takes them from the player's copy into `extracted/campaign/`. Commit 7d78552 still contains some: squash before anything is pushed.
+- Learned: judge a mission by a person, not by the robot. A robot that repeats its orders every second keeps mortars from firing; a person needs about three times its time.
+
+### 2027-01-01T02:19UTC - The game looks, sounds and handles like Emperor; five faults in the ground it stood on
+- **The files:** the four discs are at archive.org (EmperorBattleForDune_201704), identical to the owner's. `tools/setup-assets.sh` gets and converts everything; or open the page and choose EMPEROR1.iso: the browser reads the original formats itself (`src/import/`, service worker `sw.ts`, own Bink decoder).
+- **Faults found under everything:** the extractor cut six bytes off every stored file (map suns, territories, films); the terrain in `assets/maps/*.bin` was noise; models stood at a third of their size; 948 of 1,366 models could not load (material -1); mission scripts are decoded with the wrong operand width (not repaired: `docs/ORIGINAL_CAMPAIGN_FORMAT.md`).
+- **Look:** the battlefield is drawn from the original .xbf/.tga with their own emitters, lights and timelines (`src/rendering/original/`, Stage = instanced figures, Effects/Particles = one draw call). 300 units: 641 -> about 50 draw calls. ModelManager, IconRenderer and the old EffectsManager look are gone.
+- **HUD, menus, sound:** new HUD with round radar (`src/ui/hud.css`, Sidebar, News, FirstSteps, Purpose), the original's own menu scenes (FrontEndScene), skirmish on one page, sound from the original's tables (`src/audio/`), films (FilmPlayer). Phone and touch throughout.
+- **Play:** every unit does its own thing on D (UnitActs, Errands, Transport), left-button orders as an option, a reload goes on where the battle was (KeepBattle), Harvester, MCV, Engineer and the heavy machines can be built (AiSpecial is a hint for the computer, not a ban).
+- **Start and memory:** first tick after 2.6 s (was 5.5), 47 MB of page memory (was 209).
+- **How it was tried:** fresh players who had not seen the code, in two rounds (newcomer, veteran of 2001, phone, own discs only). Round one: the newcomer would have quit; round two: the newcomer beat the easy computer in 17 minutes without a manual, all four would go on playing. What belongs to movement, weapons and the computer opponent stands in `docs/HANDOVER_BATTLE.md` (sections 8 to 11), what belongs to the campaign in `docs/ORIGINAL_CAMPAIGN_FORMAT.md` (section 10): other branches have these.
+- **Changed in the simulation here** (the battle branch must take it over): terrain and footprints, turrets count from the hull, flight heights, pads and attack runs (`Aircraft.ts`), unit acts, strikes under way, chaos and fright, frigate, who may build what. List in section 10.
+- **Plain still:** the territory map and the briefing (love-campaign), no multiplayer entry.
+- **Not proven:** nothing ran on a real graphics card, phone, Safari, or was heard by ear.
+
+### 2026-07-09T14:10UTC - Save/Load Determinism (Harvest lifecycle, Repairing buildings) + Hard-AI economy + Ranged standoff
+- **4 genuine bugs fixed in one commit**, each with tests, each verified non-vacuous by path-scoped `git stash` of only the changed src (tests kept) → the fix-specific assertions fail against original source while controls pass. Seeded 3 parallel read-only bug-hunt agents (save/load-completeness, combat/movement, production/economy/AI) + a final adversarial read-only review of the diff; every finding personally re-traced in source before fixing. Suite: **901 pass / 74 files** (was 884/71). Typecheck + production build clean.
+- **HarvestSystem spice-lifecycle not saved** (biggest deferred item from the 07-08 pass). `HarvestSystem` holds non-ECS state gating shared-`simRng` draws on `tickCounter % N` phases — mound spawn (%250), spice spread/growth, the %100 cash-fallback scan — plus `activeMound`/`regrowCooldown`/`bloomPending`/`noSpiceTimer`/`noSpiceDeliveryInterval`. `update()` runs once per game tick (index.ts:600→Game.ts:175), so on load `tickCounter` reset to 0 phased every gate relative to the restored game tick (RNG-stream desync) AND dropped an in-flight mound + a queued post-eruption bloom (spice the player earned, lost silently). Added `serialize()`/`deserialize()`/`getActiveMound()` (all non-eid → no index remap, unlike sandworm/ability); `deserialize` snaps the credit ticker + income-rate baseline to the restored solaris (a large restored tickCounter skips the `tickCounter<=1` fresh-game snap). restoreFromSave re-emits `bloom:warning` to rebuild the mound's warning ring (pure THREE, no simRng). New `tests/core/SaveLoadHarvest.test.ts` (8: round-trip, behavioral mound-phase preservation, bloom-deposit-survives-load, buildSaveData→restoreFromSave integration).
+- **Repairing buildings not saved** (agent-found, HIGH). `ctx.repairingBuildings` (Set of building eids) drives `tickRepairs` (heal + solaris debit every tick, EntityFactory) and gates 2 `simRng.random()` sparkle draws/8 ticks (GameTickHandler:642-643). Save→load silently cancelled every in-progress repair + stopped the draws (desync). Serialized as save indices (mirrors controlGroups), cleared+remapped via indexToEid on load. New `tests/core/SaveLoadRepair.test.ts` (4). Both save/load fixes required adding `serialize:()=>undefined` + `repairingBuildings:new Set()` to the 4 sibling save/load test mocks (StormTimer/Sandworm/Crates/Passengers) to match the new buildSaveData/restoreFromSave contract.
+- **Hard AI hoarded credits + under-built** (agent-found, MEDIUM balance inversion). `AIPlayer.buildFromCategory` (live data-driven path, SystemInit:291→makeBuildDecisionOriginal→buildFromCategory) pre-filtered candidates with raw `def.cost > solaris`, but `startProduction` deducts `getAdjustedCost = round(cost*mult)`; on hard the AI's mult is 0.5, so it skipped structures affordable at half price (canBuild, checked next, uses the adjusted cost — so the raw filter was both redundant AND wrong). Fixed to `getAdjustedCost(...) > solaris` (line 1379 already used this correct pattern). New `tests/ai/AIPlayerBuildCost.test.ts` (3). Left the hardcoded `minSolaris` phase thresholds (1727-1741) alone — those are tuned heuristics, not affordability bugs.
+- **Ranged units overshot to point-blank on explicit attack** (agent-found, MEDIUM). CombatSystem's in-range `MoveTarget.active=0` "stop closing" clear only fired for attack-move; an explicit attack order (normal right-click enemy) or aggressive stance kept `MoveTarget.active=1`, so MovementSystem drove long-range units all the way to ~1 unit (ARRIVAL_THRESHOLD), squandering standoff range. Verified `issueMoveCommand` clears `AttackTarget.active` (CommandManager:384), so an AttackTarget-active unit has no competing player move order → clearing its MoveTarget in-range is safe. Extended the clear to explicit AttackTarget (left aggressive-stance auto-acquire chasing — more debatable, avoids the move-order-override edge). Also incidentally prevents the latent min-range dead-zone (unit now stops at max range). New `tests/simulation/combat.test.ts` cases (in-range stop + out-of-range chase control).
+- **Deferred (future pass)**: agent-surfaced same-class save/load gaps left for later (all eid-keyed, need index remap): `escortTargets`, `suppressionTimers`/`infantrySuppressed`, active-sandstorm lifetime (only `stormWaitTimer` saved), `projectorHolograms` (Ordos), `lingerEffects`, niab/burrow/stealth/rearm timers. Other AI candidates (starport stock/price global not per-player; starport delivery stall behind a frozen normal queue item; AI `trainSpecialUnit` dead code so skirmish AI never fields engineers/saboteurs; wall multi-tile raw-cost; popupTurretInitialized leak on never-risen death) — genuine but out of this pass's scope. Architectural note (agent): several save/load desyncs exist only because cosmetic VFX jitter (repair sparkle, escort follow) draws `simRng` instead of `Math.random` (cf. BuildingDestructionSystem which does it right) — moving those off simRng would neutralize the desync half, but changes live draw counts → oracle-hash churn, so NOT taken.
+
 ### 2026-07-08T05:45UTC - Landed WIP (3 sim bugs) + Save/Load Determinism (Crates, Sandworm) + Harvester Capture + AoE Blast
 - **8 genuine bugs fixed across 6 commits**, each with tests, each verified non-vacuous by path-scoped `git stash` of only the src file(s) (tests kept) → the fix-specific assertions fail against original source while controls pass. 4 parallel read-only bug-hunt agents (sandworm, save/load-completeness, combat/destruction, movement/harvest) seeded from prior deferred candidates + a final adversarial review agent on the whole session diff; every finding personally re-traced in source before fixing. Suite: **884 pass / 71 files** (was 867/69 at session start). Typecheck + production build clean throughout.
 - **Landed the operator's in-progress WIP first** (3 sim bugs → 6 fails against original source): (a) in-flight delivery Carryalls (Health=9999 animation entities in unitQuery, tracked only by DeliverySystem) serialized as immortal phantom units on save/load → `DeliverySystem.getActiveCarryallEids()` + skip in buildSaveData; (b) `suppressedEntities` leaked on every building death (startDestruction suppresses combat but unregisterUnit ran first + ECS removal never touches CombatSystem) → clear suppression in removeEntity; (c) Starport orders stalled forever with no matching Factory/Barracks (queued in the factory/barracks queue → power/factory mult 0 → elapsed never advances; also wrongly halved by low power) → `QueueItem.starport` flag forces fixed 1.0/tick, round-trips via `{...i}` queue serialization. Commit ad48788.
@@ -194,68 +232,6 @@
 - Created `/tmp/qmp-type.py` helper for typing text into VM via QMP
 - Key VM facts: AutoPlay still triggers despite registry, ISO batch files need 8.3 filenames
 
-### 2026-03-04T18:40UTC - QEMU + QMP Backend for Reference Game
-- Added mouse input (mouseMove, mouseClick) and snapshot loading (loadSnapshot) to QemuController
-- mouseMove/mouseClick use QMP `input-send-event` with `usb-tablet` absolute positioning (0-32767 range)
-- loadSnapshot uses `human-monitor-command` (loadvm is HMP, not native QMP)
-- Created QemuAdapter implementing GameAdapter: observe via screendump + VisionExtractor, act via QMP mouse/keyboard
-- Extracted shared sidebar constants (SIDEBAR, BUILDING_ORDER, INFANTRY_ORDER, VEHICLE_ORDER) to SidebarLayout.ts
-- Added `--backend=qemu` to oracle-cli.ts with lazy import pattern
-- 9 unit tests for QemuController (mock QMP socket), all passing
-- Integration test: test-qemu-nav.ts (boot VM → capture → click → verify screen change)
-- Code review fixed 2 critical bugs: wrong QMP InputButton values (mouse-left → left), loadvm not a QMP command
-- All 488 tests pass across 43 files
-
-### 2026-02-26T16:50UTC - Wine Backend: D3D Screenshot Capture WORKING End-to-End
-- Wine D3D rendering via MoltenVK/Metal is INVISIBLE to all per-window capture APIs
-- Solution: `capture-window.swift` using `SCContentFilter(display:excludingApplications:)` + brief activation
-  - `including:` filter fails with -3811 for Wine (empty bundle ID)
-  - `excluding:` with all non-Wine apps removed + `sourceRect` crop to window bounds works
-  - Brief NSRunningApplication activation needed for D3D to render to capture buffer
-  - Tool restores previously-focused app after capture
-- Fixed: `findWineWindow` must match "Dune" name + "wine" owner exactly (no fallback — launcher.exe matched otherwise)
-- Wine stderr filtered to suppress MoltenVK/Vulkan extension spam (~200 lines per launch)
-- Full CLI pipeline tested: `npx tsx tools/visual-oracle/cli.ts --backend=wine --scenario title-screen --capture-only --skip-remake` — captures 2 screenshots of original title screen (821KB + 856KB, rich game content)
-- CRITICAL: capture-window binary requires Screen Recording permission. NEVER use `tccutil reset ScreenCapture`
-
-### 2026-02-22T09:30UTC - Agent Telemetry Harness + Critical Agent Fixes
-- Fixed agent building placement: player 0 buildings were entering interactive placement (waiting for mouse clicks). Added `ctx.agentAI` to GameContext, agent buildings now auto-place via `getNextBuildingPlacement()` spiral search
-- Fixed missing terrain names in BuildingPlacement: NBRock, InfRock, Ramp, DustBowl now mapped to correct TerrainType enums
-- Fixed Chrome background tab issue: `requestAnimationFrame` completely paused for hidden tabs. Added `Game.setHeadless(true)` using `setInterval` instead, runs at ~5 tps throttled
-- Built telemetry harness: `AgentTelemetry.ts` (console capture + game state POST), `telemetry-server.mjs` (HTTP server on :8081), `agent-ctl.sh` (CLI control)
-- Document title updated with machine-readable game state (readable via AppleScript)
-- Agent successfully running: 23 units, 6 buildings, $4681 at tick 1779. Enemy: 19u/7b/$113
-- CPF terrain analysis: T19 has 0.7% Rock, 37% Cliff, 56% Sand — matches original game's small rock platforms
-
-### 2026-02-22T19:00UTC - Game Capture Assessment, Binary Validation Tool, Build Verification
-- Created `tools/validate_game_exe.py`: reads GAME.EXE function table at 0x1FE0B0, validates 181/181 entries match (162 functions + 19 keywords), extracts argument count + flags metadata per function
-- Metadata reveals 4 flag categories: query (46 funcs), action (94), returns_pos (18), returns_obj (4)
-- Created `tools/serve.sh`: build + serve script for playtesting (esbuild production build + python http.server)
-- Verified: 271 tests pass, tsc --noEmit clean, production build succeeds (1.1MB bundle)
-- Deferred runtime game capture via Wine (static validation + oracle tests sufficient)
-- Sub-agent audits: rendering pipeline 95% complete, codebase overall 7.5/10 maturity
-
-### 2026-02-20T19:00UTC - Phase 0+1+2: Testing, Walls, Stealth, Visual Polish
-- Phase 0 complete: 140 tests (MathUtils, SpatialGrid, Constants, GameHelpers, RulesParser, ArtIniParser, ProductionSystem, PathfindingSystem), CI pipeline
-- Phase 1A: WallSystem.ts created, BuildingPlacement wall drag-to-build mode, EventHandlers wires wall production to startWallPlacement with per-tile cost
-- Phase 1B+1D: Already implemented (concrete grid overlay, rally point flag+line)
-- Phase 1C: Stealth shimmer (oscillating opacity for friendly stealthed units) + decloak flash effect
-- Phase 2: Solaris smooth ticker animation, power bar dual gen/consumption bars, building collapse animation, unit shadow circles, sandstorm fog density increase
-- GameContext now includes wallSystem, GameTickHandler updates wall tiles every 10 ticks
-- All 140 tests pass, typecheck clean, build succeeds
-
-### 2026-02-21T10:00UTC - 8 Remaining Audit Fixes: DialogManager, Production, Save/Load, ID Recycling
-- Fix: DialogManager baseUnderAttack fires for enemy-vs-enemy combat (added ownerChecker param)
-- Fix: ProductionSystem repeat-mode population cap off-by-one (just-completed unit not counted)
-- Fix: DisplayNames lookup order (check full name before stripping faction prefix)
-- Fix: SandwormSystem entity ID recycling (store huntingOwner + riderOwner at assignment, verify on tick)
-- Fix: SelectionManager control group recall verifies Owner.playerId (entity ID recycling guard)
-- Fix: AbilitySystem save/load for deviated units, leech targets, kobra deploy state
-- Fix: index.ts wires ability state to SaveData interface and restore path
-- SuperweaponSystem AI targeting confirmed correct (audit was wrong, filter logic is fine)
-- Full project review in progress
-- Awaiting code review + commit
-
 ## Key Findings
 
 ### Game Engine
@@ -282,6 +258,7 @@ EBFD does NOT use the .big archive format. It uses its own **RFH/RFD** paired ar
 
 **RFD (Resource File Data) Structure:**
 - Sequential data records as defined in the paired .rfh file
+- **Stored (not compressed) entries have NO header.** Cutting six bytes off them too was a fault until 2026-12-31.
 - If compressed, 6-byte header precedes data:
   - Offset 0-4: Uncompressed file size (uint32)
   - Offset 4-6: Magic number 0x78DA (zlib deflate marker)
@@ -300,10 +277,13 @@ EBFD does NOT use the .big archive format. It uses its own **RFH/RFD** paired ar
 - Vertex animation with frame ranges (e.g., "Stationary: 104-133", "Idle", "Fire")
 - Python library: xanlib (https://github.com/Lunaji/xanlib)
 - Blender export supported via xanlib
+- **FXData** in every .xbf: particle emitters, event timeline (show, hide, emit, sound, light), clip table. Decoded completely in `src/rendering/original/FxData.ts`
+- Clip table: the name comes first, then its frame range. A movement may be made of several parts
 
 #### Texture Format: TGA
 - Standard TGA format for textures
 - Referenced by XBF model files
+- Name prefixes: `=` house colour patch, `!` adds light, `@` see-through by alpha, `%` lit by itself
 
 #### Video Format: BIK (Bink Video)
 - Cutscenes stored as .BIK files
@@ -318,10 +298,22 @@ EBFD does NOT use the .big archive format. It uses its own **RFH/RFD** paired ar
 - Multiplayer requires all players have matching rules.txt or "Out of Synch" error occurs
 
 #### Map Format
-- .dme extension for map files
+- A map is `MAPS0001/#<id> .../test.xbf`: the ground as a model, and in its extra data heights, ground types, spice, base points and what stands there. Sections: docs/ORIGINAL_CAMPAIGN_FORMAT.md, 6. `test.CPF` is not passability.
+- `assets/maps/*.bin`: 12 bytes (width, height as uint16), then three planes of a byte per tile: height, terrain (type 0-7 in the order of `[TerrainTypes]`, plus 128 where spice lies), texture. tools/convert_maps.py.
+- Maps M45 to M51 have no spice at all.
 - Official Map Editor released with patch v1.09 (beta, unsupported)
-- Map format parsing: UNIMPLEMENTED in reverse engineering efforts
-- Mission format: Also UNIMPLEMENTED
+- test.lit: sun direction, then (ambient, sun) for units and (ambient, sun) for the ground; in our coordinates the sun is (x, y, -z). texture.dat: baked relief light, 8 texels a tile
+- Maps without spice lie on other worlds (`src/config/Worlds.ts`): no worms, storms, blooms or thumpers there, and their dust is snow or earth.
+
+#### Scale, speed, buildings (rules.txt against the models)
+- 1 tile = 32 units of the models = 2 world units (`TILE_SIZE`); models are drawn at 2/32. An update is a tick, 25 a second.
+- `Speed` is units per update, `TurnRate` radians per update. rules.txt has no acceleration for any unit: how units start and brake is ours.
+- Who may go where: buildings on Rock only; vehicles on Rock, Sand, NBRock, Ramp; infantry also on InfRock; ORLaserTank, ORDustScout, ORAPC and ORDeviator also on DustBowl; worms on Sand.
+- `Occupy`: one letter is one tile, the first row is the front. `b` wall; `s` free ground before the door, units pass and nobody builds; `d`, `p` docks and pads; `n` not part of the building. The rows without `s` are centred on the model's origin.
+- `DeployTile = col,row` counts in the same rows. Factories have two, the first inside the door, the second outside. Refineries have three docks with a DeployAngle each.
+- The front of an original model is its -z side.
+- `AiSpecial` is a hint for how the computer forms its teams, not "campaign only". For sale is what ArtIni gives a build button, has a price and a building that makes it.
+- `ai.ini` and `ai_difficulty.ini` differ by tech level, not by strength.
 
 ### Data Directory Structure (from resource.cfg)
 ```
@@ -524,73 +516,27 @@ CD disc data files:
 - Harkonnen unique: units stay at full power until destroyed (no damage degradation)
 - Ordos unique: units self-regenerate health
 
-### Campaign Structure
+### What players stumbled over in the fight, and where the answer stands now
+- Units that stopped at a cliff edge for good (M30): whole paths for groups, `src/simulation/Navigation.ts`. Checked on M30, M44, M50: all arrive.
+- Harvesters in the sandstorm: they get out of its way by themselves (`HarvestSystem`, `STORM_REACH`). Checked: 11 storms on four maps, none lost.
+- A slow death without a harvester: every refinery and pad gets its harvester back for nothing after `HarvReplacementDelay`.
+- Aircraft that hung still before their target and stood inside each other on a pad: attack runs and a pad for each in `src/simulation/Aircraft.ts`. Close to its pad an aircraft must fly straight at it: with its turning circle it would go round it for ever.
+- Hawk Strike and Chaos Lightning do no damage, although rules.txt gives `Hawk_B` and `Beserk_B` 1000: two branches read the original that way independently.
+- North is up when the view begins, where low numbers on both axes lie at the lower right (`src/utils/Compass.ts`).
 
-#### Territory Map
-- Arrakis divided into conquerable territories
-- Player chooses which adjacent territory to invade next
-- Choice of territory affects mission objectives and alliances
-- "Reinforcement" units moved on world map affect in-game battles
-- Enemy AI can recapture previously conquered territories
-- If you revisit a previously won map, base remnants persist (debris, craters, partial base, explored fog)
-- Not every battle needs to be won - can retreat or give up territories
-- Losing too many territories = campaign loss
-
-#### Mission Types
-- Standard conquest missions
-- Territory defense missions (when enemy attacks your territory)
-- Capital/homeworld missions (attacking enemy home planets)
-- Missions with random events (smuggler bases, neutral structures)
-- Maps have unique features: neutral structures, recruitable units, scrap resources
-
-#### Sub-House Alliance System (Campaign)
-- 5 sub-houses: Fremen, Sardaukar, Ix, Tleilaxu, Spacing Guild
-- Alliances form through campaign territory choices
-- Ix and Tleilaxu are mutually exclusive
-- Smuggler interactions provide funding bonuses or sabotage penalties
-- Atreides campaign: heavily tied to Fremen alliance
-- Ordos campaign: manipulation and ghola-based treachery against sub-houses
-
-#### Story Branching
-- Each house has unique campaign with distinct narrative
-- Harkonnen: Choose between brothers Gunseng and Copec (loser gets tortured)
-- All campaigns converge on Emperor Worm endgame
-- Final act: Spacing Guild betrays victorious house, strands them on conquered homeworld
-- Guild + Tleilaxu engineer Emperor Worm with psychic powers (empowered by Lady Elara)
+### Campaign
+- Rules of the map, chapters, missions, difficulty: docs/CAMPAIGN.md. What the original's files say: docs/ORIGINAL_CAMPAIGN_FORMAT.md.
+- No mission belongs to a territory, side houses join and leave by single missions, and only buildings outlive a battle: older notes here said otherwise.
 
 ### Currency
 - Solaris (not "credits" though often called that colloquially)
 
-### Asset Extraction Pipeline
-
-#### Step 1: Extract from archives (RFH/RFD/BAG)
-- **EbfdExtractor** (C#, .NET 5.0): `dotnet run --project EbfdExtractor -- /path/to/game/DATA`
-- **DuneEx** (Windows): GUI tool from dune2k.com/Download/33 (782 KB)
-- **BagTool v0.3**: For BAG files specifically (67 KB)
-- RFH/RFD: Deflate-compressed, EbfdExtractor auto-decompresses
-- BAG: Magic "GABA", version 4, contains audio (MP3/WAV/ADPCM-compressed)
-
-#### Step 2: 3D Models (XBF -> Web)
-- `pip install xanlib` (v0.1.0, Python >=3.10)
-- Load: `scene = xanlib.load_xbf('path.xbf')`
-- Blender import: `blender --python examples/blender_import.py`
-- Export from Blender: File > Export > glTF 2.0 (.glb)
-- Batch: `blender --background --python batch_script.py`
-- Textures referenced in scene.textures list, found in 3DDATA0001/Textures/
-
-#### Step 3: Audio (BAG -> WAV/MP3)
-- EbfdExtractor extracts BAG entries with proper WAV headers (including ADPCM decode)
-- MP3 tracks extracted as-is (music.bag contains MP3s)
-- ADPCM compression: IMA ADPCM 4-bit nibbles, ebfd-re has full decoder in BagEntry.cs
-- Uncompressed WAV entries: direct extraction with WAV header
-- Convert to OGG: `ffmpeg -i input.wav -c:a libvorbis -q:a 5 output.ogg`
-
-#### Step 4: Textures (TGA -> PNG/WebP)
-- TGA files are standard format (some with custom palette handling)
-- LibEmperor Tga.cs handles: 8/16/24/32-bit, RLE compression, palettized, flip options
-- Magenta (0xFF00FF) = transparency key
-- Convert: `convert input.tga output.png` (ImageMagick) or Pillow
-- Batch: `for f in *.tga; do convert "$f" "${f%.tga}.png"; done`
+### From the discs to the game
+- In the browser src/import/ opens the player's own images, and the service worker answers the same addresses that a folder with unpacked files has.
+- For Node and the dev server tools/setup-assets.sh unpacks everything to extracted/ and gamedata/. Models, maps, rules, texts, scripts, films are read as they are. Converted are only pictures (TGA to PNG, magenta is transparent), sounds (Opus, names in lower case) and the far ground of the maps.
+- No text of the game lies in the repository: src/campaign/GameTexts.ts reads STRINGS0001 at the start.
+- BAG entries: flags 1 stereo, 2 plain, 4 16 bit, 8 IMA ADPCM in blocks as in a WAV file, 32 MP3. The fifth number is the length of a block: without it every packed recording drifts and clips.
+- The speech of the house discs is partly MP3: a converter that takes only .wav leaves out a third of it.
 
 ### Key Community Resources
 - FED2k Forums: https://forum.dune2k.com/ (primary modding community)

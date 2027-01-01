@@ -54,6 +54,7 @@ ATConYard
 ATBarracks
 ATFactory
 ATRefinery
+ATHanger
 
 [TurretTypes]
 [BulletTypes]
@@ -111,6 +112,14 @@ TechLevel=2
 PrimaryBuilding=ATConYard
 SecondaryBuilding=ATBarracks
 
+[ATHanger]
+House=Atreides
+Cost=1300
+BuildTime=540
+Health=2000
+TechLevel=5
+PrimaryBuilding=ATConYard
+
 [ATRefinery]
 House=Atreides
 Cost=1500
@@ -159,11 +168,6 @@ describe('ProductionSystem', () => {
       expect(production.canBuild(0, 'ATFactory', true)).toBe(false);
     });
 
-    it('blocks when insufficient funds', () => {
-      harvest.spendSolaris(0, 10000); // drain all money
-      expect(production.canBuild(0, 'ATLightInf', false)).toBe(false);
-    });
-
     it('blocks at population cap', () => {
       production.setUnitCountCallback(() => 50);
       production.setMaxUnits(50);
@@ -180,12 +184,6 @@ describe('ProductionSystem', () => {
   describe('getBuildBlockReason', () => {
     it('returns null when buildable', () => {
       expect(production.getBuildBlockReason(0, 'ATLightInf', false)).toBeNull();
-    });
-
-    it('returns cost reason when insufficient funds', () => {
-      harvest.spendSolaris(0, 10000);
-      const reason = production.getBuildBlockReason(0, 'ATLightInf', false);
-      expect(reason?.reason).toBe('cost');
     });
 
     it('returns prereq reason when missing building', () => {
@@ -207,16 +205,52 @@ describe('ProductionSystem', () => {
       expect(harvest.getSolaris(0)).toBe(9950); // 10000 - 50
     });
 
-    it('fails when cannot build', () => {
-      harvest.spendSolaris(0, 10000);
-      expect(production.startProduction(0, 'ATLightInf', false)).toBe(false);
-    });
-
-    it('enforces queue limit of 5', () => {
-      for (let i = 0; i < 5; i++) {
+    it('takes no more than 30 in a line', () => {
+      for (let i = 0; i < 30; i++) {
         expect(production.startProduction(0, 'ATLightInf', false)).toBe(true);
       }
       expect(production.startProduction(0, 'ATLightInf', false)).toBe(false);
+    });
+
+    it('lets what cannot be paid wait in its line until the money is there', () => {
+      harvest.spendSolaris(0, 10000);
+      expect(production.startProduction(0, 'ATLightInf', false)).toBe(true);
+      for (let i = 0; i < 200; i++) production.update();
+      expect(production.getQueue(0, false)).toEqual([{ typeName: 'ATLightInf', progress: 0, waitsForMoney: true, keptFor: null }]);
+      harvest.addSolaris(0, 60);
+      for (let i = 0; i < 101; i++) production.update();
+      expect(production.getQueue(0, false)).toEqual([]);
+      expect(harvest.getSolaris(0)).toBe(10);
+    });
+
+    it('takes the price when an item comes to the front, and says what is still owed', () => {
+      for (let i = 0; i < 3; i++) production.startProduction(0, 'ATLightInf', false);
+      expect(harvest.getSolaris(0)).toBe(9950);
+      expect(production.getOwed(0)).toBe(100);
+      for (let i = 0; i < 100; i++) production.update();
+      expect(harvest.getSolaris(0)).toBe(9900);
+    });
+
+    it('does not let cheap men eat up the money that a tank waits for', () => {
+      harvest.spendSolaris(0, 10000);
+      production.addPlayerBuilding(0, 'ATFactory');
+      production.startProduction(0, 'ATCombatTank', false);
+      for (let i = 0; i < 30; i++) production.startProduction(0, 'ATLightInf', false);
+      for (let i = 0; i < 1000; i++) { harvest.addSolaris(0, 1); production.update(); }
+      expect(production.getQueueProgress(0, false, 'vehicle')?.progress ?? 1).toBeGreaterThan(0.4);
+    });
+
+    it('makes a cheap man at once although a tank waits for its money, and after some of them says what it saves for', () => {
+      harvest.spendSolaris(0, 9600);
+      production.addPlayerBuilding(0, 'ATFactory');
+      production.startProduction(0, 'ATCombatTank', false); // 500
+      production.update();
+      for (let i = 0; i < 6; i++) production.startProduction(0, 'ATLightInf', false); // 50 each
+      production.update();
+      expect(production.getQueueProgress(0, false, 'infantry')).toMatchObject({ waitsForMoney: false, progress: 0.01 });
+      for (let i = 0; i < 500; i++) production.update();
+      expect(production.getQueueProgress(0, false, 'infantry')).toMatchObject({ waitsForMoney: true, keptFor: 'ATCombatTank' });
+      expect(production.getQueueProgress(0, false, 'vehicle')).toMatchObject({ waitsForMoney: true, keptFor: null });
     });
 
     it('emits production:started event', () => {
@@ -270,16 +304,22 @@ describe('ProductionSystem', () => {
       expect(cost).toBe(25); // 50 * 0.5
     });
 
-    it('hard difficulty increases cost by 25%', () => {
-      production.setDifficulty(0, 'hard');
-      const cost = production.getAdjustedCost(0, 'ATLightInf', false);
-      expect(cost).toBe(63); // 50 * 1.25 = 62.5, rounded
+    it('on Easy what comes late costs and takes as much as on Normal, and so do upgrades', () => {
+      production.setDifficulty(0, 'easy');
+      expect(production.getAdjustedCost(0, 'ATBarracks', true)).toBe(150);
+      expect(production.getAdjustedCost(0, 'ATHanger', true)).toBe(1300);
+      expect(production.getBuildTime(0, rules.buildings.get('ATHanger')!)).toBe(540);
+      production.startUpgrade(0, 'ATBarracks');
+      expect(harvest.getSolaris(0)).toBe(9500);
+      for (let i = 0; i < 99; i++) production.update();
+      expect(production.isUpgraded(0, 'ATBarracks')).toBe(false);
+      production.update();
+      expect(production.isUpgraded(0, 'ATBarracks')).toBe(true);
     });
 
-    it('AI gets inverse difficulty', () => {
-      production.setDifficulty(1, 'easy', true);
-      const cost = production.getAdjustedCost(1, 'ATLightInf', false);
-      expect(cost).toBe(63); // AI on easy game pays 125% = 62.5 rounded
+    it('on hard the person pays what the computer players pay', () => {
+      production.setDifficulty(0, 'hard');
+      expect(production.getAdjustedCost(0, 'ATLightInf', false)).toBe(production.getAdjustedCost(1, 'ATLightInf', false));
     });
 
     it('normal difficulty is 100%', () => {
@@ -290,23 +330,24 @@ describe('ProductionSystem', () => {
   });
 
   describe('tech level', () => {
-    it('starts at tech 1 with ConYard', () => {
-      expect(production.getPlayerTechLevel(0)).toBe(1);
-    });
-
-    it('increases tech with higher-level buildings', () => {
-      production.addPlayerBuilding(0, 'ATFactory'); // tech 2
+    it('is the highest unless a mission sets it, whatever has been built', () => {
+      expect(production.getPlayerTechLevel(0)).toBe(8);
+      production.setTechLevel(0, 2);
       expect(production.getPlayerTechLevel(0)).toBe(2);
-    });
-
-    it('returns 0 with no buildings', () => {
-      expect(production.getPlayerTechLevel(1)).toBe(0);
+      expect(production.canUpgrade(0, 'ATBarracks')).toBe(false); // UpgradeTechLevel 3
     });
   });
 
   describe('upgrades', () => {
     it('can upgrade building with upgrade cost', () => {
       expect(production.canUpgrade(0, 'ATBarracks')).toBe(true);
+    });
+
+    it('is there to be seen also while the money is short, but does not begin', () => {
+      harvest.spendSolaris(0, 9600);
+      expect(production.canUpgrade(0, 'ATBarracks')).toBe(true);
+      expect(production.startUpgrade(0, 'ATBarracks')).toBe(false);
+      expect(harvest.getSolaris(0)).toBe(400);
     });
 
     it('cannot upgrade non-upgradable building', () => {
@@ -340,7 +381,23 @@ describe('ProductionSystem', () => {
     });
   });
 
-  describe('factory speed bonus', () => {
+  describe('several factories', () => {
+    it('work at full speed each, up to three', () => {
+      const made = (barracks: number) => {
+        const line = new ProductionSystem(rules, harvest as any);
+        for (let i = 0; i < barracks; i++) line.addPlayerBuilding(1, 'ATBarracks');
+        let count = 0;
+        const counted = () => { count++; };
+        EventBus.on('production:complete', counted);
+        harvest.addSolaris(1, 10000);
+        for (let i = 0; i < 30; i++) line.startProduction(1, 'ATLightInf', false);
+        for (let i = 0; i < 600; i++) line.update();
+        EventBus.off('production:complete', counted);
+        return count;
+      };
+      expect([1, 2, 3, 4].map(made)).toEqual([6, 12, 17, 17]);
+    });
+
     it('pauses production when no production building exists', () => {
       const handler = vi.fn();
       EventBus.on('production:complete', handler);
@@ -359,26 +416,15 @@ describe('ProductionSystem', () => {
   });
 
   describe('cancelQueueItem', () => {
-    it('refunds full cost for queued (not in-progress) items', () => {
+    it('gives back in full what was paid, also for what is half done', () => {
       production.startProduction(0, 'ATLightInf', false);
       production.startProduction(0, 'ATLightInf', false);
-      expect(harvest.getSolaris(0)).toBe(9900); // 10000 - 100
-
-      // Cancel second item (index 1) - full refund
+      for (let i = 0; i < 50; i++) production.update();
+      expect(harvest.getSolaris(0)).toBe(9950);
       production.cancelQueueItem(0, false, 1, 'infantry');
       expect(harvest.getSolaris(0)).toBe(9950);
-    });
-
-    it('partial refund for in-progress item', () => {
-      production.startProduction(0, 'ATLightInf', false);
-      expect(harvest.getSolaris(0)).toBe(9950);
-
-      // Progress 50% (50 of 100 ticks)
-      for (let i = 0; i < 50; i++) production.update();
-
       production.cancelQueueItem(0, false, 0, 'infantry');
-      // Refund = floor(50 * (1 - 50/100)) = floor(25) = 25
-      expect(harvest.getSolaris(0)).toBe(9975);
+      expect(harvest.getSolaris(0)).toBe(10000);
     });
 
     it('returns false for invalid index', () => {
@@ -591,7 +637,7 @@ PrimaryBuilding=ATConYard
       expect(altProd.canBuild(0, 'Harvester', false)).toBe(false);
       const reason = altProd.getBuildBlockReason(0, 'Harvester', false);
       expect(reason?.reason).toBe('prereq');
-      expect(reason?.detail).toBe('Factory');
+      expect(reason?.detail.split(',').sort()).toEqual(['ATFactory', 'HKFactory', 'ORFactory']);
     });
   });
 
@@ -747,87 +793,57 @@ PrimaryBuilding=ATConYard
     });
   });
 
-  describe('save/load', () => {
-    it('round-trips production state', () => {
-      production.setDifficulty(0, 'hard');
-      production.startProduction(0, 'ATLightInf', false);
-      production.toggleRepeat(0, 'ATLightInf');
-      for (let i = 0; i < 30; i++) production.update();
-
-      const state = production.getState();
-      const json = JSON.stringify(state);
-      const restored = JSON.parse(json);
-
-      // Create new production system and restore
-      const production2 = new ProductionSystem(rules, harvest as any);
-      production2.restoreState(restored);
-
-      // Should have queue progress
-      const progress = production2.getQueueProgress(0, false, 'infantry');
-      expect(progress).not.toBeNull();
-      expect(progress!.typeName).toBe('ATLightInf');
-      expect(progress!.progress).toBeGreaterThan(0);
-
-      // Repeat mode should be restored
-      expect(production2.isOnRepeat(0, 'ATLightInf')).toBe(true);
-    });
-  });
-
-  describe('starport delivery', () => {
-    // beforeEach gives player 0 an ATConYard + ATBarracks but NO ATFactory.
-    // ATCombatTank is a Starportable vehicle, so it would queue in the (factory-gated)
-    // vehicle queue.
+  describe('the starport', () => {
+    let landed: string[][];
     beforeEach(() => {
       production.addPlayerBuilding(0, 'ATStarport');
-      production.updateStarportPrices(); // populate prices + stock for ATCombatTank
+      production.addPlayerBuilding(0, 'ATFactory');
+      production.update();
+      landed = [];
+      EventBus.on('starport:landed', ({ units }) => landed.push(units));
     });
 
-    it('delivers a starport-ordered vehicle even with no vehicle factory', () => {
-      expect(production.ownsAnyBuildingSuffix(0, 'Factory')).toBe(false);
-
-      const done = vi.fn();
-      EventBus.on('production:complete', done);
-
-      expect(production.buyFromStarport(0, 'ATCombatTank')).toBe(true);
-
-      // Run past the fixed frigate countdown. Without the fix the vehicle queue
-      // multiplier is 0 (no Factory) so the order's elapsed never advances and it
-      // freezes forever — credits + stock + a pop slot locked with no refund.
-      for (let i = 0; i < GameConstants.FRIGATE_COUNTDOWN + 10; i++) production.update();
-
-      expect(done).toHaveBeenCalledWith(
-        expect.objectContaining({ unitType: 'ATCombatTank', owner: 0, isBuilding: false }),
-      );
+    it('brings what is bought together on one ship, beside the factory and whatever the power', () => {
+      production.setPowerMultiplier(0, 0.5);
+      for (let i = 0; i < 5; i++) production.startProduction(0, 'ATCombatTank', false);
+      for (let i = 0; i < 3; i++) {
+        expect(production.buyFromStarport(0, 'ATCombatTank')).toBe(true);
+        for (let j = 0; j < 50; j++) production.update();
+      }
+      for (let i = 150; i < GameConstants.FRIGATE_COUNTDOWN; i++) production.update();
+      expect(landed).toEqual([['ATCombatTank', 'ATCombatTank', 'ATCombatTank']]);
+      expect(production.getQueue(0, false)).toHaveLength(2);
     });
 
-    it('frigate timer is independent of base power (not halved when low power)', () => {
-      const done = vi.fn();
-      EventBus.on('production:complete', done);
-
-      production.setPowerMultiplier(0, 0.5); // low-power penalty
-      expect(production.buyFromStarport(0, 'ATCombatTank')).toBe(true);
-
-      // Exactly FRIGATE_COUNTDOWN ticks at 1.0/tick should complete it. If power
-      // halved the rate, it would still be in flight here.
-      for (let i = 0; i < GameConstants.FRIGATE_COUNTDOWN; i++) production.update();
-      expect(done).toHaveBeenCalledTimes(1);
+    it('says why it does not sell', () => {
+      for (let i = 0; i < GameConstants.STARPORT_MAX_DELIVERY_SINGLE; i++) expect(production.getStarportRefusal(0, 'ATCombatTank')).toBeNull(), production.buyFromStarport(0, 'ATCombatTank');
+      expect(production.getStarportRefusal(0, 'ATCombatTank')).toMatch(/Sold out/);
+      const credits = harvest.getSolaris(0);
+      expect(production.buyFromStarport(0, 'ATCombatTank')).toBe(false);
+      expect(harvest.getSolaris(0)).toBe(credits);
+      expect(production.getStarportRefusal(1, 'ATCombatTank')).toBe('No starport');
     });
 
-    it('starport flag survives save/load and the order still completes', () => {
-      expect(production.buyFromStarport(0, 'ATCombatTank')).toBe(true);
-      for (let i = 0; i < 100; i++) production.update();
+    it('lets out one after the other, leaves, and pays back what is still aboard when the starport falls', () => {
+      const out: string[] = [], credits = harvest.getSolaris(0), price = production.getStarportOffers('', 0).find(({ name }) => name === 'ATCombatTank')!.price;
+      EventBus.on('starport:letOut', ({ unit }) => out.push(unit));
+      for (let i = 0; i < 3; i++) production.buyFromStarport(0, 'ATCombatTank');
+      for (let i = 0; i < GameConstants.FRIGATE_COUNTDOWN + 30; i++) production.update();
+      expect(out).toHaveLength(1);
+      expect(production.getShips(0)[0].goods).toHaveLength(2);
+      production.removePlayerBuilding(0, 'ATStarport');
+      production.update();
+      expect(production.getShips(0)).toHaveLength(0);
+      expect(harvest.getSolaris(0)).toBe(credits - price);
+    });
 
-      const restored = JSON.parse(JSON.stringify(production.getState()));
-      const production2 = new ProductionSystem(rules, harvest as any);
-      production2.addPlayerBuilding(0, 'ATConYard'); // still no factory
-      production2.restoreState(restored);
-
-      const done = vi.fn();
-      EventBus.on('production:complete', done);
-      for (let i = 0; i < GameConstants.FRIGATE_COUNTDOWN; i++) production2.update();
-      expect(done).toHaveBeenCalledWith(
-        expect.objectContaining({ unitType: 'ATCombatTank', owner: 0 }),
-      );
+    it('pays back when the starport is gone and the ship finds no place to land', () => {
+      const credits = harvest.getSolaris(0);
+      production.buyFromStarport(0, 'ATCombatTank');
+      production.removePlayerBuilding(0, 'ATStarport');
+      for (let i = 0; i < GameConstants.FRIGATE_COUNTDOWN + GameConstants.FRIGATE_TIMEOUT; i++) production.update();
+      expect(landed).toEqual([]);
+      expect(harvest.getSolaris(0)).toBe(credits);
     });
   });
 });

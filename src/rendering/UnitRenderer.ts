@@ -1,1425 +1,807 @@
 import * as THREE from 'three';
-import type { SceneManager } from './SceneManager';
-import type { ModelManager, LoadedModel } from './ModelManager';
-import type { ArtEntry } from '../config/ArtIniParser';
+import type { DeathType } from '../core/EventBus';
+import type { GameContext, Ground, Rules } from '../core/GameContext';
 import {
-  Position, Rotation, Renderable, Health, Selectable, Owner,
-  BuildingType, UnitType, MoveTarget, Veterancy, Combat, TurretRotation, AttackTarget, Shield, hasComponent,
-  renderQuery, renderEnter, renderExit,
-  type World,
+  BuildingType, Combat, Harvester, Health, MoveTarget, Owner, Position, Rotation, Selectable, Shield, TurretRotation, UnitType, Veterancy, ViewRange,
+  buildingQuery, hasComponent, renderEnter, renderExit, renderQuery, unitQuery, type World,
 } from '../core/ECS';
+import { worldOf } from '../config/Worlds';
+import { padHeightAt } from '../simulation/Aircraft';
+import { riseTicks } from '../simulation/Arrivals';
+import { HarvesterState } from '../simulation/HarvestSystem';
+import { later } from '../utils/Later';
+import type { Effects } from './Effects';
 import type { FogOfWar } from './FogOfWar';
-import { worldToTile } from '../utils/MathUtils';
+import { RememberedFigures, shapesOf, type Remembered, type SeenBuilding } from './Remembered';
+import { openPicture } from './original/OriginalFiles';
+import { loadModel, MODEL_SCALE, type OriginalModel } from './original/OriginalModel';
+import { pictureArray } from './original/Shelf';
+import { Performer } from './Performer';
+import type { SceneManager } from './SceneManager';
+import { sidePaint } from './SideColors';
+import type { Sprites } from './Sprites';
+import { Figure, setCloak } from './Stage';
+import { gunsOf } from './battle/Shapes';
 
-// Animation state tracking
-type AnimState = 'idle' | 'move' | 'fire' | 'explode' | 'idle2';
+/** Shows every unit and building with its original model, moving as its makers meant it. */
 
-interface EntityAnimData {
-  mixer: THREE.AnimationMixer;
-  clips: Map<string, THREE.AnimationClip>;
-  currentState: AnimState;
-  currentAction: THREE.AnimationAction | null;
-}
+/** Worms are drawn by battle/Worms.ts, which lends its figure. */
+export type Kind = 'infantry' | 'vehicle' | 'aircraft' | 'building' | 'worm';
+type Pose = 'idle' | 'left' | 'right' | 'move' | 'lie' | 'crawl' | 'eat' | 'unload' | 'deployed' | 'mending' | 'buried' | 'asleep' | 'fly' | 'hover' | 'landed';
 
-// Infantry squad formation constants
-const SQUAD_MAX_MEMBERS = 5;
-const SQUAD_RADIUS = 0.5; // World units radius for surrounding members
-// Pentagon formation offsets (center + 4 surrounding), relative to entity position
-// Member 0 = center, Members 1-4 = surrounding at cardinal + diagonal positions
-const SQUAD_OFFSETS: Array<{ x: number; z: number }> = [
-  { x: 0, z: 0 },          // Center
-  { x: SQUAD_RADIUS, z: 0 },              // Right
-  { x: -SQUAD_RADIUS, z: 0 },             // Left
-  { x: 0, z: SQUAD_RADIUS },              // Front
-  { x: 0, z: -SQUAD_RADIUS },             // Back
-];
-
-// Random jitter range added to each squad member's offset (persisted per entity)
-const SQUAD_JITTER = 0.12;
-
-interface SquadData {
-  /** The cloned model groups for each squad member (up to 5) */
-  memberModels: THREE.Group[];
-  /** Persistent random offset jitter for each member (seeded once on creation) */
-  jitterOffsets: Array<{ x: number; z: number }>;
-  /** How many members are currently visible (based on HP) */
-  visibleCount: number;
-}
-
-// House colors for team tinting
-const HOUSE_COLORS: THREE.Color[] = [
-  new THREE.Color(0x0085E2), // 0: Atreides blue
-  new THREE.Color(0xAF2416), // 1: Harkonnen red
-  new THREE.Color(0x92FDCA), // 2: Ordos green
-  new THREE.Color(0xFF7919), // 3: Ix orange
-  new THREE.Color(0x40FF00), // 4: Tleilaxu lime
-  new THREE.Color(0x7F48BD), // 5: Fremen purple
-  new THREE.Color(0xFFF06A), // 6: Imperial yellow
-  new THREE.Color(0xFFA3E0), // 7: Guild pink
-];
-
-// Faction-specific material properties for visual distinction
-const FACTION_MATERIALS: Record<number, { roughness: number; metalness: number }> = {
-  0: { roughness: 0.7, metalness: 0.3 },   // Atreides: refined desert military
-  1: { roughness: 0.85, metalness: 0.2 },   // Harkonnen: industrial brutal (matte/rusty)
-  2: { roughness: 0.35, metalness: 0.7 },   // Ordos: sleek technological (polished)
-  5: { roughness: 0.9, metalness: 0.1 },    // Fremen: weathered/sandy
-  6: { roughness: 0.5, metalness: 0.5 },    // Sardaukar (Imperial): military precision
-  [-1]: { roughness: 0.6, metalness: 0.4 }, // Default fallback
+/** A way in, what goes on, a way out, and how one shoots so, by the makers' names. */
+const POSES: Record<Pose, { enter?: string[]; hold: string[]; leave?: string[]; fire?: string[] }> = {
+  idle: { hold: ['Stationary', 'Idle 0', 'Hover'] },
+  left: { hold: ['Turn Left'] },
+  right: { hold: ['Turn Right'] },
+  move: { enter: ['Move Start'], hold: ['Move', 'Fly', 'Crawl'], leave: ['Move Stop'] },
+  lie: { enter: ['StandToLayDown'], hold: ['Lay Down', 'Crouch', 'Stationary'], leave: ['LayDownToStand'], fire: ['Lay Down Fire', 'CrouchFire'] },
+  crawl: { hold: ['Crawl', 'Move'] },
+  eat: { enter: ['Harv Eat Start'], hold: ['Harv Eat Hold', 'Stationary'], leave: ['Harv Eat End'] },
+  unload: { enter: ['Harv Unload Start'], hold: ['Harv Unload Hold', 'Stationary'], leave: ['Harv Unload End'] },
+  deployed: { enter: ['Deploy Gun'], hold: ['Deploy Gun Hold', 'Stationary'], leave: ['Undeploy Gun'] },
+  mending: { enter: ['Repair Arms Out'], hold: ['Repair Arms Hold', 'Stationary'], leave: ['Repair Arms In'] },
+  buried: { enter: ['Sink'], hold: ['SinkHold', 'Stationary'], leave: ['Surface'] },
+  asleep: { enter: ['Exit Portal'], hold: ['Deploy Gun Hold', 'Stationary'], leave: ['Undeploy Gun'] },
+  fly: { enter: ['HoverToFly'], hold: ['Fly', 'Move', 'Stationary'] },
+  hover: { enter: ['FlyToHover'], hold: ['Hover', 'Stationary'] },
+  landed: { enter: ['Land'], hold: ['Stationary', 'Hover'], leave: ['Takeoff'] },
 };
+/** In these the whole body moves, and a shot is only seen at the barrel. */
+const ON_THE_WAY: ReadonlySet<Pose> = new Set(['move', 'fly', 'crawl']);
+/** Steps in which a big gun is set up or packed (simulation/abilities/bigGuns.ts) */
+const SET_UP = 25;
+/** So long a repair vehicle keeps its arms out after the last mend. */
+const ARMS_OUT = 30;
+/** Of a hidden unit of one's own, and of a hologram */
+const VEILED = 0.35, HOLOGRAM = 0.6;
+/** Steps in which a refinery pad slides out. */
+const SLIDE = 40;
+
+/** How somebody goes down. Who is swallowed or blown away is moved by the worm or the storm. */
+export type DeathKind = Exclude<DeathType, 'swallowed' | 'storm'>;
+const DEATHS: Record<DeathKind, string[]> = {
+  normal: ['Shot 1', 'Shot 2', 'Explode'],
+  dissolve: ['Gassed 1', 'Shot 1', 'Explode'],
+  burn: ['Burnt 1', 'Shot 1', 'Explode'],
+  electrify: ['Shot 2', 'Shot 1', 'Explode'],
+  crush: ['Run Over 1', 'Shot 1', 'Explode'],
+  explode: ['Blow Up 1', 'Blow Up 2', 'Explode'],
+  wreck: ['Explode', 'Blow Up 1'],
+  bigExplosion: ['Explode', 'Blow Up 2'],
+};
+/** Ticks that a body lies before it sinks into the sand. */
+const LIES = 150;
+const SINKS = 50;
+
+/** World units in one tick that no unit can drive or fly. */
+const LEAP = 3;
+/** A circle of range leaves out what rises so much from one of its points to the next. */
+const STEEP = 3;
+
+interface Pose3 { x: number; y: number; z: number; turn: number; /** Of its guns, against the hull */ turret: number; turret2: number }
+
+interface Actor {
+  eid: number;
+  kind: Kind;
+  xaf: string;
+  figure: Figure | null;
+  performer: Performer | null;
+  /** What the figure is now; a building also has damaged, rising and collapsing shapes. */
+  variant: string;
+  before: Pose3;
+  now: Pose3;
+  up: THREE.Vector3;
+  pose: Pose;
+  queue: string[][];
+  isFiring: boolean;
+  opacity: number;
+  /** Ticks since it fell, or -1. */
+  dead: number;
+  isPowered: boolean;
+  /** Ticks since it moved. */
+  still: number;
+  /** Nobody sees it yet: its model has time. */
+  isLate: boolean;
+  /** Somebody else has its figure now. */
+  isLent: boolean;
+  /** Being built or sold: 0 to 1, and for a sale what each tick adds. */
+  work: { kind: 'build' | 'sell'; progress: number; step: number; onEnd?: () => void } | null;
+}
+
+const UP = new THREE.Vector3(0, 1, 0);
+const tmp = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), m: new THREE.Matrix4(), q: new THREE.Quaternion(), p: new THREE.Vector3(), s: new THREE.Vector3() };
+/** Of a vehicle that fights for somebody else */
+const MIND_GLOW = new THREE.Color(0.13, 0, 0.2);
+const NO_GLOW = new THREE.Color(0, 0, 0);
 
 export class UnitRenderer {
-  private static readonly _hbGreen = new THREE.Color(0x00ff00);
-  private static readonly _hbYellow = new THREE.Color(0xffff00);
-  private static readonly _hbRed = new THREE.Color(0xff0000);
+  private readonly actors = new Map<number, Actor>();
+  /** Dead or gone from the game, still on the battlefield. */
+  private readonly leaving = new Set<Actor>();
+  private readonly memories: RememberedFigures;
+  private readonly scene: SceneManager;
+  private readonly files: ReadonlyMap<string, { xaf: string }>;
+  private readonly ground: (x: number, z: number) => number;
+  /** When a repair vehicle mended something last */
+  private readonly mended = new Map<number, number>();
+  private isRangeShown = true;
+  private readonly ranges: THREE.LineSegments;
+  private readonly missing = new Set<string>();
+  /** Who has lights in this picture. */
+  private readonly lit: Performer[] = [];
 
-  private sceneManager: SceneManager;
-  private modelManager: ModelManager;
-  private artMap: Map<string, ArtEntry>;
-
-  // Map entity ID -> Three.js Group
-  private entityObjects = new Map<number, THREE.Group>();
-  // Selection circles
-  private selectionCircles = new Map<number, THREE.Mesh>();
-  private shadowCircles = new Map<number, THREE.Mesh>();
-  // Health bars
-  private healthBars = new Map<number, THREE.Sprite>();
-  // Shield bars (cyan, above health bar)
-  private shieldBars = new Map<number, THREE.Sprite>();
-  // Shield bubble meshes
-  private shieldBubbles = new Map<number, THREE.Mesh>();
-  // Veterancy rank sprites
-  private rankSprites = new Map<number, THREE.Sprite>();
-
-  // Preloaded model templates keyed by xaf name
-  private modelTemplates = new Map<string, LoadedModel>();
-  // Pending model assignments for entities not yet visualized
-  private pendingModels = new Map<number, { xafName: string; scale: number }>();
-  // Current ECS world reference (set during update)
-  private currentWorld: World | null = null;
-  private fogOfWar: FogOfWar | null = null;
-  private localPlayerId = 0;
-  // Construction animation: eid -> { progress 0..1, duration ticks }
-  private constructing = new Map<number, { progress: number; duration: number }>();
-  // Deconstruction (sell) animation: eid -> { progress 0..1, duration ticks, callback }
-  private deconstructing = new Map<number, { progress: number; duration: number; onComplete: () => void }>();
-  // Death animation: objects fading out
-  private dying = new Map<THREE.Group, { opacity: number; sinkRate: number }>();
-  // Idle animation timer
-  private animTime = 0;
-  // Frustum culling: skip expensive updates for off-screen entities
-  private frustum = new THREE.Frustum();
-  private frustumMatrix = new THREE.Matrix4();
-  private cullingSphere = new THREE.Sphere();
-  // Unit category classifier (returns 'infantry'|'vehicle'|'aircraft')
-  private unitCategoryFn: ((eid: number) => 'infantry' | 'vehicle' | 'aircraft' | 'building') | null = null;
-  // Attack-move status checker
-  private isAttackMoveFn: ((eid: number) => boolean) | null = null;
-  // Attack range circles (shown when selected)
-  private rangeCircles = new Map<number, THREE.Line>();
-  private rangeCircleEnabled = true;
-  // Rearm progress callback: returns 0-1 progress or null if not rearming
-  private rearmProgressFn: ((eid: number) => number | null) | null = null;
-  private rearmBars = new Map<number, THREE.Sprite>();
-  // Idle harvester indicator circles
-  private idleHarvesterCircles = new Map<number, THREE.Mesh>();
-  private idleHarvesterFn: ((eid: number) => boolean) | null = null;
-  // Animation system: per-entity mixer and clip management
-  private entityAnims = new Map<number, EntityAnimData>();
-  // Clock for animation delta
-  private animClock = new THREE.Clock();
-  // Turret node cache: entity ID -> THREE.Object3D (found by ::0 name prefix)
-  private turretNodes = new Map<number, THREE.Object3D>();
-  // Deviated units reference: eid -> { originalOwner, revertTick }
-  private deviatedUnits: Map<number, { originalOwner: number; revertTick: number }> | null = null;
-  // Track which entities have mind-control tint applied
-  private mindControlTinted = new Set<number>();
-  // Infantry squad rendering: entity ID -> squad data
-  private squadData = new Map<number, SquadData>();
-  // Original material colors for damage tinting: eid -> array of { color, roughness } per mesh child
-  private originalMaterials = new Map<number, Array<{ color: THREE.Color; roughness: number }>>();
-  // Reusable temporaries for damage calculations (avoid per-frame allocations)
-  private static readonly _charColor = new THREE.Color(0x2a2015);
-  private static readonly _tmpDamageColor = new THREE.Color();
-
-  constructor(sceneManager: SceneManager, modelManager: ModelManager, artMap: Map<string, ArtEntry>) {
-    this.sceneManager = sceneManager;
-    this.modelManager = modelManager;
-    this.artMap = artMap;
+  constructor(private readonly ctx: Rules & Ground, private readonly effects: Effects, private readonly fog: FogOfWar, private readonly remembered: Remembered) {
+    const { scene, terrain, artMap } = ctx;
+    this.scene = scene;
+    this.files = artMap;
+    this.ground = (x, z) => terrain.getHeightAt(x, z);
+    this.memories = new RememberedFigures(remembered, scene.stage, artMap);
+    this.ranges = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x6a5cff, transparent: true, opacity: 0.7, depthWrite: false }));
+    this.ranges.frustumCulled = false;
+    this.ranges.renderOrder = 4;
+    scene.scene.add(this.ranges);
+    scene.onFrame(alpha => this.frame(alpha));
+    effects.onDraw(sprites => this.drawMarks(sprites));
   }
 
-  setFogOfWar(fog: FogOfWar, localPlayerId = 0): void {
-    this.fogOfWar = fog;
-    this.localPlayerId = localPlayerId;
+  // --- What it is ------------------------------------------------------------
+
+  /** Its name in rules.txt. Wild worms have no type among the units, only as fighters. */
+  nameOf(eid: number): string {
+    const { typeRegistry, game, combatSystem: { fighters: f } } = this.ctx;
+    if (f.loadout[eid] >= 0) return f.of(eid).name;
+    return (hasComponent(game.getWorld(), BuildingType, eid) ? typeRegistry.buildingTypeNames[BuildingType.id[eid]] : typeRegistry.unitTypeNames[UnitType.id[eid]]) ?? '';
   }
 
-  setDeviatedUnits(map: Map<number, { originalOwner: number; revertTick: number }>): void {
-    this.deviatedUnits = map;
+  kindOf(eid: number): Kind {
+    if (hasComponent(this.ctx.game.getWorld(), BuildingType, eid)) return 'building';
+    const def = this.ctx.gameRules.units.get(this.nameOf(eid));
+    return def?.worm ? 'worm' : def?.canFly ? 'aircraft' : def?.infantry ? 'infantry' : 'vehicle';
   }
 
-  setUnitCategoryFn(fn: (eid: number) => 'infantry' | 'vehicle' | 'aircraft' | 'building'): void {
-    this.unitCategoryFn = fn;
+  private fileOf(eid: number): string {
+    const name = this.nameOf(eid), file = this.files.get(name)?.xaf ?? '';
+    if (name !== 'Carryall') return file;
+    // The houses painted their own; the rules know only one
+    const { house, opponents } = this.ctx, prefix = [house, ...opponents][Owner.playerId[eid]]?.prefix ?? '';
+    return ['AT', 'HK', 'OR'].includes(prefix) ? `${prefix}_Carryall` : file;
   }
 
-  setAttackMoveFn(fn: (eid: number) => boolean): void {
-    this.isAttackMoveFn = fn;
+  setRangeCircleEnabled(isShown: boolean): void { this.isRangeShown = isShown; }
+
+  /** A repair vehicle works on somebody. */
+  mends(eid: number): void { this.mended.set(eid, this.ctx.game.getTickCount()); }
+
+  /** Everybody whom the first picture shows is there when this is over. Who is hidden comes after it. */
+  async enterAll(world: World, onProgress: (done: number, total: number) => void): Promise<void> {
+    const isMine = (eid: number): boolean => Owner.playerId[eid] === 0 && Health.current[eid] > 0;
+    this.fog.begin([...unitQuery(world), ...buildingQuery(world)].filter(isMine).map(eid => ({ x: Position.x[eid], z: Position.z[eid], range: ViewRange.range[eid] })));
+    this.remembered.update(world);
+    const seen: Promise<void>[] = [];
+    let done = 0;
+    for (const eid of renderEnter(world)) {
+      const load = this.enter(eid, actor => this.isSeen(actor));
+      if (load) seen.push(load.then(() => onProgress(++done, seen.length)));
+    }
+    await Promise.all(seen);
+    for (const actor of this.actors.values()) {
+      if (!actor.figure) continue;
+      actor.figure.visible = this.isSeen(actor);
+      actor.figure.house.copy(sidePaint(Owner.playerId[actor.eid]));
+    }
+    await this.scene.warmUp();
   }
 
-  isRangeCircleEnabled(): boolean {
-    return this.rangeCircleEnabled;
-  }
-
-  setRangeCircleEnabled(enabled: boolean): void {
-    this.rangeCircleEnabled = enabled;
-    if (!enabled) {
-      for (const [, line] of this.rangeCircles) {
-        this.sceneManager.scene.remove(line);
-        line.geometry.dispose();
-        (line.material as THREE.Material).dispose();
-      }
-      this.rangeCircles.clear();
+  /** Begins to load what will soon be asked for. */
+  prefetch(typeNames: readonly string[]): void {
+    for (const name of typeNames) {
+      const xaf = this.files.get(name)?.xaf;
+      if (xaf) void this.model(xaf, 'h0');
     }
   }
 
-  setRearmProgressFn(fn: (eid: number) => number | null): void {
-    this.rearmProgressFn = fn;
+  /** It is being built, and will stand there in a moment: a building at first as a scaffold. */
+  expect(typeName: string, isBuilding: boolean): void {
+    this.prefetch([typeName]);
+    const xaf = this.files.get(typeName)?.xaf;
+    if (isBuilding && xaf) void this.model(xaf, 'hc');
   }
 
-  setIdleHarvesterFn(fn: (eid: number) => boolean): void {
-    this.idleHarvesterFn = fn;
-  }
-
-  /** Mark a building as under construction — will animate from scaffold to solid */
-  startConstruction(eid: number, durationTicks: number): void {
-    this.constructing.set(eid, { progress: 0, duration: Math.max(1, durationTicks) });
-    // Start with scaffold appearance
-    const obj = this.entityObjects.get(eid);
-    if (obj) {
-      obj.scale.setScalar(0.5);
-      obj.traverse(child => {
-        if (child instanceof THREE.Mesh && child.material) {
-          const mat = child.material as THREE.Material;
-          mat.transparent = true;
-          mat.opacity = 0.3;
-        }
-      });
-    }
-  }
-
-  /** Start deconstruction (sell) animation — reverse of construction */
-  startDeconstruction(eid: number, durationTicks: number, onComplete: () => void): void {
-    this.deconstructing.set(eid, { progress: 0, duration: Math.max(1, durationTicks), onComplete });
-  }
-
-  /** Advance construction animation by one tick */
-  tickConstruction(): void {
-    for (const [eid, state] of this.constructing) {
-      state.progress += 1 / state.duration;
-      if (state.progress >= 1) {
-        state.progress = 1;
-        this.constructing.delete(eid);
-      }
-      const obj = this.entityObjects.get(eid);
-      if (!obj) continue;
-
-      const t = state.progress;
-      // Scale from 0.5 -> 1.0
-      const s = 0.5 + t * 0.5;
-      obj.scale.setScalar(s);
-      // Opacity from 0.3 -> 1.0
-      const opacity = 0.3 + t * 0.7;
-      obj.traverse(child => {
-        if (child instanceof THREE.Mesh && child.material) {
-          const mat = child.material as THREE.Material;
-          if (t >= 1) {
-            mat.transparent = false;
-            mat.opacity = 1;
-          } else {
-            mat.transparent = true;
-            mat.opacity = opacity;
-          }
-        }
-      });
-    }
-  }
-
-  /** Advance deconstruction (sell) animation by one tick */
-  tickDeconstruction(): void {
-    for (const [eid, state] of this.deconstructing) {
-      state.progress += 1 / state.duration;
-      if (state.progress >= 1) {
-        this.deconstructing.delete(eid);
-        state.onComplete();
-        continue;
-      }
-      const obj = this.entityObjects.get(eid);
-      if (!obj) continue;
-
-      const t = state.progress;
-      // Scale from 1.0 -> 0.3
-      const s = 1.0 - t * 0.7;
-      obj.scale.setScalar(s);
-      // Opacity from 1.0 -> 0.0
-      const opacity = 1.0 - t;
-      obj.traverse(child => {
-        if (child instanceof THREE.Mesh && child.material) {
-          const mat = child.material as THREE.Material;
-          mat.transparent = true;
-          mat.opacity = opacity;
-        }
-      });
-    }
-  }
-
-  async preloadModels(unitTypeNames: string[], onProgress?: (loaded: number, total: number, name: string) => void): Promise<void> {
-    const promises: Promise<void>[] = [];
-    const loaded = new Set<string>();
-    let doneCount = 0;
-
-    for (const typeName of unitTypeNames) {
-      const art = this.artMap.get(typeName);
-      if (!art?.xaf || loaded.has(art.xaf)) continue;
-      loaded.add(art.xaf);
-    }
-
-    const total = loaded.size;
-    loaded.clear();
-
-    for (const typeName of unitTypeNames) {
-      const art = this.artMap.get(typeName);
-      if (!art?.xaf || loaded.has(art.xaf)) continue;
-      loaded.add(art.xaf);
-      const displayName = typeName;
-
-      promises.push(
-        this.modelManager.loadModel(art.xaf, 'H0').then(model => {
-          if (model) this.modelTemplates.set(art.xaf, model);
-          doneCount++;
-          onProgress?.(doneCount, total, displayName);
-        })
-      );
-    }
-
-    await Promise.allSettled(promises);
-    console.log(`Preloaded ${this.modelTemplates.size} unit model templates`);
-  }
-
-  async preloadBuildingModels(buildingTypeNames: string[], onProgress?: (loaded: number, total: number, name: string) => void): Promise<void> {
-    const promises: Promise<void>[] = [];
-    const loaded = new Set<string>();
-    let doneCount = 0;
-
-    for (const typeName of buildingTypeNames) {
-      const art = this.artMap.get(typeName);
-      if (!art?.xaf || loaded.has(art.xaf)) continue;
-      loaded.add(art.xaf);
-    }
-
-    const total = loaded.size;
-    loaded.clear();
-
-    for (const typeName of buildingTypeNames) {
-      const art = this.artMap.get(typeName);
-      if (!art?.xaf || loaded.has(art.xaf)) continue;
-      loaded.add(art.xaf);
-      const displayName = typeName;
-
-      promises.push(
-        this.modelManager.loadModel(art.xaf, 'H0').then(model => {
-          if (model) this.modelTemplates.set(art.xaf, model);
-          doneCount++;
-          onProgress?.(doneCount, total, displayName);
-        })
-      );
-    }
-
-    await Promise.allSettled(promises);
-    console.log(`Preloaded ${this.modelTemplates.size} total model templates (units + buildings)`);
-  }
-
-  // Models currently being lazy-loaded (prevents duplicate loads)
-  private loadingModels = new Set<string>();
-  // Models that failed to load (prevents repeated 404s)
-  private failedModels = new Set<string>();
-
-  /** Trigger lazy load of a model that wasn't preloaded */
-  private lazyLoadModel(xafName: string): void {
-    if (this.loadingModels.has(xafName) || this.modelTemplates.has(xafName) || this.failedModels.has(xafName)) return;
-    this.loadingModels.add(xafName);
-    this.modelManager.loadModel(xafName, 'H0').then(model => {
-      this.loadingModels.delete(xafName);
-      if (model) {
-        this.modelTemplates.set(xafName, model);
-        // Auto-resolve pending entities waiting for this model
-        this.resolvePendingForModel(xafName);
-      } else {
-        this.failedModels.add(xafName);
-      }
+  /** Loads the models of these unit and building types while the battle runs, so that none of them is late. */
+  loadLater(typeNames: readonly string[]): void {
+    later(async () => {
+      const cells = Array.from({ length: 8 }, (_, i) => `hackedstealth${i}`);
+      setCloak(pictureArray(cells, await Promise.all(cells.map(openPicture))));
+    });
+    for (const xaf of new Set(typeNames.map(name => this.files.get(name)?.xaf))) if (xaf) later(async () => {
+      const model = await this.model(xaf, 'h0');
+      if (model) await this.scene.prepareModel(model);
     });
   }
 
-  /** Resolve pending models only for a specific xaf name (after lazy load) */
-  private resolvePendingForModel(xafName: string): void {
-    for (const [eid, pending] of [...this.pendingModels]) {
-      if (pending.xafName === xafName) {
-        this.pendingModels.delete(eid);
-        this.setEntityModel(eid, pending.xafName, pending.scale);
-      }
-    }
+  /** Models that rules or missions name and the game files do not hold. */
+  getMissingModels(): string[] { return [...this.missing]; }
+
+  private async model(xaf: string, variant: string): Promise<OriginalModel | null> {
+    const base = xaf.replace(/\.x[ab]f$/i, '');
+    const files = variant === 'h0' ? ['_h0', '_m0', '_l0', '_h1', ''].map(end => `${base}${end}.xbf`) : [`${base}_${variant}.xbf`];
+    const model = await loadModel(...files).catch(error => { console.error(`${base}_${variant}:`, error); return null; });
+    if (!model && variant === 'h0' && !this.missing.has(base)) { this.missing.add(base); console.warn(`No original model for ${base}`); }
+    return model;
   }
 
-  /** Retry pending models for entities still using placeholders */
-  resolvePendingModels(): number {
-    let resolved = 0;
-    for (const [eid, { xafName, scale }] of [...this.pendingModels]) {
-      const template = this.modelTemplates.get(xafName);
-      if (template) {
-        this.pendingModels.delete(eid);
-        this.setEntityModel(eid, xafName, scale);
-        resolved++;
-      }
-    }
-    if (resolved > 0) console.log(`Resolved ${resolved} pending models`);
-    return resolved;
+  /** Gives somebody his first figure, in the shape in which he is now. */
+  private async cast(actor: Actor): Promise<void> {
+    const { eid, xaf, variant } = actor;
+    const model = await this.model(xaf, variant) ?? await this.model(xaf, 'h0');
+    if (model && this.actors.get(eid) === actor && !actor.figure && actor.xaf === xaf) this.dress(actor, model);
   }
 
+  private dress(actor: Actor, model: OriginalModel): void {
+    if (actor.figure?.model === model) return;
+    actor.performer?.end();
+    if (actor.figure) this.scene.stage.recast(actor.figure, model);
+    else {
+      actor.figure = new Figure(model);
+      actor.figure.visible = false;
+      this.scene.stage.add(actor.figure);
+    }
+    actor.performer = new Performer(actor.figure, this.effects.particles);
+    actor.performer.onSound = sound => this.effects.onSound?.(sound, actor.now.x, actor.now.z);
+    actor.queue = [];
+    actor.isFiring = false;
+  }
+
+  /** A building takes another shape as soon as that is loaded. */
+  private change(actor: Actor, variant: string): void {
+    if (actor.variant === variant) return;
+    actor.variant = variant;
+    void this.model(actor.xaf, variant).then(model => {
+      if (model && actor.variant === variant && (this.actors.get(actor.eid) === actor || this.leaving.has(actor))) this.dress(actor, model);
+    });
+  }
+
+  // --- Ticks -----------------------------------------------------------------
+
+  /** After each step of the rules. */
   update(world: World): void {
-    this.currentWorld = world;
-    const dt = Math.min(this.animClock.getDelta() || 0.016, 0.1);
-    this.animTime += dt;
+    this.remembered.update(world);
+    this.memories.update();
+    // First who is gone: his number may have been given to somebody new in the same step
+    for (const eid of renderExit(world)) this.exit(eid);
+    for (const eid of renderEnter(world)) this.enter(eid);
+    if (this.ctx.game.getTickCount() % 25 === 0) this.lookAtPower();
 
-    // Compute view frustum for culling expensive updates on off-screen entities
-    const cam = this.sceneManager.camera;
-    this.frustumMatrix.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
-    this.frustum.setFromProjectionMatrix(this.frustumMatrix);
-
-    // Handle new renderable entities
-    const entered = renderEnter(world);
-    for (const eid of entered) {
-      this.createVisual(eid);
-    }
-
-    // Handle removed entities
-    const exited = renderExit(world);
-    for (const eid of exited) {
-      this.removeVisual(eid);
-    }
-
-    // Sync positions
-    const entities = renderQuery(world);
-    for (const eid of entities) {
-      const obj = this.entityObjects.get(eid);
-      if (!obj) continue;
-
-      // Always sync position (needed for ECS accuracy)
-      obj.position.set(
-        Position.x[eid],
-        Position.y[eid],
-        Position.z[eid],
-      );
-      obj.rotation.y = Rotation.y[eid];
-
-      // Independent turret rotation: rotate the ::0 turret node (found by XBF name convention)
-      if (hasComponent(world, TurretRotation, eid)) {
-        const turretNode = this.turretNodes.get(eid);
-        if (turretNode) {
-          turretNode.rotation.y = TurretRotation.y[eid] - Rotation.y[eid]; // Relative to hull
-        }
-      }
-
-      // Fog of war: hide enemy entities in non-visible tiles
-      if (this.fogOfWar && this.fogOfWar.isEnabled() && Owner.playerId[eid] !== this.localPlayerId) {
-        const tile = worldToTile(Position.x[eid], Position.z[eid]);
-        obj.visible = this.fogOfWar.isTileVisible(tile.tx, tile.tz);
-      } else {
-        obj.visible = true;
-      }
-
-      // Frustum culling: skip expensive visual updates for off-screen entities
-      // Use bounding sphere (radius 4) to avoid popping at screen edges for buildings/large units
-      this.cullingSphere.set(obj.position, 4);
-      const inFrustum = this.frustum.intersectsSphere(this.cullingSphere);
-      if (!inFrustum && !obj.visible) continue; // Fog-hidden + off-screen: skip everything
-
-      // Update animation state and advance mixer
-      const hasRealAnim = this.entityAnims.has(eid);
-      if (inFrustum && hasRealAnim) {
-        this.updateAnimState(eid, world);
-        const animData = this.entityAnims.get(eid)!;
-        animData.mixer.update(dt);
-      }
-
-      // Procedural idle animations — only for entities WITHOUT real animations
-      if (inFrustum && !hasRealAnim && this.unitCategoryFn && !hasComponent(world, BuildingType, eid)) {
-        const isIdle = !hasComponent(world, MoveTarget, eid) || MoveTarget.active[eid] === 0;
-        const cat = this.unitCategoryFn(eid);
-        const t = this.animTime + eid * 1.37; // Phase offset per entity
-        if (cat === 'aircraft') {
-          obj.position.y += Math.sin(t * 2.0) * 0.15;
-          if (isIdle) obj.rotation.y += Math.sin(t * 0.5) * 0.003;
-        } else if (cat === 'infantry') {
-          // Apply per-member bobbing for infantry squads (idle or marching)
-          const squad = this.squadData.get(eid);
-          if (squad) {
-            const bobFreq = isIdle ? 3.0 : 6.0; // Faster bob when marching
-            const bobAmp = isIdle ? 0.03 : 0.05;
-            for (let mi = 0; mi < squad.memberModels.length; mi++) {
-              if (!squad.memberModels[mi].visible) continue;
-              const memberT = t + mi * 0.97; // Phase offset per member
-              squad.memberModels[mi].position.y = Math.sin(memberT * bobFreq) * bobAmp;
-            }
-          } else if (isIdle) {
-            obj.position.y += Math.sin(t * 3.0) * 0.03;
-          }
-        } else if (cat === 'vehicle' && isIdle) {
-          obj.position.y += Math.sin(t * 8.0) * 0.008;
-        }
-      } else if (inFrustum && hasRealAnim && this.unitCategoryFn) {
-        // Even with real animations, aircraft need the hover bob
-        const cat = this.unitCategoryFn(eid);
-        if (cat === 'aircraft') {
-          const t = this.animTime + eid * 1.37;
-          obj.position.y += Math.sin(t * 2.0) * 0.15;
-        }
-      }
-
-      // Update selection circle visibility and color (orange for attack-move)
-      const circle = this.selectionCircles.get(eid);
-      if (circle) {
-        const selected = Selectable.selected[eid] === 1;
-        circle.visible = selected && obj.visible;
-        if (selected && this.isAttackMoveFn) {
-          const mat = circle.material as THREE.MeshBasicMaterial;
-          mat.color.set(this.isAttackMoveFn(eid) ? 0xff8800 : 0x00ff00);
-        }
-      }
-
-      // Skip remaining expensive updates for off-screen entities
-      if (!inFrustum) {
-        // Clean up visible indicators before skipping
-        const rc = this.rangeCircles.get(eid);
-        if (rc) rc.visible = false;
-        const ring = this.idleHarvesterCircles.get(eid);
-        if (ring) ring.visible = false;
+    for (const eid of renderQuery(world)) {
+      const actor = this.actors.get(eid);
+      if (!actor) continue;
+      const old = actor.before;
+      actor.before = actor.now;
+      actor.now = this.poseOf(eid, actor.kind, old);
+      // Who folds space does not fly there
+      if (Math.hypot(actor.now.x - actor.before.x, actor.now.z - actor.before.z) > LEAP) Object.assign(actor.before, actor.now);
+      this.lean(actor);
+      const { figure, performer } = actor;
+      if (!figure || !performer) {
+        if (actor.isLate && this.isSeen(actor)) { actor.isLate = false; void this.cast(actor); }
         continue;
       }
-
-      // Idle harvester pulsing yellow ring (visible even when not selected)
-      if (this.idleHarvesterFn && Owner.playerId[eid] === this.localPlayerId) {
-        const isIdle = this.idleHarvesterFn(eid);
-        if (isIdle && obj.visible) {
-          let ring = this.idleHarvesterCircles.get(eid);
-          if (!ring) {
-            const geo = new THREE.RingGeometry(1.2, 1.5, 24);
-            geo.rotateX(-Math.PI / 2);
-            const mat = new THREE.MeshBasicMaterial({ color: 0xffcc00, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide });
-            ring = new THREE.Mesh(geo, mat);
-            ring.position.y = 0.08;
-            this.sceneManager.scene.add(ring);
-            this.idleHarvesterCircles.set(eid, ring);
-          }
-          ring.position.set(Position.x[eid], 0.08, Position.z[eid]);
-          ring.visible = true;
-          const pulse = 0.3 + Math.sin(this.animTime * 4 + eid * 0.5) * 0.3;
-          (ring.material as THREE.MeshBasicMaterial).opacity = pulse;
-        } else {
-          const ring = this.idleHarvesterCircles.get(eid);
-          if (ring) ring.visible = false;
+      if (actor.dead >= 0) actor.dead++;
+      else {
+        if (actor.kind === 'building') this.keepBuilding(actor);
+        else figure.hasLarva = this.ctx.specials.larvae.has(eid);
+        if (!actor.work) {
+          actor.opacity += THREE.MathUtils.clamp(this.opacityOf(eid) - actor.opacity, -0.07, 0.07);
+          this.choose(actor, world);
         }
+        figure.house.copy(sidePaint(Owner.playerId[eid]));
+        figure.glow.copy(this.ctx.specials.deviated.has(eid) ? MIND_GLOW : NO_GLOW);
       }
-
-      // Update attack range circle
-      if (this.rangeCircleEnabled) {
-        const selected = Selectable.selected[eid] === 1;
-        if (selected && obj.visible && this.currentWorld && hasComponent(this.currentWorld, Combat, eid)) {
-          const range = Combat.attackRange[eid];
-          if (range > 0) {
-            let rc = this.rangeCircles.get(eid);
-            if (!rc) {
-              rc = this.createRangeCircle(range);
-              this.sceneManager.scene.add(rc);
-              this.rangeCircles.set(eid, rc);
-            }
-            rc.position.set(Position.x[eid], 0.15, Position.z[eid]);
-            rc.visible = true;
-            const currentRadius = (rc.userData as any).range;
-            if (Math.abs(currentRadius - range) > 0.5) {
-              this.sceneManager.scene.remove(rc);
-              rc.geometry.dispose();
-              (rc.material as THREE.Material).dispose();
-              rc = this.createRangeCircle(range);
-              this.sceneManager.scene.add(rc);
-              rc.position.set(Position.x[eid], 0.15, Position.z[eid]);
-              this.rangeCircles.set(eid, rc);
-            }
-          }
-        } else {
-          const rc = this.rangeCircles.get(eid);
-          if (rc) {
-            this.sceneManager.scene.remove(rc);
-            rc.geometry.dispose();
-            (rc.material as THREE.Material).dispose();
-            this.rangeCircles.delete(eid);
-          }
-        }
-      }
-
-      // Update infantry squad member visibility based on HP
-      this.updateSquadVisibility(eid);
-
-      // Update health bar
-      this.updateHealthBar(eid);
-
-      // Update shield bar and bubble
-      this.updateShieldVisuals(eid);
-
-      // Update rearm progress bar
-      this.updateRearmBar(eid);
-
-      // Update veterancy indicator
-      this.updateRankSprite(eid);
-
-      // Mind-control purple tint for deviated units
-      if (this.deviatedUnits) {
-        const isDeviated = this.deviatedUnits.has(eid);
-        if (isDeviated && !this.mindControlTinted.has(eid)) {
-          // Apply purple emissive glow
-          this.mindControlTinted.add(eid);
-          obj.traverse(child => {
-            const mat = (child as any).material as THREE.MeshStandardMaterial;
-            if (mat && mat.emissive) {
-              mat.emissive.set(0x8800cc);
-              mat.emissiveIntensity = 0.4;
-            }
-          });
-        } else if (!isDeviated && this.mindControlTinted.has(eid)) {
-          // Remove purple tint
-          this.mindControlTinted.delete(eid);
-          obj.traverse(child => {
-            const mat = (child as any).material as THREE.MeshStandardMaterial;
-            if (mat && mat.emissive) {
-              mat.emissive.set(0x000000);
-              mat.emissiveIntensity = 0;
-            }
-          });
-        }
-      }
-
-      // Progressive visual damage: darken materials and add fire glow as HP drops
-      this.applyDamageVisuals(eid, obj);
+      figure.visible = this.isSeen(actor) && actor.opacity > 0;
+      // Its smoke leaves it where it is now, also when a slow picture has several steps to show
+      if (figure.visible && performer.smokes && (actor.now.x !== actor.before.x || actor.now.z !== actor.before.z)) this.stand(actor, 1);
+      performer.tick(figure.visible);
     }
+
+    for (const actor of this.leaving) {
+      actor.before = { ...actor.now };
+      actor.dead++;
+      actor.performer?.tick(true);
+      const isVehicle = actor.kind !== 'infantry';
+      const end = isVehicle ? 0 : LIES;
+      if (actor.dead > end) actor.now = { ...actor.now, y: actor.now.y - 1.2 / SINKS };
+      if (!actor.figure || (actor.performer?.isOver ?? true) && actor.dead > end + (isVehicle ? 0 : SINKS)) {
+        this.leaving.delete(actor);
+        this.drop(actor);
+      }
+    }
+    this.drawRanges(world);
   }
 
-  private createVisual(eid: number): void {
-    const isBuilding = this.currentWorld != null && hasComponent(this.currentWorld, BuildingType, eid);
-    const group = this.createPlaceholder(eid, isBuilding);
-    group.position.set(Position.x[eid], Position.y[eid], Position.z[eid]);
-    group.rotation.y = Rotation.y[eid];
-
-    this.entityObjects.set(eid, group);
-    this.sceneManager.scene.add(group);
-    this.invalidateMeshLookup();
-
-    // Selection circle (green ring, hidden by default) — larger for buildings
-    const innerR = isBuilding ? 2.0 : 0.8;
-    const outerR = isBuilding ? 2.4 : 1.0;
-    const circleGeo = new THREE.RingGeometry(innerR, outerR, 24);
-    circleGeo.rotateX(-Math.PI / 2);
-    const circleMat = new THREE.MeshBasicMaterial({ color: 0x00ff00, side: THREE.DoubleSide });
-    const circle = new THREE.Mesh(circleGeo, circleMat);
-    circle.position.y = 0.05;
-    circle.visible = false;
-    group.add(circle);
-    this.selectionCircles.set(eid, circle);
-
-    // Ground shadow circle (dark ellipse under unit)
-    const shadowR = isBuilding ? 2.5 : 0.7;
-    const shadowGeo = new THREE.CircleGeometry(shadowR, 16);
-    shadowGeo.rotateX(-Math.PI / 2);
-    const shadowMat = new THREE.MeshBasicMaterial({
-      color: 0x000000,
-      transparent: true,
-      opacity: 0.25,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const shadow = new THREE.Mesh(shadowGeo, shadowMat);
-    shadow.position.y = 0.02;
-    group.add(shadow);
-    this.shadowCircles.set(eid, shadow);
-
-    // Apply pending model if setEntityModel was called before visual existed
-    const pending = this.pendingModels.get(eid);
-    if (pending) {
-      this.pendingModels.delete(eid);
-      this.setEntityModel(eid, pending.xafName, pending.scale);
-    }
+  private poseOf(eid: number, kind: Kind, out: Pose3): Pose3 {
+    const x = Position.x[eid], z = Position.z[eid];
+    out.x = x; out.y = Math.max(Position.y[eid], this.ground(x, z)); out.z = z;
+    // Models look ahead, and the rules have the door of a building behind it
+    out.turn = Rotation.y[eid] + (kind === 'building' ? Math.PI : 0);
+    const { fighters: f } = this.ctx.combatSystem;
+    if (f.loadout[eid] < 0) return out; // the dead keep their guns where they were
+    const [first, second] = f.of(eid).guns;
+    out.turret = first?.turns ? TurretRotation.y[eid] - out.turn : 0;
+    out.turret2 = second ? second.turns ? TurretRotation.y2[eid] - out.turn : 0 : out.turret;
+    return out;
   }
 
-  private createPlaceholder(eid: number, isBuilding: boolean = false): THREE.Group {
-    const group = new THREE.Group();
-    const ownerId = Owner.playerId[eid];
-    const color = HOUSE_COLORS[ownerId] ?? HOUSE_COLORS[0];
-
-    if (isBuilding) {
-      // Larger box placeholder for buildings
-      const geo = new THREE.BoxGeometry(3, 2, 3);
-      const mat = new THREE.MeshLambertMaterial({ color });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.y = 1.0;
-      mesh.castShadow = true;
-      group.add(mesh);
-    } else {
-      // Small box placeholder for units
-      const geo = new THREE.BoxGeometry(1.2, 1.0, 1.2);
-      const mat = new THREE.MeshLambertMaterial({ color });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.y = 0.5;
-      mesh.castShadow = true;
-      group.add(mesh);
-    }
-
-    return group;
-  }
-
-  setEntityModel(eid: number, xafName: string, scale: number = 0.02): void {
-    const template = this.modelTemplates.get(xafName);
-    if (!template) {
-      // No template loaded — trigger lazy load and store pending
-      this.pendingModels.set(eid, { xafName, scale });
-      this.lazyLoadModel(xafName);
-      return;
-    }
-
-    const existing = this.entityObjects.get(eid);
-    if (!existing) {
-      // Visual not yet created — defer until createVisual runs
-      this.pendingModels.set(eid, { xafName, scale });
-      return;
-    }
-
-    // Remove placeholder children and dispose their geometry/material
-    // Preserve the selection circle and shadow — they must not be disposed
-    const circle = this.selectionCircles.get(eid);
-    const shadow = this.shadowCircles.get(eid);
-    const childrenToRemove = [...existing.children];
-    for (const child of childrenToRemove) {
-      if (child === circle || child === shadow) continue;
-      existing.remove(child);
-      if (child instanceof THREE.Mesh) {
-        child.geometry?.dispose();
-        if (child.material) (child.material as THREE.Material).dispose();
-      }
-    }
-
-    // Clean up any previous squad data for this entity
-    this.squadData.delete(eid);
-
-    // Check if this entity is infantry — if so, create a squad of multiple model clones
-    const isInfantry = this.unitCategoryFn ? this.unitCategoryFn(eid) === 'infantry' : false;
-
-    if (isInfantry) {
-      this.createInfantrySquad(eid, existing, template, scale);
-    } else {
-      // Standard single-model path (vehicles, aircraft, buildings)
-      this.createSingleModel(eid, existing, template, scale);
-    }
-
-    // Re-add selection circle
-    if (circle) {
-      existing.add(circle);
-    }
-
-    this.invalidateMeshLookup();
-
-    // Set up animation mixer if the template has animation clips (non-squad only;
-    // squad members get individual procedural anims via the existing idle bob)
-    if (!isInfantry && template.animations.length > 0) {
-      const mixer = new THREE.AnimationMixer(existing);
-      const clips = new Map<string, THREE.AnimationClip>();
-      for (const clip of template.animations) {
-        clips.set(clip.name, clip);
-      }
-      this.entityAnims.set(eid, {
-        mixer,
-        clips,
-        currentState: 'idle',
-        currentAction: null,
-      });
-      // Try to play an initial idle clip
-      this.playAnimClip(eid, 'idle');
-    }
-  }
-
-  /** Create a single model clone for a non-infantry entity */
-  private createSingleModel(eid: number, group: THREE.Group, template: LoadedModel, scale: number): void {
-    const clone = this.modelManager.cloneModel(template);
-    clone.scale.setScalar(scale);
-    group.add(clone);
-
-    // Apply team color and faction-specific material properties
-    const ownerId = Owner.playerId[eid];
-    const color = HOUSE_COLORS[ownerId] ?? HOUSE_COLORS[0];
-    const factionMat = FACTION_MATERIALS[ownerId] ?? FACTION_MATERIALS[-1];
-    clone.traverse(child => {
-      if (child instanceof THREE.Mesh) {
-        child.castShadow = true;
-        child.receiveShadow = true;
-        if (child.material instanceof THREE.MeshStandardMaterial) {
-          child.material.color.lerp(color, 0.6);
-          child.material.roughness = factionMat.roughness;
-          child.material.metalness = factionMat.metalness;
-        }
-      }
-    });
-
-    // Cache turret node (identified by ::0 name prefix in XBF models)
-    this.turretNodes.delete(eid);
-    clone.traverse(child => {
-      if (child.name.startsWith('::0')) {
-        this.turretNodes.set(eid, child);
-      }
-    });
-
-    // Cache original material colors for progressive damage tinting
-    this.cacheOriginalMaterials(eid, group);
-  }
-
-  /** Create an infantry squad with multiple model clones in formation */
-  private createInfantrySquad(eid: number, group: THREE.Group, template: LoadedModel, scale: number): void {
-    const memberModels: THREE.Group[] = [];
-    const jitterOffsets: Array<{ x: number; z: number }> = [];
-    const ownerId = Owner.playerId[eid];
-    const color = HOUSE_COLORS[ownerId] ?? HOUSE_COLORS[0];
-
-    // Deterministic seed from entity ID for consistent jitter
-    let seed = eid * 2654435761; // Knuth multiplicative hash
-    const nextRand = () => {
-      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-      return (seed / 0x7fffffff) * 2 - 1; // Range [-1, 1]
+  /** Resolves when it has its model. Without need its model waits for a better moment. */
+  private enter(eid: number, isNeeded: (actor: Actor) => boolean = () => true): Promise<void> | null {
+    if (this.actors.has(eid) || !hasComponent(this.ctx.game.getWorld(), Position, eid)) return null;
+    const kind = this.kindOf(eid), now = this.poseOf(eid, kind, { x: 0, y: 0, z: 0, turn: 0, turret: 0, turret2: 0 });
+    const actor: Actor = {
+      eid, kind, xaf: kind === 'worm' ? '' : this.fileOf(eid), figure: null, performer: null, variant: kind === 'building' ? this.shapeOf(eid) : 'h0', before: { ...now }, now,
+      up: UP.clone(), pose: 'idle', queue: [], isFiring: false, opacity: this.opacityOf(eid), dead: -1, isPowered: true, still: 0, isLate: false, isLent: false, work: null,
     };
-
-    for (let i = 0; i < SQUAD_MAX_MEMBERS; i++) {
-      const clone = this.modelManager.cloneModel(template);
-      clone.scale.setScalar(scale);
-
-      // Position each squad member at its formation offset + random jitter
-      const baseOffset = SQUAD_OFFSETS[i];
-      const jx = nextRand() * SQUAD_JITTER;
-      const jz = nextRand() * SQUAD_JITTER;
-      jitterOffsets.push({ x: jx, z: jz });
-
-      clone.position.x = baseOffset.x + jx;
-      clone.position.z = baseOffset.z + jz;
-
-      // Apply team color tinting and faction-specific material properties
-      const factionMat = FACTION_MATERIALS[ownerId] ?? FACTION_MATERIALS[-1];
-      clone.traverse(child => {
-        if (child instanceof THREE.Mesh) {
-          child.castShadow = true;
-          child.receiveShadow = true;
-          if (child.material instanceof THREE.MeshStandardMaterial) {
-            child.material.color.lerp(color, 0.6);
-            child.material.roughness = factionMat.roughness;
-            child.material.metalness = factionMat.metalness;
-          }
-        }
-      });
-
-      group.add(clone);
-      memberModels.push(clone);
-    }
-
-    this.squadData.set(eid, {
-      memberModels,
-      jitterOffsets,
-      visibleCount: SQUAD_MAX_MEMBERS,
-    });
-
-    // Cache original material colors for progressive damage tinting
-    this.cacheOriginalMaterials(eid, group);
-  }
-
-  /** Cache original material properties (color, roughness) for an entity's meshes.
-   *  Called once after model is set up with team color, so damage tinting
-   *  can interpolate from these originals toward a charred appearance. */
-  private cacheOriginalMaterials(eid: number, group: THREE.Group): void {
-    const originals: Array<{ color: THREE.Color; roughness: number }> = [];
-    group.traverse(child => {
-      if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshStandardMaterial) {
-        originals.push({
-          color: child.material.color.clone(),
-          roughness: child.material.roughness,
-        });
-      }
-    });
-    if (originals.length > 0) {
-      this.originalMaterials.set(eid, originals);
-    }
-  }
-
-  /** Apply progressive visual damage to an entity's materials based on health ratio.
-   *  - Below 70% HP: progressively darken/desaturate toward a charred look
-   *  - Below 30% HP: add red/orange emissive glow to suggest fire/heat damage
-   *  Skips entities under mind-control tint (which overrides emissive). */
-  private applyDamageVisuals(eid: number, obj: THREE.Group): void {
-    const maxHp = Health.max[eid];
-    if (maxHp <= 0) return;
-    const healthRatio = Health.current[eid] / maxHp;
-
-    const originals = this.originalMaterials.get(eid);
-    if (!originals) return;
-
-    // Don't override mind-control purple emissive
-    const isMindControlled = this.mindControlTinted.has(eid);
-
-    let matIndex = 0;
-    obj.traverse(child => {
-      if (!(child instanceof THREE.Mesh) || !(child.material instanceof THREE.MeshStandardMaterial)) return;
-      if (matIndex >= originals.length) return;
-      const orig = originals[matIndex];
-      matIndex++;
-
-      const mat = child.material as THREE.MeshStandardMaterial;
-
-      if (healthRatio < 0.7) {
-        // damageFactor: 0 at 70% HP, 1 at 0% HP
-        const damageFactor = (0.7 - healthRatio) / 0.7;
-
-        // Darken color: lerp from original toward charred brown/black
-        UnitRenderer._tmpDamageColor.copy(orig.color);
-        UnitRenderer._tmpDamageColor.lerp(UnitRenderer._charColor, damageFactor * 0.6);
-        mat.color.copy(UnitRenderer._tmpDamageColor);
-
-        // Increase roughness: damaged surfaces are rougher
-        mat.roughness = Math.min(1.0, orig.roughness + damageFactor * 0.3);
-      } else {
-        // Healthy: restore original values
-        mat.color.copy(orig.color);
-        mat.roughness = orig.roughness;
-      }
-
-      // Emissive glow for critical damage (<30% HP): subtle red/orange fire glow
-      if (!isMindControlled) {
-        if (healthRatio < 0.3) {
-          mat.emissive.set(0xff4400);
-          mat.emissiveIntensity = ((0.3 - healthRatio) / 0.3) * 0.15;
-        } else {
-          mat.emissive.set(0x000000);
-          mat.emissiveIntensity = 0;
-        }
-      }
-    });
-  }
-
-  /** Map a logical animation state to the best available clip name */
-  private getClipForState(clips: Map<string, THREE.AnimationClip>, state: AnimState): THREE.AnimationClip | null {
-    const candidates: Record<AnimState, string[]> = {
-      'idle': ['Idle 0', 'Idle 1', 'Idle', 'Stationary', 'Hover'],
-      'idle2': ['Idle 1', 'Idle 0', 'Idle', 'Stationary'],
-      'move': ['Move', 'Move Start', 'Fly', 'Crawl', 'Move Special'],
-      'fire': ['Fire 0', 'Fire 1', 'Shot 1', 'Shot 2', 'Lay Down Fire', 'CrouchFire'],
-      'explode': ['Explode', 'Blow Up 1', 'Blow Up 2', 'Burnt 1'],
-    };
-    for (const name of candidates[state]) {
-      const clip = clips.get(name);
-      if (clip) return clip;
-    }
+    this.actors.set(eid, actor);
+    // A loaded game may hold somebody who was just dying
+    if (!actor.xaf || Health.current[eid] <= 0) return null;
+    if (isNeeded(actor)) return this.cast(actor);
+    actor.isLate = true;
+    later(() => this.cast(actor));
     return null;
   }
 
-  /** Play a named animation clip on an entity */
-  private playAnimClip(eid: number, state: AnimState): void {
-    const anim = this.entityAnims.get(eid);
-    if (!anim) return;
-    if (anim.currentState === state && anim.currentAction?.isRunning()) return;
-
-    const clip = this.getClipForState(anim.clips, state);
-    if (!clip) return;
-
-    // Cross-fade from current to new
-    const newAction = anim.mixer.clipAction(clip);
-    if (anim.currentAction && anim.currentAction !== newAction) {
-      anim.currentAction.fadeOut(0.15);
-    }
-    newAction.reset();
-    newAction.fadeIn(0.15);
-    // Looping for idle/move, clamp for fire/explode
-    if (state === 'fire' || state === 'explode') {
-      newAction.setLoop(THREE.LoopOnce, 1);
-      newAction.clampWhenFinished = true;
-    } else {
-      newAction.setLoop(THREE.LoopRepeat, Infinity);
-    }
-    newAction.play();
-
-    anim.currentState = state;
-    anim.currentAction = newAction;
+  private exit(eid: number): void {
+    const actor = this.actors.get(eid);
+    this.actors.delete(eid);
+    this.mended.delete(eid);
+    if (!actor) return;
+    if (actor.dead >= 0 && actor.figure) this.leaving.add(actor);
+    else this.drop(actor);
   }
 
-  /** Update animation state based on ECS component data */
-  private updateAnimState(eid: number, world: World): void {
-    const anim = this.entityAnims.get(eid);
-    if (!anim) return;
-
-    // Determine desired state from ECS
-    const isMoving = hasComponent(world, MoveTarget, eid) && MoveTarget.active[eid] === 1;
-    // Check if unit is firing: either has explicit attack target OR auto-acquired (fireTimer near rof = just fired)
-    const hasExplicitTarget = hasComponent(world, AttackTarget, eid) && AttackTarget.active[eid] === 1;
-    const hasCombat = hasComponent(world, Combat, eid);
-    const rof = hasCombat ? Combat.rof[eid] : 0;
-    const fireTimer = hasCombat ? Combat.fireTimer[eid] : 0;
-    // For units with rof >= 5: check within 2 ticks of firing; for fast-firers (rof < 5): check full timer
-    const fireWindow = rof >= 5 ? 2 : rof;
-    const justFired = hasCombat && fireTimer > 0 && fireTimer >= rof - fireWindow;
-    const isFiring = hasExplicitTarget || justFired;
-
-    let desiredState: AnimState;
-    if (isFiring && !isMoving) {
-      desiredState = 'fire';
-    } else if (isMoving) {
-      desiredState = 'move';
-    } else {
-      desiredState = 'idle';
-    }
-
-    if (desiredState !== anim.currentState) {
-      // If currently firing, wait for clip to finish — unless moving (move interrupts fire)
-      if (anim.currentState === 'fire' && anim.currentAction?.isRunning() && desiredState !== 'move') {
-        return;
-      }
-      this.playAnimClip(eid, desiredState);
-    }
+  private drop(actor: Actor): void {
+    actor.performer?.end();
+    if (actor.figure && !actor.isLent) this.scene.stage.remove(actor.figure);
   }
 
-  private updateHealthBar(eid: number): void {
-    if (Health.max[eid] <= 0) return;
-    const ratio = Health.current[eid] / Health.max[eid];
-    const isSelected = Selectable.selected[eid] === 1;
-    if (ratio >= 1 && !isSelected) {
-      // Full health and not selected, hide bar
-      const bar = this.healthBars.get(eid);
-      if (bar) bar.visible = false;
-      return;
-    }
-
-    let bar = this.healthBars.get(eid);
-    if (!bar) {
-      bar = this.createHealthBar();
-      const obj = this.entityObjects.get(eid);
-      if (obj) {
-        obj.add(bar);
-        bar.position.y = 2.0;
-      }
-      this.healthBars.set(eid, bar);
-    }
-
-    bar.visible = true;
-    // Color based on health: green->yellow->red (reuse static colors to avoid allocations)
-    const mat = bar.material as THREE.SpriteMaterial;
-    if (ratio > 0.5) {
-      mat.color.copy(UnitRenderer._hbGreen).lerp(UnitRenderer._hbYellow, 1 - (ratio - 0.5) * 2);
-    } else {
-      mat.color.copy(UnitRenderer._hbYellow).lerp(UnitRenderer._hbRed, 1 - ratio * 2);
-    }
-    bar.scale.set(ratio * 1.5, 0.15, 1);
+  /** From now on somebody else moves its figure: the worm that has swallowed it, or the storm that carries it off. */
+  handOver(eid: number): Figure | null {
+    const actor = this.actors.get(eid);
+    if (!actor?.figure || actor.isLent) return null;
+    const { figure } = actor;
+    actor.performer?.end();
+    actor.figure = actor.performer = null;
+    actor.xaf = '';
+    return figure;
   }
 
-  private createHealthBar(): THREE.Sprite {
-    const mat = new THREE.SpriteMaterial({ color: 0x00ff00 });
-    const sprite = new THREE.Sprite(mat);
-    sprite.scale.set(1.5, 0.15, 1);
-    return sprite;
+  /** It is no more, and leaves nothing behind. */
+  takeAway(eid: number): void {
+    const figure = this.handOver(eid);
+    if (figure) this.scene.stage.remove(figure);
   }
 
-  private updateShieldVisuals(eid: number): void {
-    if (!this.currentWorld || !hasComponent(this.currentWorld, Shield, eid)) {
-      // No shield component — hide if previously shown
-      const bar = this.shieldBars.get(eid);
-      if (bar) bar.visible = false;
-      const bubble = this.shieldBubbles.get(eid);
-      if (bubble) bubble.visible = false;
-      return;
+  /** Dead already, or its figure is somebody else's. */
+  isGone(eid: number): boolean {
+    const actor = this.actors.get(eid);
+    return actor !== undefined && (actor.dead >= 0 || (actor.kind !== 'worm' && actor.xaf === ''));
+  }
+
+  /** The other way round: this figure stands for the unit, but is moved and removed by whoever lends it. */
+  lend(eid: number, figure: Figure | null): void {
+    const actor = this.actors.get(eid);
+    if (actor) { actor.figure = figure; actor.isLent = true; }
+  }
+
+  private isSeen({ eid, kind }: Actor): boolean {
+    const x = Position.x[eid], z = Position.z[eid], owner = Owner.playerId[eid];
+    // Who rides in a transport is kept far outside
+    if (x < 0) return false;
+    if (owner === 0 || !this.fog.isEnabled()) return true;
+    if (kind === 'building') return this.remembered.isInSight(eid);
+    const { fighters: f } = this.ctx.combatSystem;
+    return f.shownTo(eid, 0) && this.fog.sees(x, z, f.onRock[eid] === 1);
+  }
+
+  private opacityOf(eid: number): number {
+    const { fighters: f } = this.ctx.combatSystem;
+    // The model of a ridden worm has its rider on it
+    if (f.aboard[eid]) return 0;
+    if (f.hidden[eid]) return VEILED;
+    return f.replica[eid] && Owner.playerId[eid] === 0 ? HOLOGRAM : 1;
+  }
+
+  /** Vehicles lie on the ground as it slopes, aircraft lean into a turn. */
+  private lean(actor: Actor): void {
+    const { x, z, turn } = actor.now;
+    if (actor.kind === 'aircraft') {
+      const bank = THREE.MathUtils.clamp(turnBetween(0, turn - actor.before.turn, 1) * 7, -0.6, 0.6);
+      actor.up.lerp(tmp.a.set(Math.cos(turn) * bank, 1, -Math.sin(turn) * bank).normalize(), 0.15).normalize();
+    }
+    if (actor.kind !== 'vehicle') return;
+    // Who stands still lies as the ground does, after so many ticks
+    actor.still = x === actor.before.x && z === actor.before.z && turn === actor.before.turn ? actor.still + 1 : 0;
+    if (actor.still > 30) return;
+    // On a rope it hangs straight
+    if (actor.now.y > this.ground(x, z) + 1) { actor.up.lerp(UP, 0.15).normalize(); return; }
+    const s = Math.sin(turn) * 1.6, c = Math.cos(turn) * 1.6;
+    const front = this.ground(x + s, z + c), back = this.ground(x - s, z - c);
+    const left = this.ground(x + c * 0.6, z - s * 0.6), right = this.ground(x - c * 0.6, z + s * 0.6);
+    tmp.a.set(2 * s, front - back, 2 * c);
+    tmp.b.set(1.2 * c, left - right, -1.2 * s);
+    actor.up.lerp(tmp.a.cross(tmp.b).normalize(), 0.25).normalize();
+  }
+
+  private poseFor({ eid, kind, now, before, figure }: Actor, world: World): Pose {
+    const { combatSystem: { fighters: f }, specials, popupTurrets, game } = this.ctx;
+    if (kind === 'building') return popupTurrets.get(eid) ? 'deployed' : 'idle';
+    const isMoving = Math.hypot(now.x - before.x, now.z - before.z) > 0.004 && hasComponent(world, MoveTarget, eid);
+    if (kind === 'aircraft') {
+      if (isMoving) return 'fly';
+      const floor = padHeightAt(this.ctx as GameContext, now.x, now.z) || this.ground(now.x, now.z);
+      return now.y < floor + 0.7 ? 'landed' : 'hover';
+    }
+    if (specials.calling.has(eid)) return 'deployed';
+    if (specials.asleep.has(eid)) return 'asleep';
+    if ((specials.settingUp.get(eid)?.to ?? f.deployed[eid]) === 1) return 'deployed';
+    if (f.crawlsFor[eid] > 0 && kind === 'infantry') return isMoving ? 'crawl' : 'lie';
+    if (isMoving) return 'move';
+    if (f.hidden[eid] && figure!.model.clip('Sink')) return 'buried';
+    if (hasComponent(world, Harvester, eid)) {
+      const state = Harvester.state[eid];
+      return state === HarvesterState.Harvesting ? 'eat' : state === HarvesterState.Unloading ? 'unload' : 'idle';
+    }
+    return game.getTickCount() - (this.mended.get(eid) ?? -Infinity) < ARMS_OUT ? 'mending' : 'idle';
+  }
+
+  private choose(actor: Actor, world: World): void {
+    const { performer, figure } = actor;
+    if (!performer || !figure) return;
+    let pose = this.poseFor(actor, world);
+    if (pose === 'idle' && actor.kind === 'vehicle') {
+      const turned = turnBetween(actor.before.turn, actor.now.turn, 1) - actor.before.turn;
+      const way = turned > 0.01 ? 'left' : turned < -0.01 ? 'right' : pose;
+      if (way !== pose && lasts(figure.model, POSES[way].hold)) pose = way;
     }
 
-    const shieldMax = Shield.max[eid];
-    if (shieldMax <= 0) return;
-    const shieldRatio = Shield.current[eid] / shieldMax;
-
-    // Shield bar (cyan, positioned above health bar)
-    const isSelected = Selectable.selected[eid] === 1;
-    if (shieldRatio <= 0 && !isSelected) {
-      const bar = this.shieldBars.get(eid);
-      if (bar) bar.visible = false;
-    } else {
-      let bar = this.shieldBars.get(eid);
-      if (!bar) {
-        const mat = new THREE.SpriteMaterial({ color: 0x00ddff });
-        bar = new THREE.Sprite(mat);
-        bar.scale.set(1.5, 0.1, 1);
-        const obj = this.entityObjects.get(eid);
-        if (obj) {
-          obj.add(bar);
-          bar.position.y = 2.2;
-        }
-        this.shieldBars.set(eid, bar);
-      }
-      bar.visible = true;
-      bar.scale.set(Math.max(0, shieldRatio) * 1.5, 0.1, 1);
-    }
-
-    // Shield bubble (translucent sphere)
-    if (shieldRatio > 0) {
-      let bubble = this.shieldBubbles.get(eid);
-      if (!bubble) {
-        const geo = new THREE.SphereGeometry(1.2, 12, 8);
-        const mat = new THREE.MeshBasicMaterial({
-          color: 0x00ddff,
-          transparent: true,
-          opacity: 0.12,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        });
-        bubble = new THREE.Mesh(geo, mat);
-        bubble.position.y = 0.6;
-        const obj = this.entityObjects.get(eid);
-        if (obj) obj.add(bubble);
-        this.shieldBubbles.set(eid, bubble);
-      }
-      bubble.visible = true;
-      (bubble.material as THREE.MeshBasicMaterial).opacity = 0.06 + shieldRatio * 0.1;
-    } else {
-      const bubble = this.shieldBubbles.get(eid);
-      if (bubble) bubble.visible = false;
+    if (pose !== actor.pose) {
+      if (ON_THE_WAY.has(pose) || pose === 'deployed' || actor.pose === 'deployed') actor.isFiring = false;
+      const out = POSES[actor.pose].leave, into = POSES[pose].enter;
+      actor.queue = actor.isFiring ? [] : [out, into].filter((names): names is string[] => !!names && lasts(figure.model, names));
+      actor.pose = pose;
+      if (!actor.isFiring) this.next(actor);
+    } else if (performer.isOver || !performer.clip) {
+      actor.isFiring = false;
+      this.next(actor);
+    } else if (!actor.isFiring && !this.takesAim(actor) && actor.kind === 'infantry' && pose === 'idle' && performer.isLooping && Math.random() < 1 / 400) {
+      const fidget = figure.model.clip(Math.random() < 0.5 ? 'Idle 0' : 'Idle 1');
+      if (fidget) performer.play(fidget, { loop: false });
     }
   }
 
-  /** Update infantry squad member visibility based on entity HP ratio.
-   *  100-80% HP: 5 visible, 80-60%: 4, 60-40%: 3, 40-20%: 2, <20%: 1 */
-  private updateSquadVisibility(eid: number): void {
-    const squad = this.squadData.get(eid);
-    if (!squad) return;
-
-    const maxHp = Health.max[eid];
-    if (maxHp <= 0) return;
-    const ratio = Health.current[eid] / maxHp;
-
-    // Determine how many members should be visible
-    let targetCount: number;
-    if (ratio > 0.8) targetCount = 5;
-    else if (ratio > 0.6) targetCount = 4;
-    else if (ratio > 0.4) targetCount = 3;
-    else if (ratio > 0.2) targetCount = 2;
-    else targetCount = 1;
-
-    // Clamp to actual member count
-    targetCount = Math.min(targetCount, squad.memberModels.length);
-
-    if (targetCount !== squad.visibleCount) {
-      squad.visibleCount = targetCount;
-      // Show/hide members. Members are removed from the edges inward
-      // (last members in the array disappear first, center member last)
-      for (let i = 0; i < squad.memberModels.length; i++) {
-        squad.memberModels[i].visible = i < targetCount;
-      }
-    }
+  private next(actor: Actor): void {
+    const { model } = actor.figure!, performer = actor.performer!;
+    const names = actor.queue.shift();
+    if (names) {
+      const clip = model.clip(...names)!;
+      const speed = /Deploy/.test(clip.name) ? Math.max(1, (clip.end - clip.start) / SET_UP) : 1;
+      performer.play(clip, { loop: false, restart: true, speed });
+    } else performer.play(model.clip(...POSES[actor.pose].hold) ?? this.whole(model), { loop: actor.pose !== 'lie' });
   }
 
-  private updateRearmBar(eid: number): void {
-    if (!this.rearmProgressFn) return;
-    const progress = this.rearmProgressFn(eid);
-    if (progress === null || progress >= 1) {
-      const bar = this.rearmBars.get(eid);
-      if (bar) bar.visible = false;
-      return;
-    }
-
-    let bar = this.rearmBars.get(eid);
-    if (!bar) {
-      const obj = this.entityObjects.get(eid);
-      if (!obj) return; // Don't create orphan sprites
-      const mat = new THREE.SpriteMaterial({ color: 0x4488ff });
-      bar = new THREE.Sprite(mat);
-      obj.add(bar);
-      bar.position.y = 2.3; // Above health bar
-      this.rearmBars.set(eid, bar);
-    }
-    bar.visible = true;
-    bar.scale.set(progress * 1.5, 0.1, 1);
+  /** A model without names plays all it has. */
+  private whole(model: OriginalModel): { name: string; start: number; end: number } | null {
+    return model.fx.clips.length || model.frameCount < 2 ? null : wholes.get(model) ?? wholes.set(model, { name: 'All', start: 0, end: model.frameCount - 1 }).get(model)!;
   }
 
-  private createRangeCircle(range: number): THREE.Line {
-    const segments = 48;
-    const points: THREE.Vector3[] = [];
-    for (let i = 0; i <= segments; i++) {
-      const theta = (i / segments) * Math.PI * 2;
-      points.push(new THREE.Vector3(Math.cos(theta) * range, 0, Math.sin(theta) * range));
-    }
-    const geo = new THREE.BufferGeometry().setFromPoints(points);
-    const mat = new THREE.LineBasicMaterial({
-      color: 0x4488ff,
-      transparent: true,
-      opacity: 0.25,
-    });
-    const line = new THREE.Line(geo, mat);
-    (line.userData as any).range = range;
-    return line;
+  /** Plays these movements one after the other, once, and then goes on as before. */
+  perform(eid: number, ...names: string[]): void {
+    const actor = this.actors.get(eid);
+    if (!actor?.figure || !actor.performer || actor.dead >= 0) return;
+    actor.isFiring = false;
+    actor.queue = names.map(name => [name]).filter(each => actor.figure!.model.clip(...each));
+    if (actor.queue.length) this.next(actor);
   }
 
-  // Cached rank textures (1 chevron, 2 chevrons, 3 chevrons)
-  private static rankTextures: THREE.Texture[] | null = null;
-
-  private static getRankTextures(): THREE.Texture[] {
-    if (UnitRenderer.rankTextures) return UnitRenderer.rankTextures;
-    const colors = ['#CD7F32', '#C0C0C0', '#FFD700']; // bronze, silver, gold
-    UnitRenderer.rankTextures = colors.map((color, idx) => {
-      const count = idx + 1;
-      const canvas = document.createElement('canvas');
-      canvas.width = 32;
-      canvas.height = 32;
-      const ctx = canvas.getContext('2d')!;
-      ctx.clearRect(0, 0, 32, 32);
-      // Draw chevrons (V shapes stacked vertically)
-      ctx.strokeStyle = color;
-      ctx.fillStyle = color;
-      ctx.lineWidth = 2;
-      const startY = 16 - count * 4;
-      for (let i = 0; i < count; i++) {
-        const y = startY + i * 8;
-        ctx.beginPath();
-        ctx.moveTo(6, y);
-        ctx.lineTo(16, y + 6);
-        ctx.lineTo(26, y);
-        ctx.lineWidth = 3;
-        ctx.stroke();
-      }
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.needsUpdate = true;
-      return tex;
-    });
-    return UnitRenderer.rankTextures;
+  /** How it shoots with its gun n as it stands now. */
+  private firing(actor: Actor, n: number): { clip: NonNullable<Performer['clip']>; guns: { gun: number; wait: number }[] } | null {
+    const clip = actor.figure?.model.clip(...POSES[actor.pose].fire ?? [], `Fire ${n}`, 'Fire 0');
+    return clip ? { clip, guns: gunsOf(actor.figure!.model, clip) } : null;
   }
 
-  private updateRankSprite(eid: number): void {
-    if (!this.currentWorld || !hasComponent(this.currentWorld, Veterancy, eid)) return;
-    const rank = Veterancy.rank[eid];
-    if (rank === 0) {
-      const existing = this.rankSprites.get(eid);
-      if (existing) existing.visible = false;
-      return;
-    }
-
-    let sprite = this.rankSprites.get(eid);
-    const textures = UnitRenderer.getRankTextures();
-    const tex = textures[Math.min(rank, 3) - 1];
-
-    if (!sprite) {
-      const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
-      sprite = new THREE.Sprite(mat);
-      const obj = this.entityObjects.get(eid);
-      if (obj) {
-        obj.add(sprite);
-        sprite.position.y = 2.5;
-      }
-      this.rankSprites.set(eid, sprite);
-    } else {
-      (sprite.material as THREE.SpriteMaterial).map = tex;
-      (sprite.material as THREE.SpriteMaterial).needsUpdate = true;
-    }
-
-    sprite.visible = true;
-    sprite.scale.set(0.8, 0.8, 1);
-  }
-
-  private removeVisual(eid: number): void {
-    const obj = this.entityObjects.get(eid);
-    if (obj) {
-      // Remove selection circle and health bar immediately
-      const circle = this.selectionCircles.get(eid);
-      if (circle) { obj.remove(circle); circle.geometry.dispose(); (circle.material as THREE.Material).dispose(); }
-      const bar = this.healthBars.get(eid);
-      if (bar) { obj.remove(bar); (bar.material as THREE.Material).dispose(); }
-      const rearmBar = this.rearmBars.get(eid);
-      if (rearmBar) { obj.remove(rearmBar); (rearmBar.material as THREE.Material).dispose(); }
-      const shieldBar = this.shieldBars.get(eid);
-      if (shieldBar) { obj.remove(shieldBar); (shieldBar.material as THREE.Material).dispose(); }
-      const shieldBubble = this.shieldBubbles.get(eid);
-      if (shieldBubble) { obj.remove(shieldBubble); shieldBubble.geometry.dispose(); (shieldBubble.material as THREE.Material).dispose(); }
-      const rank = this.rankSprites.get(eid);
-      if (rank) { obj.remove(rank); (rank.material as THREE.Material).dispose(); }
-      const shadowC = this.shadowCircles.get(eid);
-      if (shadowC) { obj.remove(shadowC); shadowC.geometry.dispose(); (shadowC.material as THREE.Material).dispose(); }
-
-      // Start death fade animation instead of instant removal
-      obj.traverse(child => {
-        if (child instanceof THREE.Mesh && child.material) {
-          const mat = child.material as THREE.Material;
-          mat.transparent = true;
-        }
-      });
-      this.dying.set(obj, { opacity: 1.0, sinkRate: 0.02 });
-      this.entityObjects.delete(eid);
-      this.invalidateMeshLookup();
-    }
-    this.selectionCircles.delete(eid);
-    this.shadowCircles.delete(eid);
-    this.healthBars.delete(eid);
-    this.shieldBars.delete(eid);
-    this.shieldBubbles.delete(eid);
-    this.rearmBars.delete(eid);
-    this.rankSprites.delete(eid);
-    this.pendingModels.delete(eid);
-    this.constructing.delete(eid);
-    this.deconstructing.delete(eid);
-    this.turretNodes.delete(eid);
-    this.squadData.delete(eid);
-    // Clean up animation mixer — uncacheRoot releases PropertyBinding cache
-    const animData = this.entityAnims.get(eid);
-    if (animData) {
-      animData.mixer.stopAllAction();
-      animData.mixer.uncacheRoot(animData.mixer.getRoot());
-      this.entityAnims.delete(eid);
-    }
-    const rc = this.rangeCircles.get(eid);
-    if (rc) { this.sceneManager.scene.remove(rc); rc.geometry.dispose(); (rc.material as THREE.Material).dispose(); this.rangeCircles.delete(eid); }
-    const ihc = this.idleHarvesterCircles.get(eid);
-    if (ihc) { this.sceneManager.scene.remove(ihc); ihc.geometry.dispose(); (ihc.material as THREE.Material).dispose(); this.idleHarvesterCircles.delete(eid); }
-    this.mindControlTinted.delete(eid);
-    this.originalMaterials.delete(eid);
-  }
-
-  /** Animate dying entities (call each frame) */
-  tickDeathAnimations(): void {
-    for (const [obj, state] of this.dying) {
-      state.opacity -= 0.04; // ~25 frames to fade out
-      obj.position.y -= state.sinkRate; // Sink into ground
-      obj.traverse(child => {
-        if (child instanceof THREE.Mesh && child.material) {
-          (child.material as THREE.Material).opacity = Math.max(0, state.opacity);
-        }
-      });
-      if (state.opacity <= 0) {
-        obj.traverse(child => {
-          if (child instanceof THREE.Mesh) {
-            // Don't dispose geometry — it's shared with the model template.
-            // Only dispose materials (which are cloned per-instance by ModelManager).
-            if (child.material) {
-              if (Array.isArray(child.material)) {
-                child.material.forEach(m => m.dispose());
-              } else {
-                (child.material as THREE.Material).dispose();
-              }
-            }
-          }
-        });
-        this.sceneManager.scene.remove(obj);
-        this.dying.delete(obj);
-      }
-    }
-  }
-
-  // Reverse lookup: mesh -> entity ID (rebuilt on changes)
-  private meshToEntity = new Map<THREE.Object3D, number>();
-  private meshLookupDirty = true;
-
-  /** Mark mesh lookup as needing rebuild */
-  private invalidateMeshLookup(): void {
-    this.meshLookupDirty = true;
-  }
-
-  getEntityAtScreen(screenX: number, screenY: number): number | null {
-    const ndc = new THREE.Vector2(
-      (screenX / window.innerWidth) * 2 - 1,
-      -(screenY / window.innerHeight) * 2 + 1
-    );
-    this.sceneManager.raycaster.setFromCamera(ndc, this.sceneManager.camera);
-
-    // Rebuild mesh->entity reverse lookup if stale
-    if (this.meshLookupDirty) {
-      this.meshToEntity.clear();
-      for (const [eid, obj] of this.entityObjects) {
-        obj.traverse(child => {
-          if (child instanceof THREE.Mesh) this.meshToEntity.set(child, eid);
-        });
-      }
-      this.meshLookupDirty = false;
-    }
-
-    // Only raycast against visible entities in frustum
-    const meshes: THREE.Object3D[] = [];
-    for (const [, obj] of this.entityObjects) {
-      if (!obj.visible) continue;
-      obj.traverse(child => {
-        if (child instanceof THREE.Mesh) meshes.push(child);
-      });
-    }
-
-    const intersects = this.sceneManager.raycaster.intersectObjects(meshes, false);
-    if (intersects.length === 0) return null;
-
-    return this.meshToEntity.get(intersects[0].object) ?? null;
-  }
-
-  /** Add a visual upgrade indicator (gold ring) to a building */
-  markUpgraded(eid: number): void {
-    const obj = this.entityObjects.get(eid);
-    if (!obj) return;
-    // Remove existing upgrade ring if present
-    for (const child of obj.children) {
-      if (child.userData.upgradeRing) {
-        obj.remove(child);
-        if (child instanceof THREE.Mesh) {
-          child.geometry.dispose();
-          (child.material as THREE.Material).dispose();
-        }
-        break;
-      }
-    }
-    // Add a gold ring at the building's base to indicate upgrade
-    const ringGeo = new THREE.RingGeometry(2.2, 2.5, 24);
-    ringGeo.rotateX(-Math.PI / 2);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xffd700,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.6,
-    });
-    const ring = new THREE.Mesh(ringGeo, ringMat);
-    ring.position.y = 0.06;
-    ring.userData.upgradeRing = true;
-    obj.add(ring);
-  }
-
-  /** Trigger the death/explode animation on an entity. Returns true if a clip was found. */
-  playDeathAnim(eid: number): boolean {
-    const anim = this.entityAnims.get(eid);
-    if (!anim) return false;
-    const clip = this.getClipForState(anim.clips, 'explode');
-    if (!clip) return false;
-    this.playAnimClip(eid, 'explode');
+  /** The movement for a shot begins before it, so that the barrel goes off when the rules fire. */
+  private takesAim(actor: Actor): boolean {
+    const { eid } = actor, { combatSystem } = this.ctx;
+    if (ON_THE_WAY.has(actor.pose) || combatSystem.targetOf(eid) < 0) return false;
+    const n = combatSystem.fighters.deployed[eid], left = n ? Combat.fireTimer2[eid] : Combat.fireTimer[eid];
+    const firing = left > 0 ? this.firing(actor, n) : null;
+    if (!firing || firing.clip.stretches || firing.guns[0].wait !== left) return false;
+    actor.isFiring = true;
+    actor.performer!.play(firing.clip, { loop: false, restart: true });
     return true;
   }
 
-  getEntityObject(eid: number): THREE.Group | undefined {
-    return this.entityObjects.get(eid);
-  }
-
-  /** Get all entities currently under construction (for visual effects). */
-  getConstructingEntities(): Map<number, { progress: number }> {
-    return this.constructing;
-  }
-
-  /** Clean up all dying fade-out objects (call on scene teardown/game restart) */
-  clearDyingObjects(): void {
-    for (const [obj] of this.dying) {
-      obj.traverse(child => {
-        if (child instanceof THREE.Mesh && child.material) {
-          if (Array.isArray(child.material)) child.material.forEach(m => m.dispose());
-          else (child.material as THREE.Material).dispose();
-        }
-      });
-      this.sceneManager.scene.remove(obj);
+  /** The unit has just shot with its gun n, for the how manieth time in this salvo. Returns the number of the barrel. */
+  fired(eid: number, n: number, shot: number): number {
+    const actor = this.actors.get(eid), performer = actor?.performer;
+    if (!actor || !performer || actor.dead >= 0) return n;
+    const firing = this.firing(actor, n);
+    if (!firing) return n;
+    const { clip, guns } = firing, { gun, wait } = guns[shot % guns.length];
+    if (actor.work || ON_THE_WAY.has(actor.pose)) return gun;
+    const isInIt = performer.clip === clip && !performer.isOver && (!!clip.stretches || Math.abs(performer.time - wait) < 5);
+    if (!isInIt) {
+      performer.play(clip, { loop: false, restart: true });
+      if (!clip.stretches) performer.time = wait;
     }
-    this.dying.clear();
+    actor.isFiring = true;
+    actor.queue = [];
+    return gun;
   }
+
+  /** The unit falls. It stays on the battlefield until its movement is over, also when the game has forgotten it. */
+  die(eid: number, kind: DeathKind): void {
+    const actor = this.actors.get(eid);
+    if (!actor || actor.isLent) return;
+    const { figure, performer } = actor;
+    actor.dead = 0;
+    actor.opacity = 1;
+    if (!figure || !performer) return;
+    figure.hasLarva = false;
+    const clip = figure.model.clip(...actor.pose === 'deployed' && kind !== 'explode' && kind !== 'crush' ? ['Deployed Death 1'] : [], ...DEATHS[kind]);
+    performer.play(clip ?? { name: 'Rest', start: figure.frame, end: figure.frame }, { loop: false, restart: true });
+  }
+
+  // --- Buildings -------------------------------------------------------------
+
+  private keepBuilding(actor: Actor): void {
+    const { eid, figure } = actor, end = this.ctx.rising.get(eid);
+    if (end !== undefined) {
+      const ticks = riseTicks(this.ctx.gameRules.buildings.get(this.nameOf(eid))!);
+      actor.work ??= { kind: 'build', progress: 0, step: 0 };
+      actor.work.progress = THREE.MathUtils.clamp(1 - (end - this.ctx.game.getTickCount()) / ticks, 0, 1);
+      this.change(actor, 'hc');
+      this.build(actor);
+    } else if (actor.work?.kind === 'build') {
+      actor.work = null;
+      actor.opacity = 1;
+      this.change(actor, 'h0');
+    } else if (actor.work) this.takeApart(actor);
+    else this.change(actor, this.shapeOf(eid));
+    if (figure?.model.hasPads) this.slidePads(eid, figure);
+  }
+
+  /** It was sold or packed up. */
+  startDeconstruction(eid: number, ticks: number, onEnd: () => void): void {
+    const actor = this.actors.get(eid);
+    if (!actor) { onEnd(); return; }
+    actor.work = { kind: 'sell', progress: 0, step: 1 / Math.max(1, ticks), onEnd };
+    this.change(actor, 'hc');
+  }
+
+  private takeApart(actor: Actor): void {
+    const work = actor.work!;
+    if (work.progress >= 1) return;
+    work.progress = Math.min(1, work.progress + work.step);
+    this.build(actor);
+    if (work.progress < 1) return;
+    actor.opacity = 0;
+    work.onEnd?.();
+  }
+
+  /** Shows how far the work is. */
+  private build(actor: Actor): void {
+    const { work, figure, performer } = actor;
+    if (!work || !figure || !performer) return;
+    const isScaffold = figure.model.name.toLowerCase().endsWith('_hc.xbf');
+    const sell = work.kind === 'sell' ? figure.model.clip('Sell', 'Deconstruct') : null;
+    const clip = sell ?? figure.model.clip('Construct');
+    if (!isScaffold || !clip) { actor.opacity = work.kind === 'build' ? 0.15 + 0.85 * work.progress : 1 - work.progress; return; }
+    performer.play(clip, { loop: false, speed: 0 });
+    performer.time = (work.kind === 'sell' && !sell ? 1 - work.progress : work.progress) * (clip.end - clip.start);
+    actor.opacity = 1;
+  }
+
+  /** Buildings that are being built, for the dust round them */
+  *rising(): Generator<number> {
+    for (const eid of this.ctx.rising.keys()) if (this.isShown(eid)) yield eid;
+  }
+
+  /** A scaffold while it rises, and then the more broken the less is left of it */
+  private shapeOf(eid: number): string {
+    if (this.ctx.rising.has(eid)) return 'hc';
+    return shapesOf(Health.max[eid] > 0 ? Health.current[eid] / Health.max[eid] : 1)[0].slice(1);
+  }
+
+  /** The pads that were bought come out of the refinery's floor, each at the side where the rules have it. */
+  private slidePads(eid: number, { pads }: Figure): void {
+    const refinery = this.ctx.harvestSystem.refineries.get(eid);
+    [1, -1].forEach((side, i) => {
+      const isBought = refinery?.docks.some(dock => dock.pad > 0 && Math.sign(dock.x - refinery.x) === side) ?? pads[i] > 0;
+      pads[i] = THREE.MathUtils.clamp(pads[i] + (isBought ? 1 : -1) / SLIDE, 0, 1);
+    });
+  }
+
+  /** What stands still without power is dark. */
+  private lookAtPower(): void {
+    for (const actor of this.actors.values()) {
+      if (actor.kind !== 'building') continue;
+      const { produced, consumed } = this.ctx.productionSystem.getPowerInfo(Owner.playerId[actor.eid]);
+      actor.isPowered = produced >= consumed || !this.ctx.gameRules.buildings.get(this.nameOf(actor.eid))?.disableWithLowPower;
+    }
+  }
+
+  /** The building breaks into its pieces, if its makers gave it some. */
+  collapse(eid: number): void {
+    const actor = this.actors.get(eid);
+    if (!actor) return;
+    actor.dead = 0;
+    actor.work = null;
+    actor.variant = 'h3';
+    void this.model(actor.xaf, 'h3').then(model => {
+      if (!model || !(this.actors.get(eid) === actor || this.leaving.has(actor))) return;
+      this.dress(actor, model);
+      actor.performer!.play(model.clip('Explode') ?? { name: 'All', start: 0, end: model.frameCount - 1 }, { loop: false, restart: true });
+    });
+  }
+
+  // --- Pictures --------------------------------------------------------------
+
+  private frame(alpha: number): void {
+    const performers = this.lit;
+    performers.length = 0;
+    for (const actor of this.actors.values()) this.place(actor, alpha, performers);
+    for (const actor of this.leaving) this.place(actor, alpha, performers);
+    this.effects.frame(alpha, performers);
+  }
+
+  private place(actor: Actor, alpha: number, performers: Performer[]): void {
+    const { figure, performer } = actor;
+    if (!figure || !performer) return;
+    performer.show(alpha);
+    if (!figure.visible) return;
+    this.stand(actor, alpha);
+    if (performer.lights.length) performers.push(performer);
+  }
+
+  /** Puts the figure where it is between the last two steps. */
+  private stand({ figure, before, now, opacity, isPowered, up }: Actor, alpha: number): void {
+    if (!figure) return;
+    figure.opacity = opacity;
+    figure.paint = isPowered ? 1 : 0.55;
+    figure.turret = turnBetween(before.turret, now.turret, alpha);
+    figure.turret2 = turnBetween(before.turret2, now.turret2, alpha);
+    tmp.p.set(mix(before.x, now.x, alpha), mix(before.y, now.y, alpha), mix(before.z, now.z, alpha));
+    tmp.q.setFromUnitVectors(UP, up).multiply(turnQuaternion.setFromAxisAngle(UP, turnBetween(before.turn, now.turn, alpha)));
+    figure.place.compose(tmp.p, tmp.q, tmp.s.set(1, 1, 1));
+  }
+
+  /** The original's own rings: health, then load or shield, and the signs of rank. */
+  private drawMarks(sprites: Sprites): void {
+    const world = this.ctx.game.getWorld();
+    for (const actor of this.actors.values()) {
+      const { eid, figure } = actor;
+      if (!figure?.visible || actor.dead >= 0) continue;
+      const isSelected = hasComponent(world, Selectable, eid) && Selectable.selected[eid] === 1;
+      const { box } = figure.model;
+      const e = figure.place.elements;
+      const rank = hasComponent(world, Veterancy, eid) ? Veterancy.rank[eid] : 0;
+      if (rank > 0) {
+        const sign = sprites.picture(`!veteran${Math.min(3, rank) - 1}`);
+        if (sign) sprites.add(e[12], e[13] + box.max.y * MODEL_SCALE + 0.9, e[14], 0.65, 1, 1, 1, 1, sign);
+      }
+      if (!isSelected || Health.max[eid] <= 0) continue;
+      const width = Math.max(box.max.x - box.min.x, Math.min(box.max.z - box.min.z, 3 * (box.max.x - box.min.x)));
+      const size = Math.max(1.3, width * MODEL_SCALE * 0.72);
+      const y = e[13] + 0.25;
+      const health = Health.current[eid] / Health.max[eid];
+      const ring = sprites.picture(`@!Health${Math.min(6, Math.floor(health * 7))}`);
+      const mark = { isFlat: true, aboveShroud: true };
+      if (ring) sprites.add(e[12], y, e[14], size, 1, 1, 1, 0.85, ring, 0, { ...mark, share: health });
+      if (hasComponent(world, Shield, eid) && Shield.max[eid] > 0) {
+        const shield = sprites.picture('@!Shield');
+        if (shield) sprites.add(e[12], y, e[14], size * 1.12, 1, 1, 1, 1, shield, 0, { ...mark, share: Shield.current[eid] / Shield.max[eid] });
+      }
+      const load = hasComponent(world, Harvester, eid) && Harvester.maxCapacity[eid] > 0 ? Harvester.spiceCarried[eid] / Harvester.maxCapacity[eid] : this.magazineOf(eid);
+      if (load !== null) {
+        const full = sprites.picture('@!Harv');
+        if (full) sprites.add(e[12], y, e[14], size * 1.1, 1, 1, 1, 1, full, 0, { ...mark, share: load });
+      }
+    }
+  }
+
+  /** How full the magazine of an aircraft is, or null for those who never run out. */
+  private magazineOf(eid: number): number | null {
+    const ammo = this.ctx.aircraftAmmo.get(eid);
+    return ammo === undefined ? null : ammo / Math.max(1, this.ctx.combatSystem.arsenal.magazine(this.nameOf(eid)));
+  }
+
+  /** How far the selected units shoot, on the ground. One draw call. */
+  private drawRanges(world: World): void {
+    const points: number[] = [];
+    if (this.isRangeShown) {
+      const selected = [...this.actors.values()].filter(({ eid, dead }) => dead < 0 && hasComponent(world, Combat, eid) && Selectable.selected[eid] === 1 && Combat.attackRange[eid] > 0);
+      if (selected.length <= 4) for (const { eid } of selected) {
+        const range = Combat.attackRange[eid], x = Position.x[eid], z = Position.z[eid];
+        // Between the decks of a ship there is nothing
+        const steps = 72, foot = this.ground(x, z), deep = worldOf(this.ctx.activeMapId).name === 'Heighliner' ? 4 : Infinity;
+        const at = (i: number): [number, number, number] => {
+          const angle = i / steps * Math.PI * 2, px = x + Math.cos(angle) * range, pz = z + Math.sin(angle) * range;
+          return [px, this.ground(px, pz) + 0.25, pz];
+        };
+        for (let i = 0; i < steps; i++) {
+          const from = at(i), to = at(i + 1);
+          if (Math.abs(from[1] - to[1]) < STEEP && Math.max(Math.abs(from[1] - foot), Math.abs(to[1] - foot)) < deep) points.push(...from, ...to);
+        }
+      }
+    }
+    this.ranges.visible = points.length > 0;
+    if (!points.length) return;
+    this.ranges.geometry.dispose();
+    this.ranges.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  }
+
+  /** Drawn at the moment, so not under the shroud and not cloaked. */
+  isShown(eid: number): boolean { return this.actors.get(eid)?.figure?.visible ?? false; }
+
+  /** Where its model stands now, and the room that takes in world units, seen from there. */
+  roomOf(eid: number, room: THREE.Box3): THREE.Matrix4 | null {
+    const figure = this.actors.get(eid)?.figure;
+    if (!figure) return null;
+    const { min, max } = figure.model.box;
+    room.min.set(min.x, min.y, -max.z).multiplyScalar(MODEL_SCALE);
+    room.max.set(max.x, max.y, -min.z).multiplyScalar(MODEL_SCALE);
+    return figure.place;
+  }
+
+  /** Where a part of a unit's model is, by a mark in its name: '>>0' is the first muzzle. */
+  nodeAt(eid: number, mark: string, out: THREE.Matrix4): boolean {
+    const performer = this.actors.get(eid)?.performer;
+    const node = performer?.figure.model.marked(mark)[0];
+    if (!performer || node === undefined) return false;
+    performer.nodePlace(node, out);
+    return true;
+  }
+
+  /** The building that the player remembers under a point of the screen. */
+  memoryAt(screenX: number, screenY: number): { seen: SeenBuilding; eid: number | null } | null {
+    const ray = this.scene.aim(screenX, screenY).clone();
+    let best: { seen: SeenBuilding; eid: number | null } | null = null, nearest = Infinity;
+    for (const memory of this.memories.all()) {
+      const distance = memory.figure ? distanceTo(memory.figure, ray) : Infinity;
+      if (distance < nearest) { nearest = distance; best = memory; }
+    }
+    return best;
+  }
+}
+
+/** How far along the ray the figure is, or Infinity. */
+function distanceTo({ model: { box, hull }, place }: Figure, ray: THREE.Ray): number {
+  tmp.m.makeScale(MODEL_SCALE, MODEL_SCALE, -MODEL_SCALE).premultiply(place);
+  box.getCenter(tmp.c).applyMatrix4(tmp.m);
+  const radius = Math.max(0.9, box.min.distanceTo(box.max) / 2 * MODEL_SCALE);
+  if (ray.distanceSqToPoint(tmp.c) > radius * radius) return Infinity;
+  let distance = Infinity;
+  const inside = ray.clone().applyMatrix4(tmp.m.clone().invert());
+  if (hull) {
+    for (let i = 0; i < hull.faces.length; i += 3) {
+      const [a, b, c] = [tmp.a, tmp.b, tmp.s].map((v, j) => v.fromArray(hull.positions, hull.faces[i + j] * 3));
+      const hit = inside.intersectTriangle(a, b, c, false, tmp.p);
+      if (hit) distance = Math.min(distance, hit.applyMatrix4(tmp.m).distanceTo(ray.origin));
+    }
+  } else if (inside.intersectBox(box, tmp.p)) distance = Math.min(distance, tmp.p.applyMatrix4(tmp.m).distanceTo(ray.origin));
+  return distance;
+}
+
+/** Has it such a movement, and not only a pose? */
+function lasts(model: OriginalModel, names: string[]): boolean {
+  const clip = model.clip(...names);
+  return !!clip && clip.end > clip.start;
+}
+
+const wholes = new WeakMap<OriginalModel, { name: string; start: number; end: number }>();
+const turnQuaternion = new THREE.Quaternion();
+const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
+function turnBetween(a: number, b: number, t: number): number {
+  const way = ((b - a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+  return a + way * t;
 }

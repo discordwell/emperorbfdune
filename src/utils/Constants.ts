@@ -18,6 +18,7 @@ export const GameConstants = {
   INF_DAMAGE_RANGE_BONUS: 50,
   MAX_SURFACE_WORMS: 1,
   CHANCE_OF_SURFACE_WORM: 6000,
+  CHANCE_OF_VERTICAL_WORM: 5000,
   SURFACE_WORM_MIN_LIFE: 600,
   SURFACE_WORM_MAX_LIFE: 1000,
   WORM_ATTRACTION_RADIUS: 32,
@@ -35,9 +36,6 @@ export const GameConstants = {
   SPICE_MOUND_APPEAR_DELAY: 6, // BuildTime: ticks after eruption before spice deposit appears
   SPICE_BLOOM_DAMAGE: 100, // Derived from Health: damage to nearby units on eruption
   SPICE_BLOOM_DAMAGE_RADIUS: 12, // Bloom damage radius in world units (derived from BlastRadius * TILE_SIZE)
-  SPICE_SPREAD_INTERVAL: 100, // Ticks between spread attempts
-  SPICE_SPREAD_CHANCE: 0.03, // Chance per spice tile per spread tick
-  SPICE_GROWTH_RATE: 0.002, // Density increase per growth tick
   CASH_NO_SPICE_AMOUNT_MIN: 10000,
   CASH_NO_SPICE_AMOUNT_MAX: 20000,
   CASH_NO_SPICE_FREQ_MIN: 4000,
@@ -56,24 +54,11 @@ export const GameConstants = {
   NORMAL_BUILD_TIME: 100,
   HARD_BUILD_TIME: 125,
   // Combat
-  SANDSTORM_DAMAGE_MULT: 0.7,
   INF_ROCK_DAMAGE_MULT: 1.5, // derived: 1 + InfDamageRangeBonus/100
-  DAMAGE_DEGRADATION_MIN: 0.5,
-  VET_DAMAGE_FALLBACK: [1.0, 1.15, 1.30, 1.50] as number[],
-  VET_DEFENSE_FALLBACK: [1.0, 0.9, 0.8, 0.7] as number[],
   SUPPRESSION_CHANCE: 0.2,
   SUPPRESSION_SPEED_MULT: 0.5,
-  STEALTHED_DETECT_RANGE: 4,
   // Sandworm
   THUMPER_DURATION: 500,
-  WORM_ROAM_SPEED: 0.3,
-  WORM_HUNT_SPEED: 0.6,
-  WORM_MOUNTED_SPEED: 0.8,
-  WORM_EMERGE_TICKS: 25,
-  WORM_MOUNTED_MIN_LIFE: 1500,
-  WORM_HARVESTER_ATTRACTION: 0.5,
-  WORM_TASTY_ATTRACTION: 0.3,
-  WORM_SPICE_DESTROY_RATE: 0.1,
   MIN_WORM_RIDE_WAIT: 100,
   MAX_WORM_RIDE_WAIT: 2000,
   WORM_RIDER_LIFESPAN: 1000,
@@ -169,6 +154,7 @@ export function loadConstants(general: Record<string, string>): void {
   GameConstants.INF_DAMAGE_RANGE_BONUS = g('InfDamageRangeBonus', 50);
   GameConstants.MAX_SURFACE_WORMS = g('MaximumSurfaceWorms', 1);
   GameConstants.CHANCE_OF_SURFACE_WORM = g('ChanceOfSurfaceWorm', 6000);
+  GameConstants.CHANCE_OF_VERTICAL_WORM = g('ChanceOfVerticalWorm', 5000);
   GameConstants.SURFACE_WORM_MIN_LIFE = g('SurfaceWormMinLife', 600);
   GameConstants.SURFACE_WORM_MAX_LIFE = g('SurfaceWormMaxLife', 1000);
   GameConstants.WORM_ATTRACTION_RADIUS = g('WormAttractionRadius', 32);

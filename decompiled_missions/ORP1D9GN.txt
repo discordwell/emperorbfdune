@@ -1,171 +1,168 @@
-// File: ORP1D9GN.tok
-// Size: 2480 bytes, segments: 314, vars: 51
-
-pos (v0)
-int (v1)
-int (v2)
-int (v3)
-int (v4)
-int (v5)
-int (v6)
-int (v7)
-int (v8)
-obj (v9)
-int (v10)
-int (v11)
-obj (v12)
-obj (v13)
-int (v14)
-int (v15)
-if (ModelTick () == 0)
-  int_3 = CreateSide ()
-  int_4 = CreateSide ()
-  pos_0 = GetUnusedBasePoint ()
-  int_1 = GetPlayerSide ()
-  int_2 = GetEnemySide ()
-  SideEnemyTo (int_1, int_2)
-  SideEnemyTo (int_2, int_1)
-  NewObject (int_1, "ORPalace", pos_0)
-  NewObject (int_1, "ORHanger", pos_0)
-  NewObject (int_1, "OROutpost", pos_0)
-  NewObject (int_1, "ORHanger", pos_0)
-  NewObject (int_1, "ORGasTurret", pos_0)
-  NewObject (int_1, "ORGasTurret", pos_0)
-  NewObject (int_1, "ORSmWindtrap", pos_0)
-  SideEnemyTo (int_3, int_1)
-  SideEnemyTo (int_1, int_3)
-  SideEnemyTo (int_4, int_1)
-  SideEnemyTo (int_1, int_4)
-  int_5 = 1
-endif;
-if (ModelTick () == 80)
-  DisableUI ()
-  FreezeGame ()
-  CameraPanToPoint (pos_0, 100)
-endif;
-if (ModelTick () == 180)
-  Message (121)
-  CameraStartRotate (2, 1)
-endif;
-if (ModelTick () == 360)
-  CameraStopRotate ()
-  CameraPanToPoint (GetSidePosition (GetPlayerSide ()), 100)
-endif;
-if (ModelTick () == 460)
-  UnFreezeGame ()
-  EnableUI ()
-endif;
-if ((ModelTick () == 800) && (int_5 == 1))
-  int_5 = 2
-endif;
-if ((ModelTick () == 1500) && (int_5 == 2))
-  int_5 = 3
-  Message (68)
-endif;
-if ((ModelTick () == 2500) && (int_5 == 3))
-  int_5 = 4
-endif;
-if ((ModelTick () == 3500) && (int_5 == 4))
-  int_5 = 5
-  NewObject (int_3, "IXSlave", GetNeutralEntrancePoint ())
-  NewObject (int_3, "IXScientist", GetNeutralEntrancePoint ())
-  NewObject (int_3, "IXScientist", GetNeutralEntrancePoint ())
-  NewObject (int_3, "IXSlave", GetNeutralEntrancePoint ())
-  obj_9 = NewObject (int_3, "TLScientist", GetNeutralEntrancePoint ())
-  SetVeterancy (obj_9, 3)
-  obj_9 = NewObject (int_3, "CubScout", GetNeutralEntrancePoint ())
-  SetVeterancy (obj_9, 2)
-  obj_9 = NewObject (int_3, "CubScout", GetNeutralEntrancePoint ())
-  SetVeterancy (obj_9, 2)
-  obj_9 = NewObject (int_3, "IXScientist", GetNeutralEntrancePoint ())
-  SetVeterancy (obj_9, 1)
-  obj_12 = NewObject (int_3, "IXSlave", GetNeutralEntrancePoint ())
-  NewObject (int_3, "IXScientist", GetNeutralEntrancePoint ())
-  NewObject (int_3, "IXScientist", GetNeutralEntrancePoint ())
-  obj_9 = NewObject (int_3, "IXScientist", GetNeutralEntrancePoint ())
-  SetVeterancy (obj_9, 2)
-  NewObject (int_3, "IXScientist", GetNeutralEntrancePoint ())
-  NewObject (int_3, "CubScout", GetNeutralEntrancePoint ())
-  NewObject (int_3, "TLScientist", GetNeutralEntrancePoint ())
-  NewObject (int_3, "CubScout", GetNeutralEntrancePoint ())
-  RadarAlert (GetNeutralEntrancePoint ())
-  RemoveShroud (GetNeutralEntrancePoint (), 12)
-  SideAIMove (int_3, pos_0)
-  SideAIEncounterAttack (int_3)
-  int_10 = PIPRelease ()
-endif;
-if ((ModelTick () == int_10 + 25) && (int_5 == 5))
-  Message (98)
-endif;
-if ((int_5 == 5) && (SideUnitCount (int_3) > 0))
-  RemoveShroud (GetSidePosition (int_3), 12)
-endif;
-if (((SideNearToPoint (int_3, pos_0) == TRUE) || (EventSideAttacksSide (int_3, GetPlayerSide ()) == TRUE)) && (int_5 == 5))
-  int_5 = 6
-  SideAIStop (int_3)
-  SideAIAggressive (int_3)
-  Message (1)
-  RadarAlert (GetSidePosition (int_3))
-  RemoveShroud (GetSidePosition (int_3), 12)
-endif;
-if ((ModelTick () == 8000) && (int_5 == 6))
-  int_5 = 7
-  NewObject (int_4, "HKPalace", GetNeutralEntrancePoint ())
-  NewObject (int_4, "HKPalace", GetNeutralEntrancePoint ())
-  NewObject (int_4, "HKConYard", GetNeutralEntrancePoint ())
-  NewObject (int_4, "HKConYard", GetNeutralEntrancePoint ())
-  NewObject (int_4, "HKConYard", GetNeutralEntrancePoint ())
-  NewObject (int_4, "HKConYard", GetNeutralEntrancePoint ())
-  NewObject (int_4, "HKPalace", GetNeutralEntrancePoint ())
-  NewObject (int_4, "ATBarracks", GetNeutralEntrancePoint ())
-  NewObject (int_4, "ATBarracks", GetNeutralEntrancePoint ())
-  NewObject (int_4, "ATBarracks", GetNeutralEntrancePoint ())
-  obj_13 = NewObject (int_4, "HKConYard", GetNeutralEntrancePoint ())
-  NewObject (int_4, "HKConYard", GetNeutralEntrancePoint ())
-  NewObject (int_4, "HKConYard", GetNeutralEntrancePoint ())
-  NewObject (int_4, "ORStarport", GetNeutralEntrancePoint ())
-  NewObject (int_4, "TLFleshVat", GetNeutralEntrancePoint ())
-  NewObject (int_4, "TLFleshVat", GetNeutralEntrancePoint ())
-  NewObject (int_4, "ORStarport", GetNeutralEntrancePoint ())
-  NewObject (int_4, "ORStarport", GetNeutralEntrancePoint ())
-  NewObject (int_4, "GUPalace", GetNeutralEntrancePoint ())
-  NewObject (int_4, "GUPalace", GetNeutralEntrancePoint ())
-  RadarAlert (GetNeutralEntrancePoint ())
-  RemoveShroud (GetNeutralEntrancePoint (), 12)
-  SideAIMove (int_4, pos_0)
-  SideAIEncounterAttack (int_4)
-  int_11 = PIPRelease ()
-endif;
-if ((ModelTick () == int_11 + 25) && (int_5 == 7))
-  Message (98)
-endif;
-if ((int_5 >= 7) && (SideUnitCount (int_4) > 0))
-  RemoveShroud (GetSidePosition (int_4), 12)
-endif;
-if (((SideNearToPoint (int_4, pos_0)) || (EventSideAttacksSide (int_4, GetPlayerSide ()))) && (int_5 == 7))
-  int_5 = 8
-  SideAIStop (int_4)
-  SideAIAggressive (int_4)
-  Message (3)
-  RadarAlert (GetSidePosition (int_4))
-  RemoveShroud (GetSidePosition (int_4), 12)
-endif;
-if ((SideUnitCount (int_3) < 1) && (ModelTick () > 3501) && (int_6 == FALSE))
-  int_6 = TRUE
-  Message (27)
-  if (int_5 == 5)
-    int_5 = 6
-  endif;
-endif;
-if ((SideUnitCount (int_4) == 2) && (ModelTick () > 6001) && (int_7 == FALSE))
-  int_7 = TRUE
-  SideAIExitMap (int_4)
-  Message (63)
-  if ((int_5 == 6) || (int_5 == 7))
-    int_5 = 8
-  endif;
-endif;
-if ((int_7 == TRUE) && (int_6 == TRUE) && (int_8 == FALSE) && (SideUnitCount (int_4) == 0))
-  int_8 = TRUE
-  Message (73)
-endif;
+pos(v0)
+int(v1)
+int(v2)
+int(v3)
+int(v4)
+int(v5)
+int(v6)
+int(v7)
+int(v8)
+obj(v9)
+int(v10)
+int(v11)
+obj(v12)
+obj(v13)
+int(v14)
+int(v15)
+if(ModelTick() == 0)
+  v3 = CreateSide()
+  v4 = CreateSide()
+  v0 = GetUnusedBasePoint()
+  v1 = GetPlayerSide()
+  v2 = GetEnemySide()
+  SideEnemyTo(v1, v2)
+  SideEnemyTo(v2, v1)
+  NewObject(v1, "ORPalace", v0)
+  NewObject(v1, "ORHanger", v0)
+  NewObject(v1, "OROutpost", v0)
+  NewObject(v1, "ORHanger", v0)
+  NewObject(v1, "ORGasTurret", v0)
+  NewObject(v1, "ORGasTurret", v0)
+  NewObject(v1, "ORSmWindtrap", v0)
+  SideEnemyTo(v3, v1)
+  SideEnemyTo(v1, v3)
+  SideEnemyTo(v4, v1)
+  SideEnemyTo(v1, v4)
+  v5 = 1
+endif
+if(ModelTick() == 80)
+  DisableUI()
+  FreezeGame()
+  CameraPanToPoint(v0,100)
+endif
+if(ModelTick() == 180)
+  Message(ORGenFBase)
+  CameraStartRotate(2,1)
+endif
+if(ModelTick() == 360)
+  CameraStopRotate()
+  CameraPanToPoint(GetSidePosition(GetPlayerSide()),100)
+endif
+if(ModelTick() == 460)
+  UnFreezeGame()
+  EnableUI()
+endif
+if((ModelTick() == 800) && (v5 == 1))
+  v5 = 2
+endif
+if((ModelTick() == 1500) && (v5 == 2))
+  v5 = 3
+  Message(ORHomeDefence4)
+endif
+if((ModelTick() == 2500) && (v5 == 3))
+  v5 = 4
+endif
+if((ModelTick() == 3500) && (v5 == 4))
+  v5 = 5
+  NewObject(v3, "StoryFRFremen", GetNeutralEntrancePoint())
+  NewObject(v3, "FRFremen", GetNeutralEntrancePoint())
+  NewObject(v3, "FRFremen", GetNeutralEntrancePoint())
+  NewObject(v3, "StoryFRFremen", GetNeutralEntrancePoint())
+  v9 = NewObject(v3, "FRADVFremen", GetNeutralEntrancePoint())
+  SetVeterancy(v9,3)
+  v9 = NewObject(v3, "StoryFRADVFremen", GetNeutralEntrancePoint())
+  SetVeterancy(v9,2)
+  v9 = NewObject(v3, "StoryFRADVFremen", GetNeutralEntrancePoint())
+  SetVeterancy(v9,2)
+  v9 = NewObject(v3, "FRFremen", GetNeutralEntrancePoint())
+  SetVeterancy(v9,1)
+  v12 = NewObject(v3, "StoryFRFremen", GetNeutralEntrancePoint())
+  NewObject(v3, "FRFremen", GetNeutralEntrancePoint())
+  NewObject(v3, "FRFremen", GetNeutralEntrancePoint())
+  v9 = NewObject(v3, "FRFremen", GetNeutralEntrancePoint())
+  SetVeterancy(v9,2)
+  NewObject(v3, "FRFremen", GetNeutralEntrancePoint())
+  NewObject(v3, "StoryFRADVFremen", GetNeutralEntrancePoint())
+  NewObject(v3, "FRADVFremen", GetNeutralEntrancePoint())
+  NewObject(v3, "StoryFRADVFremen", GetNeutralEntrancePoint())
+  RadarAlert(GetNeutralEntrancePoint())
+  RemoveShroud(GetNeutralEntrancePoint(),12)
+  SideAIMove(v3, v0)
+  SideAIEncounterAttack(v3)
+  v10 = ModelTick()
+endif
+if((ModelTick() == v10 + 25) && (v5 == 5))
+  Message(ORGenRaiderDetect)
+endif
+if((v5 == 5) && (SideUnitCount(v3) > 0))
+  RemoveShroud(GetSidePosition(v3),12)
+endif
+if(((SideNearToPoint(v3, v0) == TRUE) || (EventSideAttacksSide(v3, GetPlayerSide()) == TRUE)) && (v5 == 5))
+  v5 = 6
+  SideAIStop(v3)
+  SideAIAggressive(v3)
+  Message(ORGenFRAttackUs)
+  RadarAlert(GetSidePosition(v3))
+  RemoveShroud(GetSidePosition(v3),12)
+endif
+if((ModelTick() == 8000) && (v5 == 6))
+  v5 = 7
+  NewObject(v4, "ATInfantry", GetNeutralEntrancePoint())
+  NewObject(v4, "ATInfantry", GetNeutralEntrancePoint())
+  NewObject(v4, "ATSniper", GetNeutralEntrancePoint())
+  NewObject(v4, "ATSniper", GetNeutralEntrancePoint())
+  NewObject(v4, "ATSniper", GetNeutralEntrancePoint())
+  NewObject(v4, "ATSniper", GetNeutralEntrancePoint())
+  NewObject(v4, "ATInfantry", GetNeutralEntrancePoint())
+  NewObject(v4, "ATKindjal", GetNeutralEntrancePoint())
+  NewObject(v4, "ATKindjal", GetNeutralEntrancePoint())
+  NewObject(v4, "ATKindjal", GetNeutralEntrancePoint())
+  v13 = NewObject(v4, "ATSniper", GetNeutralEntrancePoint())
+  NewObject(v4, "ATSniper", GetNeutralEntrancePoint())
+  NewObject(v4, "ATSniper", GetNeutralEntrancePoint())
+  NewObject(v4, "ATMongoose", GetNeutralEntrancePoint())
+  NewObject(v4, "ATMinotaurus", GetNeutralEntrancePoint())
+  NewObject(v4, "ATMinotaurus", GetNeutralEntrancePoint())
+  NewObject(v4, "ATMongoose", GetNeutralEntrancePoint())
+  NewObject(v4, "ATMongoose", GetNeutralEntrancePoint())
+  NewObject(v4, "ATSonicTank", GetNeutralEntrancePoint())
+  NewObject(v4, "ATSonicTank", GetNeutralEntrancePoint())
+  RadarAlert(GetNeutralEntrancePoint())
+  RemoveShroud(GetNeutralEntrancePoint(),12)
+  SideAIMove(v4, v0)
+  SideAIEncounterAttack(v4)
+  v11 = ModelTick()
+endif
+if((ModelTick() == v11 + 25) && (v5 == 7))
+  Message(ORGenRaiderDetect)
+endif
+if((v5 >= 7) && (SideUnitCount(v4) > 0))
+  RemoveShroud(GetSidePosition(v4),12)
+endif
+if(((SideNearToPoint(v4, v0)) || (EventSideAttacksSide(v4, GetPlayerSide()))) && (v5 == 7))
+  v5 = 8
+  SideAIStop(v4)
+  SideAIAggressive(v4)
+  Message(ORGenATAttackUs)
+  RadarAlert(GetSidePosition(v4))
+  RemoveShroud(GetSidePosition(v4),12)
+endif
+if((SideUnitCount(v3) < 1) && (ModelTick() > 3501) && (v6 == FALSE))
+  v6 = TRUE
+  Message(ORGenFrDead)
+  if(v5 == 5)
+    v5 = 6
+  endif
+endif
+if((SideUnitCount(v4) == 2) && (ModelTick() > 6001) && (v7 == FALSE))
+  v7 = TRUE
+  SideAIExitMap(v4)
+  Message(ORGenATRetreat)
+  if((v5 == 6) || (v5 == 7))
+    v5 = 8
+  endif
+endif
+if((v7 == TRUE) && (v6 == TRUE) && (v8 == FALSE) && (SideUnitCount(v4) == 0))
+  v8 = TRUE
+  Message(ORGenSucceed)
+endif

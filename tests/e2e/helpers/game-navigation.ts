@@ -1,149 +1,51 @@
 /**
- * Shared E2E navigation helpers for starting game modes.
- * Single source of truth for menu navigation sequences.
- *
- * Used by: screenshots.spec.ts, llm-sanity.spec.ts, skirmish-flow.spec.ts,
- *          parity-smoke.spec.ts, campaign-flow.spec.ts, RemakeCapture.ts
+ * How a script gets into a battle. A skirmish has an address (src/config/skirmish.ts), so nothing here has to know
+ * what the menus look like; tests/e2e/skirmish-flow.spec.ts goes through them once.
  */
-
 import { expect, type Page } from '@playwright/test';
 
 export interface SkirmishOptions {
-  house?: string;
-  subhouse?: string;
-  difficulty?: 'Easy' | 'Normal' | 'Hard';
+  house?: 'AT' | 'HK' | 'OR';
+  side?: 'FR' | 'IM' | 'GU' | 'IX' | 'TL';
+  strength?: 'easy' | 'normal' | 'hard';
   map?: string;
-  /** If true, navigates to /?ui=2d first. Default: true */
-  navigate?: boolean;
-  /** If true, waits for game to be fully ready after loading. Default: false */
+  /** Wait until the battle runs. Default: true */
   waitForReady?: boolean;
+  baseUrl?: string;
 }
 
-export interface CampaignOptions {
-  house?: string;
-  difficulty?: 'Easy' | 'Normal' | 'Hard';
-  /** If true, navigates to /?ui=2d first. Default: true */
-  navigate?: boolean;
-  /** If true, clears campaign localStorage before starting. Default: true */
-  clearState?: boolean;
+export async function startSkirmish(page: Page, options: SkirmishOptions = {}): Promise<void> {
+  const { house = 'AT', side = 'FR', strength = 'easy', map = 'M1', waitForReady = true, baseUrl = '' } = options;
+  await page.goto(`${baseUrl}/?skirmish=${house}&side=${side}&map=${map}&strength=${strength}`);
+  if (waitForReady) await waitForGameReady(page);
 }
 
-/**
- * Navigate through menus to start a skirmish game.
- * After this returns, the in-game HUD (#ui-overlay) is visible.
- */
-export async function startSkirmish(page: Page, opts?: SkirmishOptions): Promise<void> {
-  const {
-    house = 'Atreides',
-    subhouse = 'Fremen',
-    difficulty = 'Easy',
-    map = 'KOTH1',
-    navigate = true,
-    waitForReady = false,
-  } = opts ?? {};
-
-  if (navigate) {
-    await page.goto('/?ui=2d');
-  }
-
-  // House selection
-  await page.getByText('PLAY', { exact: true }).click();
-  await page.getByText('Choose Your House').waitFor();
-  await page.getByText(house, { exact: true }).click();
-
-  // Game mode
-  await page.getByText('Select Game Mode').waitFor();
-  await page.getByText('Skirmish', { exact: true }).click();
-
-  // Subhouse
-  await page.getByText('Choose Your Subhouse Ally').waitFor();
-  await page.getByText(subhouse, { exact: true }).first().click();
-
-  // Difficulty
-  await page.getByText('Select Difficulty').waitFor();
-  await page.getByText(difficulty, { exact: true }).click();
-
-  // Skirmish options
-  await page.getByRole('button', { name: 'Continue' }).click();
-
-  // Map selection
-  await page.getByText('Select Battlefield').waitFor();
-  await page.getByText('2-Player Maps').waitFor();
-  await page.getByText(map).click();
-
-  // Wait for in-game HUD
-  await expect(page.locator('#ui-overlay')).toBeVisible({ timeout: 120_000 });
-
-  if (waitForReady) {
-    await waitForGameReady(page);
-  }
+/** A new campaign up to the briefing of its first battle. `query` is added to the address of the page. */
+export async function startCampaign(
+  page: Page, { house = 'AT', strength = 'Easy', query = '' }: { house?: 'AT' | 'HK' | 'OR'; strength?: 'Easy' | 'Normal' | 'Hard'; query?: string } = {},
+): Promise<void> {
+  await page.goto(`/?ui=2d${query}`);
+  await page.getByRole('button', { name: 'New campaign' }).click();
+  await page.getByRole('button', { name: `${strength} campaign` }).click();
+  await page.locator(`.planet[data-house=${house}]`).click();
+  await page.getByRole('button', { name: 'Play this house' }).click();
+  await campaignScreen(page, '.words');
 }
 
-/**
- * Navigate through menus to reach the campaign map.
- * After this returns, the campaign map is displayed.
- */
-export async function startCampaign(page: Page, opts?: CampaignOptions): Promise<void> {
-  const {
-    house = 'Atreides',
-    difficulty = 'Easy',
-    navigate = true,
-    clearState = true,
-  } = opts ?? {};
-
-  if (navigate) {
-    await page.goto('/?ui=2d');
-  }
-
-  if (clearState) {
-    await page.evaluate(() => {
-      localStorage.removeItem('ebfd_campaign');
-      localStorage.removeItem('ebfd_campaign_next');
-      localStorage.removeItem('ebfd_save');
-      localStorage.removeItem('ebfd_forced_mission');
-    });
-  }
-
-  // House selection
-  await page.getByText('PLAY', { exact: true }).click();
-  await page.getByText('Choose Your House').waitFor();
-  await page.getByText(house, { exact: true }).click();
-
-  // Game mode — campaign skips subhouse selection
-  await page.getByText('Select Game Mode').waitFor();
-  await page.getByText('Campaign', { exact: true }).click();
-
-  // Difficulty
-  await page.getByText('Select Difficulty').waitFor();
-  await page.getByText(difficulty, { exact: true }).click();
-
-  // Wait for campaign map
-  await page.waitForTimeout(3000);
+/** Waits for a screen of the campaign and passes over the films before it. */
+export async function campaignScreen(page: Page, selector: string): Promise<void> {
+  await expect(async () => {
+    if (await page.locator('.film').count()) await page.keyboard.press('Escape');
+    await expect(page.locator(`.cg ${selector}`).first()).toBeVisible({ timeout: 100 });
+  }).toPass({ timeout: 150_000, intervals: [100] });
 }
 
-/**
- * Wait for the game to be fully loaded and running.
- * Checks: loading screen gone + game tick count > 5.
- */
+/** The loading picture has gone and the battle runs. */
 export async function waitForGameReady(page: Page): Promise<void> {
-  // Wait for loading screen to disappear
-  await page.waitForFunction(() => {
-    const loading = document.getElementById('loading-screen');
-    if (!loading) return true;
-    return loading.style.opacity === '0' || loading.style.display === 'none';
-  }, { timeout: 120_000 });
-
-  // Wait for game loop to tick
-  await page.waitForFunction(
-    () => (window as any).game?.getTickCount() > 5,
-    { timeout: 60_000 },
-  );
+  await expect(page.locator('#loading-screen')).toHaveCount(0, { timeout: 120_000 });
+  await page.waitForFunction(() => (window as any).game?.getTickCount() > 5, undefined, { timeout: 60_000 });
 }
 
-/**
- * Wait for the title screen to be ready (PLAY button visible).
- */
 export async function waitForTitleScreen(page: Page): Promise<void> {
-  await page.getByText('PLAY', { exact: true }).waitFor({ timeout: 30_000 });
-  await page.waitForTimeout(1000);
+  await page.locator('[data-page=home]').waitFor({ timeout: 90_000 });
 }

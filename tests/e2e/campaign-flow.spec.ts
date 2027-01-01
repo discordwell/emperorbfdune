@@ -1,98 +1,69 @@
 import { expect, test, type Page } from '@playwright/test';
-import { join } from 'path';
-import { startCampaign, waitForGameReady } from './helpers/game-navigation.js';
+import { campaignScreen, startCampaign, waitForGameReady, waitForTitleScreen } from './helpers/game-navigation.js';
 
-/**
- * Campaign E2E test — exercises the full campaign loop:
- * house selection → campaign map → territory attack → briefing → mission → victory
- *
- * Uses ?ui=2d to force 2D DOM-based campaign map for reliable element selection.
- */
+test('from the title to the first battle, its end, the results and the map', async ({ page }) => {
+  test.setTimeout(700_000);
+  await startCampaign(page);
+  await page.getByRole('button', { name: 'Accept' }).click();
+  await waitForGameReady(page);
+  expect(await page.evaluate(() => (window as any).ctx.setup.battle.script)).toBe('ATStart');
+  await page.evaluate(() => { const { ctx } = window as any; ctx.mission.end.win(ctx); ctx.game.setSpeed(3); });
+  await campaignScreen(page, '.verdict.won');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await campaignScreen(page, '.land.open');
 
-const SCREENSHOTS_DIR = join(import.meta.dirname, '..', '..', 'screenshots');
+  // The menu and the way back into the campaign
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('button', { name: 'Continue campaign' }).click();
+  await campaignScreen(page, '.land.open');
+});
 
-async function screenshot(page: Page, name: string): Promise<void> {
-  const path = join(SCREENSHOTS_DIR, `campaign-${name}.png`);
-  await page.screenshot({ path, fullPage: false });
-  console.log(`Campaign screenshot: ${path}`);
+test('the lesson ends with a page of its own, which leads to the title, and leaves a campaign as it was', async ({ page }) => {
+  test.setTimeout(500_000);
+  await page.goto('/?ui=2d');
+  await page.getByRole('button', { name: 'Training' }).click();
+  await waitForGameReady(page);
+  // In the middle of a scene, where the page once stayed hidden
+  await page.evaluate(() => { const { ctx } = window as any; ctx.report.setFilm(true); ctx.mission.end.win(ctx); ctx.game.setSpeed(3); });
+  await page.locator('[data-page=result]').getByRole('button', { name: 'Main menu' }).click({ timeout: 150_000 });
+  await waitForTitleScreen(page);
+  await expect(page.getByRole('button', { name: 'Continue campaign' })).toHaveCount(0);
+});
+
+/** Whole campaigns through all screens between the battles. The battles themselves are only asked for (?fakebattle=1). */
+const SCREENS = { desktop: { width: 1280, height: 720 }, 'tall phone': { width: 390, height: 844 }, 'phone on its side': { width: 844, height: 390 } };
+const CAMPAIGNS = [['AT', 'desktop'], ['OR', 'tall phone'], ['HK', 'phone on its side']] as const;
+
+/** Answers the screen that stands there and returns what it pressed: 'nothing' when the next screen came meanwhile, as after a battle among the enemies. */
+async function answer(page: Page): Promise<string> {
+  await campaignScreen(page, '.panels > section');
+  const panel = page.locator('.cg .panels > section');
+  const quick = { timeout: 3000 };
+  for (const name of ['Won', 'Accept', 'Continue', 'Defend', 'Attack', 'Skip', 'Copec', 'Main menu']) {
+    const button = panel.getByRole('button', { name, exact: name !== 'Copec' }).last();
+    if (await button.isVisible()) return button.click(quick).then(() => name, () => 'nothing');
+  }
+  const capital = page.locator('.cg .land.open:is([data-id="1"], [data-id="31"], [data-id="33"])');
+  const target = (await capital.count() ? capital : page.locator('.cg .land.open')).first();
+  return target.dispatchEvent('click', undefined, quick).then(() => 'target', () => 'nothing');
 }
 
-test.describe('Campaign flow', () => {
-  test.setTimeout(300_000);
+for (const [house, screen] of CAMPAIGNS) {
+  test(`${house} wins the campaign on a ${screen}`, async ({ page }) => {
+    test.setTimeout(1_200_000);
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.setViewportSize(SCREENS[screen]);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await startCampaign(page, { house, strength: 'Normal', query: '&fakebattle=1' });
 
-  test('Atreides campaign: select territory, play mission, win', async ({ page }) => {
-    await startCampaign(page);
-    console.log('Steps 1-3: Selected Atreides, Campaign, Easy');
-
-    // 4. Campaign map — 2D fallback with "STRATEGIC BATTLE MAP"
-    await page.getByText('STRATEGIC BATTLE MAP').waitFor({ timeout: 15_000 });
-    await page.waitForTimeout(1000);
-    await screenshot(page, 'map-initial');
-    console.log('Step 4: Campaign map displayed');
-
-    // 5. Click an attackable territory (orange border, cursor:pointer)
-    const attackableTerritory = page.locator('div[style*="cursor: pointer"], div[style*="cursor:pointer"]').first();
-    await expect(attackableTerritory).toBeVisible({ timeout: 5000 });
-
-    const territoryName = await attackableTerritory.locator('div').first().textContent();
-    console.log(`Step 5: Clicking territory: ${territoryName}`);
-    await attackableTerritory.click();
-
-    // 6. After territory click, briefing may appear before game loads
-    await page.waitForTimeout(2000);
-
-    // Check if mission briefing appeared (has Accept/Launch button)
-    const acceptBtn = page.getByRole('button', { name: /Accept|Launch|Start|Begin/i }).first();
-    if (await acceptBtn.isVisible({ timeout: 10_000 }).catch(() => false)) {
-      console.log('Step 6: Mission briefing visible, accepting...');
-      await screenshot(page, 'briefing');
-      await acceptBtn.click();
-    } else {
-      console.log('Step 6: No explicit briefing, mission loading directly...');
-    }
-
-    // 7. Wait for in-game HUD to appear
-    await expect(page.locator('#ui-overlay')).toBeVisible({ timeout: 120_000 });
-    await waitForGameReady(page);
-    console.log('Step 7: Game loaded and running');
-
-    await page.waitForTimeout(2000);
-    await screenshot(page, 'in-game');
-
-    // 8. Check if .tok script loaded
-    const tokLoaded = await page.evaluate(() => {
-      const ctx = (window as any).ctx;
-      return !!ctx?.missionScriptRunner;
-    });
-    console.log(`Step 8: Mission script loaded: ${tokLoaded}`);
-
-    // 9. Force victory
-    await page.evaluate(() => {
-      const ctx = (window as any).ctx;
-      ctx?.victorySystem?.forceVictory();
-    });
-
-    // 10. Victory screen
-    await expect(page.getByText('VICTORY')).toBeVisible({ timeout: 30_000 });
-    console.log('Step 9: Victory screen');
-    await screenshot(page, 'victory');
-
-    // 11. Verify campaign state updated
-    const campaignSave = await page.evaluate(() => {
-      const saved = localStorage.getItem('ebfd_campaign');
-      if (!saved) return null;
-      const parsed = JSON.parse(saved);
-      return {
-        totalBattles: parsed.phaseState?.totalBattles,
-        totalCaptures: parsed.phaseState?.totalCaptures,
-        phase: parsed.phaseState?.currentPhase,
-        territoryHistory: parsed.phaseState?.territoryHistory,
-      };
-    });
-    console.log('Step 10: Campaign state:', JSON.stringify(campaignSave));
-
-    if (campaignSave) {
-      expect(campaignSave.totalBattles).toBeGreaterThanOrEqual(1);
-    }
+    const answers: string[] = [];
+    while (answers.at(-1) !== 'Main menu' && answers.length < 1500) answers.push(await answer(page));
+    expect(answers.at(-1)).toBe('Main menu');
+    expect(answers.filter(a => a === 'Won').length).toBeGreaterThanOrEqual(11);
+    expect(answers.includes('Copec')).toBe(house === 'HK');
+    await waitForTitleScreen(page);
+    expect(await page.evaluate(() => localStorage.getItem('ebfd_campaign'))).toBeNull();
+    expect(errors).toEqual([]);
   });
-});
+}

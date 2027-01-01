@@ -336,6 +336,19 @@ describe('parseRules', () => {
   });
 });
 
+describe('names with other capitals', () => {
+  // Snipers, Sonic Tanks and all Fremen fired a made-up weapon because of this
+  it('lead to the same bullet and warhead', () => {
+    const rules = parseRules([
+      '[TurretTypes]', 'SniperGun', '[BulletTypes]', 'Cal50_B', '[WarheadTypes]', 'Sound_W',
+      '[SniperGun]', 'Bullet = cal50_b', '[cal50_B]', 'Damage = 600', 'Warhead = sound_w', '[Sound_W]', 'None = 100',
+    ].join('\n'));
+    const bullet = rules.bullets.get(rules.turrets.get('SniperGun')!.bullet);
+    expect(bullet?.damage).toBe(600);
+    expect(rules.warheads.has(bullet!.warhead)).toBe(true);
+  });
+});
+
 describe('parseRules edge cases', () => {
   it('handles empty input', () => {
     const rules = parseRules('');

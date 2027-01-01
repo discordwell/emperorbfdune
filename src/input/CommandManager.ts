@@ -1,602 +1,220 @@
-import { simRng } from '../utils/DeterministicRNG';
-import type { World } from '../core/ECS';
-import { MoveTarget, Position, AttackTarget, Combat, Owner, Health, BuildingType, Harvester, hasComponent } from '../core/ECS';
-import type { SceneManager } from '../rendering/SceneManager';
-import type { SelectionManager } from './SelectionManager';
-import type { UnitRenderer } from '../rendering/UnitRenderer';
+import { Body, Harvester, Health, Owner, Position, UnitType, buildingQuery, hasComponent, unitQuery, type World } from '../core/ECS';
 import { EventBus } from '../core/EventBus';
-import type { AudioManager, UnitCategory } from '../audio/AudioManager';
-import type { CombatSystem } from '../simulation/CombatSystem';
-import type { FormationSystem } from '../simulation/FormationSystem';
+import type { GameContext } from '../core/GameContext';
+import type { Commands, Point, UnitOrder } from '../simulation/Commands';
+import { actsOf, whoActs } from '../ui/acts';
+import { TILE_SIZE, worldToTile } from '../utils/MathUtils';
+import { intentOf, type Aim, type Field, type Intent, type Look, type Mode } from './Intent';
+import type { Picker } from './Picker';
+import type { SelectionManager } from './SelectionManager';
 
-export type CommandMode = 'normal' | 'attack-move' | 'patrol' | 'teleport';
+export interface Held { shift?: boolean; ctrl?: boolean; alt?: boolean }
 
-export class CommandManager {
-  private sceneManager: SceneManager;
-  private selectionManager: SelectionManager;
-  private unitRenderer: UnitRenderer;
+/** A click up to so many tiles beside ground that can be reached still counts. */
+const SNAP = 3;
+/** World units from which soldiers come when a transport calls them */
+const CALL = 40;
+
+/** Turns clicks, keys and touches into orders, and answers each one with a voice and a mark. */
+export class CommandManager implements Field {
+  readonly player = 0;
   private enabled = true;
-  private audioManager: AudioManager | null = null;
-  private combatSystem: CombatSystem | null = null;
-  private world: any = null;
+  /** As in Emperor of 2001: the left button orders as well, the right one lets go. */
+  leftOrders = false;
+  private mode: Mode | null = null;
+  /** What the pointer or a finger points at while one aims */
+  private target: Point | null = null;
 
-  private commandMode: CommandMode = 'normal';
-  private moveMarkerFn: ((x: number, z: number) => void) | null = null;
-  private attackMarkerFn: ((x: number, z: number) => void) | null = null;
-  private unitClassifier: ((eid: number) => UnitCategory) | null = null;
-  private forceReturnFn: ((eid: number) => void) | null = null;
-  private formationSystem: FormationSystem | null = null;
-
-  // Waypoint queue per entity
-  private waypointQueues = new Map<number, Array<{ x: number; z: number }>>();
-  // Patrol entities loop between start and target
-  private patrolEntities = new Map<number, { startX: number; startZ: number; endX: number; endZ: number }>();
-  // Rally point per player
-  private rallyPoints = new Map<number, { x: number; z: number }>();
-
-  constructor(sceneManager: SceneManager, selectionManager: SelectionManager, unitRenderer: UnitRenderer) {
-    this.sceneManager = sceneManager;
-    this.selectionManager = selectionManager;
-    this.unitRenderer = unitRenderer;
-
-    window.addEventListener('mouseup', this.onMouseUp);
-    window.addEventListener('keydown', this.onKeyDown);
+  constructor(private ctx: GameContext, private selection: SelectionManager, private picker: Picker) {
+    ctx.effectsManager.orders.getSelected = () => selection.getSelectedEntities();
   }
 
-  setAudioManager(audio: AudioManager): void {
-    this.audioManager = audio;
-  }
-
-  setCombatSystem(combat: CombatSystem): void {
-    this.combatSystem = combat;
-  }
-
-  setMoveMarkerFn(fn: (x: number, z: number) => void): void {
-    this.moveMarkerFn = fn;
-  }
-
-  setAttackMarkerFn(fn: (x: number, z: number) => void): void {
-    this.attackMarkerFn = fn;
-  }
-
-  setForceReturnFn(fn: (eid: number) => void): void {
-    this.forceReturnFn = fn;
-  }
-
-  setFormationSystem(fs: FormationSystem): void {
-    this.formationSystem = fs;
-  }
-
-  setUnitClassifier(fn: (eid: number) => UnitCategory): void {
-    this.unitClassifier = fn;
-  }
+  get world(): World { return this.ctx.game.getWorld(); }
+  get commands(): Commands { return this.ctx.commands; }
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
-    if (!enabled) {
-      this.commandMode = 'normal';
-      document.body.style.cursor = 'default';
-      const modeEl = document.getElementById('command-mode');
-      if (modeEl) modeEl.style.display = 'none';
+    if (!enabled) this.setMode(null);
+  }
+
+  isEnabled(): boolean { return this.enabled; }
+
+  getMode(): Mode | null {
+    // Those who waited for their place may have fallen meanwhile
+    if (this.mode && !this.isFree(this.mode) && this.selection.getSelectedEntities().length === 0) this.setMode(null);
+    return this.mode;
+  }
+
+  /** The next click on the ground, a unit or the minimap goes with this order. */
+  setMode(mode: Mode | null): void {
+    if (mode && !this.isFree(mode) && this.selection.getSelectedEntities().length === 0) return;
+    if (mode) this.ctx.buildingPlacement.layAside();
+    this.mode = mode;
+    this.target = null;
+  }
+
+  /** Needs nobody who is selected */
+  private isFree(mode: Mode): boolean { return mode.kind === 'aim' || mode.kind === 'tool'; }
+
+  aim(aim: Omit<Aim, 'kind'>): void { this.setMode({ kind: 'aim', ...aim }); }
+
+  /** Where the effect would come down. False when nothing that has a circle is being aimed. */
+  pointAt(at: Point | null): boolean {
+    if (!this.hasCircle()) return false;
+    this.target = at && { x: at.x, z: at.z };
+    return true;
+  }
+
+  /** The same for a point of the window */
+  pointOver(x: number, y: number): boolean {
+    return this.hasCircle() && this.pointAt(this.ctx.scene.screenToWorld(x, y));
+  }
+
+  private hasCircle(): boolean { return this.mode?.kind === 'aim' && this.mode.radius !== undefined; }
+
+  /** The circle to show while one aims */
+  getTarget(): (Point & { radius: number }) | null {
+    return this.mode?.kind === 'aim' && this.mode.radius && this.target ? { ...this.target, radius: this.mode.radius } : null;
+  }
+
+  /** The button for fingers: a finger hides what it points at, so its tap only moves the circle. */
+  fire(): void {
+    const { mode, target } = this;
+    if (mode?.kind !== 'aim' || !target) return;
+    this.setMode(null);
+    mode.act(target);
+  }
+
+  /** The unit under or next to a place. */
+  unitNear(at: Point): number | undefined {
+    const units = unitQuery(this.world).filter(eid => Health.current[eid] > 0 && distance(eid, at) < Body.radius[eid] + 1.5);
+    return units.sort((a, b) => distance(a, at) - distance(b, at))[0];
+  }
+
+  /** What a click here would do. */
+  intentAt(x: number, y: number, held: Held = {}, under = this.picker.at(x, y)): Intent {
+    const { unitRenderer, scene } = this.ctx, memory = under === null ? unitRenderer.memoryAt(x, y) : null;
+    return this.intentOver({ under, ground: scene.screenToWorld(x, y), remembered: memory !== null && this.ctx.diplomacy.isEnemy(this.player, memory.seen.owner) }, held);
+  }
+
+  /** What a click on this point of the minimap would do. */
+  intentOnMap(at: Point, held: Held = {}): Intent {
+    return this.intentOver({ under: null, ground: at }, held);
+  }
+
+  private intentOver(over: Pick<Look, 'under' | 'ground' | 'remembered'>, held: Held): Intent {
+    const mode: Mode | null = this.getMode()
+      ?? (held.ctrl && held.alt ? { kind: 'escort', label: '' } : held.ctrl && held.shift ? { kind: 'attackMove', label: '' } : null);
+    const ground = over.ground && { x: over.ground.x, z: over.ground.z };
+    return intentOf(this, this.selection.getSelectedEntities(), {
+      under: over.under, remembered: over.remembered, ground, queue: held.shift && !held.ctrl, goThere: held.alt && !held.ctrl, force: held.ctrl && !held.alt && !held.shift,
+    }, mode);
+  }
+
+  /** Do it. False if there was nothing to do. */
+  carryOut(intent: Intent, held: Held = {}): boolean {
+    if (!this.enabled) return false;
+    const had = this.mode;
+    if (had && had.kind !== 'tool' && had.kind !== 'route' && !held.shift) this.setMode(null);
+    if (intent.act) {
+      intent.act();
+      return true;
+    }
+    if (intent.orders.length === 0) {
+      if (had || intent.cursor.startsWith('cant')) EventBus.emit('ui:sound', { cue: 'denied' });
+      if (intent.cursor === 'cantMove' && had?.kind !== 'tool') this.ctx.selectionPanel.addMessage('No way there', 'var(--warn)');
+      return had !== null;
+    }
+    for (const order of intent.orders) this.issue(order);
+    return true;
+  }
+
+  /** The one way by which the player's orders reach the units. */
+  issue(order: UnitOrder): void {
+    if (order.eids.length === 0) return;
+    // Before it is carried out: then a gun that is folded up is not set up any more
+    this.answer(order);
+    this.ctx.orders.give(order, this.player);
+  }
+
+  /** An order that needs no place: stop, guard, scatter, action. */
+  tell(type: 'stop' | 'guard' | 'scatter' | 'action'): void {
+    if (!this.enabled) return;
+    const eids = [...this.selection.getSelectedEntities()], yards = eids.filter(eid => this.commands.isYard(eid));
+    if (type !== 'action') return this.issue({ type, eids });
+    if (yards.length > 0) this.ctx.orders.give({ type: 'pack', eids: yards }, this.player);
+    else this.act(whoActs(this.ctx, eids));
+  }
+
+  /** What these units can do on their own account. */
+  act(eids: number[]): void {
+    if (eids.length > 0) this.issue({ type: 'action', eids });
+    else EventBus.emit('ui:sound', { cue: 'denied' });
+  }
+
+  nextStance(): void {
+    const eids = this.selection.getSelectedEntities().filter(eid => this.commands.isArmed(eid) && this.commands.unitDef(eid));
+    if (eids.length > 0) this.issue({ type: 'stance', eids, stance: (this.ctx.combatSystem.getStance(eids[0]) + 1) % 3 });
+  }
+
+  /** Each of them to the refinery that is nearest. */
+  sendHarvestersHome(): void {
+    const refineries = buildingQuery(this.world).filter(eid => this.isMine(eid) && this.commands.buildingDef(eid)?.refinery);
+    for (const eid of this.selection.getSelectedEntities().filter(one => hasComponent(this.world, Harvester, one))) {
+      const at = { x: Position.x[eid], z: Position.z[eid] };
+      const home = [...refineries].sort((a, b) => distance(a, at) - distance(b, at))[0];
+      if (home !== undefined) this.issue({ type: 'move', eids: [eid], x: Position.x[home], z: Position.z[home] });
     }
   }
 
-  private getSelectedCategory(entityIds: number[]): UnitCategory {
-    if (entityIds.length === 0 || !this.unitClassifier) return 'vehicle';
-    return this.unitClassifier(entityIds[0]);
+  /** Soldiers nearby who have nothing else to do come to the transports that are selected, as many as have room. */
+  callAboard(): void {
+    const { specials, combatSystem } = this.ctx;
+    const taken = new Set<number>();
+    for (const carrier of this.selection.getSelectedEntities()) {
+      const def = this.commands.unitDef(carrier);
+      if (!def?.apc) continue;
+      const room = def.passengerCapacity - (specials.passengers.get(carrier)?.length ?? 0), at = { x: Position.x[carrier], z: Position.z[carrier] };
+      const men = unitQuery(this.world)
+        .filter(eid => this.isMine(eid) && !taken.has(eid) && distance(eid, at) < CALL && combatSystem.getEscortTarget(eid) === undefined
+          && !this.commands.routeOf(eid) && this.commands.canEnter(eid, carrier))
+        .sort((a, b) => distance(a, at) - distance(b, at)).slice(0, room);
+      for (const man of men) taken.add(man);
+      if (men.length > 0) this.issue({ type: 'enter', eids: men, target: carrier });
+    }
+    if (taken.size === 0) this.ctx.selectionPanel.addMessage('No free soldiers nearby', 'var(--warn)');
   }
 
-  setWorld(world: any): void {
-    this.world = world;
-  }
-
-  getRallyPoint(playerId: number): { x: number; z: number } | null {
-    return this.rallyPoints.get(playerId) ?? null;
-  }
-
-  getCommandMode(): CommandMode {
-    return this.commandMode;
-  }
-
-  getWaypointQueues(): Map<number, Array<{ x: number; z: number }>> {
-    return this.waypointQueues;
-  }
-
-  getPatrolEntities(): Map<number, { startX: number; startZ: number; endX: number; endZ: number }> {
-    return this.patrolEntities;
-  }
-
-  enterCommandMode(mode: CommandMode, label?: string): void {
-    this.commandMode = mode;
-    document.body.style.cursor = 'crosshair';
-    if (label) {
-      const modeEl = document.getElementById('command-mode');
-      if (modeEl) {
-        modeEl.style.display = 'block';
-        modeEl.textContent = label;
+  canGo(eids: number[], at: Point): boolean {
+    for (let r = 0; r <= SNAP; r++) {
+      for (let z = -r; z <= r; z++) {
+        for (let x = -r; x <= r; x += Math.abs(z) === r ? 1 : 2 * r) {
+          if (this.commands.canReach(eids, { x: at.x + x * TILE_SIZE, z: at.z + z * TILE_SIZE })) return true;
+        }
       }
     }
-  }
-
-  // Check and advance waypoints for entities that have stopped
-  updateWaypoints(): void {
-    for (const [eid, queue] of this.waypointQueues) {
-      // Clean up dead entities
-      if (Health.current[eid] <= 0) {
-        this.waypointQueues.delete(eid);
-        continue;
-      }
-      if (queue.length === 0) {
-        this.waypointQueues.delete(eid);
-        continue;
-      }
-      if (MoveTarget.active[eid] === 0) {
-        const next = queue.shift()!;
-        MoveTarget.x[eid] = next.x;
-        MoveTarget.z[eid] = next.z;
-        MoveTarget.active[eid] = 1;
-      }
-    }
-
-    // Handle patrol: when unit reaches patrol endpoint, swap direction
-    for (const [eid, patrol] of this.patrolEntities) {
-      // Clean up dead entities
-      if (Health.current[eid] <= 0) {
-        this.patrolEntities.delete(eid);
-        continue;
-      }
-      if (MoveTarget.active[eid] === 0) {
-        // At destination — swap start and end
-        const temp = { startX: patrol.endX, startZ: patrol.endZ, endX: patrol.startX, endZ: patrol.startZ };
-        this.patrolEntities.set(eid, temp);
-        MoveTarget.x[eid] = temp.endX;
-        MoveTarget.z[eid] = temp.endZ;
-        MoveTarget.active[eid] = 1;
-      }
-    }
-  }
-
-  private isOverUI(x: number, y: number): boolean {
-    if (y < 32) return true; // Resource bar
-    if (x > window.innerWidth - 200) return true; // Sidebar
-    if (x < 200 && y > window.innerHeight - 200) return true; // Minimap
     return false;
   }
 
-  private onMouseUp = (e: MouseEvent): void => {
-    if (!this.enabled) return;
-    if (e.button !== 2) return; // Right-click only
-    if (this.isOverUI(e.clientX, e.clientY)) return; // Ignore clicks on UI
+  hasSpice(at: Point): boolean {
+    const { tx, tz } = worldToTile(at.x, at.z);
+    return this.ctx.terrain.getSpice(tx, tz) > 0;
+  }
 
-    const selected = this.selectionManager.getSelectedEntities();
-    if (selected.length === 0) return;
+  private isMine(eid: number): boolean { return Owner.playerId[eid] === this.player && Health.current[eid] > 0; }
 
-    const shiftHeld = e.shiftKey;
-
-    // Force-fire: Ctrl+right-click forces attack on any target (including ground/friendly)
-    const ctrlHeld = e.ctrlKey || e.metaKey;
-
-    // Check if right-clicked on a unit
-    const targetEid = this.unitRenderer.getEntityAtScreen(e.clientX, e.clientY);
-    if (targetEid !== null) {
-      const targetOwner = Owner.playerId[targetEid];
-      const selectedOwner = Owner.playerId[selected[0]];
-      if (ctrlHeld) {
-        // Ctrl+right-click: force-attack any target (even friendly)
-        if (!selected.includes(targetEid)) {
-          this.issueAttackCommand(selected, targetEid);
-          this.audioManager?.playUnitVoiceOrSfx('attack', this.getSelectedCategory(selected), selected[0]);
-        }
-      } else if (targetOwner === selectedOwner && !selected.includes(targetEid)) {
-        // Right-click on friendly unit = escort
-        this.issueEscortCommand(selected, targetEid);
-        this.audioManager?.playUnitVoiceOrSfx('move', this.getSelectedCategory(selected), selected[0]);
-      } else if (targetOwner !== selectedOwner) {
-        // Right-click on enemy = attack
-        this.issueAttackCommand(selected, targetEid);
-        this.audioManager?.playUnitVoiceOrSfx('attack', this.getSelectedCategory(selected), selected[0]);
-      }
+  private answer(order: UnitOrder): void {
+    const { audioManager, effectsManager } = this.ctx, { eids, type } = order;
+    effectsManager.orders.show(order);
+    if (type === 'rally' || type === 'stance' || !hasComponent(this.world, UnitType, eids[0])) {
+      EventBus.emit('ui:sound', { cue: 'click' });
       return;
     }
-
-    // Ctrl+right-click on ground = force-fire (attack-ground)
-    if (ctrlHeld && selected.length > 0) {
-      const worldPos = this.sceneManager.screenToWorld(e.clientX, e.clientY);
-      if (worldPos) {
-        this.issueAttackMoveCommand(selected, worldPos.x, worldPos.z);
-        this.audioManager?.playUnitVoiceOrSfx('attack', this.getSelectedCategory(selected), selected[0]);
-        return;
-      }
-    }
-
-    // Move command
-    const worldPos = this.sceneManager.screenToWorld(e.clientX, e.clientY);
-    if (!worldPos) return;
-
-    // Check if a building is selected — set rally point instead of move
-    const hasBuildingSel = this.world && selected.some(eid => hasComponent(this.world, BuildingType, eid));
-    if (hasBuildingSel && this.commandMode === 'normal' && !shiftHeld) {
-      const rallyOwner = Owner.playerId[selected[0]];
-      this.rallyPoints.set(rallyOwner, { x: worldPos.x, z: worldPos.z });
-      EventBus.emit('rally:set', { playerId: rallyOwner, x: worldPos.x, z: worldPos.z });
-      this.audioManager?.playSfx('move');
-      return;
-    }
-
-    const cat = this.getSelectedCategory(selected);
-    if (this.commandMode === 'teleport') {
-      EventBus.emit('teleport:target', { x: worldPos.x, z: worldPos.z });
-      this.commandMode = 'normal';
-      document.body.style.cursor = 'default';
-      const modeEl = document.getElementById('command-mode');
-      if (modeEl) modeEl.style.display = 'none';
-      return;
-    } else if (this.commandMode === 'attack-move') {
-      this.issueAttackMoveCommand(selected, worldPos.x, worldPos.z);
-      this.audioManager?.playUnitVoiceOrSfx('move', cat, selected[0]);
-      this.commandMode = 'normal';
-      document.body.style.cursor = 'default';
-      const modeEl1 = document.getElementById('command-mode');
-      if (modeEl1) modeEl1.style.display = 'none';
-    } else if (this.commandMode === 'patrol') {
-      this.issuePatrolCommand(selected, worldPos.x, worldPos.z);
-      this.audioManager?.playUnitVoiceOrSfx('move', cat, selected[0]);
-      this.commandMode = 'normal';
-      document.body.style.cursor = 'default';
-      const modeEl2 = document.getElementById('command-mode');
-      if (modeEl2) modeEl2.style.display = 'none';
-    } else if (shiftHeld) {
-      this.addWaypoint(selected, worldPos.x, worldPos.z);
-      this.audioManager?.playUnitVoiceOrSfx('move', cat, selected[0]);
-    } else {
-      this.issueMoveCommand(selected, worldPos.x, worldPos.z);
-      this.audioManager?.playUnitVoiceOrSfx('move', cat, selected[0]);
-    }
-  };
-
-  private onKeyDown = (e: KeyboardEvent): void => {
-    if (!this.enabled) return;
-    // Don't capture keys when typing in text inputs
-    const tag = document.activeElement?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-    const selected = this.selectionManager.getSelectedEntities();
-
-    switch (e.key.toLowerCase()) {
-      case 'a':
-        // Attack-move mode (skip when Ctrl+A is used for select-all)
-        if (selected.length > 0 && !e.ctrlKey && !e.metaKey) {
-          this.commandMode = 'attack-move';
-          document.body.style.cursor = 'crosshair';
-        }
-        break;
-
-      case 's':
-        // Stop
-        this.issueStopCommand(selected);
-        break;
-
-      case 'g':
-        // Guard (hold position, attack in range)
-        this.issueGuardCommand(selected);
-        break;
-
-      case 'p':
-        // Patrol mode
-        if (selected.length > 0) {
-          this.commandMode = 'patrol';
-          document.body.style.cursor = 'crosshair';
-        }
-        break;
-
-      case 'v':
-        // Cycle stance: aggressive(0) -> defensive(1) -> hold(2) -> aggressive
-        if (selected.length > 0 && this.combatSystem) {
-          const current = this.combatSystem.getStance(selected[0]);
-          const next = (current + 1) % 3;
-          for (const eid of selected) {
-            this.combatSystem.setStance(eid, next);
-          }
-          const names = ['Aggressive', 'Defensive', 'Hold Position'];
-          this.audioManager?.playSfx('select');
-          // Use a custom DOM element for stance message
-          const modeEl = document.getElementById('command-mode');
-          if (modeEl) {
-            modeEl.style.display = 'block';
-            modeEl.textContent = `Stance: ${names[next]}`;
-            setTimeout(() => { if (modeEl.textContent?.startsWith('Stance:')) modeEl.style.display = 'none'; }, 1500);
-          }
-        }
-        break;
-
-      case 'r':
-        // Return harvesters to refinery
-        if (selected.length > 0 && this.forceReturnFn) {
-          let returned = 0;
-          for (const eid of selected) {
-            if (hasComponent(this.world, Harvester, eid)) {
-              this.forceReturnFn(eid);
-              returned++;
-            }
-          }
-          if (returned > 0) {
-            this.audioManager?.playSfx('select');
-          }
-        }
-        break;
-
-      // 'x' scatter is handled in index.ts as fallback when ability system doesn't consume it
-
-      case 'escape':
-        if (this.commandMode !== 'normal') {
-          this.commandMode = 'normal';
-          document.body.style.cursor = 'default';
-          const modeEl = document.getElementById('command-mode');
-          if (modeEl) modeEl.style.display = 'none';
-        }
-        break;
-    }
-  };
-
-  issueMoveCommand(entityIds: number[], x: number, z: number): void {
-    // Clear waypoints, patrols, guard positions, escort, and attack-move state
-    for (const eid of entityIds) {
-      this.waypointQueues.delete(eid);
-      this.patrolEntities.delete(eid);
-      this.combatSystem?.clearGuardPosition(eid);
-      this.combatSystem?.clearEscortTarget(eid);
-    }
-    this.combatSystem?.clearAttackMove(entityIds);
-
-    this.applyFormation(entityIds, x, z);
-
-    // Create a formation group so units move at the same speed
-    this.formationSystem?.createFormation(entityIds, x, z);
-
-    EventBus.emit('unit:move', { entityIds: [...entityIds], x, z });
-    this.moveMarkerFn?.(x, z);
-  }
-
-  /** Apply directional formation offsets: units spread perpendicular to move direction */
-  private applyFormation(entityIds: number[], x: number, z: number): void {
-    const count = entityIds.length;
-    if (count === 0) return;
-
-    // Compute average unit position (group center)
-    let cx = 0, cz = 0;
-    for (const eid of entityIds) {
-      cx += Position.x[eid];
-      cz += Position.z[eid];
-    }
-    cx /= count;
-    cz /= count;
-
-    // Direction from group center to target
-    const dx = x - cx;
-    const dz = z - cz;
-    const dist = Math.sqrt(dx * dx + dz * dz);
-
-    // If too close, fall back to simple grid (no meaningful direction)
-    if (dist < 2 || count === 1) {
-      for (const eid of entityIds) {
-        MoveTarget.x[eid] = x;
-        MoveTarget.z[eid] = z;
-        MoveTarget.active[eid] = 1;
-        AttackTarget.active[eid] = 0;
-      }
-      return;
-    }
-
-    // Unit direction vectors: forward (toward target) and right (perpendicular)
-    const fwdX = dx / dist;
-    const fwdZ = dz / dist;
-    const rightX = -fwdZ; // Perpendicular (rotate 90 degrees)
-    const rightZ = fwdX;
-
-    const cols = Math.ceil(Math.sqrt(count));
-    const rows = Math.ceil(count / cols);
-    const spacing = 2.5;
-
-    for (let i = 0; i < count; i++) {
-      const eid = entityIds[i];
-      const col = i % cols;
-      const row = Math.floor(i / cols);
-
-      // Lateral offset (spread perpendicular to movement direction)
-      const lateral = (col - (cols - 1) / 2) * spacing;
-      // Depth offset (row 0 = front line at target, subsequent rows trail behind)
-      const depth = -row * spacing;
-
-      MoveTarget.x[eid] = x + rightX * lateral + fwdX * depth;
-      MoveTarget.z[eid] = z + rightZ * lateral + fwdZ * depth;
-      MoveTarget.active[eid] = 1;
-      AttackTarget.active[eid] = 0;
-    }
-  }
-
-  private addWaypoint(entityIds: number[], x: number, z: number): void {
-    // Compute directional formation offsets (same as applyFormation)
-    const count = entityIds.length;
-    if (count === 0) return;
-
-    let cx = 0, cz = 0;
-    for (const eid of entityIds) {
-      cx += Position.x[eid];
-      cz += Position.z[eid];
-    }
-    cx /= count;
-    cz /= count;
-
-    const dx = x - cx;
-    const dz = z - cz;
-    const dist = Math.sqrt(dx * dx + dz * dz);
-
-    const cols = Math.ceil(Math.sqrt(count));
-    const spacing = 2.5;
-
-    for (let i = 0; i < count; i++) {
-      const eid = entityIds[i];
-      const col = i % cols;
-      const row = Math.floor(i / cols);
-
-      let offX = 0, offZ = 0;
-      if (dist >= 2 && count > 1) {
-        const fwdX = dx / dist;
-        const fwdZ = dz / dist;
-        const rightX = -fwdZ;
-        const rightZ = fwdX;
-        const lateral = (col - (cols - 1) / 2) * spacing;
-        const depth = -row * spacing;
-        offX = rightX * lateral + fwdX * depth;
-        offZ = rightZ * lateral + fwdZ * depth;
-      } else {
-        offX = (col - (cols - 1) / 2) * spacing;
-        offZ = (row - (Math.ceil(count / cols) - 1) / 2) * spacing;
-      }
-
-      if (!this.waypointQueues.has(eid)) {
-        this.waypointQueues.set(eid, []);
-      }
-
-      if (MoveTarget.active[eid] === 0) {
-        MoveTarget.x[eid] = x + offX;
-        MoveTarget.z[eid] = z + offZ;
-        MoveTarget.active[eid] = 1;
-      } else {
-        this.waypointQueues.get(eid)!.push({ x: x + offX, z: z + offZ });
-      }
-    }
-
-    EventBus.emit('unit:move', { entityIds: [...entityIds], x, z });
-  }
-
-  issueAttackCommand(entityIds: number[], targetEid: number): void {
-    for (const eid of entityIds) {
-      AttackTarget.entityId[eid] = targetEid;
-      AttackTarget.active[eid] = 1;
-      this.waypointQueues.delete(eid);
-      this.formationSystem?.removeFromFormation(eid);
-    }
-    // Immediate audio feedback so attack commands feel snappy
-    this.audioManager?.playSfx('attack');
-    // Visual target indicator on the enemy
-    this.attackMarkerFn?.(Position.x[targetEid], Position.z[targetEid]);
-    EventBus.emit('unit:attack', { attackerIds: [...entityIds], targetId: targetEid });
-  }
-
-  private issueAttackMoveCommand(entityIds: number[], x: number, z: number): void {
-    // Move to position but attack anything encountered en route
-    // Note: issueMoveCommand calls clearAttackMove, so we call setAttackMove AFTER
-    this.issueMoveCommand(entityIds, x, z);
-    // Tag these units for attack-move in combat system (reads MoveTarget with formation offsets)
-    this.combatSystem?.setAttackMove(entityIds);
-    for (const eid of entityIds) {
-      AttackTarget.active[eid] = 0; // Will auto-acquire in CombatSystem
-    }
-  }
-
-  private issuePatrolCommand(entityIds: number[], targetX: number, targetZ: number): void {
-    for (const eid of entityIds) {
-      this.waypointQueues.delete(eid);
-      const startX = Position.x[eid];
-      const startZ = Position.z[eid];
-      this.patrolEntities.set(eid, { startX, startZ, endX: targetX, endZ: targetZ });
-      MoveTarget.x[eid] = targetX;
-      MoveTarget.z[eid] = targetZ;
-      MoveTarget.active[eid] = 1;
-      AttackTarget.active[eid] = 0; // Auto-acquire handles combat
-    }
-  }
-
-  private issueStopCommand(entityIds: number[]): void {
-    for (const eid of entityIds) {
-      MoveTarget.active[eid] = 0;
-      AttackTarget.active[eid] = 0;
-      this.waypointQueues.delete(eid);
-      this.patrolEntities.delete(eid);
-      this.formationSystem?.removeFromFormation(eid);
-    }
-    this.combatSystem?.clearAttackMove(entityIds);
-  }
-
-  private issueGuardCommand(entityIds: number[]): void {
-    // Stop moving, set guard position to current location, auto-acquire in range
-    for (const eid of entityIds) {
-      MoveTarget.active[eid] = 0;
-      this.waypointQueues.delete(eid);
-      this.patrolEntities.delete(eid);
-      this.combatSystem?.clearEscortTarget(eid);
-      this.formationSystem?.removeFromFormation(eid);
-      // Store current position as guard point — unit returns here after combat
-      this.combatSystem?.setGuardPosition(eid, Position.x[eid], Position.z[eid]);
-    }
-    this.combatSystem?.clearAttackMove(entityIds);
-    this.audioManager?.playSfx('select');
-  }
-
-  issueScatterCommand(entityIds: number[]): void {
-    if (entityIds.length === 0) return;
-
-    // Calculate group centroid
-    let cx = 0, cz = 0;
-    for (const eid of entityIds) {
-      cx += Position.x[eid];
-      cz += Position.z[eid];
-    }
-    cx /= entityIds.length;
-    cz /= entityIds.length;
-
-    // Move each unit away from center
-    const scatterDist = 6;
-    for (const eid of entityIds) {
-      let dx = Position.x[eid] - cx;
-      let dz = Position.z[eid] - cz;
-      const len = Math.sqrt(dx * dx + dz * dz);
-      if (len < 0.5) {
-        // Units at center: give random direction
-        const angle = simRng.random() * Math.PI * 2;
-        dx = Math.cos(angle);
-        dz = Math.sin(angle);
-      } else {
-        dx /= len;
-        dz /= len;
-      }
-      MoveTarget.x[eid] = Position.x[eid] + dx * scatterDist;
-      MoveTarget.z[eid] = Position.z[eid] + dz * scatterDist;
-      MoveTarget.active[eid] = 1;
-      AttackTarget.active[eid] = 0;
-      this.waypointQueues.delete(eid);
-      this.patrolEntities.delete(eid);
-      this.formationSystem?.removeFromFormation(eid);
-    }
-    this.combatSystem?.clearAttackMove(entityIds);
-    this.audioManager?.playSfx('select');
-  }
-
-  /** Clean up all entity-keyed state for a dead entity (prevents stale data on ID recycling) */
-  unregisterEntity(eid: number): void {
-    this.waypointQueues.delete(eid);
-    this.patrolEntities.delete(eid);
-    this.formationSystem?.unregisterEntity(eid);
-  }
-
-  dispose(): void {
-    window.removeEventListener('mouseup', this.onMouseUp);
-    window.removeEventListener('keydown', this.onKeyDown);
-  }
-
-  private issueEscortCommand(entityIds: number[], targetEid: number): void {
-    for (const eid of entityIds) {
-      this.waypointQueues.delete(eid);
-      this.patrolEntities.delete(eid);
-      this.combatSystem?.clearAttackMove([eid]);
-      this.combatSystem?.setEscortTarget(eid, targetEid);
-      // Set initial guard position to target's current position
-      this.combatSystem?.setGuardPosition(eid, Position.x[targetEid], Position.z[targetEid]);
-      // Start moving toward the target
-      MoveTarget.x[eid] = Position.x[targetEid] + (simRng.random() - 0.5) * 3;
-      MoveTarget.z[eid] = Position.z[targetEid] + (simRng.random() - 0.5) * 3;
-      MoveTarget.active[eid] = 1;
-      AttackTarget.active[eid] = 0;
-    }
+    const isBack = type === 'action' && actsOf(this.ctx, eids)[0]?.isOn;
+    const isHostile = type === 'attack' || type === 'attackMove' || type === 'attackGround';
+    const isHeard = audioManager.playUnitVoice(type === 'action' || type === 'use' ? (isBack ? 'special1' : 'special0') : isHostile ? 'attack' : 'move', eids);
+    if (!isHeard) EventBus.emit('ui:sound', { cue: 'click' });
   }
 }
+
+const distance = (eid: number, at: Point): number => Math.hypot(Position.x[eid] - at.x, Position.z[eid] - at.z);

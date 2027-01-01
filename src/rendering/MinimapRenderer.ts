@@ -2,532 +2,339 @@ import type { TerrainRenderer } from './TerrainRenderer';
 import { TerrainType } from './TerrainRenderer';
 import type { SceneManager } from './SceneManager';
 import type { FogOfWar } from './FogOfWar';
-import { FOG_VISIBLE, FOG_EXPLORED } from './FogOfWar';
-import { Position, Owner, Health, Harvester, UnitType, BuildingType, unitQuery, buildingQuery, type World, hasComponent } from '../core/ECS';
-import { worldToTile, TILE_SIZE } from '../utils/MathUtils';
+import type { Remembered } from './Remembered';
+import type { UnitRenderer } from './UnitRenderer';
+import type { Ground, Rules } from '../core/GameContext';
+import { Position, Owner, Health, Harvester, Selectable, unitQuery, buildingQuery, type World, hasComponent } from '../core/ECS';
+import { sideColor } from './SideColors';
+import { HAZE } from '../simulation/Sandstorm';
+import { hunts } from '../simulation/SandwormSystem';
+import { TILE_SIZE } from '../utils/MathUtils';
 
-const MINIMAP_COLORS: Record<TerrainType, string> = {
-  [TerrainType.Sand]: '#C2A54F',
-  [TerrainType.Rock]: '#6B5B45',
-  [TerrainType.SpiceLow]: '#E89030',
-  [TerrainType.SpiceHigh]: '#FF6600',
-  [TerrainType.Dunes]: '#D4B86A',
-  [TerrainType.Cliff]: '#3A3025',
-  [TerrainType.ConcreteSlab]: '#808080',
-  [TerrainType.InfantryRock]: '#7B6B55',
+type Rgb = [number, number, number];
+
+/** For a ground that was laid by hand, which has no colours of its own. Of these a map takes only the spice. */
+const GROUND: Record<TerrainType, Rgb> = {
+  [TerrainType.Sand]: [184, 146, 92],
+  [TerrainType.Dunes]: [170, 130, 78],
+  [TerrainType.Rock]: [104, 82, 68],
+  [TerrainType.NBRock]: [118, 94, 76],
+  [TerrainType.InfantryRock]: [86, 72, 66],
+  [TerrainType.Ramp]: [140, 112, 84],
+  [TerrainType.Cliff]: [46, 36, 32],
+  [TerrainType.ConcreteSlab]: [150, 146, 138],
+  [TerrainType.SpiceLow]: [226, 124, 40],
+  [TerrainType.SpiceHigh]: [255, 104, 20],
 };
 
-const PLAYER_COLORS = [
-  '#0085E2', '#AF2416', '#92FDCA', '#FF7919',
-  '#40FF00', '#7F48BD', '#FFF06A', '#FFA3E0',
-];
+/** Sides of a script are red until it says otherwise, and red on the radar means an enemy. */
+const SCRIPT_RED = 9;
+const FRIEND = '#b4e494', BYSTANDER = '#b9aa90';
 
+/** The colours of the units, as bright as they go: dark red is lost on the dark dial. */
+const bright = new Map<string, string>();
+function dotColor(player: number): string {
+  const color = sideColor(player);
+  let lit = bright.get(color);
+  if (!lit) {
+    const rgb = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+    const lift = 255 / Math.max(1, ...rgb);
+    lit = `rgb(${rgb.map((c) => Math.round(Math.min(255, c * lift) * 0.85 + 38)).join()})`;
+    bright.set(color, lit);
+  }
+  return lit;
+}
+
+/** Of the ground on the dial, on average, 0 to 255. */
+const BRIGHTNESS = 105;
+
+interface Point { x: number; z: number }
+interface Ping { x: number; z: number; color: string; born: number }
+
+/**
+ * The round radar. The map turns with the camera, so that up on the radar is always up on the
+ * screen; the outline shows the ground that is really in view.
+ */
 export class MinimapRenderer {
-  private canvas: HTMLCanvasElement;
-  private ctx: CanvasRenderingContext2D;
-  private terrain: TerrainRenderer;
-  private sceneManager: SceneManager;
-  private fogOfWar: FogOfWar | null = null;
-  private terrainImageData: ImageData | null = null;
-  private onRightClick: ((worldX: number, worldZ: number) => void) | null = null;
-  private onSelectEntities: ((entityIds: number[]) => void) | null = null;
-  private getWorld: (() => World | null) | null = null;
-  // Click ping animation
-  private clickPing: { x: number; y: number; age: number } | null = null;
-  // Rally point for player 0
-  private rallyPoint: { x: number; z: number } | null = null;
-  // Attack flash pings
-  private attackPings: { x: number; z: number; color: string; age: number }[] = [];
-  // (double-click detection removed: native dblclick event used instead)
-  // Unit category classifier for differentiated rendering
-  private unitCategoryFn: ((eid: number) => 'infantry' | 'vehicle' | 'aircraft') | null = null;
-  // Building name resolver for importance-based rendering
-  private buildingNameFn: ((eid: number) => string) | null = null;
-  // Set of building type names hidden from radar (decorations)
-  private hiddenBuildingNames = new Set<string>();
-  // Radar state: requires Outpost building to show unit/building dots
-  private radarActive = true;
+  private canvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
+  private ctx = this.canvas.getContext('2d')!;
+  private ground = document.createElement('canvas'); // One pixel for each tile
+  /** The colours of the map, as bright as the dial needs them; read once, by daylight. */
+  private overview: Float32Array | null | undefined;
+  private fog = document.createElement('canvas');
+  private pings: Ping[] = [];
+  /** What a mission points at now, see ui/PlaceMarks.ts */
+  places: readonly Point[] = [];
+  private radarActive = false;
+  private updates = 0;
+  /** Of the fog that is painted now */
+  private fogVersion = -1;
+  /** What shows wherever it stands, in a white ring: the last buildings of an enemy, and then his last units */
+  alwaysShown: ReadonlySet<number> = new Set();
+  /** What the weapon of a palace would reach, while somebody aims it */
+  target: { x: number; z: number; radius: number } | null = null;
 
-  constructor(terrain: TerrainRenderer, sceneManager: SceneManager) {
-    this.canvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
-    this.canvas.width = 200;
-    this.canvas.height = 200;
-    this.ctx = this.canvas.getContext('2d')!;
-    this.terrain = terrain;
-    this.sceneManager = sceneManager;
+  /** Tiles on which the building in the hand could stand */
+  land: readonly { tx: number; tz: number }[] | null = null;
 
-    // Click to navigate, double-click to snap
-    this.canvas.addEventListener('mousedown', this.onClick);
-    this.canvas.addEventListener('mousemove', this.onDrag);
-    window.addEventListener('mouseup', this.onMouseUp);
-    this.canvas.addEventListener('dblclick', this.onDoubleClick);
-    this.canvas.addEventListener('contextmenu', this.onContextMenu);
+  private readonly terrain: TerrainRenderer;
+  private readonly sceneManager: SceneManager;
 
-    this.renderTerrain();
+  constructor(private readonly battle: Rules & Ground, private readonly units: UnitRenderer, private readonly fogOfWar: FogOfWar, private readonly remembered: Remembered) {
+    this.terrain = battle.terrain;
+    this.sceneManager = battle.scene;
   }
 
-  setRightClickCallback(cb: (worldX: number, worldZ: number) => void): void {
-    this.onRightClick = cb;
+  /** An Outpost is needed to see anything on the radar, or a mission gives it. */
+  private hasRadar(world: World): boolean {
+    const { house, radarGiven, gameRules, rising } = this.battle;
+    return radarGiven || house.gameMode === 'observer' || buildingQuery(world).some(eid => Owner.playerId[eid] === 0 && Health.current[eid] > 0
+      && !rising.has(eid) && gameRules.buildings.get(this.units.nameOf(eid))?.outpost);
   }
 
-  setSelectionCallback(cb: (entityIds: number[]) => void): void {
-    this.onSelectEntities = cb;
+  isRadarActive(): boolean { return this.radarActive; }
+
+  flashPing(x: number, z: number, color: string): void {
+    this.pings.push({ x, z, color, born: performance.now() });
+    if (this.pings.length > 12) this.pings.shift();
   }
 
-  setWorldGetter(fn: () => World | null): void {
-    this.getWorld = fn;
+  private readGround(): Float32Array | null {
+    const colors = this.terrain.overview();
+    if (!colors) return null;
+    let sum = 0;
+    for (let i = 0; i < colors.length; i += 4) sum += colors[i] * 0.3 + colors[i + 1] * 0.59 + colors[i + 2] * 0.11;
+    const lift = Math.min(3, BRIGHTNESS / Math.max(1, sum / (colors.length / 4)));
+    return colors.map(value => value * lift);
   }
 
-  setFogOfWar(fog: FogOfWar): void {
-    this.fogOfWar = fog;
-  }
-
-  setRallyPoint(x: number, z: number): void {
-    this.rallyPoint = { x, z };
-  }
-
-  /** Flash a colored ping on the minimap at a world position */
-  flashPing(worldX: number, worldZ: number, color: string): void {
-    this.attackPings.push({ x: worldX / TILE_SIZE, z: worldZ / TILE_SIZE, color, age: 0 });
-  }
-
-  /** Set unit category classifier for differentiated minimap rendering */
-  setUnitCategoryFn(fn: (eid: number) => 'infantry' | 'vehicle' | 'aircraft'): void {
-    this.unitCategoryFn = fn;
-  }
-
-  /** Set building name resolver for importance-based rendering */
-  setBuildingNameFn(fn: (eid: number) => string): void {
-    this.buildingNameFn = fn;
-  }
-
-  /** Set building names that should be hidden from the minimap (decorations) */
-  setHiddenBuildingNames(names: Set<string>): void {
-    this.hiddenBuildingNames = names;
-  }
-
-  /** Set radar state (requires Outpost building to show unit/building dots) */
-  setRadarActive(active: boolean): void {
-    this.radarActive = active;
-  }
-
-  renderTerrain(): void {
-    const mapW = this.terrain.getMapWidth();
-    const mapH = this.terrain.getMapHeight();
-    const scaleX = 200 / mapW;
-    const scaleZ = 200 / mapH;
-    this.ctx.clearRect(0, 0, 200, 200);
-
-    for (let tz = 0; tz < mapH; tz++) {
-      for (let tx = 0; tx < mapW; tx++) {
+  private renderTerrain(): void {
+    const w = this.terrain.getMapWidth();
+    const h = this.terrain.getMapHeight();
+    if (w <= 0 || h <= 0) return;
+    this.ground.width = w;
+    this.ground.height = h;
+    const overview = this.overview ??= this.readGround(), image = new ImageData(w, h);
+    for (let tz = 0, i = 0; tz < h; tz++) {
+      for (let tx = 0; tx < w; tx++, i += 4) {
+        const spice = Math.min(1, this.terrain.getSpice(tx, tz));
         const type = this.terrain.getTerrainType(tx, tz);
-        // Show actual spice density with interpolated color
-        const spice = this.terrain.getSpice(tx, tz);
-        if (spice > 0) {
-          // Lerp between sand orange and rich spice red based on density
-          const s = Math.min(1, spice);
-          const r = Math.round(194 + s * 61);  // 194 -> 255
-          const g = Math.round(144 - s * 42);   // 144 -> 102
-          const b = Math.round(79 - s * 79);    // 79 -> 0
-          this.ctx.fillStyle = `rgb(${r},${g},${b})`;
-        } else {
-          this.ctx.fillStyle = MINIMAP_COLORS[type] ?? '#000';
-        }
-        this.ctx.fillRect(tx * scaleX, tz * scaleZ, Math.ceil(scaleX), Math.ceil(scaleZ));
+        const base = overview && type !== TerrainType.ConcreteSlab ? overview.subarray(i, i + 3) : GROUND[type] ?? [0, 0, 0];
+        const dark = overview && type === TerrainType.Cliff ? 0.6 : 1;
+        const rich = GROUND[TerrainType.SpiceHigh];
+        const k = spice > 0 ? 0.55 + 0.45 * spice : 0;
+        for (let c = 0; c < 3; c++) image.data[i + c] = dark * (base[c] + (rich[c] - base[c]) * k);
+        image.data[i + 3] = 255;
       }
     }
-
-    this.terrainImageData = this.ctx.getImageData(0, 0, 200, 200);
+    this.ground.getContext('2d')!.putImageData(image, 0, 0);
   }
 
-  private updateCounter = 0;
+  private renderFog(): void {
+    const fog = this.fogOfWar;
+    if (!fog.isEnabled() || fog.version === this.fogVersion || fog.width === 0) return;
+    this.fogVersion = fog.version;
+    const { width, height, shade } = fog;
+    if (this.fog.width !== width || this.fog.height !== height) { this.fog.width = width; this.fog.height = height; }
+    const image = new ImageData(width, height);
+    // A little lighter than on the battlefield, so that the ground can still be read
+    for (let i = 0; i < shade.length; i++) image.data[i * 4 + 3] = shade[i] < 118 ? 245 - shade[i] * 1.19 : (255 - shade[i]) * 0.77;
+    this.fog.getContext('2d')!.putImageData(image, 0, 0);
+  }
+
+  // --- From the world to the dial and back -------------------------------------------
+
+  private frame(): { size: number; scale: number; cos: number; sin: number; w: number; h: number } {
+    const w = this.terrain.getMapWidth() * TILE_SIZE;
+    const h = this.terrain.getMapHeight() * TILE_SIZE;
+    const size = this.canvas.width;
+    const turn = this.sceneManager.getCameraRotation();
+    return { size, scale: size * 0.97 / Math.hypot(w, h), cos: Math.cos(turn), sin: Math.sin(turn), w, h };
+  }
+
+  /** The place under a point of the window. */
+  worldAt(x: number, y: number): { x: number; z: number } {
+    const f = this.frame();
+    const rect = this.canvas.getBoundingClientRect();
+    const dx = ((x - rect.left) / rect.width - 0.5) * f.size / f.scale;
+    const dy = ((y - rect.top) / rect.height - 0.5) * f.size / f.scale;
+    const clamp = (v: number, max: number): number => Math.max(0, Math.min(max, v));
+    return { x: clamp(f.w / 2 + dx * f.cos + dy * f.sin, f.w), z: clamp(f.h / 2 - dx * f.sin + dy * f.cos, f.h) };
+  }
+
+  // --- Drawing ---------------------------------------------------------------------------
 
   update(world: World): void {
-    // Re-render terrain periodically to reflect spice field changes
-    this.updateCounter++;
-    if (this.updateCounter % 125 === 0) {
-      this.renderTerrain();
+    if (this.updates++ % 125 === 0) this.renderTerrain();
+    if (this.updates % 25 === 1) this.radarActive = this.hasRadar(world);
+    if (this.updates % 5 === 1) this.renderFog();
+    const size = Math.round(this.canvas.clientWidth * Math.min(window.devicePixelRatio || 1, 2));
+    if (size > 0 && this.canvas.width !== size) this.canvas.width = this.canvas.height = size;
+    const { ctx } = this;
+    const f = this.frame();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#14100d';
+    ctx.fillRect(0, 0, f.size, f.size);
+    const dot = f.size / 176;
+    const at = (x: number, z: number): [number, number] => {
+      const dx = (x - f.w / 2) * f.scale;
+      const dz = (z - f.h / 2) * f.scale;
+      return [f.size / 2 + dx * f.cos - dz * f.sin, f.size / 2 + dx * f.sin + dz * f.cos];
+    };
+    if (!this.radarActive) { this.drawOffline(f.size); this.drawPlaces(at, dot); return; }
+
+    ctx.setTransform(f.cos, f.sin, -f.sin, f.cos, f.size / 2, f.size / 2);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(this.ground, -f.w * f.scale / 2, -f.h * f.scale / 2, f.w * f.scale, f.h * f.scale);
+    if (this.fogOfWar.isEnabled() && this.fogVersion >= 0) {
+      ctx.drawImage(this.fog, -f.w * f.scale / 2, -f.h * f.scale / 2, f.w * f.scale, f.h * f.scale);
     }
-
-    // Restore terrain base
-    if (this.terrainImageData) {
-      this.ctx.putImageData(this.terrainImageData, 0, 0);
+    if (this.land) {
+      ctx.fillStyle = '#b4e49499';
+      const side = TILE_SIZE * f.scale;
+      for (const { tx, tz } of this.land) ctx.fillRect(tx * side - f.w * f.scale / 2, tz * side - f.h * f.scale / 2, side, side);
     }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
 
-    const mapW = this.terrain.getMapWidth();
-    const mapH = this.terrain.getMapHeight();
-
-    // Apply fog of war overlay with smooth tri-state rendering
-    if (this.fogOfWar && this.fogOfWar.isEnabled()) {
-      const vis = this.fogOfWar.getVisibility();
-      const fogW = this.fogOfWar.getMapWidth();
-
-      // Build a fog overlay using ImageData for pixel-level alpha control
-      const imgData = this.ctx.getImageData(0, 0, 200, 200);
-      const pixels = imgData.data;
-      const tileScaleX = 200 / mapW;
-      const tileScaleZ = 200 / mapH;
-
-      for (let py = 0; py < 200; py++) {
-        // Map pixel to fractional tile coordinate
-        const ftz = (py / 200) * mapH;
-        const tz = Math.min(Math.floor(ftz), mapH - 1);
-
-        for (let px = 0; px < 200; px++) {
-          const ftx = (px / 200) * mapW;
-          const tx = Math.min(Math.floor(ftx), mapW - 1);
-
-          const fogIdx = tz * fogW + tx;
-          if (fogIdx >= vis.length) {
-            // Out of bounds: treat as shroud
-            const pidx = (py * 200 + px) * 4;
-            // Darken towards black
-            pixels[pidx] = Math.round(pixels[pidx] * 0.12);
-            pixels[pidx + 1] = Math.round(pixels[pidx + 1] * 0.12);
-            pixels[pidx + 2] = Math.round(pixels[pidx + 2] * 0.12);
-            continue;
-          }
-
-          const v = vis[fogIdx];
-          if (v === FOG_VISIBLE) continue; // No darkening
-
-          // Sample neighbors for smooth edge transition
-          // Use bilinear-like sampling of adjacent tile fog states
-          const tx1 = Math.min(tx + 1, mapW - 1);
-          const tz1 = Math.min(tz + 1, mapH - 1);
-          const fracX = ftx - tx;
-          const fracZ = ftz - tz;
-
-          // Get alpha values for 2x2 tile neighborhood
-          const getAlpha = (ttx: number, ttz: number): number => {
-            const fi = ttz * fogW + ttx;
-            if (fi >= vis.length) return 0.92;
-            const sv = vis[fi];
-            if (sv === FOG_VISIBLE) return 0;
-            if (sv === FOG_EXPLORED) return 0.45;
-            return 0.92; // Shroud
-          };
-
-          const a00 = getAlpha(tx, tz);
-          const a10 = getAlpha(tx1, tz);
-          const a01 = getAlpha(tx, tz1);
-          const a11 = getAlpha(tx1, tz1);
-
-          // Bilinear interpolation for smooth edges
-          const top = a00 + (a10 - a00) * fracX;
-          const bot = a01 + (a11 - a01) * fracX;
-          const alpha = top + (bot - top) * fracZ;
-
-          if (alpha <= 0) continue;
-
-          // Apply darkening to existing pixel color
-          const pidx = (py * 200 + px) * 4;
-          const keep = 1 - alpha;
-          pixels[pidx] = Math.round(pixels[pidx] * keep);
-          pixels[pidx + 1] = Math.round(pixels[pidx + 1] * keep);
-          pixels[pidx + 2] = Math.round(pixels[pidx + 2] * keep);
-        }
-      }
-
-      this.ctx.putImageData(imgData, 0, 0);
-    }
-
-    // World units to minimap pixels
-    const worldW = mapW * TILE_SIZE;
-    const worldH = mapH * TILE_SIZE;
-    const scaleWx = 200 / worldW;
-    const scaleWz = 200 / worldH;
-
-    // If radar is disabled, show "No Radar" overlay and skip unit/building dots
-    if (!this.radarActive) {
-      this.ctx.fillStyle = '#111';
-      this.ctx.fillRect(0, 0, 200, 200);
-      this.ctx.fillStyle = '#ff4444';
-      this.ctx.font = 'bold 14px sans-serif';
-      this.ctx.textAlign = 'center';
-      this.ctx.fillText('NO RADAR', 100, 95);
-      this.ctx.font = '10px sans-serif';
-      this.ctx.fillStyle = '#aa3333';
-      this.ctx.fillText('Build Outpost', 100, 112);
-      this.ctx.textAlign = 'start';
-      // Don't show camera viewport when radar is disabled
-      return;
-    }
-
-    // Draw units — differentiated by type
-    const units = unitQuery(world);
-    for (const eid of units) {
-      if (Health.current[eid] <= 0) continue;
+    const ring = (x: number, z: number, radius: number, color: string, width: number): void => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width * dot;
+      ctx.beginPath();
+      ctx.arc(...at(x, z), radius, 0, Math.PI * 2);
+      ctx.stroke();
+    };
+    const building = (type: string, owner: number, x: number, z: number, strength: number): void => {
+      if (this.battle.gameRules.buildings.get(type)?.hideOnRadar) return;
+      const [cx, cy] = at(x, z);
+      // Barrels belong to some side by their number, and looked like buildings that are left to destroy
+      if (/^INBarrel/.test(type)) return;
+      if (type === 'BeaconFlare') { this.drawBeacon(cx, cy, dot); return; }
+      const half = (type.endsWith('ConYard') ? 3.6 : 2.6) * dot;
+      ctx.globalAlpha = strength;
+      ctx.fillStyle = '#0c0a08';
+      ctx.fillRect(cx - half - dot * 0.7, cy - half - dot * 0.7, half * 2 + dot * 1.4, half * 2 + dot * 1.4);
+      ctx.fillStyle = this.colourOf(owner);
+      ctx.fillRect(cx - half, cy - half, half * 2, half * 2);
+      ctx.globalAlpha = 1;
+    };
+    for (const { seen } of this.remembered.outOfSight()) building(seen.type, seen.owner, seen.x, seen.z, 0.6);
+    for (const eid of buildingQuery(world)) {
       const owner = Owner.playerId[eid];
-      // Only show enemy units if visible through fog
-      if (owner !== 0 && this.fogOfWar && this.fogOfWar.isEnabled()) {
-        const tile = worldToTile(Position.x[eid], Position.z[eid]);
-        if (!this.fogOfWar.isTileVisible(tile.tx, tile.tz)) continue;
-      }
-      const px = Position.x[eid] * scaleWx;
-      const pz = Position.z[eid] * scaleWz;
-      const isHarvester = hasComponent(world, Harvester, eid);
-      const color = (isHarvester && owner === 0) ? '#FFD700' : (PLAYER_COLORS[owner] ?? '#fff');
-      this.ctx.fillStyle = color;
-
-      const category = this.unitCategoryFn ? this.unitCategoryFn(eid) : 'vehicle';
-      if (isHarvester) {
-        // Harvesters: diamond shape
-        this.ctx.beginPath();
-        this.ctx.moveTo(px, pz - 2);
-        this.ctx.lineTo(px + 2, pz);
-        this.ctx.lineTo(px, pz + 2);
-        this.ctx.lineTo(px - 2, pz);
-        this.ctx.closePath();
-        this.ctx.fill();
-      } else if (category === 'infantry') {
-        // Infantry: small 2px dot
-        this.ctx.fillRect(px - 0.5, pz - 0.5, 2, 2);
-      } else if (category === 'aircraft') {
-        // Aircraft: small triangle
-        this.ctx.beginPath();
-        this.ctx.moveTo(px, pz - 2);
-        this.ctx.lineTo(px + 1.5, pz + 1.5);
-        this.ctx.lineTo(px - 1.5, pz + 1.5);
-        this.ctx.closePath();
-        this.ctx.fill();
-      } else {
-        // Vehicle: standard 3px square
-        this.ctx.fillRect(px - 1, pz - 1, 3, 3);
-      }
+      if (Health.current[eid] <= 0 || (owner !== 0 && !this.remembered.isInSight(eid) && !this.alwaysShown.has(eid))) continue;
+      building(this.units.nameOf(eid), owner, Position.x[eid], Position.z[eid], 1);
     }
-
-    // Draw buildings — differentiated by importance
-    const buildings = buildingQuery(world);
-    for (const eid of buildings) {
-      if (Health.current[eid] <= 0) continue;
+    for (const eid of unitQuery(world)) {
       const owner = Owner.playerId[eid];
-      if (owner !== 0 && this.fogOfWar && this.fogOfWar.isEnabled()) {
-        const tile = worldToTile(Position.x[eid], Position.z[eid]);
-        if (!this.fogOfWar.isTileVisible(tile.tx, tile.tz)) continue;
-      }
-      const bName = this.buildingNameFn ? this.buildingNameFn(eid) : '';
-      // Skip decorations hidden from radar
-      if (bName && this.hiddenBuildingNames.has(bName)) continue;
-      const px = Position.x[eid] * scaleWx;
-      const pz = Position.z[eid] * scaleWz;
-      const playerColor = PLAYER_COLORS[owner] ?? '#fff';
-
-      // Key buildings get special colors and larger size
-      if (bName.includes('ConYard')) {
-        // Construction Yard: large bright square with border
-        this.ctx.fillStyle = playerColor;
-        this.ctx.fillRect(px - 3, pz - 3, 7, 7);
-        this.ctx.strokeStyle = '#fff';
-        this.ctx.lineWidth = 0.5;
-        this.ctx.strokeRect(px - 3, pz - 3, 7, 7);
-      } else if (bName.includes('Refinery')) {
-        // Refinery: orange-tinted large square
-        this.ctx.fillStyle = owner === 0 ? '#E89030' : playerColor;
-        this.ctx.fillRect(px - 2.5, pz - 2.5, 6, 6);
-      } else if (bName.includes('Turret') || bName.includes('Tower') || bName.includes('Gun') || bName.includes('Rocket') || bName.includes('Pop')) {
-        // Defenses: red-tinted small square
-        this.ctx.fillStyle = owner === 0 ? '#ff6666' : playerColor;
-        this.ctx.fillRect(px - 1.5, pz - 1.5, 4, 4);
-      } else if (bName.includes('Windtrap')) {
-        // Power: green-tinted small square
-        this.ctx.fillStyle = owner === 0 ? '#66cc66' : playerColor;
-        this.ctx.fillRect(px - 1.5, pz - 1.5, 4, 4);
-      } else {
-        // Other buildings: standard 5px square in player color
-        this.ctx.fillStyle = playerColor;
-        this.ctx.fillRect(px - 2, pz - 2, 5, 5);
-      }
+      // Dead, aboard a transport, or an enemy under the shroud or a cloak
+      if (Health.current[eid] <= 0 || Position.x[eid] < 0 || (owner !== 0 && !this.units.isShown(eid) && !this.alwaysShown.has(eid))) continue;
+      const [x, y] = at(Position.x[eid], Position.z[eid]);
+      ctx.fillStyle = owner === 0 && hasComponent(world, Harvester, eid) ? '#ffd75e' : this.colourOf(owner);
+      const half = (this.battle.combatSystem.fighters.infantry[eid] ? 1 : 1.6) * dot;
+      ctx.fillRect(x - half, y - half, half * 2, half * 2);
     }
 
-    // Draw camera viewport
-    const target = this.sceneManager.cameraTarget;
-    const zoom = this.sceneManager.getZoom();
-    const viewW = zoom * 1.5 * scaleWx;
-    const viewH = zoom * scaleWz;
-    const cx = target.x * scaleWx;
-    const cz = target.z * scaleWz;
-
-    this.ctx.strokeStyle = '#fff';
-    this.ctx.lineWidth = 1;
-    this.ctx.strokeRect(cx - viewW / 2, cz - viewH / 2, viewW, viewH);
-
-    // Draw rally point flag
-    if (this.rallyPoint) {
-      const rx = this.rallyPoint.x * scaleWx;
-      const rz = this.rallyPoint.z * scaleWz;
-      // Pulsing yellow circle
-      const pulse = 0.5 + Math.sin(Date.now() * 0.005) * 0.3;
-      this.ctx.fillStyle = `rgba(255, 200, 0, ${pulse})`;
-      this.ctx.beginPath();
-      this.ctx.arc(rx, rz, 3, 0, Math.PI * 2);
-      this.ctx.fill();
-      this.ctx.strokeStyle = '#ff8800';
-      this.ctx.lineWidth = 1;
-      this.ctx.stroke();
+    for (const eid of this.alwaysShown) if (Health.current[eid] > 0) ring(Position.x[eid], Position.z[eid], 7 * dot, '#fff', 1);
+    for (const worm of this.battle.sandwormSystem.getWorms()) if (hunts(worm)) ring(worm.x, worm.z, 7 * dot, '#ff8a1e', 2);
+    const storm = this.battle.sandstorm.at;
+    if (storm) this.drawStorm(...at(storm.x, storm.z), Math.max(5 * dot, HAZE * f.scale));
+    this.drawView(at, dot);
+    this.drawPlaces(at, dot);
+    if (this.target) ring(this.target.x, this.target.z, Math.max(6 * dot, this.target.radius * f.scale), '#ff5a3c', 1.6);
+    for (const [maker, rally] of this.battle.commands.allRallies()) {
+      if (Selectable.selected[maker] !== 1) continue;
+      const [x, y] = at(rally.x, rally.z);
+      ctx.fillStyle = '#ffc65a';
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y - 8 * dot);
+      ctx.lineTo(x + 6 * dot, y - 5.5 * dot);
+      ctx.lineTo(x + dot, y - 3.5 * dot);
+      ctx.fill();
     }
-
-    // Draw click ping animation
-    if (this.clickPing) {
-      this.clickPing.age++;
-      const t = this.clickPing.age / 20; // 20 frames of animation
-      if (t >= 1) {
-        this.clickPing = null;
-      } else {
-        const radius = 3 + t * 8;
-        const alpha = 1 - t;
-        this.ctx.strokeStyle = `rgba(255, 255, 255, ${alpha})`;
-        this.ctx.lineWidth = 2 * (1 - t);
-        this.ctx.beginPath();
-        this.ctx.arc(this.clickPing.x, this.clickPing.y, radius, 0, Math.PI * 2);
-        this.ctx.stroke();
-      }
+    const now = performance.now();
+    this.pings = this.pings.filter((ping) => now - ping.born < 2400);
+    for (const ping of this.pings) {
+      const t = ((now - ping.born) % 800) / 800;
+      ctx.globalAlpha = 1 - t;
+      ring(ping.x, ping.z, (3 + t * 15) * dot, ping.color, 2.4);
     }
+    ctx.globalAlpha = 1;
+  }
 
-    // Draw attack pings (expanding colored rings)
-    const tileScaleXPings = 200 / mapW;
-    const tileScaleZPings = 200 / mapH;
-    for (let i = this.attackPings.length - 1; i >= 0; i--) {
-      const ping = this.attackPings[i];
-      ping.age++;
-      const t = ping.age / 40; // 40 frames ~1.5s
-      if (t >= 1) {
-        this.attackPings.splice(i, 1);
-      } else {
-        const px = ping.x * tileScaleXPings;
-        const pz = ping.z * tileScaleZPings;
-        const radius = 2 + t * 12;
-        const alpha = (1 - t) * 0.8;
-        const hex = ping.color;
-        const r = parseInt(hex.slice(1, 3), 16);
-        const g = parseInt(hex.slice(3, 5), 16);
-        const b = parseInt(hex.slice(5, 7), 16);
-        this.ctx.strokeStyle = `rgba(${r},${g},${b},${alpha})`;
-        this.ctx.lineWidth = 2;
-        this.ctx.beginPath();
-        this.ctx.arc(px, pz, radius, 0, Math.PI * 2);
-        this.ctx.stroke();
-      }
+  /** A whirl of pale sand where the storm is, two arms that turn round it. */
+  private drawStorm(x: number, y: number, radius: number): void {
+    const { ctx } = this, turn = performance.now() / 400;
+    ctx.fillStyle = '#fff0bc66';
+    ctx.strokeStyle = '#fff0bc';
+    ctx.lineWidth = radius * 0.22;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fill();
+    for (const side of [0, Math.PI]) {
+      ctx.beginPath();
+      ctx.arc(x, y, radius * 0.62, turn + side, turn + side + 2.2);
+      ctx.stroke();
     }
   }
 
-  private isDragging = false;
-
-  private onClick = (e: MouseEvent): void => {
-    if (e.button !== 0) return;
-    this.isDragging = true;
-    this.navigateTo(e);
-  };
-
-  private onDoubleClick = (e: MouseEvent): void => {
-    if (e.button !== 0) return;
-    const rect = this.canvas.getBoundingClientRect();
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top;
-    const { worldX, worldZ } = this.minimapToWorld(mx, my);
-    this.sceneManager.snapTo(worldX, worldZ);
-    this.clickPing = { x: mx, y: my, age: 0 };
-  };
-
-  private onMouseUp = (): void => {
-    this.isDragging = false;
-  };
-
-  private onDrag = (e: MouseEvent): void => {
-    if (!this.isDragging || !(e.buttons & 1)) {
-      this.isDragging = false;
-      return;
-    }
-    this.navigateTo(e);
-  };
-
-  private minimapToWorld(mx: number, my: number): { worldX: number; worldZ: number } {
-    const mapW = this.terrain.getMapWidth();
-    const mapH = this.terrain.getMapHeight();
-    const worldW = mapW * TILE_SIZE;
-    const worldH = mapH * TILE_SIZE;
-    return { worldX: (mx / 200) * worldW, worldZ: (my / 200) * worldH };
+  /** What a mission points at, with or without a radar. */
+  private drawPlaces(at: (x: number, z: number) => [number, number], dot: number): void {
+    for (const { x, z } of this.places) this.drawBeacon(...at(x, z), dot);
   }
 
-  /** Find friendly entities near a minimap pixel coordinate */
-  private findEntitiesNear(worldX: number, worldZ: number): number[] {
-    if (!this.getWorld) return [];
-    const world = this.getWorld();
-    if (!world) return [];
-    // Search radius in world units (corresponds to ~5px on minimap)
-    const mapW = this.terrain.getMapWidth();
-    const worldW = mapW * TILE_SIZE;
-    const pickRadius = (5 / 200) * worldW;
-    const r2 = pickRadius * pickRadius;
-    const found: number[] = [];
-    const units = unitQuery(world);
-    for (const eid of units) {
-      if (Owner.playerId[eid] !== 0) continue;
-      if (Health.current[eid] <= 0) continue;
-      const dx = Position.x[eid] - worldX;
-      const dz = Position.z[eid] - worldZ;
-      if (dx * dx + dz * dz <= r2) found.push(eid);
-    }
-    // Also check buildings
-    const buildings = buildingQuery(world);
-    for (const eid of buildings) {
-      if (Owner.playerId[eid] !== 0) continue;
-      if (Health.current[eid] <= 0) continue;
-      const dx = Position.x[eid] - worldX;
-      const dz = Position.z[eid] - worldZ;
-      if (dx * dx + dz * dz <= r2) found.push(eid);
-    }
-    return found;
+  /** The colour of a side on the radar. */
+  colourOf(owner: number): string {
+    const { sideColours, diplomacy } = this.battle;
+    if (sideColours.get(owner) !== SCRIPT_RED || diplomacy.isEnemy(0, owner)) return dotColor(owner);
+    return diplomacy.isFriend(0, owner) ? FRIEND : BYSTANDER;
   }
 
-  private navigateTo(e: MouseEvent): void {
-    const rect = this.canvas.getBoundingClientRect();
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top;
-    const { worldX, worldZ } = this.minimapToWorld(mx, my);
-
-    // Try to pick entities on single click (not drag)
-    if (e.type === 'mousedown' && this.onSelectEntities) {
-      const nearby = this.findEntitiesNear(worldX, worldZ);
-      if (nearby.length > 0) {
-        this.onSelectEntities(nearby);
-        this.sceneManager.panTo(worldX, worldZ);
-        this.clickPing = { x: mx, y: my, age: 0 };
-        return;
-      }
+  /** Where a mission sends the player: a yellow point with a ring that grows, as long as the beacon burns. */
+  private drawBeacon(x: number, y: number, dot: number): void {
+    const { ctx } = this, t = (performance.now() % 1400) / 1400;
+    ctx.fillStyle = ctx.strokeStyle = '#ffd040';
+    ctx.lineWidth = 2 * dot;
+    ctx.beginPath();
+    ctx.arc(x, y, 2.6 * dot, 0, Math.PI * 2);
+    ctx.fill();
+    for (const [radius, strength] of [[6, 1], [6 + t * 9, 1 - t]]) {
+      ctx.globalAlpha = strength;
+      ctx.beginPath();
+      ctx.arc(x, y, radius * dot, 0, Math.PI * 2);
+      ctx.stroke();
     }
-
-    // Use smooth pan for single clicks, instant for drag
-    if (this.isDragging && e.type === 'mousemove') {
-      this.sceneManager.cameraTarget.x = worldX;
-      this.sceneManager.cameraTarget.z = worldZ;
-      this.sceneManager.updateCameraPosition();
-    } else {
-      this.sceneManager.panTo(worldX, worldZ);
-    }
-
-    // Show click ping
-    this.clickPing = { x: mx, y: my, age: 0 };
+    ctx.globalAlpha = 1;
   }
 
-  private onContextMenu = (e: MouseEvent): void => {
-    e.preventDefault();
-    if (!this.onRightClick) return;
-    const rect = this.canvas.getBoundingClientRect();
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top;
-    const mapW = this.terrain.getMapWidth();
-    const mapH = this.terrain.getMapHeight();
-    const worldW = mapW * TILE_SIZE;
-    const worldH = mapH * TILE_SIZE;
-    this.onRightClick((mx / 200) * worldW, (my / 200) * worldH);
-  };
+  /** The four corners of the screen, projected on the ground. */
+  private drawView(at: (x: number, z: number) => [number, number], dot: number): void {
+    const { innerWidth: w, innerHeight: h } = window;
+    const corners = [[0, 0], [w, 0], [w, h], [0, h]].map(([x, y]) => this.sceneManager.screenToWorld(x, y) ?? (y === 0 ? this.sceneManager.screenToWorld(x, h * 0.2) : null));
+    if (corners.some((c) => c === null)) return;
+    const { ctx } = this;
+    ctx.strokeStyle = '#fff6df';
+    ctx.lineWidth = 1.4 * dot;
+    ctx.beginPath();
+    for (const corner of corners) ctx.lineTo(...at(corner!.x, corner!.z));
+    ctx.closePath();
+    ctx.stroke();
+  }
 
-  dispose(): void {
-    this.canvas.removeEventListener('mousedown', this.onClick);
-    this.canvas.removeEventListener('mousemove', this.onDrag);
-    window.removeEventListener('mouseup', this.onMouseUp);
-    this.canvas.removeEventListener('dblclick', this.onDoubleClick);
-    this.canvas.removeEventListener('contextmenu', this.onContextMenu);
+  private drawOffline(size: number): void {
+    const { ctx } = this;
+    const middle = size / 2;
+    ctx.strokeStyle = '#f7eedb26';
+    ctx.lineWidth = size / 176;
+    for (const r of [0.17, 0.32]) {
+      ctx.beginPath();
+      ctx.arc(middle, middle, size * r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#c3b69e';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `600 ${Math.round(size * 0.085)}px ${getComputedStyle(document.body).fontFamily}`;
+    ctx.fillText('Radar needs', middle, middle - size * 0.05);
+    ctx.fillText('an Outpost', middle, middle + size * 0.05);
   }
 }

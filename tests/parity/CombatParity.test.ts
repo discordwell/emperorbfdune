@@ -58,119 +58,12 @@ describeWithRules('CombatParity — damage pipeline formulas', () => {
   });
 
   // --- CB3: Veterancy damage bonus ---
-  describe('CB3: Vet damage bonus formula', () => {
-    it('formula: baseDmg * (1 + extraDamage/100) when extraDamage > 0', () => {
-      const baseDmg = 100;
-      const extraDamage = 30; // 30% bonus
-      const expected = Math.round(baseDmg * (1.0 + extraDamage / 100));
-      expect(expected).toBe(130);
-    });
-
-    it('fallback: VET_DAMAGE_FALLBACK array for rank-based bonus', () => {
-      expect(GameConstants.VET_DAMAGE_FALLBACK).toEqual([1.0, 1.15, 1.30, 1.50]);
-      // rank 0 = no bonus, rank 1 = 15%, rank 2 = 30%, rank 3 = 50%
-      const baseDmg = 100;
-      for (let rank = 0; rank < 4; rank++) {
-        const bonus = GameConstants.VET_DAMAGE_FALLBACK[rank];
-        const result = Math.round(baseDmg * bonus);
-        expect(result).toBe(Math.round(baseDmg * [1.0, 1.15, 1.30, 1.50][rank]));
-      }
-    });
-
-    it('per-unit extraDamage from rules.txt veterancy levels', () => {
-      // Check units that have veterancy levels with extraDamage
-      let foundVetUnit = false;
-      for (const [name, def] of rules.units) {
-        for (const vet of def.veterancy) {
-          if (vet.extraDamage > 0) {
-            foundVetUnit = true;
-            // Verify the formula would apply correctly
-            const baseDmg = 100;
-            const result = Math.round(baseDmg * (1.0 + vet.extraDamage / 100));
-            expect(result, `${name} vet extraDamage=${vet.extraDamage}`).toBeGreaterThan(baseDmg);
-          }
-        }
-      }
-      expect(foundVetUnit, 'at least one unit should have vet extraDamage').toBe(true);
-    });
-  });
 
   // --- CB4: Veterancy defense bonus ---
-  describe('CB4: Vet defense bonus formula', () => {
-    it('formula: max(0.1, 1.0 - extraArmour/100) when extraArmour > 0', () => {
-      // 30% extra armour = 0.7 multiplier
-      expect(Math.max(0.1, 1.0 - 30 / 100)).toBeCloseTo(0.7, 6);
-      // 95% extra armour = 0.1 (clamped)
-      expect(Math.max(0.1, 1.0 - 95 / 100)).toBeCloseTo(0.1, 6);
-      // 100% extra armour = 0.1 (clamped, not 0.0)
-      expect(Math.max(0.1, 1.0 - 100 / 100)).toBeCloseTo(0.1, 6);
-    });
-
-    it('fallback: VET_DEFENSE_FALLBACK array for rank-based reduction', () => {
-      expect(GameConstants.VET_DEFENSE_FALLBACK).toEqual([1.0, 0.9, 0.8, 0.7]);
-    });
-
-    it('per-unit extraArmour from rules.txt veterancy levels', () => {
-      let foundVetUnit = false;
-      for (const [name, def] of rules.units) {
-        for (const vet of def.veterancy) {
-          if (vet.extraArmour > 0) {
-            foundVetUnit = true;
-            const defBonus = Math.max(0.1, 1.0 - vet.extraArmour / 100);
-            expect(defBonus, `${name} vet extraArmour=${vet.extraArmour}`).toBeGreaterThanOrEqual(0.1);
-            expect(defBonus).toBeLessThanOrEqual(1.0);
-          }
-        }
-      }
-      expect(foundVetUnit, 'at least one unit should have vet extraArmour').toBe(true);
-    });
-  });
 
   // --- CB5: Damage degradation (HP-based) ---
-  describe('CB5: Damage degradation', () => {
-    it('formula: dmg * (DEGRADATION_MIN + hpRatio * (1 - DEGRADATION_MIN))', () => {
-      const MIN = GameConstants.DAMAGE_DEGRADATION_MIN;
-      expect(MIN).toBe(0.5);
-
-      // Full health: hpRatio=1.0 → degradation = 0.5 + 1.0*0.5 = 1.0
-      expect(MIN + 1.0 * (1 - MIN)).toBeCloseTo(1.0, 6);
-
-      // Half health: hpRatio=0.5 → degradation = 0.5 + 0.5*0.5 = 0.75
-      expect(MIN + 0.5 * (1 - MIN)).toBeCloseTo(0.75, 6);
-
-      // Zero health: hpRatio=0 → degradation = 0.5 (minimum)
-      expect(MIN + 0.0 * (1 - MIN)).toBeCloseTo(0.5, 6);
-    });
-
-    it('Harkonnen faction units exist (exempt from degradation per CombatSystem:852)', () => {
-      // Harkonnen maintain full damage regardless of HP — verified in CombatSystem.ts:852
-      const hkUnits = [...rules.units.values()].filter(u => u.house === 'Harkonnen');
-      expect(hkUnits.length, 'HK units should exist for exemption to apply').toBeGreaterThan(0);
-    });
-
-    it('DAMAGE_DEGRADATION_MIN is 0.5 (50% floor)', () => {
-      expect(GameConstants.DAMAGE_DEGRADATION_MIN).toBe(0.5);
-    });
-  });
 
   // --- CB6: Sandstorm penalty ---
-  describe('CB6: Sandstorm damage penalty', () => {
-    it('SANDSTORM_DAMAGE_MULT is 0.7 (30% reduction)', () => {
-      expect(GameConstants.SANDSTORM_DAMAGE_MULT).toBe(0.7);
-    });
-
-    it('formula: dmg * 0.7 for ground non-building units', () => {
-      const baseDmg = 100;
-      const result = Math.round(baseDmg * GameConstants.SANDSTORM_DAMAGE_MULT);
-      expect(result).toBe(70);
-    });
-
-    it('flying units are NOT affected (canFly exemption)', () => {
-      // All flying units have canFly=true — verify some exist
-      const flyers = [...rules.units.values()].filter(u => u.canFly);
-      expect(flyers.length).toBeGreaterThan(0);
-    });
-  });
 
   // --- CB7: Infantry rock bonus ---
   describe('CB7: Infantry rock damage bonus', () => {
@@ -350,28 +243,9 @@ describeWithRules('CombatParity — damage pipeline formulas', () => {
 
   // --- CB-VR: ViewRange extended terrain parsing ---
   describe('CB-VR: ViewRange extended terrain values', () => {
-    it('units with 3-value ViewRange have terrain and extended range', () => {
-      let found = 0;
-      for (const [name, def] of rules.units) {
-        if (def.viewRangeExtended > 0 && def.viewRangeExtendedTerrain) {
-          found++;
-          expect(def.viewRangeExtendedTerrain, `${name} extended terrain`).toBe('InfRock');
-          expect(def.viewRangeExtended, `${name} extended range`).toBeGreaterThan(def.viewRange);
-        }
-      }
-      expect(found, 'should have units with terrain-based extended view range').toBeGreaterThan(10);
-    });
-
-    it('units with 2-value ViewRange have extended range without terrain', () => {
-      // Format: "ViewRange = 4, 8" — extended range without terrain type (mostly aircraft)
-      let found = 0;
-      for (const [, def] of rules.units) {
-        if (def.viewRangeExtended > 0 && !def.viewRangeExtendedTerrain) {
-          found++;
-          expect(def.viewRangeExtended).toBeGreaterThan(def.viewRange);
-        }
-      }
-      expect(found, 'should have units with 2-value extended view range').toBeGreaterThan(5);
+    it('"4, 8, InfRock" sees 8 tiles, and men on infantry rock from 4', () => {
+      expect(rules.units.get('HKAssault')).toMatchObject({ viewRange: 8, viewRangeIntoRock: 4 });
+      expect(rules.units.get('ATInfantry')).toMatchObject({ viewRange: 7, viewRangeIntoRock: 7 });
     });
   });
 

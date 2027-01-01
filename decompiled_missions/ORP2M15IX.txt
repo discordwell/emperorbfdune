@@ -1,89 +1,86 @@
-// File: ORP2M15IX.tok
-// Size: 1405 bytes, segments: 179, vars: 60
-
-int (v0)
-int (v1)
-int (v2)
-pos (v3)
-int (v4)
-int (v5)
-int (v6)
-obj (v7)
-int (v8)
-if (ModelTick () == 0)
-  NewObject (GetPlayerSide (), "ORMortar", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "OREngineer", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "OREngineer", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "OREngineer", GetEntrancePoint (GetPlayerSide ()))
-  Message (55)
-  int_1 = CreateSide ()
-  pos_3 = GetSidePosition (GetEnemySide ())
-  obj_7 = NewObject (int_1, "ATConYard", pos_3)
-  NewObject (int_1, "IMGeneral", pos_3)
-  NewObject (int_1, "IMGeneral", pos_3)
-  NewObject (int_1, "ORSaboteur", pos_3)
-  NewObject (int_1, "ORSaboteur", pos_3)
-  NewObject (int_1, "ORSaboteur", pos_3)
-  NewObject (int_1, "ORSaboteur", pos_3)
-  NewObject (int_1, "ORSaboteur", pos_3)
-  SideAIControl (int_1)
-  SideFriendTo (int_1, GetEnemySide ())
-  SideFriendTo (GetEnemySide (), int_1)
-  SideEnemyTo (GetPlayerSide (), int_1)
-  SideEnemyTo (int_1, GetPlayerSide ())
-endif;
-if ((SideVisibleToSide (int_1, GetPlayerSide ()) == TRUE) && (int_2 == FALSE))
-  int_4 = PIPRelease () + 2500
-  int_2 = TRUE
-  int_5 = PIPRelease ()
-  RemoveShroud (pos_3, 30)
-endif;
-if ((ModelTick () == int_5 + 25) && (int_2 == TRUE))
-  PIPCameraPanToPoint (GetObjectPosition (obj_7), 80)
-  Message (56)
-endif;
-if ((ModelTick () == int_5 + 105) && (int_2 == TRUE))
-  PIPCameraStartRotate (2, 1)
-endif;
-if ((ModelTick () == int_5 + 185) && (int_2 == TRUE))
-  PIPCameraStopRotate ()
-endif;
-if ((ModelTick () == int_5 + 200) && (int_2 == TRUE))
-  PIPRelease ()
-endif;
-if ((EventSideAttacksSide (int_1, GetPlayerSide ()) == TRUE) && (int_8 == FALSE))
-  Message (86)
-  int_8 = TRUE
-endif;
-if ((ModelTick () == int_4) && (int_2 == TRUE))
-  int_6 = TRUE
-  NewObject (GetPlayerSide (), "ORMortar", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "ORMortar", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "OREngineer", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "OREngineer", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "OREngineer", GetEntrancePoint (GetPlayerSide ()))
-  RadarAlert (GetEntrancePoint (GetPlayerSide ()))
-endif;
-if ((ModelTick () == int_4 + 25) && (int_6 == TRUE))
-  PIPCameraPanToPoint (GetEntranceNearToPos (GetSidePosition (GetPlayerSide ())), 80)
-  if (SideUnitCount (int_1) > 0)
-    Message (57)
-  endif;
-  if (SideUnitCount (int_1) == 0)
-    Message (95)
-  endif;
-endif;
-if ((ModelTick () == int_4 + 105) && (int_6 == TRUE))
-  PIPCameraStartRotate (2, 1)
-endif;
-if ((ModelTick () == int_4 + 185) && (int_6 == TRUE))
-  PIPCameraStopRotate ()
-endif;
-if ((ModelTick () == int_4 + 200) && (int_6 == TRUE))
-  PIPRelease ()
-endif;
-if ((SideUnitCount (int_1) == 0) && (int_0 == FALSE))
-  int_0 = TRUE
-  Message (58)
-  MissionOutcome (TRUE)
-endif;
+int(v0)
+int(v1)
+int(v2)
+pos(v3)
+int(v4)
+int(v5)
+int(v6)
+obj(v7)
+int(v8)
+if(ModelTick() == 0)
+  NewObject(GetPlayerSide(), "IXProjector", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "IXInfiltrator", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "IXInfiltrator", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "IXInfiltrator", GetEntrancePoint(GetPlayerSide()))
+  Message(ORP2M15Ixa)
+  v1 = CreateSide()
+  v3 = GetSidePosition(GetEnemySide())
+  v7 = NewObject(v1, "TLScientist", v3)
+  NewObject(v1, "TLLeech", v3)
+  NewObject(v1, "TLLeech", v3)
+  NewObject(v1, "TLContaminator", v3)
+  NewObject(v1, "TLContaminator", v3)
+  NewObject(v1, "TLContaminator", v3)
+  NewObject(v1, "TLContaminator", v3)
+  NewObject(v1, "TLContaminator", v3)
+  SideAIControl(v1)
+  SideFriendTo(v1, GetEnemySide())
+  SideFriendTo(GetEnemySide(), v1)
+  SideEnemyTo(GetPlayerSide(), v1)
+  SideEnemyTo(v1, GetPlayerSide())
+endif
+if((SideVisibleToSide(v1, GetPlayerSide()) == TRUE) && (v2 == FALSE))
+  v4 = ModelTick() + 2500
+  v2 = TRUE
+  v5 = ModelTick()
+  RemoveShroud(v3,30)
+endif
+if((ModelTick() == v5 + 25) && (v2 == TRUE))
+  PIPCameraPanToPoint(GetObjectPosition(v7),80)
+  Message(ORP2M15Ixb)
+endif
+if((ModelTick() == v5 + 105) && (v2 == TRUE))
+  PIPCameraStartRotate(2,1)
+endif
+if((ModelTick() == v5 + 185) && (v2 == TRUE))
+  PIPCameraStopRotate()
+endif
+if((ModelTick() == v5 + 200) && (v2 == TRUE))
+  PIPRelease()
+endif
+if((EventSideAttacksSide(v1, GetPlayerSide()) == TRUE) && (v8 == FALSE))
+  Message(ORallygain3)
+  v8 = TRUE
+endif
+if((ModelTick() == v4) && (v2 == TRUE))
+  v6 = TRUE
+  NewObject(GetPlayerSide(), "IXProjector", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "IXProjector", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "IXInfiltrator", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "IXInfiltrator", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "IXInfiltrator", GetEntrancePoint(GetPlayerSide()))
+  RadarAlert(GetEntrancePoint(GetPlayerSide()))
+endif
+if((ModelTick() == v4 + 25) && (v6 == TRUE))
+  PIPCameraPanToPoint(GetEntranceNearToPos(GetSidePosition(GetPlayerSide())),80)
+  if(SideUnitCount(v1) > 0)
+    Message(ORP2M15Ixc)
+  endif
+  if(SideUnitCount(v1) == 0)
+    Message(ORGenresources)
+  endif
+endif
+if((ModelTick() == v4 + 105) && (v6 == TRUE))
+  PIPCameraStartRotate(2,1)
+endif
+if((ModelTick() == v4 + 185) && (v6 == TRUE))
+  PIPCameraStopRotate()
+endif
+if((ModelTick() == v4 + 200) && (v6 == TRUE))
+  PIPRelease()
+endif
+if((SideUnitCount(v1) == 0) && (v0 == FALSE))
+  v0 = TRUE
+  Message(ORP2M15Ixd)
+  MissionOutcome(TRUE)
+endif

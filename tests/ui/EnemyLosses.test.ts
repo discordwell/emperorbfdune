@@ -1,0 +1,83 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { addComponent, addEntity, createWorld } from 'bitecs';
+import { BuildingType, Health, Owner, Position, UnitType } from '../../src/core/ECS';
+import { EventBus } from '../../src/core/EventBus';
+import { VictorySystem } from '../../src/simulation/Victory';
+import { setupEnemyLosses } from '../../src/ui/EnemyLosses';
+import { getRealRules } from '../parity/rulesOracle';
+
+const BUILDINGS = ['HKConYard', 'HKBarracks', 'HKSmWindtrap'], UNITS = ['HKBuzzsaw', 'Harvester'];
+
+/** Two Harkonnen players, of whom the second loses everything; a skirmish, or a battle of the campaign with a script of its own or without */
+function battle(mission: { battle: { special: boolean } } | null = null) {
+  EventBus.clear();
+  const world = createWorld(), said: string[] = [], typeRegistry = { buildingTypeNames: BUILDINGS, unitTypeNames: UNITS };
+  const minimapRenderer = { alwaysShown: new Set<number>() };
+  const begin = () => setupEnemyLosses({
+    house: { gameMode: 'skirmish' }, mission, gameRules: getRealRules(), opponents: [{ prefix: 'HK' }, { prefix: 'HK' }], totalPlayers: 3, game: { getWorld: () => world },
+    typeRegistry, gameStats: { buildingsLost: [0, 0, 1] }, victorySystem: new VictorySystem(getRealRules(), typeRegistry as never), minimapRenderer,
+    diplomacy: { isEnemy: () => true }, selectionPanel: { addMessage: (text: string) => said.push(text) }, fogOfWar: { isTileVisible: () => true },
+  } as never);
+  begin();
+  let tick = 0;
+  const look = () => {
+    EventBus.emit('game:tick', { tick: tick += 25, steps: 25 });
+    return said.splice(0);
+  };
+  const put = (name: string, owner: number) => {
+    const eid = addEntity(world), building = BUILDINGS.indexOf(name), type = building >= 0 ? BuildingType : UnitType;
+    for (const component of [Position, Health, Owner, type]) addComponent(world, component, eid);
+    type.id[eid] = building >= 0 ? building : UNITS.indexOf(name);
+    Owner.playerId[eid] = owner;
+    Health.current[eid] = 100;
+    return eid;
+  };
+  const fall = (eid: number) => {
+    Health.current[eid] = 0;
+    EventBus.emit('unit:died', { entityId: eid, killerEntity: -1 });
+    return look();
+  };
+  /** The same battle, saved and loaded */
+  const load = () => { EventBus.clear(); begin(); };
+  return { put, fall, look, load, shown: () => [...minimapRenderer.alwaysShown] };
+}
+
+describe('the end of an enemy', () => {
+  let b: ReturnType<typeof battle>;
+  beforeEach(() => { b = battle(); });
+
+  it('is not told while he still has units, and these are shown on the map then', () => {
+    b.put('HKConYard', 1);
+    const yard = b.put('HKConYard', 2), tank = b.put('HKBuzzsaw', 2);
+    b.put('HKSmWindtrap', 2);
+    b.put('Harvester', 2);
+    b.look();
+    const said = b.fall(yard);
+    expect(said).toContain('Harkonnen 2: 1 unit left to destroy');
+    expect(said.join()).not.toContain('beaten');
+    expect(b.shown()).toEqual([tank]);
+    expect(b.fall(tank)).toEqual(['Harkonnen 2 is beaten']);
+    b.load();
+    expect(b.look()).toEqual([]);
+  });
+
+  it('names how many buildings are left, and whose', () => {
+    b.put('HKConYard', 2);
+    const said = b.fall(b.put('HKBarracks', 2));
+    expect(said[0]).toMatch(/^Harkonnen 2: .*1 building left$/);
+  });
+
+  // In the lesson one read "it was their last building" while a windtrap stood, and that had to fall too
+  it('does not speak of the last building while a windtrap stands', () => {
+    for (const mission of [null, { battle: { special: false } }, { battle: { special: true } }]) {
+      const b = battle(mission);
+      const trap = b.put('HKSmWindtrap', 2);
+      const said = b.fall(b.put('HKBarracks', 2)).join();
+      expect(said).not.toContain('last building');
+      if (!mission?.battle.special) continue;
+      expect(said).toContain('1 building left');
+      expect(b.shown()).toEqual([trap]);
+      expect(b.fall(trap).join()).toContain('the last building');
+    }
+  });
+});

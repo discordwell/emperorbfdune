@@ -1,149 +1,50 @@
-import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { Ground } from './Ground';
 import { TILE_SIZE } from '../utils/MathUtils';
 import type { SceneManager } from './SceneManager';
-import type { MapData, MapPoint } from '../config/MapLoader';
+import type { MapData } from '../config/MapLoader';
 
 // Terrain types matching EBFD
 export enum TerrainType {
   Sand = 0,
-  Rock = 1,
+  Rock = 1, // The only ground buildings stand on
   SpiceLow = 2,
   SpiceHigh = 3,
-  Dunes = 4,
+  Dunes = 4, // Dust bowl: only hovering vehicles cross it
   Cliff = 5,
   ConcreteSlab = 6,
-  InfantryRock = 7, // Elevated rock where infantry gets bonuses
+  InfantryRock = 7, // Infantry only, with bonuses
+  NBRock = 8, // Rock to drive on, not to build on
+  Ramp = 9,
 }
 
 // Maximum terrain height from heightmap values (world units)
 const MAX_ELEVATION = 3.0;
 
-/**
- * CPF passability nibble (0-15) → visual TerrainType mapping.
- * Corrected via cross-tabulation of CPF values vs texture indices:
- *   CPF 2, 3, 4, 6, 8, 10 all share the same dominant texture (tex 57 = sand).
- *   Only CPF 5 and 7 correspond to rocky/elevated terrain.
- * Visual terrain is decoupled from passability — raw CPF drives movement checks.
- */
-const CPF_TO_TERRAIN: TerrainType[] = [
-  TerrainType.Cliff,       // 0  - impassable boundary
-  TerrainType.Cliff,       // 1  - cliff edge
-  TerrainType.Sand,        // 2  - open terrain (shares sand texture with CPF 10)
-  TerrainType.Sand,        // 3  - open terrain variant
-  TerrainType.Dunes,       // 4  - light dunes
-  TerrainType.Rock,        // 5  - rocky elevated (less common)
-  TerrainType.Sand,        // 6  - open terrain (most common CPF value)
-  TerrainType.InfantryRock,// 7  - infantry-only elevated rock
-  TerrainType.Dunes,       // 8  - dunes
-  TerrainType.Dunes,       // 9  - dunes variant
-  TerrainType.Sand,        // 10 - main open sand
-  TerrainType.Sand,        // 11 - sand variant
-  TerrainType.SpiceLow,    // 12 - spice field (low)
-  TerrainType.SpiceLow,    // 13 - spice variant
-  TerrainType.SpiceHigh,   // 14 - rich spice
-  TerrainType.SpiceHigh,   // 15 - rich spice variant
+/** Tile types of the map files (rules.txt [TerrainTypes]): Sand, Rock, Cliff, NBRock, InfRock, DustBowl, MapEdge, Ramp */
+export const MAP_TERRAIN: readonly TerrainType[] = [
+  TerrainType.Sand, TerrainType.Rock, TerrainType.Cliff, TerrainType.NBRock,
+  TerrainType.InfantryRock, TerrainType.Dunes, TerrainType.Cliff, TerrainType.Ramp,
 ];
-
-// Terrain splatmap shader
-const terrainVertexShader = /* glsl */ `
-  varying vec2 vWorldUv;
-  varying vec3 vNormal;
-
-  void main() {
-    // World-space UV for texture tiling (position is in world coords)
-    vec4 worldPos = modelMatrix * vec4(position, 1.0);
-    vWorldUv = worldPos.xz;
-    vNormal = normalize(normalMatrix * normal);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const terrainFragmentShader = /* glsl */ `
-  uniform sampler2D splatmap;
-  uniform sampler2D sandTex;
-  uniform sampler2D rockTex;
-  uniform sampler2D spiceTex;
-  uniform vec2 mapWorldSize;
-  uniform vec2 mapOffset;
-  uniform float texScale;
-
-  varying vec2 vWorldUv;
-  varying vec3 vNormal;
-
-  void main() {
-    // Splatmap UV: map world position to 0-1 range
-    vec2 splatUv = (vWorldUv - mapOffset) / mapWorldSize;
-    splatUv = clamp(splatUv, 0.0, 1.0);
-    vec4 splat = texture2D(splatmap, splatUv);
-
-    // Tiled texture UVs
-    vec2 tiledUv = vWorldUv * texScale;
-    vec3 sandColor = texture2D(sandTex, tiledUv).rgb;
-    vec3 rockColor = texture2D(rockTex, tiledUv).rgb;
-    vec3 spiceColor = texture2D(spiceTex, tiledUv).rgb;
-
-    // Blend based on splatmap weights (R=sand, G=rock, B=spice)
-    float total = splat.r + splat.g + splat.b;
-    vec3 color;
-    if (total < 0.01) {
-      color = sandColor;
-    } else {
-      color = (sandColor * splat.r + rockColor * splat.g + spiceColor * splat.b) / total;
-    }
-
-    // Simple directional lighting
-    vec3 lightDir = normalize(vec3(0.5, 1.0, 0.3));
-    float diff = max(dot(vNormal, lightDir), 0.0);
-    float ambient = 0.4;
-    float light = ambient + diff * 0.6;
-
-    gl_FragColor = vec4(color * light, 1.0);
-  }
-`;
-
-// Spice overlay shaders (renders on top of XBF terrain mesh)
-const spiceOverlayVertexShader = /* glsl */ `
-  varying vec2 vSplatUv;
-  void main() {
-    vSplatUv = uv;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const spiceOverlayFragmentShader = /* glsl */ `
-  uniform sampler2D splatmap;
-  uniform sampler2D spiceTex;
-  uniform vec2 mapWorldSize;
-  varying vec2 vSplatUv;
-
-  void main() {
-    vec4 splat = texture2D(splatmap, vSplatUv);
-    float spiceWeight = splat.b;
-    if (spiceWeight < 0.01) discard;
-
-    // Tile the spice texture across the terrain
-    vec2 tiledUv = vSplatUv * mapWorldSize * 0.075;
-    vec3 spiceColor = texture2D(spiceTex, tiledUv).rgb;
-
-    gl_FragColor = vec4(spiceColor, spiceWeight * 0.85);
-  }
-`;
+/** Set in the map files where spice lies */
+export const MAP_SPICE_BIT = 128;
+/**
+ * How much lies on each of these tiles (1 = SpiceValue = 200 credits). The map files say only where. A base has 40-150 such
+ * tiles about 30 tiles from its start point: at 240 credits each they feed three harvesters for 10 to 15 minutes.
+ */
+const MAP_SPICE_DENSITY = 1.2;
 
 export class TerrainRenderer {
-  private sceneManager: SceneManager;
+  /** All else is the map, which every battle loads anew. */
+  static readonly state = ['terrainData', 'spiceAmount'];
+
   private terrainData: Uint8Array; // TerrainType per tile (visual only)
   private baseTerrain: Uint8Array; // Original terrain before spice overlay
   private spiceAmount: Float32Array; // Spice density 0-1 per tile
-  private rawPassability: Uint8Array | null = null; // Raw CPF values for movement checks
-  private mesh: THREE.Mesh | null = null;
-  private splatmapTexture: THREE.DataTexture | null = null;
-  private splatmapData: Uint8Array | null = null;
-  private texturesLoaded = false;
   private spiceVisualsDirty = false;
-  private sandTex: THREE.Texture | null = null;
-  private rockTex: THREE.Texture | null = null;
-  private spiceTex: THREE.Texture | null = null;
+  /** Told of every change of a tile's spice, with what it gained */
+  onSpiceChange: ((tx: number, tz: number, gain: number) => void) | null = null;
+  private readonly ground: Ground;
+  private hasOriginalMesh = false;
 
   // Variable map dimensions
   private mapWidth = 128;
@@ -152,18 +53,13 @@ export class TerrainRenderer {
   // Heightmap data from real maps (null for proc-gen)
   private heightData: Uint8Array | null = null;
 
-  // XBF terrain mesh (original game terrain)
-  private xbfMesh: THREE.Group | null = null;
-  private xbfLoaded = false;
   private float32Heights: Float32Array | null = null;
   private heightGridW = 0;
   private heightGridH = 0;
-  private spiceOverlayMesh: THREE.Mesh | null = null;
-  private spiceOverlayMaterial: THREE.ShaderMaterial | null = null;
-  private spiceMounds: THREE.Group[] = [];
 
   constructor(sceneManager: SceneManager) {
-    this.sceneManager = sceneManager;
+    this.ground = new Ground(sceneManager.scene);
+    sceneManager.onFrame(() => this.ground.setTime(performance.now() / 1000));
     this.terrainData = new Uint8Array(this.mapWidth * this.mapHeight);
     this.baseTerrain = new Uint8Array(this.mapWidth * this.mapHeight);
     this.spiceAmount = new Float32Array(this.mapWidth * this.mapHeight);
@@ -171,11 +67,6 @@ export class TerrainRenderer {
 
   getMapWidth(): number { return this.mapWidth; }
   getMapHeight(): number { return this.mapHeight; }
-
-  /** Get a copy of the raw terrain data for worker pathfinding */
-  getTerrainDataCopy(): Uint8Array {
-    return new Uint8Array(this.terrainData);
-  }
 
   getTerrainType(tx: number, tz: number): TerrainType {
     if (tx < 0 || tx >= this.mapWidth || tz < 0 || tz >= this.mapHeight) return TerrainType.Cliff;
@@ -249,9 +140,10 @@ export class TerrainRenderer {
 
   setSpice(tx: number, tz: number, amount: number): void {
     if (tx < 0 || tx >= this.mapWidth || tz < 0 || tz >= this.mapHeight) return;
-    const idx = tz * this.mapWidth + tx;
+    const idx = tz * this.mapWidth + tx, before = this.spiceAmount[idx];
     this.spiceAmount[idx] = Math.max(0, amount);
-    const oldType = this.terrainData[idx];
+    if (this.spiceAmount[idx] === before) return;
+    this.onSpiceChange?.(tx, tz, this.spiceAmount[idx] - before);
     if (amount > 0.6) {
       this.terrainData[idx] = TerrainType.SpiceHigh;
     } else if (amount > 0) {
@@ -260,9 +152,7 @@ export class TerrainRenderer {
       // Spice depleted - revert to original terrain
       this.terrainData[idx] = this.baseTerrain[idx] || TerrainType.Sand;
     }
-    if (this.terrainData[idx] !== oldType) {
-      this.spiceVisualsDirty = true;
-    }
+    this.spiceVisualsDirty = true;
   }
 
   /** Check and flush pending spice visual updates (call from game loop) */
@@ -273,23 +163,21 @@ export class TerrainRenderer {
     }
   }
 
-  isPassable(tx: number, tz: number): boolean {
-    if (tx < 0 || tx >= this.mapWidth || tz < 0 || tz >= this.mapHeight) return false;
-    if (this.rawPassability) {
-      const cpf = this.rawPassability[tz * this.mapWidth + tx];
-      return cpf > 1; // CPF 0-1 = impassable cliff
-    }
+  /** Sand, dust or spice: where worms move, storms blow and spice grows */
+  isSand(tx: number, tz: number): boolean {
     const type = this.getTerrainType(tx, tz);
-    return type !== TerrainType.Cliff;
+    return type === TerrainType.Sand || type === TerrainType.Dunes
+      || type === TerrainType.SpiceLow || type === TerrainType.SpiceHigh;
   }
 
-  isPassableVehicle(tx: number, tz: number): boolean {
-    if (tx < 0 || tx >= this.mapWidth || tz < 0 || tz >= this.mapHeight) return false;
-    if (this.rawPassability) {
-      const cpf = this.rawPassability[tz * this.mapWidth + tx];
-      return cpf > 1 && cpf !== 7; // CPF 0-1 = cliff, CPF 7 = infantry only
-    }
+  isPassable(tx: number, tz: number): boolean {
     const type = this.getTerrainType(tx, tz);
+    return type !== TerrainType.Cliff && type !== TerrainType.Dunes;
+  }
+
+  isPassableVehicle(tx: number, tz: number, hovers = false): boolean {
+    const type = this.getTerrainType(tx, tz);
+    if (type === TerrainType.Dunes) return hovers;
     return type !== TerrainType.Cliff && type !== TerrainType.InfantryRock;
   }
 
@@ -307,411 +195,60 @@ export class TerrainRenderer {
     // Copy height data
     this.heightData.set(data.heightMap);
 
-    // Store raw CPF values for movement checks (decoupled from visual terrain)
-    this.rawPassability = new Uint8Array(tileCount);
-    this.rawPassability.set(data.passability);
-
-    // Convert CPF passability values to visual TerrainType enum
     for (let i = 0; i < tileCount; i++) {
-      const cpfValue = data.passability[i];
-      this.terrainData[i] = CPF_TO_TERRAIN[cpfValue] ?? TerrainType.Sand;
-
-      // Initialize spice amounts from terrain type
-      if (this.terrainData[i] === TerrainType.SpiceLow) {
-        this.baseTerrain[i] = TerrainType.Sand;
-        this.spiceAmount[i] = 0.4;
-      } else if (this.terrainData[i] === TerrainType.SpiceHigh) {
-        this.baseTerrain[i] = TerrainType.Sand;
-        this.spiceAmount[i] = 0.8;
+      const tile = data.terrain[i];
+      this.baseTerrain[i] = MAP_TERRAIN[tile & ~MAP_SPICE_BIT] ?? TerrainType.Sand;
+      if (tile & MAP_SPICE_BIT) {
+        this.terrainData[i] = TerrainType.SpiceHigh;
+        this.spiceAmount[i] = MAP_SPICE_DENSITY;
       } else {
-        this.baseTerrain[i] = this.terrainData[i];
+        this.terrainData[i] = this.baseTerrain[i];
       }
     }
 
-    await this.loadTextures();
-    this.generateSplatmap();
-    this.buildMesh();
+    this.hasOriginalMesh = false;
+    this.float32Heights = null;
 
     console.log(`Terrain loaded from map data: ${this.mapWidth}×${this.mapHeight}`);
   }
 
-  private async loadTextures(): Promise<void> {
-    if (this.texturesLoaded) return; // Already loaded
-    const loader = new THREE.TextureLoader();
-    const load = (path: string): Promise<THREE.Texture> =>
-      new Promise((resolve, reject) => {
-        loader.load(path, resolve, undefined, reject);
-      });
-
-    try {
-      const [sand, rock, spice] = await Promise.all([
-        load('/assets/textures/ground.png'),
-        load('/assets/textures/rockpatch5.png'),
-        load('/assets/textures/@!Spice.png'),
-      ]);
-
-      for (const tex of [sand, rock, spice]) {
-        tex.wrapS = THREE.RepeatWrapping;
-        tex.wrapT = THREE.RepeatWrapping;
-        tex.magFilter = THREE.LinearFilter;
-        tex.minFilter = THREE.LinearMipmapLinearFilter;
-      }
-
-      this.sandTex = sand;
-      this.rockTex = rock;
-      this.spiceTex = spice;
-      this.texturesLoaded = true;
-      console.log('Terrain textures loaded');
-    } catch (e) {
-      console.warn('Failed to load terrain textures, using vertex colors fallback', e);
-    }
-  }
-
-  private generateSplatmap(): void {
-    const splatW = this.mapWidth;
-    const splatH = this.mapHeight;
-    const expectedSize = splatW * splatH * 4;
-
-    // Reuse existing buffer if same size, only allocate on first call or size change
-    if (!this.splatmapData || this.splatmapData.length !== expectedSize) {
-      this.splatmapData = new Uint8Array(expectedSize);
-      // Need a new texture if size changed
-      if (this.splatmapTexture) {
-        this.splatmapTexture.dispose();
-        this.splatmapTexture = null;
-      }
-    }
-
-    const data = this.splatmapData;
-
-    for (let tz = 0; tz < splatH; tz++) {
-      for (let tx = 0; tx < splatW; tx++) {
-        const idx = (tz * splatW + tx) * 4;
-        const terrain = this.terrainData[tz * this.mapWidth + tx] as TerrainType;
-
-        let r = 0, g = 0, b = 0;
-        switch (terrain) {
-          case TerrainType.Sand:
-          case TerrainType.Dunes:
-            r = 255;
-            break;
-          case TerrainType.Rock:
-          case TerrainType.InfantryRock:
-          case TerrainType.Cliff:
-          case TerrainType.ConcreteSlab:
-            g = 255;
-            break;
-          case TerrainType.SpiceLow:
-            r = 128; b = 128; // Blend sand + spice
-            break;
-          case TerrainType.SpiceHigh:
-            b = 255;
-            break;
-          default:
-            r = 255;
-        }
-
-        data[idx] = r;
-        data[idx + 1] = g;
-        data[idx + 2] = b;
-        data[idx + 3] = 255;
-      }
-    }
-
-    if (!this.splatmapTexture) {
-      this.splatmapTexture = new THREE.DataTexture(
-        data as unknown as BufferSource, splatW, splatH, THREE.RGBAFormat
-      );
-      this.splatmapTexture.magFilter = THREE.LinearFilter;
-      this.splatmapTexture.minFilter = THREE.LinearFilter;
-    }
-    this.splatmapTexture.needsUpdate = true;
-  }
-
-  private buildMesh(): void {
-    if (this.mesh) {
-      this.sceneManager.scene.remove(this.mesh);
-      this.mesh.geometry.dispose();
-      (this.mesh.material as THREE.Material).dispose();
-    }
-
-    const worldW = this.mapWidth * TILE_SIZE;
-    const worldH = this.mapHeight * TILE_SIZE;
-    const geometry = new THREE.PlaneGeometry(worldW, worldH, this.mapWidth, this.mapHeight);
-    geometry.rotateX(-Math.PI / 2);
-    // Offset so tile (0,0) is at world origin
-    geometry.translate(worldW / 2 - TILE_SIZE / 2, 0, worldH / 2 - TILE_SIZE / 2);
-
-    // Apply heightmap to vertices
-    const posAttr = geometry.attributes.position;
-    const vertexCount = posAttr.count;
-
-    for (let i = 0; i < vertexCount; i++) {
-      const wx = posAttr.getX(i);
-      const wz = posAttr.getZ(i);
-
-      const tx = Math.floor((wx + TILE_SIZE / 2) / TILE_SIZE);
-      const tz = Math.floor((wz + TILE_SIZE / 2) / TILE_SIZE);
-      const clampedTx = Math.max(0, Math.min(this.mapWidth - 1, tx));
-      const clampedTz = Math.max(0, Math.min(this.mapHeight - 1, tz));
-
-      const tileIdx = clampedTz * this.mapWidth + clampedTx;
-
-      if (this.heightData) {
-        const elevation = this.heightData[tileIdx] / 255.0 * MAX_ELEVATION;
-        posAttr.setY(i, posAttr.getY(i) + elevation);
-      }
-    }
-    geometry.computeVertexNormals();
-
-    let material: THREE.Material;
-
-    if (this.texturesLoaded && this.splatmapTexture && this.sandTex && this.rockTex && this.spiceTex) {
-      // Map offset is the world position of tile (0,0) minus half tile
-      const mapOffset = new THREE.Vector2(-TILE_SIZE / 2, -TILE_SIZE / 2);
-      const mapWorldSize = new THREE.Vector2(worldW, worldH);
-
-      material = new THREE.ShaderMaterial({
-        uniforms: {
-          splatmap: { value: this.splatmapTexture },
-          sandTex: { value: this.sandTex },
-          rockTex: { value: this.rockTex },
-          spiceTex: { value: this.spiceTex },
-          mapWorldSize: { value: mapWorldSize },
-          mapOffset: { value: mapOffset },
-          texScale: { value: 0.15 }, // Texture repeat frequency
-        },
-        vertexShader: terrainVertexShader,
-        fragmentShader: terrainFragmentShader,
-      });
-    } else {
-      // Fallback: basic desert material
-      material = new THREE.MeshLambertMaterial({ color: 0xC2A54F });
-    }
-
-    this.mesh = new THREE.Mesh(geometry, material);
-    this.mesh.receiveShadow = true;
-    this.sceneManager.scene.add(this.mesh);
-  }
-
+  /** Draws the spice as it lies now. In the editor also the ground, which changes there. */
   updateSpiceVisuals(): void {
-    if (this.xbfLoaded) {
-      // XBF mode: only regenerate splatmap texture (spice overlay reads it automatically)
-      this.generateSplatmap();
-      return;
-    }
-    // Splatmap mode: regenerate splatmap from current terrain data without full mesh rebuild
-    if (this.texturesLoaded && this.splatmapData && this.splatmapTexture) {
-      this.generateSplatmap();
-    } else {
-      this.buildMesh();
-    }
+    this.ground.setSpice(this.spiceAmount, this.mapWidth, this.mapHeight);
+    if (!this.hasOriginalMesh) void this.layGround();
   }
 
-  /** Load original XBF terrain mesh, replacing the splatmap terrain visually.
-   *  Returns true on success, false on failure (graceful fallback to splatmap). */
-  async loadTerrainMesh(mapId: string): Promise<boolean> {
-    const glbUrl = `/assets/maps/terrain/${mapId}.terrain.glb`;
-    const heightsUrl = `/assets/maps/terrain/${mapId}.terrain.heights`;
-
-    try {
-      // Load GLB mesh
-      const loader = new GLTFLoader();
-      const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
-        loader.load(glbUrl, resolve, undefined, reject);
-      });
-
-      // Load heights file
-      let heightsLoaded = false;
-      try {
-        const resp = await fetch(heightsUrl);
-        if (resp.ok) {
-          const buf = await resp.arrayBuffer();
-          const view = new DataView(buf);
-          const w = view.getUint16(0, true);
-          const h = view.getUint16(2, true);
-          // yScale stored at offset 4 but heights are already pre-scaled in the file
-          const numFloats = (w + 1) * (h + 1);
-          this.float32Heights = new Float32Array(buf, 8, numFloats);
-          this.heightGridW = w;
-          this.heightGridH = h;
-          heightsLoaded = true;
-        }
-      } catch {
-        // Heights file optional - fall back to existing heightmap
-      }
-
-      // Configure loaded mesh materials
-      gltf.scene.traverse((child) => {
-        if ((child as THREE.Mesh).isMesh) {
-          const mesh = child as THREE.Mesh;
-          mesh.receiveShadow = true;
-          // Ensure textures use repeat wrapping
-          const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-          for (const mat of materials) {
-            if (mat instanceof THREE.MeshStandardMaterial) {
-              mat.metalness = 0;
-              mat.roughness = 1.0;
-              if (mat.map) {
-                mat.map.wrapS = THREE.RepeatWrapping;
-                mat.map.wrapT = THREE.RepeatWrapping;
-              }
-            }
-          }
-        }
-      });
-
-      // Add XBF mesh to scene
-      this.xbfMesh = gltf.scene;
-      this.sceneManager.scene.add(this.xbfMesh);
-
-      // Hide the splatmap mesh
-      if (this.mesh) {
-        this.mesh.visible = false;
-      }
-
-      // Build spice overlay
-      this.buildSpiceOverlay();
-
-      this.xbfLoaded = true;
-      console.log(`XBF terrain loaded: ${mapId} (heights: ${heightsLoaded})`);
-      return true;
-    } catch (e) {
-      throw new Error(`Failed to load XBF terrain for ${mapId}: ${e}`);
-    }
+  private layGround(): Promise<void> {
+    const rock = new Set([TerrainType.Rock, TerrainType.InfantryRock, TerrainType.NBRock, TerrainType.Cliff, TerrainType.ConcreteSlab]);
+    return this.ground.lay(this.mapWidth, this.mapHeight, (x, z) => this.getHeightAt(x, z), (tx, tz) => rock.has(this.getTerrainType(tx, tz)));
   }
 
-  private buildSpiceOverlay(): void {
-    if (!this.spiceTex) return;
-
-    const worldW = this.mapWidth * TILE_SIZE;
-    const worldH = this.mapHeight * TILE_SIZE;
-
-    // Create a plane matching the map dimensions, subdivided per tile
-    const geometry = new THREE.PlaneGeometry(worldW, worldH, this.mapWidth, this.mapHeight);
-    geometry.rotateX(-Math.PI / 2);
-    geometry.translate(worldW / 2 - TILE_SIZE / 2, 0, worldH / 2 - TILE_SIZE / 2);
-
-    // Conform overlay vertices to terrain surface
-    const posAttr = geometry.attributes.position;
-    for (let i = 0; i < posAttr.count; i++) {
-      const wx = posAttr.getX(i);
-      const wz = posAttr.getZ(i);
-      const y = this.getHeightAt(wx, wz) + 0.1; // Slight offset above terrain
-      posAttr.setY(i, y);
-    }
-    posAttr.needsUpdate = true;
-
-    // Generate splatmap if not yet done
-    if (!this.splatmapTexture) {
-      this.generateSplatmap();
-    }
-
-    this.spiceOverlayMaterial = new THREE.ShaderMaterial({
-      uniforms: {
-        splatmap: { value: this.splatmapTexture },
-        spiceTex: { value: this.spiceTex },
-        mapWorldSize: { value: new THREE.Vector2(worldW, worldH) },
-      },
-      vertexShader: spiceOverlayVertexShader,
-      fragmentShader: spiceOverlayFragmentShader,
-      transparent: true,
-      depthWrite: false,
-    });
-
-    this.spiceOverlayMesh = new THREE.Mesh(geometry, this.spiceOverlayMaterial);
-    this.spiceOverlayMesh.renderOrder = 1; // Render after terrain
-    this.sceneManager.scene.add(this.spiceOverlayMesh);
+  /** The original ground of a map, with exact heights. */
+  async loadTerrainMesh(mapId: string): Promise<void> {
+    await Promise.all([this.ground.load(mapId, this.mapWidth, this.mapHeight), this.loadHeights(mapId)]);
+    this.hasOriginalMesh = true;
+    this.updateSpiceVisuals();
   }
 
-  /** Place 3D SpiceMound models at spice field centers */
-  async placeSpiceMounds(spiceFields: MapPoint[]): Promise<void> {
-    if (spiceFields.length === 0) return;
-
-    let template: THREE.Group;
-    try {
-      const loader = new GLTFLoader();
-      const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
-        loader.load('/assets/models/spice/Spicemound.gltf', resolve, undefined, reject);
-      });
-      template = gltf.scene;
-    } catch (e) {
-      console.warn('Failed to load SpiceMound model, skipping placement:', e);
-      return;
-    }
-
-    for (const field of spiceFields) {
-      const mound = template.clone(true);
-      // XBF model coordinates [-16,16] → TILE_SIZE via scale 0.0625
-      mound.scale.setScalar(TILE_SIZE / 32);
-      const wx = field.x * TILE_SIZE;
-      const wz = field.z * TILE_SIZE;
-      const y = this.getHeightAt(wx, wz);
-      mound.position.set(wx, y, wz);
-      this.sceneManager.scene.add(mound);
-      this.spiceMounds.push(mound);
-    }
-
-    console.log(`Placed ${spiceFields.length} SpiceMound models`);
+  private async loadHeights(mapId: string): Promise<void> {
+    const answer = await fetch(`/assets/maps/terrain/${mapId}.terrain.heights`);
+    if (!answer.ok) throw new Error(`No heights for map ${mapId} (HTTP ${answer.status})`);
+    const file = await answer.arrayBuffer();
+    const view = new DataView(file);
+    this.heightGridW = view.getUint16(0, true);
+    this.heightGridH = view.getUint16(2, true);
+    this.float32Heights = new Float32Array(file, 8, (this.heightGridW + 1) * (this.heightGridH + 1));
   }
+
+  /** After the browser has lost the graphics card and got it back. */
+  refill(): Promise<void> { return this.ground.refill(); }
+
+  /** The colours of the ground as they are on this map, for the radar. */
+  overview(): Float32Array | null { return this.ground.overview(); }
 
   dispose(): void {
-    // Dispose spice mounds
-    for (const mound of this.spiceMounds) {
-      mound.traverse((child) => {
-        if ((child as THREE.Mesh).isMesh) {
-          const mesh = child as THREE.Mesh;
-          mesh.geometry.dispose();
-          const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-          for (const mat of materials) mat.dispose();
-        }
-      });
-      this.sceneManager.scene.remove(mound);
-    }
-    this.spiceMounds = [];
-    // Dispose XBF terrain
-    if (this.xbfMesh) {
-      this.xbfMesh.traverse((child) => {
-        if ((child as THREE.Mesh).isMesh) {
-          const mesh = child as THREE.Mesh;
-          mesh.geometry.dispose();
-          const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-          for (const mat of materials) {
-            if (mat instanceof THREE.MeshStandardMaterial) mat.map?.dispose();
-            mat.dispose();
-          }
-        }
-      });
-      this.sceneManager.scene.remove(this.xbfMesh);
-      this.xbfMesh = null;
-    }
-    // Dispose spice overlay
-    if (this.spiceOverlayMesh) {
-      this.spiceOverlayMesh.geometry.dispose();
-      this.spiceOverlayMaterial?.dispose();
-      this.sceneManager.scene.remove(this.spiceOverlayMesh);
-      this.spiceOverlayMesh = null;
-      this.spiceOverlayMaterial = null;
-    }
-    // Dispose splatmap mesh
-    if (this.mesh) {
-      this.mesh.geometry.dispose();
-      (this.mesh.material as THREE.Material).dispose();
-      this.sceneManager.scene.remove(this.mesh);
-      this.mesh = null;
-    }
-    // Dispose shared textures
-    this.sandTex?.dispose();
-    this.rockTex?.dispose();
-    this.spiceTex?.dispose();
-    this.splatmapTexture?.dispose();
-    this.sandTex = null;
-    this.rockTex = null;
-    this.spiceTex = null;
-    this.splatmapTexture = null;
-    this.texturesLoaded = false;
+    this.ground.dispose();
     this.float32Heights = null;
-    this.xbfLoaded = false;
+    this.hasOriginalMesh = false;
   }
-
 }

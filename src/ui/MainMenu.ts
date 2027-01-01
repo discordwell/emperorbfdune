@@ -1,0 +1,207 @@
+import type * as THREE from 'three';
+import type { AudioManager } from '../audio/AudioManager';
+import { savedCampaign, startCampaign } from '../campaign/CampaignFlow';
+import { missionSetup } from '../campaign/CampaignSetup';
+import { runCampaign } from '../campaign/CampaignStart';
+import { HOUSE_FILM, INTRO_FILMS } from '../campaign/Films';
+import { LESSON } from '../campaign/Lesson';
+import { HOUSES, STRENGTHS, skirmishSetup } from '../config/skirmish';
+import type { BattleSetup } from '../core/Session';
+import { askForSave } from '../core/save/SaveGames';
+import { lastOpenBattle } from '../core/save/OpenBattles';
+import { copying, hasOwnCopy, onArrived, onCopying, showFiles } from '../import/ownCopy';
+import { whatIsMissing } from '../import/recognise';
+import { look } from '../import/storage';
+import { showFilmMenu } from './FilmMenu';
+import { isNew, loadFilms, playFilmsOnce } from './FilmPlayer';
+import { chooseHouse, type Difficulty } from './HouseSelect';
+import type { FrontEndScene } from './FrontEndScene';
+import { MenuStage } from './MenuStage';
+import { setUpSkirmish } from './SkirmishSetup';
+import { showOptions } from './Options';
+import { showSaves } from './SavePage';
+import { el, setHouseTint } from './dom';
+import { wordmark } from './emblem';
+import { isOnTop, menuButton, openPage } from './menuScreen';
+
+/** This tab has shown the title before. */
+const GREETED = 'ebfd_greeted';
+
+interface Files { hasFilms: boolean; hasNewIntro: boolean; missing: string | null }
+
+const lookAtFiles = async (): Promise<Files> => ({
+  hasFilms: Object.keys(await loadFilms()).length > 0,
+  hasNewIntro: await isNew('intro', INTRO_FILMS),
+  missing: hasOwnCopy() ? whatIsMissing(await look()) : null,
+});
+
+/** True as long as campaign/CampaignDifficulty.ts and ai/Skill.ts say so */
+const CAMPAIGN_RULES: Record<Difficulty, string> = {
+  easy: 'Double reinforcements, second chances',
+  normal: 'Five defeats in chapter 3 end it',
+  hard: 'A fast, rich enemy, no new armies',
+};
+
+interface Entry { label: string; note?: string; run: () => void }
+type Way = 'continue' | 'campaign' | 'training' | 'skirmish';
+
+/** From the title to the choice of a battle. The game takes over the canvas afterwards. */
+export class MainMenu {
+  private readonly stage: MenuStage;
+  /** The menu's last picture, for the loading screen to stand on. */
+  lastPicture: string | null = null;
+
+  constructor(
+    private readonly audio: AudioManager,
+    private readonly canvas: HTMLCanvasElement,
+    private readonly renderer: THREE.WebGLRenderer | null,
+  ) {
+    this.stage = new MenuStage(renderer);
+  }
+
+  /** The battle that the player has set up, or 'saved' when he wants the save for which he has asked. */
+  async run(): Promise<BattleSetup | 'saved'> {
+    // Not after a battle, when the film was still on its way at the beginning
+    if (!sessionStorage.getItem(GREETED)) await playFilmsOnce('intro', INTRO_FILMS);
+    sessionStorage.setItem(GREETED, '1');
+    for (;;) {
+      this.audio.playMusic('title');
+      const next = await this.title();
+      const setup = next === 'saved' ? next : await this.follow(next);
+      if (!setup) continue;
+      this.lastPicture = this.stage.snapshot();
+      this.stage.dispose();
+      return setup;
+    }
+  }
+
+  /** Null: back to the title. */
+  private async follow(way: Way): Promise<BattleSetup | null> {
+    switch (way) {
+      case 'continue': return this.campaign();
+      case 'campaign': return await this.newCampaign() ? this.campaign() : null;
+      case 'training': return missionSetup(LESSON, 'normal', Date.now() >>> 0);
+      case 'skirmish': {
+        const battle = await setUpSkirmish(this.stage);
+        return battle && skirmishSetup(battle);
+      }
+    }
+  }
+
+  private async title(): Promise<Way | 'saved'> {
+    setHouseTint('');
+    let [files] = await Promise.all([
+      lookAtFiles(),
+      this.stage.show('MAIN.XBF', 'side', scene => {
+        scene.pose(2017);
+        for (const node of scene.matching(/^(single|mplayer|exit|options|tutorial|skirmish|internet|lan|back|load|campaign|easy|normal|hard|#legal)\d*$/)) node.visible = false;
+        scene.loop('^planet', 0, 2000);
+        scene.loop('small planet 05', 0, 2000);
+        asReleased(scene);
+      }),
+    ]);
+    const running = campaignNote(), battle = lastOpenBattle();
+    return new Promise(resolve => {
+      const closed = new AbortController();
+      const go = (next: Way | 'saved') => () => { closed.abort(); page.close(); resolve(next); };
+      // In this page: loading it anew would end the copying of the player's discs
+      const load = (slot: string): void => { askForSave(slot); go('saved')(); };
+      const main: Entry[] = [
+        ...(battle ? [{ label: 'Back to the battle', note: battle.note, run: () => load(battle.slot) }] : []),
+        ...(running ? [{ label: 'Continue campaign', note: running, run: go('continue') }] : []),
+        { label: 'New campaign', run: go('campaign') },
+        { label: 'Training', run: go('training') },
+        { label: 'Skirmish', run: go('skirmish') },
+        { label: 'Load game', run: () => void showSaves({ onLoad: load }) },
+      ];
+      const entry = ({ label, note, run }: Entry, className = 'fe-btn'): HTMLElement =>
+        menuButton(className, [el('span', '', label), note ? el('small', '', note) : null], run);
+      const left = el('div', 'corner-left corner-stack');
+      const drawLeft = (): void => {
+        const { hasFilms, hasNewIntro, missing } = files;
+        const percent = copying();
+        left.replaceChildren(...[
+          hasFilms ? entry({ label: 'Films', note: hasNewIntro ? 'Opening film ready' : undefined, run: () => void showFilmMenu().then(() => lookAgain()) }) : null,
+          entry({ label: 'Map editor', run: () => { window.location.href = '/?mode=editor'; } }),
+          hasOwnCopy() ? entry({ label: 'Game files', note: percent === null ? missing ?? undefined : `Copying, ${percent} %`, run: showFiles }) : null,
+        ].filter(one => one !== null));
+      };
+      // One after the other: an older look must not come after a newer one
+      let turn = Promise.resolve();
+      const lookAgain = (next?: () => Promise<void>): void => {
+        turn = turn.then(async () => {
+          files = await lookAtFiles();
+          drawLeft();
+          await next?.();
+        });
+      };
+      drawLeft();
+      // The sound and the films may still be on their way from the player's disc
+      onCopying(drawLeft, closed.signal);
+      onArrived(() => lookAgain(async () => {
+        // It belongs to the beginning, but he was faster. Once he is busy with something the button only says that it is ready
+        if (!files.hasNewIntro || !isOnTop(page) || document.hidden) return;
+        await playFilmsOnce('intro', INTRO_FILMS);
+        lookAgain();
+      }), closed.signal);
+      const page = openPage(el('div', `screen home${this.stage.isScenic ? ' scenic' : ''}`, [
+        wordmark(),
+        el('nav', 'home-list', main.map(one => entry(one))),
+        left,
+        entry({ label: 'Options', run: () => void showOptions(this.audio) }, 'fe-btn corner-right'),
+      ]));
+      page.element.dataset.page = 'home';
+    });
+  }
+
+  /** Its own screens stand on the page's sky, not on the original's scene. */
+  private campaign(): Promise<BattleSetup | null> {
+    this.stage.leave();
+    return runCampaign(this.audio);
+  }
+
+  /** False when the player goes back. */
+  private async newCampaign(): Promise<boolean> {
+    for (;;) {
+      const strength = await this.strength();
+      if (!strength) return false;
+      const house = await chooseHouse(this.stage);
+      if (!house) continue;
+      startCampaign(house, strength);
+      await playFilmsOnce(`houseChosen:${house}`, [HOUSE_FILM[house]]);
+      return true;
+    }
+  }
+
+  /** The original asked for the strength in the main menu, in place of its first buttons. */
+  private strength(): Promise<Difficulty | null> {
+    return new Promise(resolve => {
+      const done = (value: Difficulty | null): void => { page.close(); resolve(value); };
+      const buttons = STRENGTHS.map(({ id, name }) => menuButton('fe-btn', [el('span', '', `${name} campaign`), el('small', '', CAMPAIGN_RULES[id])], () => done(id)));
+      const running = campaignNote();
+      const page = openPage(el('div', `screen home${this.stage.isScenic ? ' scenic' : ''}`, [
+        wordmark(),
+        el('nav', 'home-list', [running && el('p', 'ends', `Ends the campaign of ${running}`), ...buttons]),
+        menuButton('fe-btn corner-left', 'Back', () => done(null)),
+      ]), () => done(null), buttons[1]);
+      page.element.dataset.page = 'strength';
+    });
+  }
+}
+
+/** The released game shows the planet nearer and the name a little farther away than this file of its makers. */
+function asReleased(scene: FrontEndScene): void {
+  scene.resize(1.9, '^planet', 'cloud', 'glow', 'glow01');
+  scene.push(48, 'Box02', 'DarkTitle1', 'DarkTitle02', 'DarkTitle03');
+  scene.dim(0.45, '^Cylinder01');
+  scene.dim(0.72, '^ring 1', '^ring 02', 'ring 03');
+  // A brown ball under bright bands of dust
+  scene.dim(0x9a7a62, '^planet');
+  scene.addLight('cloud');
+}
+
+/** "Atreides, Chapter 2": the campaign that is under way, or null. */
+function campaignNote(): string | null {
+  const campaign = savedCampaign();
+  return campaign && `${HOUSES[campaign.house].name}, ${campaign.chapter}`;
+}

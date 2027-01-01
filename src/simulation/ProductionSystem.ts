@@ -1,48 +1,68 @@
-import { simRng } from '../utils/DeterministicRNG';
 import type { GameRules } from '../config/RulesParser';
-import type { UnitDef } from '../config/UnitDefs';
+import { isForSale, type UnitDef } from '../config/UnitDefs';
 import type { BuildingDef } from '../config/BuildingDefs';
 import type { HarvestSystem } from './HarvestSystem';
 import { EventBus } from '../core/EventBus';
 import { GameConstants } from '../utils/Constants';
+import { Starport, type Ship } from './Starport';
 
 type Difficulty = 'easy' | 'normal' | 'hard';
 
+const HIGHEST_TECH_LEVEL = 8;
+
+/** So many may stand in one line. */
+const QUEUE_LENGTH = 30;
+/** On Easy the person gets units and the first buildings cheaper. Buildings from this tech level on, and upgrades, cost him what they cost everybody. */
+const FULL_PRICE_FROM = 5;
+/** What costs less may be paid before something dear that waits for its money, all of it together for so much of the dear one's price. */
+const MAY_GO_BEFORE = 0.5;
+/** So many factories or barracks work at full speed each; more than these add nothing. */
+const MOST_MAKERS = 3;
+
+/** The three lines in which a player's orders stand, each worked off from the front. */
+export type Line = 'building' | 'infantry' | 'vehicle';
+const LINES: readonly Line[] = ['building', 'infantry', 'vehicle'];
+const MAKERS: Record<Line, string> = { building: 'ConYard', infantry: 'Barracks', vehicle: 'Factory' };
+
 interface QueueItem {
   typeName: string;
-  isBuilding: boolean;
   totalTime: number;
   elapsed: number;
   cost: number;
-  /** Starport air-delivery order: progresses on a fixed frigate timer, independent
-   *  of the player's factories/barracks and base power. */
-  starport?: boolean;
+  /** The price is taken at the front of the line, and before that nothing is built. */
+  paid: boolean;
+  /** Steps it has stood at the front without money */
+  waited: number;
+  /** Money that went to cheaper things of the other lines meanwhile */
+  passed: number;
 }
 
-export interface ProductionState {
-  buildingQueues: Record<number, QueueItem[]>;
-  infantryQueues: Record<number, QueueItem[]>;
-  vehicleQueues: Record<number, QueueItem[]>;
-  upgradeQueues: Record<number, QueueItem[]>;
-  upgradedBuildings: Record<number, string[]>;
-  repeatUnits: Record<number, string[]>;
-  costMultipliers?: Record<number, number>;
-  timeMultipliers?: Record<number, number>;
-  starportPrices?: Record<string, number>;
-  starportStock?: Record<string, number>;
-  starportTick?: number;
-  starportStockTick?: number;
+interface Upgrade { typeName: string; totalTime: number; elapsed: number; cost: number; }
+
+/** An item of a line as others see it. */
+export interface Queued {
+  typeName: string;
+  progress: number;
+  waitsForMoney: boolean;
+  /** The money is there, but it is kept for this, which has waited longer. */
+  keptFor: string | null;
+}
+
+export interface BuildBlock { reason: 'never' | 'prereq' | 'upgrade' | 'tech' | 'cap' | 'queue'; detail: string }
+
+/** Who among those that have waited longer does not let this one go before him */
+function keeper(waiting: QueueItem[], item: QueueItem): QueueItem | undefined {
+  return waiting.find(dear => dear.passed + item.cost > dear.cost * MAY_GO_BEFORE);
 }
 
 export class ProductionSystem {
+  static readonly transient = ['unitCountCallback'];
+
   private rules: GameRules;
   private harvestSystem: HarvestSystem;
 
-  // Per-player production queues
-  private buildingQueues = new Map<number, QueueItem[]>(); // playerId -> queue
-  // Parallel unit production: infantry and vehicles build simultaneously
-  private infantryQueues = new Map<number, QueueItem[]>();
-  private vehicleQueues = new Map<number, QueueItem[]>();
+  private queues: Record<Line, Map<number, QueueItem[]>> = { building: new Map(), infantry: new Map(), vehicle: new Map() };
+  private starport: Starport;
 
   // Built buildings per player (for tech tree checking) - count allows duplicates
   private playerBuildings = new Map<number, Map<string, number>>();
@@ -56,82 +76,56 @@ export class ProductionSystem {
   private maxUnits = 50;
   // Upgraded buildings: playerId -> Set of building type names that have been upgraded
   private upgradedBuildings = new Map<number, Set<string>>();
-  // Upgrade queues (same structure as building queues but for upgrades)
-  private upgradeQueues = new Map<number, QueueItem[]>();
+  private upgradeQueues = new Map<number, Upgrade[]>();
   // Repeat mode: auto-requeue completed unit types
   private repeatUnits = new Map<number, Set<string>>(); // playerId -> Set of type names
 
   // Difficulty-based cost/time multipliers per player
   private costMultipliers = new Map<number, number>();   // playerId -> multiplier
   private timeMultipliers = new Map<number, number>();   // playerId -> multiplier
-  // Campaign tech level cap override per player (limits max tech level)
-  private techLevelOverrides = new Map<number, number>(); // playerId -> max tech level
+  private techLevels = new Map<number, number>();
+  private houses = new Map<number, Set<string>>();
+  /** No spice on this map: what has to do with harvesting is not for sale. */
+  private barren = false;
 
   constructor(rules: GameRules, harvestSystem: HarvestSystem) {
     this.rules = rules;
     this.harvestSystem = harvestSystem;
+    this.starport = new Starport(rules);
   }
 
-  /** Determine if a unit type uses the infantry production queue */
-  private isInfantryType(typeName: string): boolean {
-    return this.rules.units.get(typeName)?.infantry ?? false;
+  private lineOf(typeName: string, isBuilding: boolean): Line {
+    return isBuilding ? 'building' : this.rules.units.get(typeName)?.infantry ? 'infantry' : 'vehicle';
   }
 
-  /** Set difficulty scaling for a specific player.
-   *  For human player: easy=cheaper/faster, hard=more expensive/slower.
-   *  For AI player: inverse scaling (easy AI pays more, hard AI pays less). */
-  setDifficulty(playerId: number, difficulty: Difficulty, isAI = false): void {
-    let costPct: number;
-    let timePct: number;
-    if (isAI) {
-      // AI gets inverse: easy game => AI pays more, hard game => AI pays less
-      switch (difficulty) {
-        case 'easy':
-          costPct = GameConstants.HARD_BUILD_COST;   // 125% cost for AI
-          timePct = GameConstants.HARD_BUILD_TIME;   // 125% time for AI
-          break;
-        case 'hard':
-          costPct = GameConstants.EASY_BUILD_COST;   // 50% cost for AI
-          timePct = GameConstants.EASY_BUILD_TIME;   // 75% time for AI
-          break;
-        default:
-          costPct = GameConstants.NORMAL_BUILD_COST;
-          timePct = GameConstants.NORMAL_BUILD_TIME;
-      }
-    } else {
-      switch (difficulty) {
-        case 'easy':
-          costPct = GameConstants.EASY_BUILD_COST;   // 50%
-          timePct = GameConstants.EASY_BUILD_TIME;    // 75%
-          break;
-        case 'hard':
-          costPct = GameConstants.HARD_BUILD_COST;   // 125%
-          timePct = GameConstants.HARD_BUILD_TIME;    // 125%
-          break;
-        default:
-          costPct = GameConstants.NORMAL_BUILD_COST;  // 100%
-          timePct = GameConstants.NORMAL_BUILD_TIME;   // 100%
-      }
-    }
-    this.costMultipliers.set(playerId, costPct / 100);
-    this.timeMultipliers.set(playerId, timePct / 100);
+  /** On Easy the person has a head start. Otherwise everybody pays the same: Hard is hard because the opponents play well. */
+  setDifficulty(playerId: number, difficulty: Difficulty): void {
+    const [cost, time] = difficulty === 'easy'
+      ? [GameConstants.EASY_BUILD_COST, GameConstants.EASY_BUILD_TIME]
+      : [GameConstants.NORMAL_BUILD_COST, GameConstants.NORMAL_BUILD_TIME];
+    this.costMultipliers.set(playerId, cost / 100);
+    this.timeMultipliers.set(playerId, time / 100);
   }
 
   /** Get the difficulty-adjusted cost for a unit or building (rounded to integer). */
   getAdjustedCost(playerId: number, typeName: string, isBuilding: boolean): number {
     const def = isBuilding ? this.rules.buildings.get(typeName) : this.rules.units.get(typeName);
-    if (!def) return 0;
-    const mult = this.costMultipliers.get(playerId) ?? 1.0;
-    return Math.round(def.cost * mult);
+    return def ? Math.round(def.cost * this.easing(this.costMultipliers, playerId, def)) : 0;
   }
 
-  /** Get the difficulty-adjusted build time for a unit or building. */
-  private getAdjustedBuildTime(playerId: number, def: UnitDef | BuildingDef): number {
-    const mult = this.timeMultipliers.get(playerId) ?? 1.0;
-    return Math.round(def.buildTime * mult);
+  /** Steps that one factory, barracks or yard takes for it with full power. */
+  getBuildTime(playerId: number, def: UnitDef | BuildingDef): number {
+    return Math.round(def.buildTime * this.easing(this.timeMultipliers, playerId, def));
   }
 
-  /** Get the cost multiplier for a player (for UI display). */
+  private easing(multipliers: Map<number, number>, playerId: number, def: UnitDef | BuildingDef): number {
+    const isLate = def.techLevel >= FULL_PRICE_FROM && this.rules.buildings.get(def.name) === def;
+    return isLate ? 1 : multipliers.get(playerId) ?? 1;
+  }
+
+  getUpgradeCost(buildingType: string): number { return this.rules.buildings.get(buildingType)?.upgradeCost ?? 0; }
+
+  /** What a player pays for units, as a part of their price in rules.txt. */
   getCostMultiplier(playerId: number): number {
     return this.costMultipliers.get(playerId) ?? 1.0;
   }
@@ -144,7 +138,7 @@ export class ProductionSystem {
     return this.powerMultipliers.get(playerId) ?? 1.0;
   }
 
-  /** Store actual power generation/consumption values (called by GameTickHandler) */
+  /** Store actual power generation/consumption values */
   setPowerInfo(playerId: number, produced: number, consumed: number): void {
     this.powerInfo.set(playerId, { produced, consumed });
   }
@@ -160,6 +154,13 @@ export class ProductionSystem {
   setUnitCountCallback(cb: (playerId: number) => number): void {
     this.unitCountCallback = cb;
   }
+
+  /** How many more units the player may have. */
+  roomForUnits(playerId: number): number {
+    return this.maxUnits - (this.unitCountCallback?.(playerId) ?? 0);
+  }
+
+  setBarren(barren: boolean): void { this.barren = barren; }
 
   setMaxUnits(max: number): void {
     this.maxUnits = max;
@@ -217,23 +218,11 @@ export class ProductionSystem {
     return total;
   }
 
-  /** Get production speed multiplier from multiple factories.
-   *  Returns 0 if no production building exists (pauses production). */
-  private getFactorySpeedBonus(playerId: number, queueType: 'building' | 'infantry' | 'vehicle'): number {
-    let count: number;
-    if (queueType === 'building') {
-      count = this.countBuildingSuffix(playerId, 'ConYard');
-    } else if (queueType === 'infantry') {
-      count = this.countBuildingSuffix(playerId, 'Barracks');
-    } else {
-      // Vehicle: count both Factory and Heavy Factory variants
-      count = this.countBuildingSuffix(playerId, 'Factory');
-    }
-    // No production building = production paused (0 speed)
-    if (count === 0) return 0;
-    // Diminishing returns: 1st factory = 1x, 2nd = +0.5x, 3rd+ = +0.25x each
-    if (count <= 1) return 1.0;
-    return 1.0 + 0.5 + (count - 2) * 0.25;
+  /** How many times as fast as one factory, barracks or yard; 0 without any. */
+  private speedOf(playerId: number, line: Line): number {
+    const makers = this.countBuildingSuffix(playerId, MAKERS[line]);
+    if (line !== 'building' || makers < 2) return Math.min(makers, MOST_MAKERS);
+    return 1.5 + (makers - 2) * 0.25;
   }
 
   addPlayerBuilding(playerId: number, buildingType: string): void {
@@ -268,18 +257,15 @@ export class ProductionSystem {
     }
   }
 
+  /** Could it be upgraded now, if money were no question? */
   canUpgrade(playerId: number, buildingType: string): boolean {
     const def = this.rules.buildings.get(buildingType);
-    if (!def || !def.upgradable) return false;
+    if (!def || !def.upgradable || def.dockable || def.upgradeTechLevel > this.getPlayerTechLevel(playerId)) return false;
     // Already upgraded?
     if (this.upgradedBuildings.get(playerId)?.has(buildingType)) return false;
     // Already in upgrade queue?
     const queue = this.upgradeQueues.get(playerId);
     if (queue?.some(q => q.typeName === buildingType)) return false;
-    // Can afford? (apply difficulty cost multiplier to upgrade cost)
-    const costMult = this.costMultipliers.get(playerId) ?? 1.0;
-    const adjustedUpgradeCost = Math.round(def.upgradeCost * costMult);
-    if (this.harvestSystem.getSolaris(playerId) < adjustedUpgradeCost) return false;
     // Must own the building
     const owned = this.playerBuildings.get(playerId);
     if (!owned || (owned.get(buildingType) ?? 0) <= 0) return false;
@@ -289,18 +275,15 @@ export class ProductionSystem {
   startUpgrade(playerId: number, buildingType: string): boolean {
     if (!this.canUpgrade(playerId, buildingType)) return false;
     const def = this.rules.buildings.get(buildingType)!;
-    const costMult = this.costMultipliers.get(playerId) ?? 1.0;
-    const timeMult = this.timeMultipliers.get(playerId) ?? 1.0;
-    const adjustedUpgradeCost = Math.round(def.upgradeCost * costMult);
-    if (!this.harvestSystem.spendSolaris(playerId, adjustedUpgradeCost)) return false;
+    const cost = this.getUpgradeCost(buildingType);
+    if (!this.harvestSystem.spendSolaris(playerId, cost)) return false;
 
     const queue = this.upgradeQueues.get(playerId) ?? [];
     queue.push({
       typeName: buildingType,
-      isBuilding: true,
-      totalTime: Math.round(def.buildTime * 0.5 * timeMult),
+      totalTime: Math.round(def.buildTime * 0.5),
       elapsed: 0,
-      cost: adjustedUpgradeCost,
+      cost,
     });
     this.upgradeQueues.set(playerId, queue);
     EventBus.emit('production:started', { unitType: `${buildingType} Upgrade`, owner: playerId, isBuilding: true });
@@ -311,222 +294,149 @@ export class ProductionSystem {
     return this.upgradedBuildings.get(playerId)?.has(buildingType) ?? false;
   }
 
+  /** The tech level of the battle: what TechLevel and UpgradeTechLevel in rules.txt are held against. */
   getPlayerTechLevel(playerId: number): number {
-    // Tech level = max of: owned buildings' base tech levels + upgraded buildings' upgrade tech levels
-    let maxTech = 0;
-
-    // Base tech from owned buildings
-    const owned = this.playerBuildings.get(playerId);
-    if (owned) {
-      for (const bType of owned.keys()) {
-        const def = this.rules.buildings.get(bType);
-        if (def && def.techLevel > maxTech) maxTech = def.techLevel;
-      }
-    }
-
-    // Higher tech from upgrades
-    const upgraded = this.upgradedBuildings.get(playerId);
-    if (upgraded) {
-      for (const bType of upgraded) {
-        const def = this.rules.buildings.get(bType);
-        if (def && def.upgradeTechLevel > maxTech) maxTech = def.upgradeTechLevel;
-      }
-    }
-
-    // Owning any building gives at least tech 1
-    if (owned && owned.size > 0 && maxTech < 1) maxTech = 1;
-
-    // Campaign tech level cap
-    const override = this.techLevelOverrides.get(playerId);
-    if (override !== undefined && maxTech > override) {
-      maxTech = override;
-    }
-
-    return maxTech;
+    return this.techLevels.get(playerId) ?? HIGHEST_TECH_LEVEL;
   }
 
-  /** Set a campaign tech level cap for a player. Tech level from buildings will not exceed this value. */
-  setOverrideTechLevel(playerId: number, maxTechLevel: number): void {
-    this.techLevelOverrides.set(playerId, maxTechLevel);
+  /** A mission allows less than a skirmish. */
+  setTechLevel(playerId: number, level: number): void {
+    this.techLevels.set(playerId, level);
+  }
+
+  /** Whose buildings a side may put up, by the names in rules.txt; without it everybody's. */
+  setHouses(playerId: number, houses: string[]): void {
+    this.houses.set(playerId, new Set(houses.map(house => house.toLowerCase())));
   }
 
   canBuild(playerId: number, typeName: string, isBuilding: boolean): boolean {
     return this.getBuildBlockReason(playerId, typeName, isBuilding) === null;
   }
 
-  /** Returns the reason a unit/building can't be built, or null if it can */
-  getBuildBlockReason(playerId: number, typeName: string, isBuilding: boolean): { reason: 'cost' | 'prereq' | 'tech' | 'cap'; detail: string } | null {
+  /**
+   * Why it cannot be ordered, or null if it can. Money is no reason: what cannot be paid yet waits in its line.
+   * `detail` of 'prereq' and 'upgrade' are the types of which one is needed, with commas between them; otherwise it is a text.
+   */
+  getBuildBlockReason(playerId: number, typeName: string, isBuilding: boolean): BuildBlock | null {
     const def = isBuilding ? this.rules.buildings.get(typeName) : this.rules.units.get(typeName);
-    if (!def) return { reason: 'prereq', detail: 'Unknown type' };
+    if (!def) return { reason: 'never', detail: 'Unknown type' };
 
-    // Campaign-only units (aiSpecial) are never player-buildable.
-    // In campaign, .tok scripts spawn them directly via NewObject().
-    if (!isBuilding && (def as UnitDef).aiSpecial) {
-      return { reason: 'prereq', detail: 'Campaign only' };
+    if (!def.offered || (!isBuilding && !isForSale(def as UnitDef))) {
+      return { reason: 'never', detail: 'Not for sale' };
     }
+
+    const houses = this.houses.get(playerId);
+    // Units ask only for the building that makes them, also for a captured one
+    if (isBuilding && houses && def.house && !houses.has(def.house.toLowerCase())) return { reason: 'never', detail: `Needs ${def.house}` };
+
+    if (this.barren && def.disableIfNoSpiceOnMap) return { reason: 'never', detail: 'No spice here' };
 
     const owned = this.playerBuildings.get(playerId);
-    const hasReq = (name: string) => owned && owned.has(name) && (owned.get(name) ?? 0) > 0;
-
-    // Check prerequisites first
-    if (def.primaryBuilding && !hasReq(def.primaryBuilding)) {
-      // primaryBuildingAlts: faction alternatives (e.g. ATFactory, ORFactory, HKFactory)
-      const alts = def.primaryBuildingAlts ?? [];
-      if (alts.length === 0 || !alts.some(alt => hasReq(alt))) {
-        const reqName = def.primaryBuilding.replace(/^(AT|HK|OR|GU|IX|FR|IM|TL)/, '');
-        return { reason: 'prereq', detail: reqName };
-      }
+    // Each list names the same building of several houses (ATFactory, ORFactory, HKFactory): any one of them will do
+    const makers = [def.primaryBuilding, ...def.primaryBuildingAlts].filter(name => name !== '');
+    for (const wanted of [makers, def.secondaryBuildings]) {
+      if (wanted.length > 0 && !wanted.some(name => (owned?.get(name) ?? 0) > 0)) return { reason: 'prereq', detail: wanted.join(',') };
     }
-    if (def.secondaryBuildings && def.secondaryBuildings.length > 0) {
-      // SecondaryBuilding entries are faction alternatives (e.g. ATSmWindtrap, ORSmWindtrap, HKSmWindtrap)
-      // Player needs ANY one of them, not all
-      const hasAny = def.secondaryBuildings.some(req => hasReq(req));
-      if (!hasAny) {
-        const reqName = def.secondaryBuildings[0].replace(/^(AT|HK|OR|GU|IX|FR|IM|TL)/, '');
-        return { reason: 'prereq', detail: reqName };
-      }
-    }
-    // Check upgraded primary requirement
-    if (def.upgradedPrimaryRequired && def.primaryBuilding) {
-      if (!this.isUpgraded(playerId, def.primaryBuilding)) {
-        const reqName = def.primaryBuilding.replace(/^(AT|HK|OR|GU|IX|FR|IM|TL)/, '');
-        return { reason: 'prereq', detail: `Upgrade ${reqName}` };
-      }
+    if (def.upgradedPrimaryRequired && !makers.some(name => this.isUpgraded(playerId, name))) {
+      return { reason: 'upgrade', detail: makers.join(',') };
     }
     if (def.techLevel > 0 && def.techLevel > this.getPlayerTechLevel(playerId)) {
       return { reason: 'tech', detail: `Tech ${def.techLevel}` };
     }
-    if (!isBuilding && this.unitCountCallback) {
-      const queuedUnits = (this.infantryQueues.get(playerId)?.length ?? 0)
-                        + (this.vehicleQueues.get(playerId)?.length ?? 0);
-      if (this.unitCountCallback(playerId) + queuedUnits >= this.maxUnits) {
-        return { reason: 'cap', detail: `Max ${this.maxUnits} units` };
-      }
-    }
-    const adjustedCost = this.getAdjustedCost(playerId, typeName, isBuilding);
-    if (this.harvestSystem.getSolaris(playerId) < adjustedCost) {
-      return { reason: 'cost', detail: `Need $${adjustedCost}` };
+    if (!isBuilding && this.hasTooManyUnits(playerId)) return { reason: 'cap', detail: `Max ${this.maxUnits} units` };
+    if ((this.queues[this.lineOf(typeName, isBuilding)].get(playerId)?.length ?? 0) >= QUEUE_LENGTH) {
+      return { reason: 'queue', detail: `No more than ${QUEUE_LENGTH} at a time` };
     }
     return null;
   }
 
+  /** Those in the lines and on ships count already. */
+  private hasTooManyUnits(playerId: number): boolean {
+    if (!this.unitCountCallback) return false;
+    const ordered = this.getQueue(playerId, false).length + this.starport.underway(playerId).reduce((sum, ship) => sum + ship.goods.length, 0);
+    return this.unitCountCallback(playerId) + ordered >= this.maxUnits;
+  }
+
   startProduction(playerId: number, typeName: string, isBuilding: boolean): boolean {
     if (!this.canBuild(playerId, typeName, isBuilding)) return false;
-
-    const def = isBuilding
-      ? this.rules.buildings.get(typeName)
-      : this.rules.units.get(typeName);
-    if (!def) return false;
-
-    let queue: QueueItem[];
-    if (isBuilding) {
-      queue = this.buildingQueues.get(playerId) ?? [];
-    } else {
-      const isInf = this.isInfantryType(typeName);
-      const queueMap = isInf ? this.infantryQueues : this.vehicleQueues;
-      queue = queueMap.get(playerId) ?? [];
-    }
-
-    // Queue limit: max 5 items per production queue
-    if (queue.length >= 5) return false;
-
-    // Spend money (difficulty-adjusted)
-    const adjustedCost = this.getAdjustedCost(playerId, typeName, isBuilding);
-    if (!this.harvestSystem.spendSolaris(playerId, adjustedCost)) return false;
-
-    const adjustedTime = this.getAdjustedBuildTime(playerId, def);
+    const def = (isBuilding ? this.rules.buildings : this.rules.units).get(typeName)!;
+    const queues = this.queues[this.lineOf(typeName, isBuilding)], queue = queues.get(playerId) ?? [];
     queue.push({
-      typeName,
-      isBuilding,
-      totalTime: adjustedTime,
-      elapsed: 0,
-      cost: adjustedCost,
+      typeName, totalTime: this.getBuildTime(playerId, def), elapsed: 0,
+      cost: this.getAdjustedCost(playerId, typeName, isBuilding), paid: false, waited: 0, passed: 0,
     });
-
-    if (isBuilding) {
-      this.buildingQueues.set(playerId, queue);
-    } else {
-      const isInf = this.isInfantryType(typeName);
-      (isInf ? this.infantryQueues : this.vehicleQueues).set(playerId, queue);
-    }
-
-    EventBus.emit('production:started', { unitType: typeName, owner: playerId, isBuilding });
+    queues.set(playerId, queue);
+    this.payFronts(playerId);
     return true;
   }
 
+  /** What stands unpaid at the front of its line, who has waited longest first. */
+  private unpaidFronts(playerId: number): { line: Line; item: QueueItem }[] {
+    return LINES.map(line => ({ line, item: this.queues[line].get(playerId)?.[0] }))
+      .filter((front): front is { line: Line; item: QueueItem } => front.item?.paid === false && this.speedOf(playerId, front.line) > 0)
+      .sort((a, b) => b.item.waited - a.item.waited);
+  }
+
+  /**
+   * Takes the price of what stands at the front. Who has waited longest is paid first. What is cheaper may go before him
+   * for a while, but not for ever: otherwise cheap men would go on eating up the money that a tank waits for.
+   */
+  private payFronts(playerId: number): void {
+    const waiting: QueueItem[] = [];
+    for (const { line, item } of this.unpaidFronts(playerId)) {
+      if (keeper(waiting, item) || !this.harvestSystem.spendSolaris(playerId, item.cost)) { waiting.push(item); continue; }
+      for (const dear of waiting) dear.passed += item.cost;
+      item.paid = true;
+      EventBus.emit('production:started', { unitType: item.typeName, owner: playerId, isBuilding: line === 'building' });
+    }
+  }
+
+  /** For whom the money is kept that this item could be paid with, or null. */
+  private keptFor(playerId: number, item: QueueItem): string | null {
+    if (item.paid || this.harvestSystem.getSolaris(playerId) < item.cost) return null;
+    const fronts = this.unpaidFronts(playerId).map(front => front.item);
+    return keeper(fronts.slice(0, Math.max(0, fronts.indexOf(item))), item)?.typeName ?? null;
+  }
+
+  /** What is ordered but not paid yet. */
+  getOwed(playerId: number): number {
+    let owed = 0;
+    for (const line of LINES) for (const item of this.queues[line].get(playerId) ?? []) if (!item.paid) owed += item.cost;
+    return owed;
+  }
+
   update(): void {
-    // Process building queues
-    for (const [playerId, queue] of this.buildingQueues) {
-      if (queue.length === 0) continue;
-      const item = queue[0];
-      const mult = (this.powerMultipliers.get(playerId) ?? 1.0) * this.getFactorySpeedBonus(playerId, 'building');
-      item.elapsed += mult;
-      if (item.elapsed >= item.totalTime) {
+    const players = new Set<number>();
+    for (const line of LINES) {
+      for (const [playerId, queue] of this.queues[line]) {
+        if (queue.length === 0) continue;
+        players.add(playerId);
+        const item = queue[0];
+        if (!item.paid) { item.waited++; continue; }
+        item.elapsed += this.getPowerMultiplier(playerId) * this.speedOf(playerId, line);
+        if (item.elapsed < item.totalTime) continue;
         queue.shift();
-        EventBus.emit('production:complete', { unitType: item.typeName, owner: playerId, buildingId: 0, isBuilding: true });
+        const isBuilding = line === 'building';
+        EventBus.emit('production:complete', { unitType: item.typeName, owner: playerId, buildingId: 0, isBuilding });
+        if (!isBuilding && this.isOnRepeat(playerId, item.typeName)) this.startProduction(playerId, item.typeName, false);
       }
     }
+    for (const playerId of players) this.payFronts(playerId);
+    this.updateUpgrades();
+    this.starport.updateMarket();
+    this.starport.update({
+      hasPort: playerId => this.ownsAnyBuildingSuffix(playerId, 'Starport'),
+      lands: (owner, { goods }) => EventBus.emit('starport:landed', { owner, units: goods.map(good => good.name) }),
+      letsOut: (owner, unit) => EventBus.emit('starport:letOut', { owner, unit }),
+      turnsBack: (owner, { goods }) => {
+        const refund = goods.reduce((sum, good) => sum + good.price, 0);
+        this.harvestSystem.addSolaris(owner, refund);
+        EventBus.emit('starport:turnedBack', { owner, refund });
+      },
+    });
+  }
 
-    // Process infantry queues (parallel with vehicle queues)
-    for (const [playerId, queue] of this.infantryQueues) {
-      if (queue.length === 0) continue;
-      const item = queue[0];
-      // Starport orders arrive by off-map frigate on a fixed timer — a missing (or
-      // destroyed) Barracks must NOT stall them, or the spent credits + stock + pop
-      // slot would be locked forever with no refund.
-      const mult = item.starport
-        ? 1.0
-        : (this.powerMultipliers.get(playerId) ?? 1.0) * this.getFactorySpeedBonus(playerId, 'infantry');
-      item.elapsed += mult;
-      if (item.elapsed >= item.totalTime) {
-        const completedName = item.typeName;
-        const shouldRepeat = this.repeatUnits.get(playerId)?.has(completedName) ?? false;
-        queue.shift();
-        EventBus.emit('production:complete', { unitType: completedName, owner: playerId, buildingId: 0, isBuilding: false });
-        // production:complete is emitted synchronously, and its handler spawns the
-        // unit synchronously, so by now unitCountCallback already counts it. Use the
-        // same `count + queued < maxUnits` test as canBuild (line ~399); an extra +1
-        // here would double-count the just-spawned unit and stop one short of the cap.
-        if (shouldRepeat && this.unitCountCallback) {
-          const queuedUnits = (this.infantryQueues.get(playerId)?.length ?? 0)
-                            + (this.vehicleQueues.get(playerId)?.length ?? 0);
-          if (this.unitCountCallback(playerId) + queuedUnits < this.maxUnits) {
-            this.startProduction(playerId, completedName, false);
-          }
-        } else if (shouldRepeat) {
-          this.startProduction(playerId, completedName, false);
-        }
-      }
-    }
-
-    // Process vehicle queues (parallel with infantry queues)
-    for (const [playerId, queue] of this.vehicleQueues) {
-      if (queue.length === 0) continue;
-      const item = queue[0];
-      // Starport orders arrive by off-map frigate on a fixed timer — a missing (or
-      // destroyed) Factory must NOT stall them (see infantry queue above).
-      const mult = item.starport
-        ? 1.0
-        : (this.powerMultipliers.get(playerId) ?? 1.0) * this.getFactorySpeedBonus(playerId, 'vehicle');
-      item.elapsed += mult;
-      if (item.elapsed >= item.totalTime) {
-        const completedName = item.typeName;
-        const shouldRepeat = this.repeatUnits.get(playerId)?.has(completedName) ?? false;
-        queue.shift();
-        EventBus.emit('production:complete', { unitType: completedName, owner: playerId, buildingId: 0, isBuilding: false });
-        if (shouldRepeat && this.unitCountCallback) {
-          const queuedUnits = (this.infantryQueues.get(playerId)?.length ?? 0)
-                            + (this.vehicleQueues.get(playerId)?.length ?? 0);
-          if (this.unitCountCallback(playerId) + queuedUnits < this.maxUnits) {
-            this.startProduction(playerId, completedName, false);
-          }
-        } else if (shouldRepeat) {
-          this.startProduction(playerId, completedName, false);
-        }
-      }
-    }
-
-    // Process upgrade queues
+  private updateUpgrades(): void {
     for (const [playerId, queue] of this.upgradeQueues) {
       if (queue.length === 0) continue;
       const item = queue[0];
@@ -556,303 +466,64 @@ export class ProductionSystem {
     return { typeName: item.typeName, progress: item.totalTime > 0 ? Math.min(1, item.elapsed / item.totalTime) : 1 };
   }
 
-  getQueueProgress(playerId: number, isBuilding: boolean, unitType?: 'infantry' | 'vehicle'): { typeName: string; progress: number } | null {
-    if (isBuilding) {
-      const queue = this.buildingQueues.get(playerId);
-      if (!queue || queue.length === 0) return null;
-      const item = queue[0];
-      return { typeName: item.typeName, progress: item.totalTime > 0 ? Math.min(1, item.elapsed / item.totalTime) : 1 };
-    }
-    // Unit queues: return specific type or first active
-    if (unitType === 'infantry' || unitType === undefined) {
-      const q = this.infantryQueues.get(playerId);
-      if (q && q.length > 0) {
-        return { typeName: q[0].typeName, progress: q[0].totalTime > 0 ? Math.min(1, q[0].elapsed / q[0].totalTime) : 1 };
-      }
-    }
-    if (unitType === 'vehicle' || unitType === undefined) {
-      const q = this.vehicleQueues.get(playerId);
-      if (q && q.length > 0) {
-        return { typeName: q[0].typeName, progress: q[0].totalTime > 0 ? Math.min(1, q[0].elapsed / q[0].totalTime) : 1 };
-      }
-    }
+  /** What is being built in a line, or waits for money to begin; of both unit lines the men first. */
+  getQueueProgress(playerId: number, isBuilding: boolean, unitType?: 'infantry' | 'vehicle'): Queued | null {
+    if (!isBuilding && !unitType) return this.getQueueProgress(playerId, false, 'infantry') ?? this.getQueueProgress(playerId, false, 'vehicle');
+    return this.getQueue(playerId, isBuilding, unitType)[0] ?? null;
+  }
+
+  /** A line from the front to the end; of units both lines, the men first, unless one is named. */
+  getQueue(playerId: number, isBuilding: boolean, unitType?: 'infantry' | 'vehicle'): Queued[] {
+    if (!isBuilding && !unitType) return [...this.getQueue(playerId, false, 'infantry'), ...this.getQueue(playerId, false, 'vehicle')];
+    const line = isBuilding ? 'building' : unitType!;
+    return (this.queues[line].get(playerId) ?? []).map((item, i) => ({
+      typeName: item.typeName,
+      progress: item.totalTime > 0 ? Math.min(1, item.elapsed / item.totalTime) : 0,
+      waitsForMoney: i === 0 && !item.paid && this.speedOf(playerId, line) > 0,
+      keptFor: i === 0 ? this.keptFor(playerId, item) : null,
+    }));
+  }
+
+  // --- The starport ---
+
+  /** What a player with a starport can buy there, at his prices. */
+  getStarportOffers(factionPrefix: string, playerId: number): { name: string; price: number; stock: number }[] {
+    if (!this.ownsAnyBuildingSuffix(playerId, 'Starport')) return [];
+    const mult = this.getCostMultiplier(playerId);
+    return this.starport.offers().filter(offer => offer.name.startsWith(factionPrefix)).map(offer => ({ ...offer, price: Math.round(offer.price * mult) }));
+  }
+
+  /** Why the starport does not sell this now, or null. */
+  getStarportRefusal(playerId: number, unitName: string): string | null {
+    if (!this.ownsAnyBuildingSuffix(playerId, 'Starport')) return 'No starport';
+    const offer = this.getStarportOffers('', playerId).find(({ name }) => name === unitName);
+    if (!offer) return 'The Guild does not sell this';
+    if (offer.stock <= 0) return 'Sold out: the Guild brings new ones in a while';
+    if (this.hasTooManyUnits(playerId)) return `Max ${this.maxUnits} units`;
+    if (this.harvestSystem.getSolaris(playerId) < offer.price) return 'Insufficient funds';
     return null;
   }
 
-  // --- Starport Trading ---
-  private starportPrices = new Map<string, number>(); // unit name -> current price
-  private starportStock = new Map<string, number>(); // unit name -> available stock
-  private starportTick = 0;
-  private starportStockTick = 0;
-
-  /** Update starport prices and stock (call periodically) */
-  updateStarportPrices(): void {
-    this.starportTick++;
-    this.starportStockTick++;
-
-    // Price update
-    if (this.starportTick % GameConstants.STARPORT_COST_UPDATE_DELAY === 0 || this.starportPrices.size === 0) {
-      const pct = GameConstants.STARPORT_COST_VARIATION_PCT / 100;
-      for (const [name, def] of this.rules.units) {
-        if (!def.starportable) continue;
-        // Price fluctuates within ±StarportCostVariationPercent of base cost
-        const variance = (1 - pct) + simRng.random() * (2 * pct);
-        this.starportPrices.set(name, Math.floor(def.cost * variance));
-        // Initialize stock on first run
-        if (!this.starportStock.has(name)) {
-          this.starportStock.set(name, GameConstants.STARPORT_MAX_DELIVERY_SINGLE);
-        }
-      }
-    }
-
-    // Stock replenishment
-    if (this.starportStockTick % GameConstants.STARPORT_STOCK_INCREASE_DELAY === 0) {
-      for (const [name] of this.starportPrices) {
-        const current = this.starportStock.get(name) ?? 0;
-        if (current < GameConstants.STARPORT_MAX_DELIVERY_SINGLE) {
-          // STARPORT_STOCK_INCREASE_PROB% chance to add 1 stock
-          if (simRng.random() * 100 < GameConstants.STARPORT_STOCK_INCREASE_PROB) {
-            this.starportStock.set(name, current + 1);
-          }
-        }
-      }
-    }
-  }
-
-  /** Get available starport units with current prices (difficulty-adjusted) and stock */
-  getStarportOffers(factionPrefix: string, playerId?: number): { name: string; price: number; stock: number }[] {
-    // Require player to own a Starport building before showing offers
-    if (playerId !== undefined && !this.ownsAnyBuildingSuffix(playerId, 'Starport')) return [];
-    const costMult = playerId !== undefined ? (this.costMultipliers.get(playerId) ?? 1.0) : 1.0;
-    const offers: { name: string; price: number; stock: number }[] = [];
-    for (const [name, price] of this.starportPrices) {
-      if (!name.startsWith(factionPrefix)) continue;
-      const stock = this.starportStock.get(name) ?? 0;
-      offers.push({ name, price: Math.round(price * costMult), stock });
-    }
-    return offers;
-  }
-
-  /** Check if a player can afford a specific credit amount and has pop cap room (for starport UI) */
-  canAffordAmount(playerId: number, amount: number): boolean {
-    if (this.harvestSystem.getSolaris(playerId) < amount) return false;
-    if (this.unitCountCallback) {
-      const queuedUnits = (this.infantryQueues.get(playerId)?.length ?? 0)
-                        + (this.vehicleQueues.get(playerId)?.length ?? 0);
-      if (this.unitCountCallback(playerId) + queuedUnits >= this.maxUnits) return false;
-    }
-    return true;
-  }
-
-  /** Purchase a unit from the starport (arrives after delay via normal production:complete) */
+  /** Paid at once; the unit comes with the next ship. */
   buyFromStarport(playerId: number, unitName: string): boolean {
-    const basePrice = this.starportPrices.get(unitName);
-    if (basePrice === undefined) return false;
-    const costMult = this.costMultipliers.get(playerId) ?? 1.0;
-    const price = Math.round(basePrice * costMult);
-
-    // Queue as a unit with reduced build time (arrives by air)
-    const def = this.rules.units.get(unitName);
-    if (!def) return false;
-
-    // Check player owns a Starport building
-    if (!this.ownsAnyBuildingSuffix(playerId, 'Starport')) return false;
-
-    // Check stock availability
-    const stock = this.starportStock.get(unitName) ?? 0;
-    if (stock <= 0) return false;
-
-    // Population cap check (including queued units)
-    if (this.unitCountCallback) {
-      const queuedUnits = (this.infantryQueues.get(playerId)?.length ?? 0)
-                        + (this.vehicleQueues.get(playerId)?.length ?? 0);
-      if (this.unitCountCallback(playerId) + queuedUnits >= this.maxUnits) return false;
-    }
-
-    const isInf = this.isInfantryType(unitName);
-    const queueMap = isInf ? this.infantryQueues : this.vehicleQueues;
-    const queue = queueMap.get(playerId) ?? [];
-    // Queue limit: max 5 items per production queue
-    if (queue.length >= 5) return false;
-
-    // All validation passed — now spend money
-    if (!this.harvestSystem.spendSolaris(playerId, price)) return false;
-    // Decrement stock
-    this.starportStock.set(unitName, (this.starportStock.get(unitName) ?? 1) - 1);
-    queue.push({
-      typeName: unitName,
-      isBuilding: false,
-      totalTime: GameConstants.FRIGATE_COUNTDOWN, // Fixed delivery time from rules.txt
-      elapsed: 0,
-      cost: price,
-      starport: true,
-    });
-    queueMap.set(playerId, queue);
+    const offer = this.getStarportOffers('', playerId).find(({ name }) => name === unitName);
+    if (!offer || this.getStarportRefusal(playerId, unitName)) return false;
+    this.harvestSystem.spendSolaris(playerId, offer.price);
+    this.starport.load(playerId, unitName, offer.price);
+    EventBus.emit('starport:ordered', { owner: playerId, unit: unitName, price: offer.price });
     return true;
   }
 
-  /** Get full queue contents for UI display. For units, optionally filter by infantry/vehicle. */
-  getQueue(playerId: number, isBuilding: boolean, unitType?: 'infantry' | 'vehicle'): { typeName: string; progress: number }[] {
-    if (isBuilding) {
-      const queue = this.buildingQueues.get(playerId);
-      if (!queue) return [];
-      return queue.map((item, i) => ({
-        typeName: item.typeName,
-        progress: i === 0 && item.totalTime > 0 ? item.elapsed / item.totalTime : 0,
-      }));
-    }
-    const mapQueue = (q: QueueItem[]) => q.map((item, i) => ({
-      typeName: item.typeName,
-      progress: i === 0 && item.totalTime > 0 ? item.elapsed / item.totalTime : 0,
-    }));
-    if (unitType === 'infantry') return mapQueue(this.infantryQueues.get(playerId) ?? []);
-    if (unitType === 'vehicle') return mapQueue(this.vehicleQueues.get(playerId) ?? []);
-    // Merged: infantry first, then vehicle
-    return [
-      ...mapQueue(this.infantryQueues.get(playerId) ?? []),
-      ...mapQueue(this.vehicleQueues.get(playerId) ?? []),
-    ];
-  }
+  /** The ships on their way to a player, the next one first. */
+  getShips(playerId: number): readonly Ship[] { return this.starport.underway(playerId); }
 
   // --- Save/Load ---
 
-  /** Serialize production state for saving */
-  getState(): ProductionState {
-    const serializeQueue = (q: Map<number, QueueItem[]>): Record<number, QueueItem[]> => {
-      const out: Record<number, QueueItem[]> = {};
-      for (const [pid, items] of q) {
-        if (items.length > 0) out[pid] = items.map(i => ({ ...i }));
-      }
-      return out;
-    };
-    const serializeSet = (m: Map<number, Set<string>>): Record<number, string[]> => {
-      const out: Record<number, string[]> = {};
-      for (const [pid, set] of m) {
-        if (set.size > 0) out[pid] = [...set];
-      }
-      return out;
-    };
-    const costMults: Record<number, number> = {};
-    for (const [pid, m] of this.costMultipliers) costMults[pid] = m;
-    const timeMults: Record<number, number> = {};
-    for (const [pid, m] of this.timeMultipliers) timeMults[pid] = m;
-    const starportPricesObj: Record<string, number> = {};
-    for (const [name, price] of this.starportPrices) {
-      starportPricesObj[name] = price;
-    }
-    const starportStockObj: Record<string, number> = {};
-    for (const [name, stock] of this.starportStock) {
-      starportStockObj[name] = stock;
-    }
-    return {
-      buildingQueues: serializeQueue(this.buildingQueues),
-      infantryQueues: serializeQueue(this.infantryQueues),
-      vehicleQueues: serializeQueue(this.vehicleQueues),
-      upgradeQueues: serializeQueue(this.upgradeQueues),
-      upgradedBuildings: serializeSet(this.upgradedBuildings),
-      repeatUnits: serializeSet(this.repeatUnits),
-      costMultipliers: costMults,
-      timeMultipliers: timeMults,
-      starportPrices: starportPricesObj,
-      starportStock: starportStockObj,
-      starportTick: this.starportTick,
-      starportStockTick: this.starportStockTick,
-    };
-  }
-
-  /** Restore production state from save data (clears existing state first) */
-  restoreState(state: ProductionState): void {
-    this.buildingQueues.clear();
-    this.infantryQueues.clear();
-    this.vehicleQueues.clear();
-    this.upgradeQueues.clear();
-    this.upgradedBuildings.clear();
-    this.repeatUnits.clear();
-    this.costMultipliers.clear();
-    this.timeMultipliers.clear();
-    const restoreQueue = (data: Record<number, QueueItem[]>, target: Map<number, QueueItem[]>): void => {
-      for (const pid of Object.keys(data)) {
-        const items = data[Number(pid)];
-        if (items && items.length > 0) {
-          target.set(Number(pid), items.map(i => ({ ...i })));
-        }
-      }
-    };
-    const restoreSet = (data: Record<number, string[]>, target: Map<number, Set<string>>): void => {
-      for (const pid of Object.keys(data)) {
-        const arr = data[Number(pid)];
-        if (arr && arr.length > 0) {
-          target.set(Number(pid), new Set(arr));
-        }
-      }
-    };
-
-    restoreQueue(state.buildingQueues ?? {}, this.buildingQueues);
-    restoreQueue(state.infantryQueues ?? {}, this.infantryQueues);
-    restoreQueue(state.vehicleQueues ?? {}, this.vehicleQueues);
-    restoreQueue(state.upgradeQueues ?? {}, this.upgradeQueues);
-    restoreSet(state.upgradedBuildings ?? {}, this.upgradedBuildings);
-    restoreSet(state.repeatUnits ?? {}, this.repeatUnits);
-    if (state.costMultipliers) {
-      for (const pid of Object.keys(state.costMultipliers)) {
-        this.costMultipliers.set(Number(pid), state.costMultipliers[Number(pid)]);
-      }
-    }
-    if (state.timeMultipliers) {
-      for (const pid of Object.keys(state.timeMultipliers)) {
-        this.timeMultipliers.set(Number(pid), state.timeMultipliers[Number(pid)]);
-      }
-    }
-    // Restore starport prices and stock (reset first for backward-compatible saves)
-    this.starportPrices.clear();
-    this.starportStock.clear();
-    this.starportTick = 0;
-    this.starportStockTick = 0;
-    if (state.starportPrices) {
-      for (const [name, price] of Object.entries(state.starportPrices)) {
-        this.starportPrices.set(name, price as number);
-      }
-    }
-    if (state.starportStock) {
-      for (const [name, stock] of Object.entries(state.starportStock)) {
-        this.starportStock.set(name, stock as number);
-      }
-    }
-    if (state.starportTick !== undefined) {
-      this.starportTick = state.starportTick;
-    }
-    if (state.starportStockTick !== undefined) {
-      this.starportStockTick = state.starportStockTick;
-    }
-  }
-
-  /** Cancel a queued item by index, refunding cost (partial for in-progress).
-   *  For units, specify unitType to target the correct sub-queue. */
-  cancelQueueItem(playerId: number, isBuilding: boolean, index: number, unitType?: 'infantry' | 'vehicle'): boolean {
-    let queue: QueueItem[] | undefined;
-    if (isBuilding) {
-      queue = this.buildingQueues.get(playerId);
-    } else if (unitType === 'infantry') {
-      queue = this.infantryQueues.get(playerId);
-    } else if (unitType === 'vehicle') {
-      queue = this.vehicleQueues.get(playerId);
-    } else {
-      // Legacy fallback: index into merged view (infantry first, then vehicle)
-      const infQ = this.infantryQueues.get(playerId) ?? [];
-      if (index < infQ.length) {
-        queue = infQ;
-      } else {
-        queue = this.vehicleQueues.get(playerId);
-        index -= infQ.length;
-      }
-    }
-    if (!queue || index < 0 || index >= queue.length) return false;
-
-    const item = queue[index];
-    const refundRatio = index === 0 && item.totalTime > 0 ? (1 - item.elapsed / item.totalTime) : 1.0;
-    const refund = Math.floor(item.cost * refundRatio);
-    this.harvestSystem.addSolaris(playerId, refund);
-
+  /** Takes an item out of its line again. What was paid for it comes back in full. */
+  cancelQueueItem(playerId: number, isBuilding: boolean, index: number, unitType: 'infantry' | 'vehicle' = 'vehicle'): boolean {
+    const queue = this.queues[isBuilding ? 'building' : unitType].get(playerId), item = queue?.[index];
+    if (!queue || !item) return false;
+    if (item.paid) this.harvestSystem.addSolaris(playerId, item.cost);
     queue.splice(index, 1);
     return true;
   }

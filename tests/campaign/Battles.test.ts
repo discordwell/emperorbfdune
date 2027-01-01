@@ -1,0 +1,445 @@
+/** Whole battles of the campaign, started as the game starts them, without a picture. */
+import { beforeAll, describe, expect, it } from 'vitest';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { loadBattleCode, root } from '../../tools/battle/bundle.mjs';
+
+type Code = typeof import('../../tools/missions/code/testing');
+type Battle = Awaited<ReturnType<Code['startBattle']>>;
+
+/** These battles need the files of the player's own copy */
+const withFiles = describe.skipIf(!existsSync(resolve(root, 'extracted/MISSIONS0001')));
+
+let code: Code;
+beforeAll(async () => { code = await loadBattleCode(resolve(root, 'tools/missions/code/testing.ts')); }, 60_000);
+
+const start = (mission: string) => code.startBattle(code.setupOf(code.battleOf(mission)));
+const at = (eid: number) => ({ x: code.ecs.Position.x[eid], z: code.ecs.Position.z[eid] });
+const far = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
+
+function named({ ctx }: Battle, side: number, name: string): number[] {
+  const { ecs } = code, world = ctx.game.getWorld(), { unitTypeNames, buildingTypeNames } = ctx.typeRegistry;
+  return [...ecs.unitQuery(world).filter(eid => unitTypeNames[ecs.UnitType.id[eid]] === name), ...ecs.buildingQuery(world).filter(eid => buildingTypeNames[ecs.BuildingType.id[eid]] === name)]
+    .filter(eid => ecs.Owner.playerId[eid] === side && ecs.Health.current[eid] > 0);
+}
+
+withFiles('the computer', () => {
+  // Its base used to be the map's start point, which in the final battle lies at the
+  // player's door: its whole army gathered there and the battle was lost in a minute
+  it('has its base where its yard stands', async () => {
+    const battle = await start('ATENDMission');
+    battle.step(30);
+    expect(['HKConYard', 'ORConYard'].flatMap(yard => named(battle, 1, yard)).map(at)).toContainEqual(battle.ctx.aiPlayers[0].getBasePosition());
+  }, 60_000);
+
+  // With nothing but a yard it asked for no windtrap, because nothing wanted power yet, and built nothing for the whole battle
+  it('builds a base after it has landed, side by side, and its harvesters bring money', async () => {
+    const battle = await start('ATP1D12GN'), { ctx } = battle, { ecs } = code;
+    battle.step(5400);
+    const own = ecs.buildingQuery(ctx.game.getWorld()).filter(eid => ecs.Owner.playerId[eid] === 1 && ecs.Health.current[eid] > 0);
+    const solid = own.flatMap(eid => {
+      const def = ctx.gameRules.buildings.get(ctx.typeRegistry.buildingTypeNames[ecs.BuildingType.id[eid]])!;
+      const fp = code.footprintOf(def, code.turnsOf(eid, def)), { tx, tz } = code.originOf(fp, at(eid).x, at(eid).z);
+      return [...fp.cells].flatMap((cell, i) => (cell === code.SOLID && !def.dockable ? [`${tx + i % fp.w},${tz + Math.floor(i / fp.w)}`] : []));
+    });
+    expect(own.length).toBeGreaterThanOrEqual(4);
+    expect(new Set(solid).size).toBe(solid.length);
+    expect(ctx.gameStats.creditsEarned[1]).toBeGreaterThan(500);
+  }, 60_000);
+
+  // A quick rush at the lone MCV won a defence in a minute, before the mission had told its story
+  it('lands again when an attacker loses his base at once', async () => {
+    const battle = await start('ATP1D12GN');
+    battle.step(100);
+    code.destroyAll(battle.ctx, 1);
+    battle.step(50);
+    expect(battle.ctx.mission!.end.decided).toBeNull();
+    expect(code.isBeaten(battle.ctx, 1)).toBe(false);
+  }, 60_000);
+
+  // The result said "0 enemy units lost" after the whole garrison of the first mission had been beaten: it is no player's
+  it('of a mission script counts in the result when it is beaten', async () => {
+    const battle = await start('HKStart'), { ctx } = battle, { ecs } = code;
+    battle.step(50);
+    const garrison = ecs.unitQuery(ctx.game.getWorld()).filter(eid => ecs.Owner.playerId[eid] >= ctx.totalPlayers && ctx.diplomacy.isEnemy(0, ecs.Owner.playerId[eid]));
+    for (const eid of garrison) code.EventBus.emit('unit:died', { entityId: eid, killerEntity: -1 });
+    expect(garrison.length).toBeGreaterThan(0);
+    expect(ctx.gameStats.enemiesLost.units).toBe(garrison.length);
+  }, 60_000);
+
+  // The camera flew to the camp of the prisoners and showed ten seconds of black: this script forgets to lift the shroud
+  it('shows what its film flies to', async () => {
+    const { ctx, step } = await start('ATP1M6FR'), { ecs } = code;
+    step(200);
+    const prisoners = ecs.unitQuery(ctx.game.getWorld()).filter(eid => ecs.Owner.playerId[eid] >= ctx.totalPlayers && !ctx.diplomacy.isEnemy(0, ecs.Owner.playerId[eid]));
+    expect(prisoners.length).toBeGreaterThan(0);
+    expect(prisoners.every(eid => ctx.combatSystem.sight.hasExplored(0, ecs.Position.x[eid], ecs.Position.z[eid]))).toBe(true);
+  }, 60_000);
+
+  it('leaves the garrison of the map at its posts', async () => {
+    const battle = await start('HKP1M4SA'), { ctx } = battle, { ecs } = code;
+    const posts = ecs.unitQuery(ctx.game.getWorld()).filter(eid => ctx.combatSystem.holdsPost(eid)).map(eid => ({ eid, from: at(eid) }));
+    battle.step(3000);
+    const left = posts.filter(({ eid }) => ecs.Health.current[eid] > 0 && ctx.combatSystem.targetOf(eid) < 0);
+    for (const { eid, from } of left) expect(far(at(eid), from)).toBeLessThan(30);
+  }, 60_000);
+
+  it('and who ran from a worm comes back to his post', async () => {
+    const { ctx, step } = await start('HKP1M4SA'), { ecs } = code, { sandwormSystem: worms, combatSystem: combat, terrain } = ctx;
+    worms.wild = false;
+    const spot = Array.from({ length: 4000 }, (_, i) => ({ x: (i % 64) * 4 + 20, z: Math.floor(i / 64) * 4 + 20 }))
+      .find(({ x, z }) => [-12, 0, 12].every(dx => [-12, 0, 12].every(dz => terrain.isSand(Math.floor((x + dx) / 2), Math.floor((z + dz) / 2)))))!;
+    const man = code.place(ctx, 1, 'HKLightInf', spot), from = at(man);
+    combat.post(man);
+    worms.sendCrawler(ctx, from);
+    let farthest = 0;
+    for (let i = 0; i < 400; i++) { step(1); farthest = Math.max(farthest, far(at(man), from)); }
+    expect(farthest).toBeGreaterThan(8);
+    worms.sendAway(ctx);
+    step(1500);
+    expect(ecs.Health.current[man]).toBeGreaterThan(0);
+    expect(far(at(man), from)).toBeLessThan(8);
+  }, 60_000);
+
+  // Columns came for ever to both sides: a battle that neither could win went on for an hour
+  it('gets no more troops from the neighbours in a long battle, and the mentat says so', async () => {
+    const { ctx } = await start('ORP1D5FR'), said: string[] = [], { reinforcements } = ctx.mission!;
+    ctx.report.say = ({ text }) => { said.push(text); };
+    expect(reinforcements.next(0)).not.toBeNull();
+    reinforcements.update(ctx, 26 * 1500);
+    expect(reinforcements.next(0)).not.toBeNull();
+    reinforcements.update(ctx, 27 * 1500);
+    expect(reinforcements.next(0)).toBeNull();
+    expect(said).toHaveLength(1);
+  }, 60_000);
+
+  // Scouts, engineers and generals have no value in rules.txt: taken for one point each they filled up every column
+  it('and the player get only fighters as reinforcements', async () => {
+    const { ctx } = await start('ORP1D5FR');
+    const names = new Set(Array.from({ length: 20 }, () => code.unitsWorth(ctx, { house: 'OR', tech: 5 }, 20)).flat());
+    expect([...names].filter(name => /Scout$|Engineer|General/.test(name) && name !== 'ORDustScout')).toEqual([]);
+    expect(names.size).toBeGreaterThan(4);
+  }, 60_000);
+});
+
+withFiles('a mission of the story', () => {
+  // Its script asks for the last unit: with nothing but a repair vehicle it could be neither won nor lost
+  it('is lost a minute after the last man who can do anything', async () => {
+    const { ctx, step } = await start('Atreides Heighliner Mission'), { ecs } = code, world = ctx.game.getWorld();
+    step(50);
+    const mender = ctx.spawnUnit(world, 'ATRepairUnit', 0, 24, 30);
+    for (const eid of ecs.unitQuery(world)) {
+      if (ecs.Owner.playerId[eid] !== 0 || eid === mender) continue;
+      ecs.Health.current[eid] = 0;
+      code.EventBus.emit('unit:died', { entityId: eid, killerEntity: -1 });
+    }
+    step(1000);
+    expect(ctx.mission!.end.decided).toBeNull();
+    step(700);
+    expect(ctx.mission!.end.decided).toBe('lost');
+  }, 60_000);
+
+  // A player who attacks begins on sand, and was told nothing but that the yard needs rock
+  it('lets an MCV that finds no room drive to rock and unpack there, unless it is sent elsewhere', async () => {
+    const battle = await start('HKP1M4SA'), { ctx, step } = battle;
+    step(5);
+    const [mcv] = named(battle, 0, 'MCV'), from = at(mcv);
+    ctx.orders.give({ type: 'action', eids: [mcv] });
+    step(100);
+    expect(named(battle, 0, 'HKConYard')).toHaveLength(0);
+    expect(far(at(mcv), from)).toBeGreaterThan(3);
+    ctx.orders.give({ type: 'move', eids: [mcv], ...from });
+    step(600);
+    expect(named(battle, 0, 'HKConYard')).toHaveLength(0);
+    ctx.orders.give({ type: 'action', eids: [mcv] });
+    step(1500);
+    expect(named(battle, 0, 'HKConYard')).toHaveLength(1);
+  }, 60_000);
+
+  // "Needs Harkonnen": a factory that engineers had taken made nothing
+  it('lets the player train what a captured building makes', async () => {
+    const { ctx, step } = await start('ATP1D12GN'), home = ctx.startPositions[0], reason = () => ctx.productionSystem.getBuildBlockReason(0, 'HKAssault', false)?.reason;
+    step(2);
+    expect(reason()).toBe('prereq');
+    code.place(ctx, 0, 'HKFactory', { x: home.x + 40, z: home.z }, 0, 1);
+    step(2);
+    expect(['prereq', 'never']).not.toContain(reason());
+  }, 60_000);
+
+  // All squads of the Tleilaxu stayed at the Great Hall, where one leech had begun: it fell in 40 seconds, before anybody could be there
+  it('lets the squads of a script go on past the fight of another squad', async () => {
+    const battle = await start('Ordos Homeworld Defense');
+    battle.step(2);
+    const hall = code.ecs.buildingQuery(battle.ctx.game.getWorld()).find(eid => battle.ctx.typeRegistry.buildingTypeNames[code.ecs.BuildingType.id[eid]] === 'ORINhall')!;
+    battle.step(3000);
+    expect(code.ecs.Health.current[hall]).toBeGreaterThan(0);
+  }, 60_000);
+
+  // The alarm was a ring of a second on a radar that is black without an outpost
+  it('points at the convoy that the player shall attack', async () => {
+    const battle = await start('ORP1M1FR'), { ctx, step } = battle, { ecs } = code;
+    const places: { side: number | null }[] = [];
+    ctx.report.pointAt = place => { places.push(place); };
+    step(3110);
+    const convoy = ecs.unitQuery(ctx.game.getWorld()).filter(eid => ctx.typeRegistry.unitTypeNames[ecs.UnitType.id[eid]] === 'INYakRider');
+    expect(convoy).toHaveLength(6);
+    expect(places).toContainEqual(expect.objectContaining({ side: ecs.Owner.playerId[convoy[0]] }));
+  }, 60_000);
+
+  // Two missions ask for spice for the Ix, and no harvester could be sent there
+  it('lets a harvester bring its load to a friend, who gets the money', async () => {
+    const battle = await start('ATP1D12GN'), { ctx, step } = battle, { ecs } = code, home = ctx.startPositions[0];
+    step(2);
+    const ix = ctx.diplomacy.createSide();
+    const refinery = code.place(ctx, ix, 'IXRefinery', { x: home.x + 40, z: home.z + 20 }, 0, 1), harvester = code.place(ctx, 0, 'Harvester', home);
+    ecs.Harvester.spiceCarried[harvester] = 1;
+    const send = () => code.intentOf({ world: ctx.game.getWorld(), commands: ctx.commands, player: 0, canGo: () => true, hasSpice: () => false }, [harvester], { under: refinery, ground: at(refinery) }, null);
+    expect(send().cursor).not.toBe('enter');
+    ctx.diplomacy.set(0, ix, 'friend');
+    step(2);
+    expect(send().cursor).toBe('enter');
+    for (const order of send().orders) ctx.orders.give(order);
+    step(1500);
+    expect(ctx.harvestSystem.getSolaris(ix)).toBeGreaterThan(100);
+  }, 60_000);
+});
+
+withFiles('the weather', () => {
+  // A sandstorm inside a heighliner killed the last engineers, and with them the mission
+  it('brings storms to Arrakis and none to a spaceship', async () => {
+    const storms = async (mission: string) => {
+      const { ctx, step } = await start(mission);
+      let seen = false;
+      for (let i = 0; i < 200 && !seen; i++) { step(100); seen = ctx.sandstorm.at !== null; }
+      return seen;
+    };
+    expect(await storms('ATStart')).toBe(true);
+    expect(await storms('Ordos Heighliner Mission')).toBe(false);
+  }, 90_000);
+});
+
+withFiles('squads of a mission script', () => {
+  // The script orders them before they exist. Their post was then taken for the corner of the
+  // map, and in the Ordos heighliner five squads marched there, over the player's landing place
+  it('stay around the place where they were made', async () => {
+    const { ctx, step } = await start('Ordos Heighliner Mission'), { ecs } = code;
+    step(5);
+    const squads = ecs.unitQuery(ctx.game.getWorld()).filter(eid => ecs.Health.current[eid] > 0 && ecs.Owner.playerId[eid] > 1 && ecs.Owner.playerId[eid] < 7);
+    const posts = squads.map(eid => ({ eid, from: at(eid) }));
+    expect(posts.length).toBeGreaterThan(10);
+    step(750);
+    for (const { eid, from } of posts) expect(far(at(eid), from)).toBeLessThan(30);
+  }, 60_000);
+
+  // Two men at a post had to fall for the lesson to go on. One ran from a worm into the enemy's base, and it was silent for ever
+  it('stay at their posts when a worm comes', async () => {
+    const { ctx, step } = await start('ATTutorial'), { ecs } = code;
+    step(5);
+    const posts = ecs.unitQuery(ctx.game.getWorld()).filter(eid => ecs.Health.current[eid] > 0 && ecs.Owner.playerId[eid] >= ctx.totalPlayers && ecs.Owner.playerId[eid] < 14)
+      .map(eid => ({ eid, from: at(eid) }));
+    expect(posts.length).toBeGreaterThan(7);
+    for (let i = 0; i < 6; i++) {
+      for (const { from } of posts) ctx.sandwormSystem.sendCrawler(ctx, from);
+      step(250);
+    }
+    for (const { eid, from } of posts) {
+      expect(ecs.Health.current[eid]).toBeGreaterThan(0);
+      expect(far(at(eid), from)).toBeLessThan(16); // thirty worms at once push them about a little
+    }
+  }, 60_000);
+
+  // `ModelTick() == v4 + 2000` with a v4 that waits for the player to find the crates: three raids came at once after 80 seconds
+  it('send no raid whose clock nobody has started', async () => {
+    const { ctx, step } = await start('ORP2D8GN'), { ecs } = code;
+    step(2050);
+    expect(ecs.unitQuery(ctx.game.getWorld()).filter(eid => ecs.Owner.playerId[eid] > 1 && ecs.Owner.playerId[eid] < 14)).toHaveLength(0);
+  }, 60_000);
+
+  // Without a picture everything counted as seen, and a mission went another way than on the screen
+  it('know what the player has explored, and no more', async () => {
+    const { ctx, step } = await start('ATP1M6FR');
+    step(50);
+    const { sight } = ctx.combatSystem, home = ctx.startPositions[0], theirs = ctx.startPositions[1];
+    expect(sight.hasExplored(0, home.x, home.z)).toBe(true);
+    expect(sight.hasExplored(0, theirs.x, theirs.z)).toBe(false);
+    sight.explore(0, theirs.x, theirs.z, 20);
+    expect(sight.hasExplored(0, theirs.x, theirs.z)).toBe(true);
+    sight.forget(0, theirs.x, theirs.z, 24);
+    expect(sight.hasExplored(0, theirs.x, theirs.z)).toBe(false);
+  }, 60_000);
+});
+
+withFiles('the lesson', () => {
+  // Nothing could pack a yard up, so the lesson ended at its third step
+  it('lets the construction yard pack up, drive away and unpack', async () => {
+    const battle = await start('ATTutorial'), { ctx, step } = battle;
+    step(30);
+    const [yard] = named(battle, 0, 'ATConYard'), from = at(yard), beacon = code.scriptPoint(ctx, 2);
+    ctx.orders.give({ type: 'pack', eids: [yard] });
+    step(1);
+    const [mcv] = named(battle, 0, 'MCV');
+    ctx.orders.give({ type: 'move', eids: [mcv], ...beacon });
+    step(1000);
+    expect(named(battle, 0, 'ATConYard')).toEqual([]);
+    expect(far(at(mcv), from)).toBeGreaterThan(20);
+    ctx.orders.give({ type: 'action', eids: [mcv] });
+    step(2);
+    expect(named(battle, 0, 'ATConYard')).toHaveLength(1);
+  }, 60_000);
+
+  // It waited for a squad to arrive that the player had beaten on its way
+  it('goes on when the player beats the squad before the worm does', async () => {
+    const { ctx, step } = await start('ATTutorial');
+    step(5);
+    const said: string[] = [];
+    ctx.report.say = ({ key }) => { said.push(key.toLowerCase()); };
+    const beacon = code.scriptPoint(ctx, 3);
+    for (let i = 0; i < 10; i++) code.place(ctx, 0, 'ATInfantry', beacon);
+    code.place(ctx, 0, 'ATBarracks', code.scriptPoint(ctx, 2));
+    for (let i = 0; i < 1500 && !said.includes('attutorial31'); i++) step(1);
+    step(1);
+    const { ecs } = code, squad = ecs.unitQuery(ctx.game.getWorld()).filter(eid => ecs.Health.current[eid] > 0 && ecs.Owner.playerId[eid] === 3);
+    expect(squad.length).toBeGreaterThan(3);
+    for (const eid of squad) { ecs.Health.current[eid] = 0; code.EventBus.emit('unit:died', { entityId: eid, killerEntity: -1 }); }
+    step(1000);
+    expect(said).toContain('attutorial44');
+  }, 60_000);
+
+  // Who repaired the windtrap before he was asked to was never told to train anybody
+  it('has a next task for a player who is quicker than its script', async () => {
+    const battle = await start('ATTutorial'), { ctx, step } = battle;
+    step(30);
+    const open = [code.messageOf('attutorial22')!];
+    expect(code.lookAtTask(ctx, open).isDone).toBe(false);
+    code.place(ctx, 0, 'ATBarracks', code.scriptPoint(ctx, 2));
+    step(1);
+    expect(code.lookAtTask(ctx, open)).toMatchObject({ isDone: true, next: { task: 'now' } });
+  }, 60_000);
+
+  // Who packed the yard up before he was asked to was told to do it once more
+  it('does not ask for a yard that is packed up already', async () => {
+    const battle = await start('ATTutorial'), { ctx, step } = battle;
+    step(30);
+    const open = [code.messageOf('attutorial13')!];
+    expect(code.lookAtTask(ctx, open).isDone).toBe(false);
+    ctx.orders.give({ type: 'pack', eids: named(battle, 0, 'ATConYard') });
+    step(2);
+    expect(code.lookAtTask(ctx, open)).toMatchObject({ isDone: true, next: { key: 'ATtutorial15' } });
+  }, 60_000);
+
+  // The player was sent to a beacon in the dark
+  it('shows the ground around a beacon', async () => {
+    const { ctx, step } = await start('ATTutorial'), { ecs } = code, { sight } = ctx.combatSystem;
+    step(5);
+    const beacon = code.scriptPoint(ctx, 3);
+    for (let i = 0; i < 10; i++) code.place(ctx, 0, 'ATInfantry', code.scriptPoint(ctx, 1));
+    code.place(ctx, 0, 'ATBarracks', code.scriptPoint(ctx, 2));
+    for (const eid of ecs.unitQuery(ctx.game.getWorld())) if (ecs.Owner.playerId[eid] === 0) ctx.combatSystem.setStance(eid, 2);
+    sight.forget(0, beacon.x, beacon.z, 30);
+    step(400);
+    expect(sight.hasExplored(0, beacon.x, beacon.z)).toBe(true);
+  }, 60_000);
+
+  // The wall across the pass belongs to a side of the script, and only the player could sell
+  it('opens the wall that a script sells', async () => {
+    const battle = await start('ATTutorial'), { ctx, step } = battle, { ecs } = code;
+    step(30);
+    const walls = () => Array.from({ length: 12 }, (_, i) => named(battle, i + 2, 'ATWall')).flat();
+    const before = walls();
+    expect(before.length).toBeGreaterThan(10);
+    for (const wall of before) ctx.sellBuilding(wall);
+    expect(walls()).toEqual([]);
+    expect(before.every(wall => ecs.Health.current[wall] <= 0)).toBe(true);
+  }, 60_000);
+
+  // At the pace of the other battles five trikes needed over an hour for the base that ends the lesson
+  it('lets a few trikes fell a base', async () => {
+    const { ctx } = await start('ATTutorial'), { arsenal } = ctx.combatSystem;
+    expect(arsenal.loadouts[arsenal.indexOf('HKRefinery')].pace).toBe(1);
+    const other = await start('ATStart');
+    expect(other.ctx.combatSystem.arsenal.loadouts[arsenal.indexOf('HKRefinery')].pace).toBeLessThan(0.1);
+  }, 60_000);
+});
+
+/** Two sides of their own, far from everybody else, and a third that is no enemy of either */
+async function duel() {
+  const battle = await start('ATENDMission'), { ctx } = battle;
+  const [ours, theirs, third] = [1, 2, 3].map(() => ctx.diplomacy.createSide());
+  ctx.diplomacy.set(ours, theirs, 'enemy');
+  ctx.diplomacy.set(theirs, ours, 'enemy');
+  const sides = { ours, theirs, third };
+  return { ...battle, ...sides, put: (type: string, side: keyof typeof sides, tiles: number) => code.place(ctx, sides[side], type, { x: 30 + tiles * 2, z: 140 }) };
+}
+
+withFiles('a side', () => {
+  it('fires at its enemies and leaves friends and bystanders alone', async () => {
+    const { ctx, put, step, ours, third } = await duel(), { Health } = code.ecs;
+    const tank = put('HKAssault', 'ours', 0), bystander = put('ATInfantry', 'third', 3);
+    step(200);
+    expect(Health.current[bystander]).toBe(Health.max[bystander]);
+    ctx.combatSystem.attack(tank, bystander);
+    step(200);
+    expect(Health.current[bystander]).toBe(Health.max[bystander]);
+    ctx.combatSystem.attack(tank, bystander, true);
+    step(200);
+    expect(Health.current[bystander]).toBeLessThan(Health.max[bystander]);
+    ctx.diplomacy.set(ours, third, 'enemy');
+    put('HKLightInf', 'ours', -6);
+    const other = put('ATInfantry', 'third', -9);
+    step(400);
+    expect(Health.current[other]).toBeLessThan(Health.max[other]);
+  }, 60_000);
+
+  // Sides had eight bits for what they see: from the ninth on they saw everything
+  it('sees only what is near, also when it is the twelfth', async () => {
+    const { ctx, put, step, ours } = await duel();
+    const scout = put('ATInfantry', 'ours', 0);
+    step(20);
+    const { sight } = ctx.combatSystem, { x, z } = at(scout);
+    expect(sight.sees(ours, x, z)).toBe(true);
+    expect(sight.sees(ours, x + 200, z)).toBe(false);
+    code.ecs.Owner.playerId[scout] = 12;
+    step(20);
+    expect(sight.sees(12, x, z)).toBe(true);
+    expect(sight.sees(12, x + 200, z)).toBe(false);
+    expect(sight.sees(ours, x, z)).toBe(false);
+  }, 60_000);
+
+  // Nobody tells them to set up, so their mortars and Kindjals fired with the pistol only. Who has just arrived goes on with it, as in the original
+  it('of a mission sets up its big guns by itself', async () => {
+    const { ctx, put, step } = await duel(), { Health } = code.ecs;
+    const guard = put('ATKindjal', 'ours', 0);
+    step(170);
+    const fresh = put('ATKindjal', 'ours', 1), tank = put('HKAssault', 'theirs', 9);
+    ctx.combatSystem.setSuppressed(tank, true);
+    Health.current[tank] = Health.max[tank] = 1e6;
+    step(100);
+    expect([guard, fresh].map(eid => ctx.combatSystem.isDeployed(eid))).toEqual([true, false]);
+    expect(Health.current[tank]).toBeLessThan(1e6);
+    ctx.commands.execute({ type: 'move', eids: [guard], x: at(guard).x, z: at(guard).z + 24 });
+    step(60);
+    expect(ctx.combatSystem.isDeployed(guard)).toBe(false);
+  }, 60_000);
+
+  it('follows a friend at a click, and attacks a bystander only when forced', async () => {
+    const { ctx, put, step, ours, third } = await duel();
+    const man = put('ATInfantry', 'ours', 0), other = put('ATInfantry', 'third', 4), foe = put('ATInfantry', 'theirs', 40);
+    step(1);
+    const field = { world: ctx.game.getWorld(), commands: ctx.commands, player: ours, canGo: () => true, hasSpice: () => false };
+    const click = (under: number, force = false) => code.intentOf(field, [man], { under, ground: at(under), force }, null).orders.map(order => ({ type: order.type, force: 'force' in order && order.force === true }));
+    expect(click(foe)).toEqual([{ type: 'attack', force: false }]);
+    expect(click(other)).toEqual([{ type: 'escort', force: false }]);
+    ctx.diplomacy.set(ours, third, 'friend');
+    expect(click(other)).toEqual([{ type: 'escort', force: false }]);
+    expect(click(other, true)).toEqual([{ type: 'attack', force: true }]);
+  }, 60_000);
+
+  // In the Ordos heighliner, which is lost without its two engineers, one of them spent himself on a barrel
+  it('has engineers who take what the rules name, and only from its enemies', async () => {
+    const { ctx, put, step } = await duel();
+    const engineer = put('OREngineer', 'ours', 0);
+    const barrel = put('INBarrel1', 'theirs', 10), yard = put('HKConYard', 'theirs', 20), house = put('ATBarracks', 'third', 40);
+    step(1);
+    expect([barrel, yard, house].map(target => code.canWorkOn(ctx, engineer, target))).toEqual([false, true, false]);
+  }, 60_000);
+});

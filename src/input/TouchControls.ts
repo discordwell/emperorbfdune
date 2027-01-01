@@ -1,0 +1,192 @@
+import type { BuildingPlacement } from './BuildingPlacement';
+import type { CommandManager } from './CommandManager';
+import type { InputManager } from './InputManager';
+import type { Picker } from './Picker';
+import { SelectionBox } from './SelectionBox';
+import type { SelectionManager } from './SelectionManager';
+
+interface Finger { x: number; y: number }
+
+/** Pixels that a finger rolls while it only taps */
+const STEADY = 12;
+/** ms until a resting finger draws a box */
+const HOLD = 330;
+const TWICE = 330;
+/** Pixels around a unit that still hit it */
+const SLACK = 18;
+/** Two fingers must turn so far (radians) before the map turns, and farther while they zoom: fingers that spread always twist a little as well. */
+const TURN_FROM = 0.25, TURN_ZOOMING = 0.7;
+/** After a push the map goes on for the way that the finger made in so many seconds */
+const SWING = 0.085;
+
+/**
+ * One finger: tap chooses or orders, drag moves the map, hold and drag boxes units in.
+ * Two fingers: zoom, turn and move the map.
+ */
+export class TouchControls {
+  private fingers = new Map<number, Finger>();
+  private doing: 'nothing' | 'press' | 'pan' | 'box' | 'pinch' | 'carry' = 'nothing';
+  private start: Finger & { time: number } = { x: 0, y: 0, time: 0 };
+  private hold: ReturnType<typeof setTimeout> | undefined;
+  private swing = { x: 0, y: 0, time: 0 };
+  /** Since two fingers are down: how far they turned, how far they spread (as a logarithm), and whether the map turns with them */
+  private turned = 0;
+  private spread = 0;
+  private isTurning = false;
+  private lastTap = { eid: -1, time: 0 };
+  private readonly box = new SelectionBox();
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    private selection: SelectionManager,
+    private command: CommandManager,
+    private picker: Picker,
+    private camera: InputManager,
+    private placement: BuildingPlacement,
+  ) {
+    canvas.addEventListener('pointerdown', this.onDown);
+    canvas.addEventListener('pointermove', this.onMove);
+    canvas.addEventListener('pointerup', this.onUp);
+    canvas.addEventListener('pointercancel', this.onUp);
+    // No mouse events after a touch
+    canvas.addEventListener('touchend', e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+  }
+
+  /** The map swings on a little after a push. */
+  render(_alpha: number, seconds: number): void {
+    const { x, y } = this.swing;
+    if (this.fingers.size > 0 || Math.hypot(x, y) < 20) return;
+    const cx = innerWidth / 2, cy = innerHeight / 2;
+    this.camera.drag(cx, cy, cx + x * seconds, cy + y * seconds);
+    const left = Math.exp(-seconds / SWING);
+    this.swing.x *= left;
+    this.swing.y *= left;
+  }
+
+  private onDown = (e: PointerEvent): void => {
+    if (e.pointerType !== 'touch') return;
+    this.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    clearTimeout(this.hold);
+    this.swing = { x: 0, y: 0, time: e.timeStamp };
+    if (this.fingers.size === 2) {
+      this.doing = 'pinch';
+      this.turned = this.spread = 0;
+      this.isTurning = false;
+      this.box.hide();
+      return;
+    }
+    if (this.fingers.size > 2) return;
+    this.doing = 'press';
+    this.start = { x: e.clientX, y: e.clientY, time: e.timeStamp };
+    // Moves are handed over once a picture: wait for the next one, or a slow picture turns a swipe into a box
+    const { start } = this;
+    this.hold = setTimeout(() => requestAnimationFrame(() => { if (this.start === start) this.onHold(); }), HOLD);
+  };
+
+  private onHold(): void {
+    if (this.doing !== 'press' || this.placement.isActive() || this.command.getMode() || !this.selection.isEnabled()) return;
+    this.doing = 'box';
+    navigator.vibrate?.(12);
+    this.box.show(this.start.x - STEADY, this.start.y - STEADY, this.start.x + STEADY, this.start.y + STEADY);
+  }
+
+  private onMove = (e: PointerEvent): void => {
+    const finger = this.fingers.get(e.pointerId);
+    if (!finger) return;
+    const before = { ...finger }, others = [...this.fingers].filter(([id]) => id !== e.pointerId);
+    finger.x = e.clientX;
+    finger.y = e.clientY;
+    if (this.doing === 'press' && Math.hypot(finger.x - this.start.x, finger.y - this.start.y) > STEADY) {
+      clearTimeout(this.hold);
+      // A slow picture may have kept the timer from ringing: what counts is how long the finger had rested when it moved
+      if ((e.getCoalescedEvents()[0] ?? e).timeStamp - this.start.time > HOLD) this.onHold();
+    }
+    if (this.doing === 'press' && Math.hypot(finger.x - this.start.x, finger.y - this.start.y) > STEADY) {
+      this.doing = this.placement.grab(this.start.x, this.start.y) ? 'carry' : 'pan';
+      this.camera.drag(this.start.x, this.start.y, before.x, before.y);
+    }
+    if (this.doing === 'pan') this.pan(before, finger, e.timeStamp);
+    else if (this.doing === 'carry') this.placement.move(finger.x, finger.y);
+    else if (this.doing === 'box') this.box.show(this.start.x, this.start.y, finger.x, finger.y);
+    else if (this.doing === 'pinch' && others.length === 1) this.pinch(before, finger, others[0][1]);
+  };
+
+  private pan(from: Finger, to: Finger, time: number): void {
+    this.camera.drag(from.x, from.y, to.x, to.y);
+    const seconds = Math.max(0.004, (time - this.swing.time) / 1000);
+    const mix = Math.min(1, seconds / 0.06);
+    this.swing = {
+      x: this.swing.x * (1 - mix) + (to.x - from.x) / seconds * mix,
+      y: this.swing.y * (1 - mix) + (to.y - from.y) / seconds * mix,
+      time,
+    };
+  }
+
+  private pinch(from: Finger, to: Finger, still: Finger): void {
+    const middle = { x: (to.x + still.x) / 2, y: (to.y + still.y) / 2 };
+    this.camera.drag((from.x + still.x) / 2, (from.y + still.y) / 2, middle.x, middle.y);
+    const wide = Math.hypot(from.x - still.x, from.y - still.y), now = Math.hypot(to.x - still.x, to.y - still.y);
+    if (now > 10) {
+      this.camera.zoomAt(wide / now, middle.x, middle.y);
+      this.spread += Math.log(now / Math.max(10, wide));
+    }
+    let angle = Math.atan2(to.y - still.y, to.x - still.x) - Math.atan2(from.y - still.y, from.x - still.x);
+    angle = Math.atan2(Math.sin(angle), Math.cos(angle));
+    this.turned += angle;
+    this.isTurning ||= Math.abs(this.turned) > Math.min(TURN_ZOOMING, TURN_FROM + Math.abs(this.spread));
+    if (this.isTurning) this.camera.turn(-angle);
+  }
+
+  private onUp = (e: PointerEvent): void => {
+    if (!this.fingers.delete(e.pointerId)) return;
+    clearTimeout(this.hold);
+    if (this.isTurning) this.camera.settleTurn();
+    this.isTurning = false;
+    if (this.fingers.size > 0) { // the finger that stays moves the map on
+      this.doing = this.fingers.size === 1 ? 'pan' : 'pinch';
+      return;
+    }
+    const { doing } = this;
+    this.doing = 'nothing';
+    this.box.hide();
+    if (e.type === 'pointercancel') return;
+    if (doing === 'press') this.tap(e.clientX, e.clientY, e.timeStamp);
+    else if (doing === 'box') this.boxed(e.clientX, e.clientY);
+    this.placement.letGo();
+    // A finger that rested before it was lifted did not push, and the place for a building should not slip away
+    if (e.timeStamp - this.swing.time > 60 || this.placement.isActive()) this.swing = { x: 0, y: 0, time: 0 };
+  };
+
+  private boxed(x: number, y: number): void {
+    if (Math.hypot(x - this.start.x, y - this.start.y) > STEADY) {
+      this.selection.select(this.picker.inside(this.box.rect(this.start.x, this.start.y, x, y), this.command.player));
+      return;
+    }
+    const under = this.picker.at(x, y, SLACK);
+    if (this.selection.canSelect(under)) this.selection.toggle([under]);
+  }
+
+  private tap(x: number, y: number, time: number): void {
+    if (this.placement.isActive()) {
+      this.placement.tap(x, y);
+      return;
+    }
+    if (this.command.pointOver(x, y)) return;
+    const under = this.picker.at(x, y, SLACK);
+    const intent = this.command.intentAt(x, y, {}, under);
+    if (this.command.getMode()) {
+      this.command.carryOut(intent);
+      return;
+    }
+    if (this.selection.canSelect(under) && intent.cursor !== 'enter') {
+      const twice = this.lastTap.eid === under && time - this.lastTap.time < TWICE;
+      this.lastTap = { eid: twice ? -1 : under, time };
+      if (twice) this.selection.selectKind([under], false);
+      else this.selection.select([under]);
+      return;
+    }
+    // A finger that only wants to let go of a factory must not move its gathering point: that has a button
+    if (intent.cursor === 'rally' || intent.cursor === 'normal') this.selection.clear();
+    else this.command.carryOut(intent);
+  }
+}

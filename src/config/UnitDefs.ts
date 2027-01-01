@@ -6,11 +6,14 @@ export interface VeterancyLevel {
   health?: number;
   canSelfRepair?: boolean;
   elite?: boolean;
+  speed?: number;
+  stealth?: boolean;
 }
 
 export interface UnitDef {
   name: string;
   house: string;
+  offered: boolean; // Stands in the build panel; see markOffered
   cost: number;
   buildTime: number;
   health: number;
@@ -23,8 +26,7 @@ export interface UnitDef {
   score: number;
   techLevel: number;
   viewRange: number;
-  viewRangeExtended: number; // Extended view range on specific terrain (e.g. InfRock)
-  viewRangeExtendedTerrain: string; // Terrain type for extended view range
+  viewRangeIntoRock: number; // Men on infantry rock are seen only from this near
   primaryBuilding: string;
   primaryBuildingAlts: string[];
   secondaryBuildings: string[];
@@ -33,12 +35,20 @@ export interface UnitDef {
   turretAttach: string;
   explosionType: string;
   debris: string;
+  damageEffect: string; // Smoke and fire on a badly damaged unit
+  chaosEffect: string; // Round a unit that shoots at its friends
+  hawkEffect: string; // Round a unit that flees from the Hawk Strike
   reinforcementValue: number;
 
   // Flags
   engineer: boolean;
   infantry: boolean;
   canFly: boolean;
+  /** World units that an aircraft keeps over the ground */
+  heightOffset: number;
+  harvester: boolean;
+  carryall: boolean; // carries harvesters, by itself
+  selectable: boolean;
   crushes: boolean;
   crushable: boolean;
   canBeSuppressed: boolean;
@@ -51,6 +61,21 @@ export interface UnitDef {
 
   // Abilities
   stealth: boolean;
+  stealthMoving: boolean; // stays hidden while it moves (Fremen, Infiltrator)
+  unstealthRange: number; // finds hidden enemies from this near, in tiles
+  deployInf: boolean; // sets up a big gun and stays (Kindjal, Mortar)
+  eyeInTheSky: boolean;
+  airborneMine: boolean;
+  airDefence: boolean;
+  advancedCarryall: boolean;
+  mcv: boolean;
+  prefersCrush: boolean; // drives over men instead of stopping to shoot (Buzzsaw)
+  worm: boolean;
+  projectable: boolean;
+  lifespan: number;
+  knifeRange: number; // men nearer than this are attacked with the knife, in tiles
+  getsInfRockRangeBonus: boolean;
+  specialGround: string;
   stealthDelay: number; // ticks idle before becoming stealthed (0 = use default 75)
   stealthDelayAfterFiring: number; // ticks after firing before re-stealthing (0 = use default 125)
   selfDestruct: boolean;
@@ -60,7 +85,7 @@ export interface UnitDef {
   ornithopter: boolean; // needs rearming at landing pad
   saboteur: boolean; // auto-suicide on building contact
   infiltrator: boolean; // reveals stealthed enemies + suicide-attacks buildings
-  leech: boolean; // parasitizes enemy vehicles, drains into new Leeches
+  leech: boolean; // its gun puts a larva into vehicles
   cantBeLeeched: boolean; // immune to Leech
   projector: boolean; // creates holographic copies of units
   niabTank: boolean; // can teleport
@@ -68,9 +93,11 @@ export interface UnitDef {
   kobra: boolean; // deploys to extend range
   repair: boolean; // repair vehicle - heals nearby friendly vehicles
   dustScout: boolean; // can burrow underground on sand terrain
-  wormRider: boolean; // can mount sandworms (Fremen)
+  wormRider: boolean; // can call a worm with a thumper and ride it (Fedaykin)
+  blastRadius: number; // tiles that an Infiltrator's pulse reaches
 
   // AI
+  /** A hint for the computer how to form its teams. It says nothing about who may build the unit. */
   aiSpecial: boolean;
   aiThreat: number;
 
@@ -101,6 +128,8 @@ export interface UnitDef {
 
   // Loss condition exclusions
   excludeFromSkirmishLose: boolean;
+  /** Not for sale on a map without any spice */
+  disableIfNoSpiceOnMap: boolean;
   excludeFromCampaignLose: boolean;
 
   // Statistics
@@ -128,10 +157,16 @@ export interface UnitDef {
   deploysTo?: string;
 }
 
+/** A Leech's larva can live in it. */
+export function canBeHost(def: UnitDef | undefined): boolean {
+  return !!def && !def.infantry && !def.canFly && !def.cantBeLeeched;
+}
+
 export function createDefaultUnitDef(name: string): UnitDef {
   return {
     name,
     house: '',
+    offered: true,
     cost: 0,
     buildTime: 0,
     health: 100,
@@ -144,8 +179,7 @@ export function createDefaultUnitDef(name: string): UnitDef {
     score: 1,
     techLevel: 0,
     viewRange: 5,
-    viewRangeExtended: 0,
-    viewRangeExtendedTerrain: '',
+    viewRangeIntoRock: 5,
     primaryBuilding: '',
     primaryBuildingAlts: [],
     secondaryBuildings: [],
@@ -154,10 +188,17 @@ export function createDefaultUnitDef(name: string): UnitDef {
     turretAttach: '',
     explosionType: 'Explosion',
     debris: '',
-    reinforcementValue: 1,
+    damageEffect: '',
+    chaosEffect: '',
+    hawkEffect: '',
+    reinforcementValue: 0,
     engineer: false,
     infantry: false,
     canFly: false,
+    heightOffset: 8,
+    harvester: false,
+    carryall: false,
+    selectable: true,
     crushes: false,
     crushable: false,
     canBeSuppressed: false,
@@ -168,6 +209,21 @@ export function createDefaultUnitDef(name: string): UnitDef {
     wormAttraction: 0,
     canMoveAnyDirection: false,
     stealth: false,
+    stealthMoving: false,
+    unstealthRange: 0,
+    deployInf: false,
+    eyeInTheSky: false,
+    airborneMine: false,
+    airDefence: false,
+    advancedCarryall: false,
+    mcv: false,
+    prefersCrush: false,
+    worm: false,
+    projectable: true,
+    lifespan: 0,
+    knifeRange: 0,
+    getsInfRockRangeBonus: true,
+    specialGround: '',
     stealthDelay: 0,
     stealthDelayAfterFiring: 0,
     selfDestruct: false,
@@ -186,6 +242,7 @@ export function createDefaultUnitDef(name: string): UnitDef {
     repair: false,
     dustScout: false,
     wormRider: false,
+    blastRadius: 10,
     aiSpecial: false,
     aiThreat: 0,
     veterancy: [],
@@ -202,6 +259,7 @@ export function createDefaultUnitDef(name: string): UnitDef {
     hitSlowDownDuration: 0,
     getsHeightAdvantage: true, // Default: most units get height advantage
     excludeFromSkirmishLose: false,
+    disableIfNoSpiceOnMap: false,
     excludeFromCampaignLose: false,
     countsForStats: true,
     upgradedPrimaryRequired: false,
@@ -212,4 +270,9 @@ export function createDefaultUnitDef(name: string): UnitDef {
     sinkSpeed: 0,
     acceleration: 0, // 0 = derive from unit characteristics at parse time
   };
+}
+
+/** Can a player buy it? Generals, frigates and palace weapons have no building that makes them, or no price. */
+export function isForSale(def: UnitDef): boolean {
+  return def.offered && def.cost > 0 && def.primaryBuilding !== '';
 }

@@ -54,12 +54,3 @@ export function getSpawnPositions(
 
   return positions;
 }
-
-export function updateLoading(pct: number, text: string, detail?: string): void {
-  const bar = document.getElementById('loading-bar');
-  const label = document.getElementById('loading-text');
-  const detailEl = document.getElementById('loading-detail');
-  if (bar) bar.style.width = `${pct}%`;
-  if (label) label.textContent = text;
-  if (detailEl) detailEl.textContent = detail ?? '';
-}

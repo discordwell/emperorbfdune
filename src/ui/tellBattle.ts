@@ -1,0 +1,242 @@
+/** What the player reads of the battle: messages, the alarm, the list of events. What he hears is in audio/BattleSounds.ts. */
+import type { GameContext } from '../core/GameContext';
+import { BuildingType, Harvester, Health, MoveTarget, Owner, Position, hasComponent, unitQuery } from '../core/ECS';
+import { EventBus, type SpecialEvent } from '../core/EventBus';
+import { getShortName } from '../config/DisplayNames';
+import { hasBase } from '../input/BaseControls';
+import { HarvesterState } from '../simulation/HarvestSystem';
+import type { Superweapon } from '../simulation/SuperweaponSystem';
+import { DESERT } from '../simulation/Diplomacy';
+import { worldToTile } from '../utils/MathUtils';
+import { byFinger } from './hand';
+import { Alarm } from './Alarm';
+import { watchIntruders } from './Intruders';
+import type { Message } from './MessageFeed';
+import { SUPERWEAPONS } from './PalaceWeapon';
+import { placesOf, type Place } from './Places';
+import { showResult } from './ResultPage';
+import { sideName } from './Sides';
+import { showStanding } from './Standing';
+import { watchWorms } from './WormWatch';
+
+const PLAYER = 0;
+const GOOD = 'var(--good)', BAD = 'var(--bad)', WARN = 'var(--warn)';
+const RANKS = ['', 'Veteran', 'Elite', 'Heroic'];
+/** ms in which the last building is seen to fall before the result covers the picture */
+const LAST_LOOK = 3000;
+const SECOND = 25;
+const LINES = ['building', 'infantry', 'vehicle'] as const;
+
+/** For the player when it is his unit, and when it is done to him. `{name}` is what it is done to. */
+const SPECIALS: Partial<Record<SpecialEvent, { mine?: string; against?: string }>> = {
+  overload: { mine: 'It blows up in a moment' },
+  captured: { mine: 'You took the {name}', against: 'The enemy took your {name}' },
+  mended: { mine: 'Building repaired' },
+  larvaOn: { mine: 'Leech attached', against: 'A Leech on a vehicle: repair it' },
+  larvaOff: { mine: 'Leech removed' },
+  leechBorn: { mine: 'A new Leech' },
+  contaminated: { mine: 'A new Contaminator', against: 'One of your men is a Contaminator now' },
+  deviated: { mine: 'Vehicle taken over', against: 'A vehicle fights for the enemy' },
+  projected: { mine: 'Image ready' },
+  thumper: { mine: 'Thumper set, a worm will come' },
+  noRoom: { mine: 'Needs free, flat rock' },
+  settling: { mine: 'No room here: the MCV drives to rock' },
+  fled: { mine: 'A unit fled from the battle' },
+};
+
+export function tellBattle(ctx: GameContext): void {
+  if (ctx.house.gameMode === 'observer') return;
+  const { gameRules, game, minimapRenderer, selectionPanel, productionSystem, commands, audioManager } = ctx;
+  const say = (text: string, color?: string): void => selectionPanel.addMessage(text, color);
+  const { where, lookAt } = placesOf(ctx);
+  /** Says where it is, too, and a press on the line goes there. Things of one kind share a line with the newest words. */
+  const sayWhere = (what: string, at: Place, message: Omit<Message, 'text'>): void => selectionPanel.feed.tell({ text: `${what}, ${where(at)}`, isSame: true, go: lookAt(at), ...message });
+  const nameOf = (eid: number): string => getShortName((commands.unitDef(eid) ?? commands.buildingDef(eid))?.name ?? '');
+  const isMine = (eid: number): boolean => Owner.playerId[eid] === PLAYER;
+  const isSeen = (x: number, z: number): boolean => {
+    const { tx, tz } = worldToTile(x, z);
+    return !ctx.fogOfWar.isEnabled() || ctx.fogOfWar.isTileVisible(tx, tz);
+  };
+
+  // --- Losses and alarms ---
+
+  EventBus.on('unit:died', ({ entityId, silent, consumed, deathType }) => {
+    if (silent) return;
+    const x = Position.x[entityId], z = Position.z[entityId];
+    if (!isMine(entityId)) {
+      if (isSeen(x, z)) minimapRenderer.flashPing(x, z, '#ff2222');
+      return;
+    }
+    if (consumed) return;
+    ctx.pushGameEvent(x, z, 'death');
+    minimapRenderer.flashPing(x, z, '#ff6600');
+    const fate = commands.buildingDef(entityId) ? 'destroyed' : deathType === 'swallowed' ? 'eaten by a worm' : deathType === 'storm' ? 'lost in the sandstorm' : 'lost', what = `${nameOf(entityId)} ${fate}`;
+    sayWhere(what, { x, z }, { weight: 'loss', key: what, isSame: false });
+  });
+
+  const alarms = { base: new Alarm(), harvesters: new Alarm(), units: new Alarm() };
+  EventBus.on('unit:damaged', ({ entityId, attackerOwner, x, z, isBuilding }) => {
+    if (!isMine(entityId) || attackerOwner === PLAYER || attackerOwner === DESERT) return; // the worm is told of by itself
+    const what = isBuilding ? 'base' : hasComponent(game.getWorld(), Harvester, entityId) ? 'harvesters' : 'units';
+    if (!alarms[what].isNews(game.getTickCount())) return;
+    sayWhere(`${nameOf(entityId)} under attack`, { x, z }, { weight: 'warning', color: BAD, key: `${what} attacked` });
+    ctx.pushGameEvent(x, z, 'attack');
+    minimapRenderer.flashPing(x, z, isBuilding ? '#ff2222' : '#ff9a3c');
+    animate('minimap-container', 'under-attack');
+    animate('attack-flash', 'active');
+  });
+
+  watchIntruders(ctx);
+  showStanding(ctx);
+
+  // --- The base ---
+
+  EventBus.on('production:complete', ({ unitType, owner, isBuilding }) => {
+    if (owner !== PLAYER) return;
+    if (unitType.endsWith(' Upgrade')) { say(`${getShortName(unitType.replace(' Upgrade', ''))} upgraded`, GOOD); return; }
+    say(`${getShortName(unitType)} ready`, GOOD);
+    EventBus.emit('ui:sound', { cue: isBuilding && gameRules.buildings.has(unitType) ? 'buildingReady' : 'click' });
+  });
+  EventBus.on('money:short', ({ owner }) => { if (owner === PLAYER) say('Not enough money', BAD); });
+  EventBus.on('building:repair', ({ entityId, owner, what }) => {
+    if (owner !== PLAYER) return;
+    if (what === 'done') say(`${nameOf(entityId)} repaired`, GOOD);
+    if (what === 'poor') say('Repair stopped: not enough money', BAD);
+  });
+  EventBus.on('building:sold', ({ owner, refund }) => { if (owner === PLAYER) say(`Sold for $${refund}`, GOOD); });
+  EventBus.on('building:packed', ({ unit, owner }) => {
+    if (owner !== PLAYER) return;
+    ctx.selectionManager.select([unit]);
+    say(`Packed up: ${byFinger() ? 'Deploy' : 'D'} sets it up again`, GOOD);
+  });
+  EventBus.on('building:survivors', ({ count, owner }) => { if (owner === PLAYER) say(`${count} ${count > 1 ? 'men' : 'man'} came out of the wreck`, GOOD); });
+  EventBus.on('unit:delivered', ({ entityId, owner }) => {
+    if (owner === PLAYER) minimapRenderer.flashPing(Position.x[entityId], Position.z[entityId], '#b4e494');
+  });
+  EventBus.on('harvester:replaced', ({ owner }) => { if (owner === PLAYER) say('A new harvester has come', GOOD); });
+  EventBus.on('starport:ordered', ({ owner }) => {
+    const [ship, ...others] = productionSystem.getShips(PLAYER);
+    if (owner === PLAYER && ship?.goods.length === 1 && others.length === 0) say(`The Guild lands in ${Math.ceil(ship.ticksLeft / 25)} s`);
+  });
+  EventBus.on('starport:landed', ({ owner, units }) => {
+    if (owner !== PLAYER) return;
+    const kinds = [...new Set(units)].map(name => `${units.filter(other => other === name).length} ${getShortName(name)}`);
+    say(`The Guild has landed: ${kinds.join(', ')}`, GOOD);
+  });
+  EventBus.on('starport:turnedBack', ({ owner, refund }) => { if (owner === PLAYER) say(`No starport to land at, $${refund} came back`, WARN); });
+  EventBus.on('aircraft:returning', ({ owner }) => { if (owner === PLAYER) say('Aircraft out of ammunition'); });
+
+  // --- Units ---
+
+  EventBus.on('unit:promoted', ({ entityId, rank }) => { if (isMine(entityId)) say(`${nameOf(entityId)} is ${RANKS[rank]} now`, GOOD); });
+  EventBus.on('special', ({ what, eid, owner, victim, x, z }) => {
+    const text = owner === PLAYER ? SPECIALS[what]?.mine : victim === PLAYER ? SPECIALS[what]?.against : undefined;
+    if (text) say(text.replace('{name}', () => nameOf(eid)), owner === PLAYER ? 'var(--line)' : BAD);
+    if (what !== 'captured' || owner === PLAYER || victim !== PLAYER) return;
+    ctx.pushGameEvent(x, z, 'taken');
+    minimapRenderer.flashPing(x, z, '#ff2222');
+  });
+  EventBus.on('worm:mounted', ({ owner }) => { if (owner === PLAYER) say('The worm carries your Fedaykin', GOOD); });
+  EventBus.on('crate:dropped', at => {
+    if (!lookAt(at)) return;
+    minimapRenderer.flashPing(at.x, at.z, '#ffe080');
+    sayWhere('A crate has come down', at, { weight: 'news', key: 'crate' });
+  });
+  EventBus.on('crate:collected', ({ type, owner, finder, amount, x, z }) => {
+    if (owner !== PLAYER) return;
+    const inside = { cash: `$${amount}`, veterancy: 'experience', heal: 'repairs for all near it', map: 'a map', stealth: 'a cloak: hidden for a while', bomb: 'a trap', gift: 'new units' };
+    sayWhere(`Your ${nameOf(finder)} found ${inside[type]}`, { x, z }, { weight: type === 'bomb' ? 'loss' : 'news', key: 'crate' });
+  });
+
+  // --- The end ---
+
+  EventBus.on('game:decided', ({ won, isForced }) => {
+    tellEnd(ctx, won);
+    setTimeout(() => {
+      if (!game.isPaused()) game.pause();
+      showResult(ctx, won);
+    }, isForced ? 0 : LAST_LOOK);
+  });
+
+  // --- The palaces ---
+
+  EventBus.on('superweapon:ready', ({ owner, type }) => { if (owner === PLAYER) say(`${SUPERWEAPONS[type as Superweapon].name} ready`, WARN); });
+  EventBus.on('superweapon:fired', ({ owner, type, x, z }) => {
+    const { name } = SUPERWEAPONS[type as Superweapon];
+    say(owner === PLAYER ? `${name} launched` : `${sideName(ctx, owner)}: ${name}`, owner === PLAYER ? WARN : BAD);
+    if (owner === PLAYER) return;
+    minimapRenderer.flashPing(x, z, '#ff2222');
+    ctx.pushGameEvent(x, z, 'strike');
+  });
+  EventBus.on('superweapon:struck', ({ owner, type, victims }) => {
+    const { name } = SUPERWEAPONS[type as Superweapon], mine = victims.filter(isMine).length, others = victims.filter(eid => !isMine(eid));
+    const fate = type === 'HawkStrike' ? 'on the run' : 'out of control';
+    if (owner === PLAYER) {
+      const buildings = others.filter(eid => hasComponent(game.getWorld(), BuildingType, eid)).length, units = others.length - buildings;
+      const hit = [buildings > 0 ? count(buildings, 'building') : '', units > 0 ? count(units, 'enemy unit') : ''].filter(Boolean).join(' and ');
+      say(hit ? `${name}: ${hit} ${type === 'DeathHand' ? 'destroyed' : fate}` : `${name}: no enemies there`, WARN);
+    }
+    if (mine > 0 && type !== 'DeathHand') say(`${name}: ${count(mine, 'unit')} of yours ${fate}`, BAD);
+  });
+
+  // --- The desert ---
+
+  watchWorms(ctx, sayWhere);
+  EventBus.on('worm:flight', ({ owner, count }) => { if (owner === PLAYER) say(`${count} ${count > 1 ? 'units run' : 'unit runs'} from a worm`, WARN); });
+  EventBus.on('storm:began', ({ x, z }) => {
+    sayWhere('Sandstorm', { x, z }, { weight: 'warning', key: 'storm' });
+    minimapRenderer.flashPing(x, z, '#ffc65a');
+    ctx.pushGameEvent(x, z, 'storm');
+  });
+  EventBus.on('storm:ended', () => say('The sandstorm is over'));
+  EventBus.on('bloom:warning', ({ x, z }) => { if (isSeen(x, z)) sayWhere('The ground swells', { x, z }, { weight: 'news', key: 'spice' }); });
+  EventBus.on('bloom:eruption', ({ x, z }) => {
+    sayWhere('New spice', { x, z }, { weight: 'news', key: 'spice' });
+    minimapRenderer.flashPing(x, z, '#ffc65a');
+  });
+  EventBus.on('spice:cashFallback', ({ amount }) => {
+    if (hasBase(ctx)) say(`No spice on this map: everybody is sent $${amount}`, WARN);
+  });
+
+  // --- What goes on, looked at now and then ---
+
+  let isOver = ctx.mission?.end.decided != null;
+  const waited = new Set<string>();
+  EventBus.on('game:tick', ({ tick, steps }) => {
+    const outcome = ctx.mission?.end.decided;
+    if (outcome && !isOver) {
+      isOver = true;
+      tellEnd(ctx, outcome === 'won');
+    }
+    const every = (ticks: number): boolean => Math.floor(tick / ticks) > Math.floor((tick - steps) / ticks);
+    if (every(SECOND)) {
+      for (const line of LINES) {
+        const front = productionSystem.getQueueProgress(PLAYER, line === 'building', line === 'building' ? undefined : line);
+        if (!front?.waitsForMoney) { waited.delete(line); continue; }
+        if (waited.has(line)) continue;
+        waited.add(line);
+        // The money is there, but something dearer has waited for it longer
+        if (front.keptFor) { say(`${getShortName(front.typeName)} waits: saving for the ${getShortName(front.keptFor)}`, WARN); continue; }
+        say(`${getShortName(front.typeName)} waits for money`, WARN);
+        audioManager.getDialogManager()?.trigger('insufficientFunds');
+      }
+    }
+  });
+}
+
+const count = (number: number, what: string): string => `${number} ${what}${number === 1 ? '' : 's'}`;
+
+/** The result of a campaign battle comes on a page of its own. */
+function tellEnd({ audioManager }: GameContext, won: boolean): void {
+  if (won) audioManager.playVictoryMusic(); else audioManager.playSfx('defeat');
+  audioManager.getDialogManager()?.trigger(won ? 'victory' : 'defeat');
+}
+
+/** Runs the animation of a class from its beginning. */
+function animate(id: string, name: string): void {
+  const node = document.getElementById(id);
+  if (!node) return;
+  node.classList.remove(name);
+  void node.offsetWidth;
+  node.classList.add(name);
+}

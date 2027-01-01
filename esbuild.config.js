@@ -1,63 +1,45 @@
 import esbuild from 'esbuild';
 
+// Without anything: builds after each change and serves. --production: small files. --build: builds once and ends.
 const isProduction = process.argv.includes('--production');
 
-const buildOptions = {
-  entryPoints: ['src/index.ts'],
+const shared = {
   bundle: true,
-  outfile: 'dist/game.js',
-  format: 'esm',
+  outdir: 'dist',
   platform: 'browser',
   target: 'es2022',
   sourcemap: !isProduction,
   minify: isProduction,
-  loader: {
-    '.ts': 'ts',
-  },
   define: {
     'process.env.NODE_ENV': isProduction ? '"production"' : '"development"',
   },
 };
 
-// Worker bundle (separate entry point, self-contained)
-const workerBuildOptions = {
-  entryPoints: ['src/workers/pathfinder.worker.ts'],
-  bundle: true,
-  outfile: 'dist/pathfinder.worker.js',
+const pageOptions = {
+  ...shared,
+  format: 'esm',
+  entryPoints: { game: 'src/index.ts', start: 'src/import/start.ts' },
+};
+
+const workerOptions = {
+  ...shared,
   format: 'iife',
-  platform: 'browser',
-  target: 'es2022',
-  sourcemap: !isProduction,
-  minify: isProduction,
-  loader: {
-    '.ts': 'ts',
+  entryPoints: {
+    'import.worker': 'src/import/import.worker.ts',
+    'film.worker': 'src/import/film.worker.ts',
+    sw: 'src/import/sw.ts',
   },
 };
 
-if (isProduction) {
-  await Promise.all([
-    esbuild.build(buildOptions),
-    esbuild.build(workerBuildOptions),
-  ]);
-  console.log('Production build complete.');
+if (process.argv.includes('--build')) {
+  await Promise.all([esbuild.build(pageOptions), esbuild.build(workerOptions)]);
+  console.log('Built into dist/');
 } else {
-  // Build worker first, then start dev server
-  await esbuild.build(workerBuildOptions);
-  const ctx = await esbuild.context({
-    ...buildOptions,
-    // Also rebuild worker on changes
-    plugins: [{
-      name: 'worker-rebuild',
-      setup(build) {
-        build.onEnd(async () => {
-          await esbuild.build(workerBuildOptions).catch(() => {});
-        });
-      },
-    }],
-  });
-  const { host, port } = await ctx.serve({
+  await esbuild.build(workerOptions);
+  await (await esbuild.context(workerOptions)).watch();
+  const { port } = await (await esbuild.context(pageOptions)).serve({
     servedir: '.',
-    port: 8080,
+    port: Number(process.env.PORT ?? 8080),
   });
-  console.log(`Dev server running at http://localhost:${port}`);
+  console.log(`Open http://localhost:${port}`);
 }

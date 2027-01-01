@@ -1,0 +1,150 @@
+/** Commands an army with fingers on a phone: PORT=8080 VIEW=390x844 node tools/play/fingers.mjs */
+import { open, check, shot, finish } from './play.mjs';
+
+const [width, height] = (process.env.VIEW ?? '390x844').split('x').map(Number);
+const name = width < height ? 'tall' : 'wide';
+const { b, p, errs } = await open({ viewport: { width, height }, touch: true });
+const T = (f, a) => p.evaluate(f, a);
+const wait = async ms => { await p.waitForTimeout(ms); await T(() => T.step()); };
+const cdp = await p.context().newCDPSession(p);
+const send = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+const drag = async (from, to, hold = 0) => {
+  // Without a rest the finger moves at once, also on a slow machine
+  await Promise.all([send('touchStart', [from]), ...(hold ? [] : [send('touchMove', [[from[0] + (to[0] - from[0]) / 6, from[1] + (to[1] - from[1]) / 6]])])]);
+  if (hold) await wait(hold);
+  for (let i = 1; i <= 6; i++) { await send('touchMove', [[from[0] + (to[0] - from[0]) * i / 6, from[1] + (to[1] - from[1]) * i / 6]]); await wait(16); }
+  await wait(90); await send('touchEnd', []); await wait(60);
+};
+const two = async (from, to) => {
+  await send('touchStart', [from[0]]); await send('touchStart', from);
+  for (let i = 1; i <= 8; i++) { await send('touchMove', from.map(([x, y], n) => [x + (to[n][0] - x) * i / 8, y + (to[n][1] - y) * i / 8])); await wait(16); }
+  await send('touchEnd', []); await wait(60);
+};
+const tap = async (x, y) => { await p.touchscreen.tap(x, y); await wait(120); };
+const press = async label => { await p.locator(`#commands button[aria-label="${label}"], #place-bar button:has-text("${label}")`).tap(); await wait(80); };
+// A model may still be on its way
+const spot = async e => { await p.waitForFunction(e => T.at(e), e); return T(e => T.at(e), e); };
+const view = () => T(() => ({ ...ctx.scene.getCameraTarget(), zoom: ctx.scene.getZoom(), turn: ctx.scene.getCameraRotation() }));
+
+const army = await T(() => {
+  const c = ctx.scene.getCameraTarget();
+  window.HOME = { x: c.x, z: c.z + 17 };
+  ctx.scene.snapTo(HOME.x, HOME.z);
+  const u = {
+    men: [0, 1, 2].map(i => spawnUnit('ATInfantry', 0, HOME.x - 6 + i * 4, HOME.z)),
+    tanks: [0, 1].map(i => spawnUnit('ATMongoose', 0, HOME.x - 5 + i * 8, HOME.z + 6)),
+    foe: spawnBuilding('HKBarracks', 1, HOME.x - 2, HOME.z + 20),
+  };
+  _ecsRefs.Health.max[u.foe] = _ecsRefs.Health.current[u.foe] = 1e6;
+  T.run(3);
+  return u;
+});
+await wait(1200);
+await shot(p, `${name}-start`);
+let at = await view();
+await drag([190, 330], [130, 230]); await wait(700);
+let now = await view();
+check('a drag moves the map', now.x > at.x + 2 && now.z > at.z + 3, [at, now].map(v => [v.x.toFixed(1), v.z.toFixed(1)]));
+const mid = [width / 2, height / 2];
+at = await T(() => { ctx.scene.snapTo(HOME.x, HOME.z); return T.ground(HOME.x, HOME.z); }); await wait(100);
+await Promise.all([send('touchStart', [[mid[0] + 40, mid[1] + 60]]), send('touchMove', [[mid[0] + 31, mid[1] + 48]])]);
+for (let i = 2; i <= 8; i++) { await send('touchMove', [[mid[0] + 40 - 9 * i, mid[1] + 60 - 12 * i]]); await p.waitForTimeout(18); }
+await send('touchEnd', []); await wait(900);
+now = await T(() => T.ground(HOME.x, HOME.z));
+const went = Math.hypot(now.x - at.x, now.y - at.y);
+check('a quick push does not throw the map away', went > 100 && went < 200, { finger: 120, map: Math.round(went) });
+at = await view();
+await two([[mid[0] - 40, mid[1]], [mid[0] + 40, mid[1]]], [[mid[0] - 90, mid[1]], [mid[0] + 90, mid[1]]]);
+now = await view();
+check('two fingers apart: nearer, without a turn', now.zoom < at.zoom * 0.6 && now.turn === at.turn, [at.zoom.toFixed(0), now.zoom.toFixed(0)]);
+await two([[mid[0] - 60, mid[1]], [mid[0] + 60, mid[1]]], [[mid[0], mid[1] - 60], [mid[0], mid[1] + 60]]);
+now = await view();
+check('two fingers round: the map turns', Math.abs(now.turn - at.turn) > 0.5, now.turn.toFixed(2));
+await T(() => { ctx.scene.setRotation(0); ctx.scene.setZoom(50); ctx.scene.snapTo(HOME.x, HOME.z); }); await wait(150);
+
+let q = await spot(army.men[1]);
+await tap(q.x + 6, q.y + 6);
+check('a tap chooses a man', (await T(() => T.sel())).join() === 'ATInfantry', await T(() => T.sel()));
+const free = await T(() => T.ground(HOME.x + 8, HOME.z + 1)); await tap(free.x, free.y);
+check('a tap on the ground sends him', await T(e => T.go(e).a === 1 || !!ctx.commands.routeOf(e), army.men[1]));
+await press('Stop');
+await press('Let go');
+check('Let go lets go', (await T(() => T.sel())).length === 0);
+q = await spot(army.men[0]);
+await p.touchscreen.tap(q.x, q.y); await p.touchscreen.tap(q.x, q.y); await wait(120);
+check('two taps take all of the kind', (await T(() => T.sel())).length >= 3 && new Set(await T(() => T.sel())).size === 1, await T(() => T.sel()));
+await press('Let go');
+const [a, z] = [await spot(army.men[0]), await spot(army.tanks[1])];
+await send('touchStart', [[a.x - 30, a.y - 40]]); await wait(420);
+for (let i = 1; i <= 5; i++) { await send('touchMove', [[a.x - 30 + (z.x + 60 - a.x) * i / 5, a.y - 40 + (z.y + 70 - a.y) * i / 5]]); await wait(16); }
+await shot(p, `${name}-box`);
+await send('touchEnd', []); await wait(100);
+const boxed = await T(() => T.sel());
+check('hold and drag boxes them in', boxed.length >= 4, boxed);
+await shot(p, `${name}-army`);
+await T(near => { ctx.scene.snapTo(HOME.x, HOME.z + near); }, width > height ? 24 : 14); await wait(150);
+q = await spot(army.foe);
+await tap(q.x, q.y); await shot(p, `${name}-attack`);
+check('a tap on an enemy attacks', await T(f => ctx.selectionManager.getSelectedEntities().filter(e => T.go(e).t === f).length >= 4, army.foe),
+  await T(f => ({ foe: [f, T.name(f), _ecsRefs.Health.current[f]], units: ctx.selectionManager.getSelectedEntities().map(e => T.go(e)) }), army.foe));
+await press('Attack on the way'); await tap(mid[0] - 60, mid[1] + 20);
+check('Attack and a tap: attack on the way', await T(() => ctx.selectionManager.getSelectedEntities().filter(e => ctx.combatSystem.isAttackMove(e) || T.go(e).t >= 0).length >= 4));
+const route = p.locator('#selection-info [data-act="route"]');
+await wait(400); // the panel takes no press just after the bar with Back has closed
+await route.tap(); await wait(80);
+await tap(mid[0] - 60, mid[1] - 20); await tap(mid[0] + 50, mid[1] + 10); await tap(mid[0], mid[1] - 40);
+check('Route and three taps: one place after the other', await T(() => ctx.selectionManager.getSelectedEntities().some(e => (ctx.commands.routeOf(e)?.points.length ?? 0) >= 3)), await T(() => ctx.selectionManager.getSelectedEntities().map(e => ctx.commands.routeOf(e)?.points.length)));
+await press('Back');
+await press('Let go'); await press('The whole army');
+check('Army takes the whole army', (await T(() => T.sel())).length >= 5, (await T(() => T.sel())).length);
+const stances = () => T(() => [...new Set(ctx.selectionManager.getSelectedEntities().map(e => ctx.combatSystem.getStance(e)))].join());
+const stance = await stances(), many = (await T(() => T.sel())).length;
+await p.locator('#selection-info [data-act="stance"]').tap(); await wait(200);
+check('a tap on the stance gives all of them the next one', await stances() === String((Number(stance) + 1) % 3) && (await T(() => T.sel())).length === many, [stance, await stances()]);
+// Beside the small pictures: a tap next to one would count for it
+const text = await p.locator('#selection-info .sel-line').boundingBox(); await tap(text.x + text.width - 12, text.y - 20);
+check('a tap on the panel does not reach the map behind it', (await T(() => T.sel())).length === many, await T(() => T.sel()));
+await press('Let go');
+
+// Two fingers anywhere but on the map do nothing: a page that is zoomed has no way back
+const scale = () => T(() => visualViewport.scale);
+for (const part of ['#sidebar', '#commands', '#minimap-container']) {
+  const box = await p.locator(part).boundingBox(), x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await two([[x - 15, y], [x + 15, y]], [[x - 100, y], [x + 100, y]]);
+  check(`two fingers on ${part} do not zoom the page`, await scale() === 1, await scale());
+}
+await T(() => { ctx.selectionManager.selectArmy(); ctx.selectionManager.setGroup(1); ctx.selectionManager.clear(); ctx.scene.snapTo(HOME.x, HOME.z - 60); }); await wait(250);
+q = await p.locator('#control-groups .group').first().boundingBox();
+for (let i = 0; i < 2; i++) await p.touchscreen.tap(q.x + q.width / 2, q.y + q.height / 2);
+await wait(1200);
+at = await view();
+check('two taps on a group choose it and go there', (await T(() => T.sel())).length >= 5 && await T(() => ctx.commandManager.getMode() === null && ctx.scene.getCameraTarget().z > HOME.z - 40), [(await T(() => T.sel())).length, at.z]);
+await press('Let go');
+
+await T(() => { T.finish('ATSmWindtrap'); ctx.scene.snapTo(HOME.x, HOME.z); }); await wait(100);
+await wait(300); await p.locator('#sidebar .tile.ready').tap(); await wait(200); await shot(p, `${name}-place`);
+const site = await T(() => { const d = rules.buildings.get('ATSmWindtrap'); const s = ctx.buildingGrid.findSite(d, HOME.x, HOME.z + 4, 0); ctx.scene.snapTo(s.x, s.z); return s; }); await wait(150);
+q = await T(s => T.ground(s.x, s.z), site);
+await tap(q.x, q.y);
+const before = await T(() => ctx.game.getTickCount());
+if (await T(() => ctx.buildingPlacement.isActive())) await press('Place'); // the first tap was on it already, or not
+await wait(200);
+check('the building is placed', await T(s => [..._ecsRefs.buildingQuery(ctx.game.getWorld())].some(e => T.name(e) === 'ATSmWindtrap' && Math.hypot(_ecsRefs.Position.x[e] - s.x, _ecsRefs.Position.z[e] - s.z) < 6), site), before);
+// The side bar: a tap is one more wherever it hits, a rest explains and can take back
+await T(() => { ctx.game.paused = true; ctx.harvestSystem.addSolaris(0, 9000); ctx.sidebar.openTab('Units'); }); await wait(300);
+const trike = p.locator('#sidebar .tile[data-type="ATTrike"]'), line = () => T(() => ctx.productionSystem.getQueue(0, false, 'vehicle').length);
+const money = () => T(() => Math.round(ctx.harvestSystem.getSolaris(0)));
+q = await trike.boundingBox();
+const rich = await money();
+for (const [x, y] of [[0.5, 0.5], [0.5, 0.5], [0.2, 0.2], [0.2, 0.6], [0.8, 0.8]]) await tap(q.x + q.width * x, q.y + q.height * y);
+check('five taps on a button order five', await line() === 5, await line());
+await send('touchStart', [[q.x + q.width / 2, q.y + q.height / 2]]); await wait(700); await send('touchEnd', []); await wait(300);
+const tip = p.locator('#tooltip');
+check('a finger that rests on it orders nothing and reads what it is', await line() === 5 && await tip.isVisible(), await tip.innerText());
+await shot(p, `${name}-tip`);
+for (let i = 0; i < 5; i++) { await tip.locator('button').tap(); await wait(300); await p.waitForTimeout(300); }
+check('there all can be taken back, also the one in the works', await line() === 0 && await money() >= rich && await tip.locator('button').count() === 0, [await line(), await money() - rich]);
+await tap(mid[0] - 60, mid[1]);
+check('a tap beside the tip closes it', !await tip.isVisible());
+check('no errors on the page', errs.length === 0, errs.slice(0, 5));
+await finish(b);

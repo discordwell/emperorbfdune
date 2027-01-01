@@ -1,0 +1,57 @@
+/** The places that a mission points at, for as long as the player is shown them. What moves (a convoy, a patrol) is followed. */
+import type { GameContext } from '../core/GameContext';
+import { Health, Owner, Position, unitQuery } from '../core/ECS';
+import { HOSTILE, PLAYER } from '../simulation/Diplomacy';
+import { TILE_SIZE } from '../utils/MathUtils';
+
+export interface Place {
+  x: number;
+  z: number;
+  /** The side made by the script that is meant; null for a place on the ground */
+  side: number | null;
+  /** In steps */
+  until: number;
+}
+
+const SHOWN_STEPS = 90 * 25;
+/** Two places this near are one */
+const SAME = 8 * TILE_SIZE;
+const MOST = 3;
+
+/** The mission points at a place on the map, or at somebody who stands there. */
+export function pointAt(ctx: GameContext, at: { x: number; z: number }): void {
+  // Nobody is left of the side whose place was asked for
+  if (at.x <= 0 && at.z <= 0) return;
+  const meant = [...unitQuery(ctx.game.getWorld())].find(eid => isStranger(ctx, Owner.playerId[eid]) && Health.current[eid] > 0
+    && Math.hypot(Position.x[eid] - at.x, Position.z[eid] - at.z) < TILE_SIZE);
+  ctx.report.pointAt({ x: at.x, z: at.z, side: meant === undefined ? null : Owner.playerId[meant], until: ctx.game.getTickCount() + SHOWN_STEPS });
+}
+
+/** A side that a script made, neither a house nor the map's own. */
+const isStranger = (ctx: GameContext, side: number): boolean => side !== PLAYER && side >= ctx.totalPlayers && side < HOSTILE;
+
+/** Adds a place, or renews one that is shown already. */
+export function addPlace(places: readonly Place[], place: Place): Place[] {
+  const old = places.findIndex(p => (place.side !== null && p.side === place.side) || Math.hypot(p.x - place.x, p.z - place.z) < SAME);
+  return [...places.filter((_, i) => i !== old), place].slice(-MOST);
+}
+
+/** What is still to be shown, each place where those are now who are meant. */
+export function placesNow(ctx: GameContext, places: readonly Place[]): Place[] {
+  return places.filter(place => place.until > ctx.game.getTickCount()).flatMap(place => {
+    if (place.side === null) return [place];
+    const at = nearestOf(ctx, place.side, place);
+    return at ? [{ ...place, ...at }] : [];
+  });
+}
+
+/** Null: nobody of them is left. */
+function nearestOf(ctx: GameContext, side: number, to: { x: number; z: number }): { x: number; z: number } | null {
+  let nearest = -1, best = Infinity;
+  for (const eid of unitQuery(ctx.game.getWorld())) {
+    if (Owner.playerId[eid] !== side || Health.current[eid] <= 0 || Position.x[eid] < 0) continue;
+    const distance = Math.hypot(Position.x[eid] - to.x, Position.z[eid] - to.z);
+    if (distance < best) { nearest = eid; best = distance; }
+  }
+  return nearest < 0 ? null : { x: Position.x[nearest], z: Position.z[nearest] };
+}

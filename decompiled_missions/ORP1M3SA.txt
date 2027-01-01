@@ -1,417 +1,414 @@
-// File: ORP1M3SA.tok
-// Size: 5859 bytes, segments: 609, vars: 55
-
-int (v0)
-int (v1)
-int (v2)
-int (v3)
-int (v4)
-int (v5)
-int (v6)
-int (v7)
-int (v8)
-int (v9)
-int (v10)
-int (v11)
-int (v12)
-int (v13)
-int (v14)
-int (v15)
-int (v16)
-int (v17)
-int (v18)
-obj (v19)
-obj (v20)
-obj (v21)
-obj (v22)
-obj (v23)
-obj (v24)
-obj (v25)
-obj (v26)
-obj (v27)
-pos (v28)
-int (v29)
-if (ModelTick () == 0)
-  int_0 = CreateSide ()
-  int_1 = CreateSide ()
-  int_4 = CreateSide ()
-  int_5 = CreateSide ()
-  pos_28 = GetUnusedBasePoint ()
-  NewObjectOffsetOrientation (int_1, "IMBarracks", pos_28, 0, 10, 2)
-  NewObjectOffsetOrientation (int_1, "INYakHauder", pos_28, 5, Neg (0), 0)
-  NewObjectOffsetOrientation (int_1, "INYakRider", pos_28, Neg (5), Neg (0), 0)
-  NewObjectOffsetOrientation (int_1, "INYakHauder", pos_28, Neg (5), 10, 2)
-  NewObjectOffsetOrientation (int_1, "INYakRider", pos_28, 5, 10, 2)
-  NewObjectOffsetOrientation (int_1, "INYakHauder", pos_28, Neg (5), Neg (10), 2)
-  NewObjectOffsetOrientation (int_1, "INYakRider", pos_28, 5, Neg (10), 2)
-  NewObject (int_0, "ATGeneral", pos_28)
-  NewObject (int_0, "ATGeneral", pos_28)
-  NewObject (int_0, "ATGeneral", pos_28)
-  NewObject (int_0, "ATGeneral", pos_28)
-  NewObject (int_0, "ATGeneral", pos_28)
-  NewObject (int_0, "ATGeneral", pos_28)
-  NewObject (int_0, "ATGeneral", pos_28)
-  NewObject (int_0, "ATGeneral", pos_28)
-  NewObject (int_0, "ATGeneral", pos_28)
-  NewObject (int_0, "ATGeneral", pos_28)
-  NewObject (int_0, "ATGeneral", pos_28)
-  NewObject (int_0, "ATGeneral", pos_28)
-  SideEnemyTo (GetPlayerSide (), int_0)
-  SideEnemyTo (int_0, GetPlayerSide ())
-  SideEnemyTo (GetPlayerSide (), int_1)
-  SideEnemyTo (int_1, GetPlayerSide ())
-  SideEnemyTo (int_5, int_0)
-  SideEnemyTo (int_0, GetEnemySide ())
-  SideEnemyTo (GetEnemySide (), int_0)
-  SideEnemyTo (int_1, GetEnemySide ())
-  SideEnemyTo (GetEnemySide (), int_1)
-  SideAIShuffle (int_0)
-endif;
-if (ModelTick () == 70)
-  DisableUI ()
-  FreezeGame ()
-  CameraStore ()
-  RemoveShroud (pos_28, 15)
-  CameraPanToPoint (pos_28, 100)
-endif;
-if (ModelTick () == 170)
-  Message (116)
-  CameraStartRotate (2, 1)
-endif;
-if (ModelTick () == 350)
-  CameraStopRotate ()
-  CameraPanToPoint (GetSidePosition (GetPlayerSide ()), 100)
-endif;
-if (ModelTick () == 450)
-  CameraStartRotate (2, 1)
-endif;
-if (ModelTick () == 630)
-  CameraStopRotate ()
-  UnFreezeGame ()
-  EnableUI ()
-endif;
-if ((ModelTick () == 670) && (int_17 == FALSE))
-  obj_24 = NewObject (GetPlayerSide (), "HKFlameTurret", GetEntrancePoint (GetPlayerSide ()))
-  ObjectToolTip (obj_24, 69)
-  obj_25 = NewObject (GetPlayerSide (), "HKFlameTurret", GetEntrancePoint (GetPlayerSide ()))
-  ObjectToolTip (obj_25, 69)
-  obj_26 = NewObject (GetPlayerSide (), "HKFlameTurret", GetEntrancePoint (GetPlayerSide ()))
-  ObjectToolTip (obj_26, 69)
-  obj_19 = NewObject (GetPlayerSide (), "HKFlameTurret", GetEntrancePoint (GetPlayerSide ()))
-  ObjectToolTip (obj_19, 69)
-  obj_20 = NewObject (GetPlayerSide (), "HKFlameTurret", GetEntrancePoint (GetPlayerSide ()))
-  ObjectToolTip (obj_20, 69)
-  obj_21 = NewObject (GetPlayerSide (), "HKFlameTurret", GetEntrancePoint (GetPlayerSide ()))
-  ObjectToolTip (obj_21, 69)
-  obj_22 = NewObject (GetPlayerSide (), "HKFlameTurret", GetEntrancePoint (GetPlayerSide ()))
-  ObjectToolTip (obj_22, 69)
-  obj_23 = NewObject (GetPlayerSide (), "HKFlameTurret", GetEntrancePoint (GetPlayerSide ()))
-  ObjectToolTip (obj_23, 69)
-  Message (51)
-  RadarAlert (GetEntrancePoint (GetPlayerSide ()))
-  PIPCameraLookAtPoint (GetEntrancePoint (GetPlayerSide ()))
-  int_17 = TRUE
-endif;
-if (ModelTick () == 770)
-  PIPRelease ()
-endif;
-if ((int_2 == FALSE) && (int_14 == FALSE))
-  if ((EventSideAttacksSide (GetPlayerSide (), int_1) == TRUE) || (EventSideAttacksSide (GetPlayerSide (), int_0) == TRUE))
-    int_2 = TRUE
-    ObjectChangeSide (obj_19, int_5)
-    ObjectChangeSide (obj_20, int_5)
-    ObjectChangeSide (obj_21, int_5)
-    ObjectChangeSide (obj_22, int_5)
-    ObjectChangeSide (obj_23, int_5)
-    ObjectChangeSide (obj_24, int_5)
-    ObjectChangeSide (obj_25, int_5)
-    ObjectChangeSide (obj_26, int_5)
-    SideAIAggressive (int_5)
-    if (int_10 == FALSE)
-      int_11 = PIPRelease ()
-      int_10 = TRUE
-    endif;
-  endif;
-endif;
-if ((int_29 == FALSE) && (int_14 == FALSE))
-  if ((ObjectNearToSide (obj_19, int_0) == TRUE) || (ObjectNearToSide (obj_19, int_1) == TRUE))
-    int_29 = TRUE
-    ObjectChangeSide (obj_19, int_5)
-    ObjectChangeSide (obj_20, int_5)
-    ObjectChangeSide (obj_21, int_5)
-    ObjectChangeSide (obj_22, int_5)
-    ObjectChangeSide (obj_23, int_5)
-    ObjectChangeSide (obj_24, int_5)
-    ObjectChangeSide (obj_25, int_5)
-    ObjectChangeSide (obj_26, int_5)
-    SideAIAggressive (int_5)
-    if (int_10 == FALSE)
-      int_11 = PIPRelease ()
-      int_10 = TRUE
-    endif;
-  endif;
-endif;
-if ((int_29 == FALSE) && (int_14 == FALSE))
-  if ((ObjectNearToSide (obj_20, int_0) == TRUE) || (ObjectNearToSide (obj_20, int_1) == TRUE))
-    int_29 = TRUE
-    ObjectChangeSide (obj_19, int_5)
-    ObjectChangeSide (obj_20, int_5)
-    ObjectChangeSide (obj_21, int_5)
-    ObjectChangeSide (obj_22, int_5)
-    ObjectChangeSide (obj_23, int_5)
-    ObjectChangeSide (obj_24, int_5)
-    ObjectChangeSide (obj_25, int_5)
-    ObjectChangeSide (obj_26, int_5)
-    SideAIAggressive (int_5)
-    if (int_10 == FALSE)
-      int_11 = PIPRelease ()
-      int_10 = TRUE
-    endif;
-  endif;
-endif;
-if ((int_29 == FALSE) && (int_14 == FALSE))
-  if ((ObjectNearToSide (obj_21, int_0) == TRUE) || (ObjectNearToSide (obj_21, int_1) == TRUE))
-    int_29 = TRUE
-    ObjectChangeSide (obj_19, int_5)
-    ObjectChangeSide (obj_20, int_5)
-    ObjectChangeSide (obj_21, int_5)
-    ObjectChangeSide (obj_22, int_5)
-    ObjectChangeSide (obj_23, int_5)
-    ObjectChangeSide (obj_24, int_5)
-    ObjectChangeSide (obj_25, int_5)
-    ObjectChangeSide (obj_26, int_5)
-    SideAIAggressive (int_5)
-    if (int_10 == FALSE)
-      int_11 = PIPRelease ()
-      int_10 = TRUE
-    endif;
-  endif;
-endif;
-if ((int_29 == FALSE) && (int_14 == FALSE))
-  if ((ObjectNearToSide (obj_21, int_0) == TRUE) || (ObjectNearToSide (obj_21, int_1) == TRUE))
-    int_29 = TRUE
-    ObjectChangeSide (obj_19, int_5)
-    ObjectChangeSide (obj_20, int_5)
-    ObjectChangeSide (obj_21, int_5)
-    ObjectChangeSide (obj_22, int_5)
-    ObjectChangeSide (obj_23, int_5)
-    ObjectChangeSide (obj_24, int_5)
-    ObjectChangeSide (obj_25, int_5)
-    ObjectChangeSide (obj_26, int_5)
-    SideAIAggressive (int_5)
-    if (int_10 == FALSE)
-      int_11 = PIPRelease ()
-      int_10 = TRUE
-    endif;
-  endif;
-endif;
-if ((int_29 == FALSE) && (int_14 == FALSE))
-  if ((ObjectNearToSide (obj_22, int_0) == TRUE) || (ObjectNearToSide (obj_22, int_1) == TRUE))
-    int_29 = TRUE
-    ObjectChangeSide (obj_19, int_5)
-    ObjectChangeSide (obj_20, int_5)
-    ObjectChangeSide (obj_21, int_5)
-    ObjectChangeSide (obj_22, int_5)
-    ObjectChangeSide (obj_23, int_5)
-    ObjectChangeSide (obj_24, int_5)
-    ObjectChangeSide (obj_25, int_5)
-    ObjectChangeSide (obj_26, int_5)
-    SideAIAggressive (int_5)
-    if (int_10 == FALSE)
-      int_11 = PIPRelease ()
-      int_10 = TRUE
-    endif;
-  endif;
-endif;
-if ((int_29 == FALSE) && (int_14 == FALSE))
-  if ((ObjectNearToSide (obj_23, int_0) == TRUE) || (ObjectNearToSide (obj_23, int_1) == TRUE))
-    int_29 = TRUE
-    ObjectChangeSide (obj_19, int_5)
-    ObjectChangeSide (obj_20, int_5)
-    ObjectChangeSide (obj_21, int_5)
-    ObjectChangeSide (obj_22, int_5)
-    ObjectChangeSide (obj_23, int_5)
-    ObjectChangeSide (obj_24, int_5)
-    ObjectChangeSide (obj_25, int_5)
-    ObjectChangeSide (obj_26, int_5)
-    SideAIAggressive (int_5)
-    if (int_10 == FALSE)
-      int_11 = PIPRelease ()
-      int_10 = TRUE
-    endif;
-  endif;
-endif;
-if ((int_29 == FALSE) && (int_14 == FALSE))
-  if ((ObjectNearToSide (obj_24, int_0) == TRUE) || (ObjectNearToSide (obj_24, int_1) == TRUE))
-    int_29 = TRUE
-    ObjectChangeSide (obj_19, int_5)
-    ObjectChangeSide (obj_20, int_5)
-    ObjectChangeSide (obj_21, int_5)
-    ObjectChangeSide (obj_22, int_5)
-    ObjectChangeSide (obj_23, int_5)
-    ObjectChangeSide (obj_24, int_5)
-    ObjectChangeSide (obj_25, int_5)
-    ObjectChangeSide (obj_26, int_5)
-    SideAIAggressive (int_5)
-    if (int_10 == FALSE)
-      int_11 = PIPRelease ()
-      int_10 = TRUE
-    endif;
-  endif;
-endif;
-if ((int_29 == FALSE) && (int_14 == FALSE))
-  if ((ObjectNearToSide (obj_25, int_0) == TRUE) || (ObjectNearToSide (obj_25, int_1) == TRUE))
-    int_29 = TRUE
-    ObjectChangeSide (obj_19, int_5)
-    ObjectChangeSide (obj_20, int_5)
-    ObjectChangeSide (obj_21, int_5)
-    ObjectChangeSide (obj_22, int_5)
-    ObjectChangeSide (obj_23, int_5)
-    ObjectChangeSide (obj_24, int_5)
-    ObjectChangeSide (obj_25, int_5)
-    ObjectChangeSide (obj_26, int_5)
-    SideAIAggressive (int_5)
-    if (int_10 == FALSE)
-      int_11 = PIPRelease ()
-      int_10 = TRUE
-    endif;
-  endif;
-endif;
-if ((int_29 == FALSE) && (int_14 == FALSE))
-  if ((ObjectNearToSide (obj_26, int_0) == TRUE) || (ObjectNearToSide (obj_26, int_1) == TRUE))
-    int_29 = TRUE
-    ObjectChangeSide (obj_19, int_5)
-    ObjectChangeSide (obj_20, int_5)
-    ObjectChangeSide (obj_21, int_5)
-    ObjectChangeSide (obj_22, int_5)
-    ObjectChangeSide (obj_23, int_5)
-    ObjectChangeSide (obj_24, int_5)
-    ObjectChangeSide (obj_25, int_5)
-    ObjectChangeSide (obj_26, int_5)
-    SideAIAggressive (int_5)
-    if (int_10 == FALSE)
-      int_11 = PIPRelease ()
-      int_10 = TRUE
-    endif;
-  endif;
-endif;
-if ((EventSideAttacksSide (int_5, int_0) == TRUE) && (int_6 == FALSE))
-  SideEnemyTo (int_0, int_5)
-  SideEnemyTo (int_5, int_0)
-  SideEnemyTo (int_4, int_0)
-  SideEnemyTo (int_0, int_4)
-  SideEnemyTo (int_1, int_5)
-  SideEnemyTo (int_5, int_1)
-  SideEnemyTo (int_4, int_1)
-  SideEnemyTo (int_1, int_4)
-  SideEnemyTo (GetPlayerSide (), int_4)
-  SideEnemyTo (int_4, GetPlayerSide ())
-  SideAIAggressive (int_5)
-  int_6 = TRUE
-  int_18 = PIPRelease ()
-endif;
-if ((ModelTick () == int_18 + 900) && (int_6 == TRUE))
-  NewObject (int_4, "HKFlameTurret", GetNeutralEntrancePoint ())
-  NewObject (int_4, "HKFlameTurret", GetNeutralEntrancePoint ())
-  obj_27 = NewObject (int_4, "HKFlameTurret", GetNeutralEntrancePoint ())
-  NewObject (int_4, "HKFlameTurret", GetNeutralEntrancePoint ())
-  NewObject (int_4, "HKFlameTurret", GetNeutralEntrancePoint ())
-  NewObject (int_4, "HKFlameTurret", GetNeutralEntrancePoint ())
-  NewObject (int_4, "HKFlameTurret", GetNeutralEntrancePoint ())
-  NewObject (int_4, "HKFlameTurret", GetNeutralEntrancePoint ())
-  NewObject (int_4, "ORRefinery", GetNeutralEntrancePoint ())
-  NewObject (int_4, "ORRefinery", GetNeutralEntrancePoint ())
-  int_12 = PIPRelease ()
-  SideAIAggressive (int_4)
-  SideAIAggressive (int_5)
-endif;
-if ((ModelTick () == int_12 + 25) && (int_6 == TRUE))
-  PIPCameraTrackObject (obj_27)
-  Message (4)
-endif;
-if ((ModelTick () == int_12 + 105) && (int_6 == TRUE))
-endif;
-if ((ModelTick () == int_12 + 350) && (int_6 == TRUE))
-  PIPRelease ()
-endif;
-if ((int_6 == TRUE) && (SideUnitCount (int_4) > 0))
-  RemoveShroud (GetSidePosition (int_4), 8)
-endif;
-if ((ModelTick () == int_12 + 500) && (int_6 == TRUE) && (int_14 == FALSE))
-  Message (85)
-endif;
-if ((int_6 == TRUE) && (int_9 == FALSE) && (int_14 == FALSE))
-  SideAIAggressive (int_5)
-  int_15 = PIPRelease ()
-  if (((int_2 == TRUE) || (int_29 == TRUE)) && ((SideVisibleToSide (GetPlayerSide (), int_1) == FALSE) || (SideVisibleToSide (GetPlayerSide (), int_0) == FALSE)))
-    int_9 = TRUE
-    SideFriendTo (int_1, GetPlayerSide ())
-    SideFriendTo (GetPlayerSide (), int_1)
-    SideFriendTo (int_0, GetPlayerSide ())
-    SideFriendTo (GetPlayerSide (), int_0)
-    SideEnemyTo (int_5, GetPlayerSide ())
-    SideEnemyTo (GetPlayerSide (), int_5)
-    SideAIAggressive (int_5)
-    Message (74)
-    MissionOutcome (TRUE)
-  else;
-    int_14 = TRUE
-    int_8 = TRUE
-    MissionOutcome (FALSE)
-    Message (112)
-    SideAIExitMap (int_5)
-  endif;
-endif;
-if ((int_9 == TRUE) && (int_7 == FALSE) && (int_14 == FALSE) && (SideUnitCount (int_5) <= 7))
-  SideChangeSide (int_0, GetPlayerSide ())
-  SideChangeSide (int_1, GetPlayerSide ())
-  SideAIAggressive (int_5)
-  Message (92)
-  RadarAlert (GetSidePosition (int_0))
-  int_7 = TRUE
-endif;
-if ((ModelTick () == int_11 + 50) && (int_10 == TRUE))
-  if ((int_9 == TRUE) && (int_8 == FALSE))
-  endif;
-  if ((int_14 == TRUE) && (int_8 == TRUE))
-    Message (46)
-  endif;
-endif;
-if ((int_14 == FALSE) && (int_9 == FALSE) && (int_8 == FALSE) && (EventObjectDestroyed (obj_19) == TRUE))
-  if ((EventObjectDestroyed (obj_20) == TRUE) && (EventObjectDestroyed (obj_21) == TRUE))
-    if ((EventObjectDestroyed (obj_22) == TRUE) && (EventObjectDestroyed (obj_23) == TRUE))
-      if ((EventObjectDestroyed (obj_24) == TRUE) && (EventObjectDestroyed (obj_25) == TRUE))
-        int_8 = TRUE
-        MissionOutcome (FALSE)
-        Message (112)
-        int_13 = PIPRelease ()
-        int_14 = TRUE
-      endif;
-    endif;
-  endif;
-endif;
-if ((ModelTick () == int_13 + 400) && (int_8 == TRUE))
-  Message (81)
-endif;
-if ((int_14 == FALSE) && (int_2 == FALSE) && (int_9 == FALSE))
-  if ((EventSideAttacksSide (GetPlayerSide (), int_1) == TRUE) || (EventSideAttacksSide (GetPlayerSide (), int_1) == TRUE))
-    SideEnemyTo (int_0, GetPlayerSide ())
-    SideEnemyTo (GetPlayerSide (), int_0)
-    SideEnemyTo (int_1, GetPlayerSide ())
-    SideEnemyTo (GetPlayerSide (), int_1)
-    Message (112)
-    MissionOutcome (FALSE)
-    int_14 = TRUE
-  endif;
-endif;
-if ((int_14 == FALSE) && (int_2 == FALSE) && (int_9 == FALSE))
-  if ((EventSideAttacksSide (GetPlayerSide (), int_0) == TRUE) || (EventSideAttacksSide (GetPlayerSide (), int_0) == TRUE))
-    SideEnemyTo (int_0, GetPlayerSide ())
-    SideEnemyTo (GetPlayerSide (), int_0)
-    SideEnemyTo (int_1, GetPlayerSide ())
-    SideEnemyTo (GetPlayerSide (), int_1)
-    Message (112)
-    MissionOutcome (FALSE)
-    int_14 = TRUE
-  endif;
-endif;
+int(v0)
+int(v1)
+int(v2)
+int(v3)
+int(v4)
+int(v5)
+int(v6)
+int(v7)
+int(v8)
+int(v9)
+int(v10)
+int(v11)
+int(v12)
+int(v13)
+int(v14)
+int(v15)
+int(v16)
+int(v17)
+int(v18)
+obj(v19)
+obj(v20)
+obj(v21)
+obj(v22)
+obj(v23)
+obj(v24)
+obj(v25)
+obj(v26)
+obj(v27)
+pos(v28)
+int(v29)
+if(ModelTick() == 0)
+  v0 = CreateSide()
+  v1 = CreateSide()
+  v4 = CreateSide()
+  v5 = CreateSide()
+  v28 = GetUnusedBasePoint()
+  NewObjectOffsetOrientation(v1, "IMBarracks", v28,0,10,2)
+  NewObjectOffsetOrientation(v1, "INIMShed", v28,5, Neg(0),0)
+  NewObjectOffsetOrientation(v1, "INIMShed2", v28, Neg(5), Neg(0),0)
+  NewObjectOffsetOrientation(v1, "INIMShed", v28, Neg(5),10,2)
+  NewObjectOffsetOrientation(v1, "INIMShed2", v28,5,10,2)
+  NewObjectOffsetOrientation(v1, "INIMShed", v28, Neg(5), Neg(10),2)
+  NewObjectOffsetOrientation(v1, "INIMShed2", v28,5, Neg(10),2)
+  NewObject(v0, "IMSardaukar", v28)
+  NewObject(v0, "IMSardaukar", v28)
+  NewObject(v0, "IMSardaukar", v28)
+  NewObject(v0, "IMSardaukar", v28)
+  NewObject(v0, "IMSardaukar", v28)
+  NewObject(v0, "IMSardaukar", v28)
+  NewObject(v0, "IMSardaukar", v28)
+  NewObject(v0, "IMSardaukar", v28)
+  NewObject(v0, "IMSardaukar", v28)
+  NewObject(v0, "IMSardaukar", v28)
+  NewObject(v0, "IMSardaukar", v28)
+  NewObject(v0, "IMSardaukar", v28)
+  SideEnemyTo(GetPlayerSide(), v0)
+  SideEnemyTo(v0, GetPlayerSide())
+  SideEnemyTo(GetPlayerSide(), v1)
+  SideEnemyTo(v1, GetPlayerSide())
+  SideEnemyTo(v5, v0)
+  SideEnemyTo(v0, GetEnemySide())
+  SideEnemyTo(GetEnemySide(), v0)
+  SideEnemyTo(v1, GetEnemySide())
+  SideEnemyTo(GetEnemySide(), v1)
+  SideAIShuffle(v0)
+endif
+if(ModelTick() == 70)
+  DisableUI()
+  FreezeGame()
+  CameraStore()
+  RemoveShroud(v28,15)
+  CameraPanToPoint(v28,100)
+endif
+if(ModelTick() == 170)
+  Message(ORGenTarget)
+  CameraStartRotate(2,1)
+endif
+if(ModelTick() == 350)
+  CameraStopRotate()
+  CameraPanToPoint(GetSidePosition(GetPlayerSide()),100)
+endif
+if(ModelTick() == 450)
+  CameraStartRotate(2,1)
+endif
+if(ModelTick() == 630)
+  CameraStopRotate()
+  UnFreezeGame()
+  EnableUI()
+endif
+if((ModelTick() == 670) && (v17 == FALSE))
+  v24 = NewObject(GetPlayerSide(), "HKLightInf", GetEntrancePoint(GetPlayerSide()))
+  ObjectToolTip(v24, Ghola)
+  v25 = NewObject(GetPlayerSide(), "HKLightInf", GetEntrancePoint(GetPlayerSide()))
+  ObjectToolTip(v25, Ghola)
+  v26 = NewObject(GetPlayerSide(), "HKLightInf", GetEntrancePoint(GetPlayerSide()))
+  ObjectToolTip(v26, Ghola)
+  v19 = NewObject(GetPlayerSide(), "HKLightInf", GetEntrancePoint(GetPlayerSide()))
+  ObjectToolTip(v19, Ghola)
+  v20 = NewObject(GetPlayerSide(), "HKLightInf", GetEntrancePoint(GetPlayerSide()))
+  ObjectToolTip(v20, Ghola)
+  v21 = NewObject(GetPlayerSide(), "HKLightInf", GetEntrancePoint(GetPlayerSide()))
+  ObjectToolTip(v21, Ghola)
+  v22 = NewObject(GetPlayerSide(), "HKLightInf", GetEntrancePoint(GetPlayerSide()))
+  ObjectToolTip(v22, Ghola)
+  v23 = NewObject(GetPlayerSide(), "HKLightInf", GetEntrancePoint(GetPlayerSide()))
+  ObjectToolTip(v23, Ghola)
+  Message(ORP1M3SAa)
+  RadarAlert(GetEntrancePoint(GetPlayerSide()))
+  PIPCameraLookAtPoint(GetEntrancePoint(GetPlayerSide()))
+  v17 = TRUE
+endif
+if(ModelTick() == 770)
+  PIPRelease()
+endif
+if((v2 == FALSE) && (v14 == FALSE))
+  if((EventSideAttacksSide(GetPlayerSide(), v1) == TRUE) || (EventSideAttacksSide(GetPlayerSide(), v0) == TRUE))
+    v2 = TRUE
+    ObjectChangeSide(v19, v5)
+    ObjectChangeSide(v20, v5)
+    ObjectChangeSide(v21, v5)
+    ObjectChangeSide(v22, v5)
+    ObjectChangeSide(v23, v5)
+    ObjectChangeSide(v24, v5)
+    ObjectChangeSide(v25, v5)
+    ObjectChangeSide(v26, v5)
+    SideAIAggressive(v5)
+    if(v10 == FALSE)
+      v11 = ModelTick()
+      v10 = TRUE
+    endif
+  endif
+endif
+if((v29 == FALSE) && (v14 == FALSE))
+  if((ObjectNearToSide(v19, v0) == TRUE) || (ObjectNearToSide(v19, v1) == TRUE))
+    v29 = TRUE
+    ObjectChangeSide(v19, v5)
+    ObjectChangeSide(v20, v5)
+    ObjectChangeSide(v21, v5)
+    ObjectChangeSide(v22, v5)
+    ObjectChangeSide(v23, v5)
+    ObjectChangeSide(v24, v5)
+    ObjectChangeSide(v25, v5)
+    ObjectChangeSide(v26, v5)
+    SideAIAggressive(v5)
+    if(v10 == FALSE)
+      v11 = ModelTick()
+      v10 = TRUE
+    endif
+  endif
+endif
+if((v29 == FALSE) && (v14 == FALSE))
+  if((ObjectNearToSide(v20, v0) == TRUE) || (ObjectNearToSide(v20, v1) == TRUE))
+    v29 = TRUE
+    ObjectChangeSide(v19, v5)
+    ObjectChangeSide(v20, v5)
+    ObjectChangeSide(v21, v5)
+    ObjectChangeSide(v22, v5)
+    ObjectChangeSide(v23, v5)
+    ObjectChangeSide(v24, v5)
+    ObjectChangeSide(v25, v5)
+    ObjectChangeSide(v26, v5)
+    SideAIAggressive(v5)
+    if(v10 == FALSE)
+      v11 = ModelTick()
+      v10 = TRUE
+    endif
+  endif
+endif
+if((v29 == FALSE) && (v14 == FALSE))
+  if((ObjectNearToSide(v21, v0) == TRUE) || (ObjectNearToSide(v21, v1) == TRUE))
+    v29 = TRUE
+    ObjectChangeSide(v19, v5)
+    ObjectChangeSide(v20, v5)
+    ObjectChangeSide(v21, v5)
+    ObjectChangeSide(v22, v5)
+    ObjectChangeSide(v23, v5)
+    ObjectChangeSide(v24, v5)
+    ObjectChangeSide(v25, v5)
+    ObjectChangeSide(v26, v5)
+    SideAIAggressive(v5)
+    if(v10 == FALSE)
+      v11 = ModelTick()
+      v10 = TRUE
+    endif
+  endif
+endif
+if((v29 == FALSE) && (v14 == FALSE))
+  if((ObjectNearToSide(v21, v0) == TRUE) || (ObjectNearToSide(v21, v1) == TRUE))
+    v29 = TRUE
+    ObjectChangeSide(v19, v5)
+    ObjectChangeSide(v20, v5)
+    ObjectChangeSide(v21, v5)
+    ObjectChangeSide(v22, v5)
+    ObjectChangeSide(v23, v5)
+    ObjectChangeSide(v24, v5)
+    ObjectChangeSide(v25, v5)
+    ObjectChangeSide(v26, v5)
+    SideAIAggressive(v5)
+    if(v10 == FALSE)
+      v11 = ModelTick()
+      v10 = TRUE
+    endif
+  endif
+endif
+if((v29 == FALSE) && (v14 == FALSE))
+  if((ObjectNearToSide(v22, v0) == TRUE) || (ObjectNearToSide(v22, v1) == TRUE))
+    v29 = TRUE
+    ObjectChangeSide(v19, v5)
+    ObjectChangeSide(v20, v5)
+    ObjectChangeSide(v21, v5)
+    ObjectChangeSide(v22, v5)
+    ObjectChangeSide(v23, v5)
+    ObjectChangeSide(v24, v5)
+    ObjectChangeSide(v25, v5)
+    ObjectChangeSide(v26, v5)
+    SideAIAggressive(v5)
+    if(v10 == FALSE)
+      v11 = ModelTick()
+      v10 = TRUE
+    endif
+  endif
+endif
+if((v29 == FALSE) && (v14 == FALSE))
+  if((ObjectNearToSide(v23, v0) == TRUE) || (ObjectNearToSide(v23, v1) == TRUE))
+    v29 = TRUE
+    ObjectChangeSide(v19, v5)
+    ObjectChangeSide(v20, v5)
+    ObjectChangeSide(v21, v5)
+    ObjectChangeSide(v22, v5)
+    ObjectChangeSide(v23, v5)
+    ObjectChangeSide(v24, v5)
+    ObjectChangeSide(v25, v5)
+    ObjectChangeSide(v26, v5)
+    SideAIAggressive(v5)
+    if(v10 == FALSE)
+      v11 = ModelTick()
+      v10 = TRUE
+    endif
+  endif
+endif
+if((v29 == FALSE) && (v14 == FALSE))
+  if((ObjectNearToSide(v24, v0) == TRUE) || (ObjectNearToSide(v24, v1) == TRUE))
+    v29 = TRUE
+    ObjectChangeSide(v19, v5)
+    ObjectChangeSide(v20, v5)
+    ObjectChangeSide(v21, v5)
+    ObjectChangeSide(v22, v5)
+    ObjectChangeSide(v23, v5)
+    ObjectChangeSide(v24, v5)
+    ObjectChangeSide(v25, v5)
+    ObjectChangeSide(v26, v5)
+    SideAIAggressive(v5)
+    if(v10 == FALSE)
+      v11 = ModelTick()
+      v10 = TRUE
+    endif
+  endif
+endif
+if((v29 == FALSE) && (v14 == FALSE))
+  if((ObjectNearToSide(v25, v0) == TRUE) || (ObjectNearToSide(v25, v1) == TRUE))
+    v29 = TRUE
+    ObjectChangeSide(v19, v5)
+    ObjectChangeSide(v20, v5)
+    ObjectChangeSide(v21, v5)
+    ObjectChangeSide(v22, v5)
+    ObjectChangeSide(v23, v5)
+    ObjectChangeSide(v24, v5)
+    ObjectChangeSide(v25, v5)
+    ObjectChangeSide(v26, v5)
+    SideAIAggressive(v5)
+    if(v10 == FALSE)
+      v11 = ModelTick()
+      v10 = TRUE
+    endif
+  endif
+endif
+if((v29 == FALSE) && (v14 == FALSE))
+  if((ObjectNearToSide(v26, v0) == TRUE) || (ObjectNearToSide(v26, v1) == TRUE))
+    v29 = TRUE
+    ObjectChangeSide(v19, v5)
+    ObjectChangeSide(v20, v5)
+    ObjectChangeSide(v21, v5)
+    ObjectChangeSide(v22, v5)
+    ObjectChangeSide(v23, v5)
+    ObjectChangeSide(v24, v5)
+    ObjectChangeSide(v25, v5)
+    ObjectChangeSide(v26, v5)
+    SideAIAggressive(v5)
+    if(v10 == FALSE)
+      v11 = ModelTick()
+      v10 = TRUE
+    endif
+  endif
+endif
+if((EventSideAttacksSide(v5, v0) == TRUE) && (v6 == FALSE))
+  SideEnemyTo(v0, v5)
+  SideEnemyTo(v5, v0)
+  SideEnemyTo(v4, v0)
+  SideEnemyTo(v0, v4)
+  SideEnemyTo(v1, v5)
+  SideEnemyTo(v5, v1)
+  SideEnemyTo(v4, v1)
+  SideEnemyTo(v1, v4)
+  SideEnemyTo(GetPlayerSide(), v4)
+  SideEnemyTo(v4, GetPlayerSide())
+  SideAIAggressive(v5)
+  v6 = TRUE
+  v18 = ModelTick()
+endif
+if((ModelTick() == v18 + 900) && (v6 == TRUE))
+  NewObject(v4, "HKLightInf", GetNeutralEntrancePoint())
+  NewObject(v4, "HKLightInf", GetNeutralEntrancePoint())
+  v27 = NewObject(v4, "HKLightInf", GetNeutralEntrancePoint())
+  NewObject(v4, "HKLightInf", GetNeutralEntrancePoint())
+  NewObject(v4, "HKLightInf", GetNeutralEntrancePoint())
+  NewObject(v4, "HKLightInf", GetNeutralEntrancePoint())
+  NewObject(v4, "HKLightInf", GetNeutralEntrancePoint())
+  NewObject(v4, "HKLightInf", GetNeutralEntrancePoint())
+  NewObject(v4, "HKBuzzsaw", GetNeutralEntrancePoint())
+  NewObject(v4, "HKBuzzsaw", GetNeutralEntrancePoint())
+  v12 = ModelTick()
+  SideAIAggressive(v4)
+  SideAIAggressive(v5)
+endif
+if((ModelTick() == v12 + 25) && (v6 == TRUE))
+  PIPCameraTrackObject(v27)
+  Message(ORGenHKAttackUs)
+endif
+if((ModelTick() == v12 + 105) && (v6 == TRUE))
+endif
+if((ModelTick() == v12 + 350) && (v6 == TRUE))
+  PIPRelease()
+endif
+if((v6 == TRUE) && (SideUnitCount(v4) > 0))
+  RemoveShroud(GetSidePosition(v4),8)
+endif
+if((ModelTick() == v12 + 500) && (v6 == TRUE) && (v14 == FALSE))
+  Message(ORallygain2)
+endif
+if((v6 == TRUE) && (v9 == FALSE) && (v14 == FALSE))
+  SideAIAggressive(v5)
+  v15 = ModelTick()
+  if(((v2 == TRUE) || (v29 == TRUE)) && ((SideVisibleToSide(GetPlayerSide(), v1) == FALSE) || (SideVisibleToSide(GetPlayerSide(), v0) == FALSE)))
+    v9 = TRUE
+    SideFriendTo(v1, GetPlayerSide())
+    SideFriendTo(GetPlayerSide(), v1)
+    SideFriendTo(v0, GetPlayerSide())
+    SideFriendTo(GetPlayerSide(), v0)
+    SideEnemyTo(v5, GetPlayerSide())
+    SideEnemyTo(GetPlayerSide(), v5)
+    SideAIAggressive(v5)
+    Message(ORObjectiveAcheived)
+    MissionOutcome(TRUE)
+  else
+    v14 = TRUE
+    v8 = TRUE
+    MissionOutcome(FALSE)
+    Message(ORObjectiveFailed)
+    SideAIExitMap(v5)
+  endif
+endif
+if((v9 == TRUE) && (v7 == FALSE) && (v14 == FALSE) && (SideUnitCount(v5) <= 7))
+  SideChangeSide(v0, GetPlayerSide())
+  SideChangeSide(v1, GetPlayerSide())
+  SideAIAggressive(v5)
+  Message(ORGenSAYours)
+  RadarAlert(GetSidePosition(v0))
+  v7 = TRUE
+endif
+if((ModelTick() == v11 + 50) && (v10 == TRUE))
+  if((v9 == TRUE) && (v8 == FALSE))
+  endif
+  if((v14 == TRUE) && (v8 == TRUE))
+    Message(ORP1M1FRk)
+  endif
+endif
+if((v14 == FALSE) && (v9 == FALSE) && (v8 == FALSE) && (EventObjectDestroyed(v19) == TRUE))
+  if((EventObjectDestroyed(v20) == TRUE) && (EventObjectDestroyed(v21) == TRUE))
+    if((EventObjectDestroyed(v22) == TRUE) && (EventObjectDestroyed(v23) == TRUE))
+      if((EventObjectDestroyed(v24) == TRUE) && (EventObjectDestroyed(v25) == TRUE))
+        v8 = TRUE
+        MissionOutcome(FALSE)
+        Message(ORObjectiveFailed)
+        v13 = ModelTick()
+        v14 = TRUE
+      endif
+    endif
+  endif
+endif
+if((ModelTick() == v13 + 400) && (v8 == TRUE))
+  Message(ORallybreak2)
+endif
+if((v14 == FALSE) && (v2 == FALSE) && (v9 == FALSE))
+  if((EventSideAttacksSide(GetPlayerSide(), v1) == TRUE) || (EventSideAttacksSide(GetPlayerSide(), v1) == TRUE))
+    SideEnemyTo(v0, GetPlayerSide())
+    SideEnemyTo(GetPlayerSide(), v0)
+    SideEnemyTo(v1, GetPlayerSide())
+    SideEnemyTo(GetPlayerSide(), v1)
+    Message(ORObjectiveFailed)
+    MissionOutcome(FALSE)
+    v14 = TRUE
+  endif
+endif
+if((v14 == FALSE) && (v2 == FALSE) && (v9 == FALSE))
+  if((EventSideAttacksSide(GetPlayerSide(), v0) == TRUE) || (EventSideAttacksSide(GetPlayerSide(), v0) == TRUE))
+    SideEnemyTo(v0, GetPlayerSide())
+    SideEnemyTo(GetPlayerSide(), v0)
+    SideEnemyTo(v1, GetPlayerSide())
+    SideEnemyTo(GetPlayerSide(), v1)
+    Message(ORObjectiveFailed)
+    MissionOutcome(FALSE)
+    v14 = TRUE
+  endif
+endif

@@ -1,0 +1,75 @@
+# Emperor: Battle for Dune in the browser
+
+The game of 2001, rebuilt in TypeScript and three.js. It is not made or endorsed by Electronic Arts. No model, texture, sound, film or text of the game is in this repository: you need a copy of your own.
+
+## Play
+
+You need [Node](https://nodejs.org) 20 or later.
+
+```sh
+npm ci
+npm start
+```
+
+Open http://localhost:8080 and choose your files. `PORT=8000 npm start` takes another port.
+
+The menu has the campaign of each house, the lesson, skirmish against one or more computer players, saved games and the films. `?` in a battle lists the keys.
+
+## Your own files
+
+Choose or drop any of these, together or one after the other:
+
+- images of the discs (`.iso`, or `.bin`, `.img` and `.mdf`)
+- a disc in the drive, as a folder
+- the folder of the installed game
+
+| From | What | Size |
+|---|---|---|
+| Disc 1 | the game, sounds, 8 songs, the opening films. This is enough for skirmish and campaign | 580 MB |
+| Disc 2, 3, 4 | films, 13 more songs and the speech of Atreides, Harkonnen, Ordos | 410 to 600 MB each |
+| Installed game | the same as disc 1, without the films | 410 MB |
+
+The files stay in your browser, and nothing is sent anywhere. The next visit starts at once. `Game files` in the menu, or http://localhost:8080/?files, leads back to this page, to add a disc or to remove everything.
+
+It needs a browser from 2023 or later, in a normal window, not a private one. Only Chromium has been tried through to a battle; Firefox up to the films, Safari not at all. Safari deletes what a page has kept after seven days of use without a visit to it.
+
+## Put it on a web server
+
+`npm run build` writes `dist/`. The server hands out `index.html`, `start.css`, `sw.js`, `manifest.json`, `icons/`, `dist/` and `assets/maps/`, at the top of an address with https. Nothing runs on the server.
+
+## Work on it
+
+```sh
+npm run dev         # serves and builds after each change
+npm run typecheck
+npm test
+npm run test:e2e    # Playwright, through the menus into battles
+```
+
+`src/import/` opens the original files inside the browser. The service worker `src/import/sw.ts` answers `/extracted/...` and most of `/assets/...` from them. The game reads models, maps, rules, texts, mission scripts and films as they are on the discs; only pictures of the menus, sounds and the far ground are converted.
+
+With the same files on the server no start page appears, and the tools below run without a browser. This unpacks the images of the four discs, with Python, ffmpeg and about 7 GB of room:
+
+```sh
+bash tools/setup-assets.sh ~/game /folder/with/the/images
+```
+
+Any battle has an address, and loading the page again fights it again:
+
+| Address | |
+|---|---|
+| `/?skirmish=AT,M29,HK:hard,OR&seed=7` | house, map, enemies. `/?skirmish=,M29,HK,OR` only watches. All that can be set: `src/config/skirmish.ts` |
+| `/?mission=ATP1M1FR&strength=hard` | one mission of the campaign alone, names in `decompiled_missions/` |
+| `/?fakebattle=1` | the campaign without its battles: it asks who wins |
+
+Without a browser, for `extracted/` from your own copy. Each tool says at its top what it can do:
+
+| | |
+|---|---|
+| `tools/battle/*.mjs` | skirmishes of computer players, orders, income, speed: `node tools/battle/diary.mjs M22 AT:hard HK` |
+| `tools/missions/*.ts` | missions and whole campaigns, played by a robot: `npx tsx tools/missions/play.ts ATP1M6FR --verbose` |
+| `tools/play/*.mjs` | the page itself with mouse, keys and fingers: `PORT=8080 node tools/play/commanding.mjs` |
+
+More to read: [the campaign](docs/CAMPAIGN.md), [its original files](docs/ORIGINAL_CAMPAIGN_FORMAT.md), [how the numbers are checked against rules.txt](PARITY_WORKFLOW.md), and `claudepad.md` with the formats and the rules of the game (`Key Findings`).
+
+The films are played as they are on the discs, in Bink. `src/import/formats/bink.ts` and `binkdata.ts` decode them; they are a translation of the decoder of [FFmpeg](https://ffmpeg.org) and stand under its licence, the LGPL 2.1 or later.

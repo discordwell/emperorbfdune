@@ -1,0 +1,50 @@
+/** The picture of a battle: it reads the rules and never changes them. */
+import type { GameContext } from '../core/GameContext';
+import { Pictures } from '../ui/Pictures';
+import { Effects } from './Effects';
+import { EffectsManager } from './EffectsManager';
+import { FogOfWar } from './FogOfWar';
+import { MinimapRenderer } from './MinimapRenderer';
+import { PIPRenderer } from './PIPRenderer';
+import { Remembered } from './Remembered';
+import { setSideColors } from './SideColors';
+import { UnitRenderer } from './UnitRenderer';
+import { refillModels } from './original/OriginalModel';
+import { refillShelves } from './original/Shelf';
+
+export interface View {
+  effects: Effects;
+  effectsManager: EffectsManager;
+  unitRenderer: UnitRenderer;
+  minimapRenderer: MinimapRenderer;
+  fogOfWar: FogOfWar;
+  /** Enemy buildings as they were last seen */
+  remembered: Remembered;
+  pipRenderer: PIPRenderer;
+  /** The painted pictures of units and buildings */
+  pictures: Pictures;
+}
+
+export function createView(ctx: GameContext): View {
+  const { scene, terrain, audioManager, gameRules, artMap, typeRegistry, combatSystem, house, opponents } = ctx;
+  scene.setGround((x, z) => terrain.getHeightAt(x, z));
+  setSideColors([house, ...opponents].map(({ prefix }) => prefix), ctx.sideColours);
+
+  const effects = new Effects(scene, artMap);
+  effects.onSound = (name, x, z) => audioManager.playSoundAt(name, x, z);
+  // What the page has handed over to the graphics card is read again when that has lost it
+  scene.canvas.addEventListener('webglcontextrestored', () => void Promise.all([terrain.refill(), refillModels(), refillShelves(), effects.sprites.refill()]));
+
+  const fogOfWar = new FogOfWar(terrain, combatSystem.sight);
+  fogOfWar.keepsSight = ctx.setup.battle !== null;
+  // Who only watches sees everything
+  if (house.gameMode === 'observer') fogOfWar.setEnabled(false);
+  const remembered = new Remembered(fogOfWar, gameRules, typeRegistry.buildingTypeNames);
+  const unitRenderer = new UnitRenderer(ctx, effects, fogOfWar, remembered);
+  const effectsManager = new EffectsManager(ctx, effects, unitRenderer, fogOfWar);
+  const minimapRenderer = new MinimapRenderer(ctx, unitRenderer, fogOfWar, remembered);
+  const pipRenderer = new PIPRenderer();
+  scene.setPIPRenderer(pipRenderer);
+
+  return { effects, effectsManager, unitRenderer, minimapRenderer, fogOfWar, remembered, pipRenderer, pictures: new Pictures(artMap) };
+}

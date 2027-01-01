@@ -1,195 +1,192 @@
-// File: ATP3M5TL.tok
-// Size: 2928 bytes, segments: 309, vars: 44
-
-int (v0)
-int (v1)
-int (v2)
-int (v3)
-int (v4)
-pos (v5)
-obj (v6)
-obj (v7)
-obj (v8)
-obj (v9)
-obj (v10)
-obj (v11)
-obj (v12)
-int (v13)
-int (v14)
-int (v15)
-int (v16)
-int (v17)
-int (v18)
-int (v19)
-int (v20)
-int (v21)
-obj (v22)
-obj (v23)
-int (v24)
-int (v25)
-if (ModelTick () == 0)
-  int_0 = CreateSide ()
-  int_21 = CreateSide ()
-  pos_5 = GetNeutralEntrancePoint ()
-  int_20 = CreateSide ()
-  SideEnemyTo (GetPlayerSide (), int_20)
-  SideEnemyTo (int_0, GetPlayerSide ())
-  SideEnemyTo (GetPlayerSide (), int_0)
-  SideEnemyTo (int_21, GetPlayerSide ())
-  SideEnemyTo (GetPlayerSide (), int_21)
-  SideFriendTo (int_0, GetEnemySide ())
-  SideFriendTo (GetEnemySide (), int_0)
-  Message (20)
-  int_19 = 6000
-endif;
-if (ModelTick () == int_19)
-  obj_6 = NewObject (int_0, "ATConYard", pos_5)
-  obj_7 = NewObject (int_0, "ATMinotaurus", pos_5)
-  obj_8 = NewObject (int_0, "ATMinotaurus", pos_5)
-  obj_9 = NewObject (int_0, "ATMinotaurus", pos_5)
-  obj_10 = NewObject (int_0, "ORDustScout", pos_5)
-  obj_11 = NewObject (int_0, "ORDustScout", pos_5)
-  obj_12 = NewObject (int_0, "ORDustScout", pos_5)
-  NewObject (int_21, "IMGeneral", pos_5)
-  NewObject (int_21, "IMGeneral", pos_5)
-  NewObject (int_21, "IMGeneral", pos_5)
-  NewObject (int_21, "IMGeneral", pos_5)
-  NewObject (int_21, "ORSaboteur", pos_5)
-  NewObject (int_21, "ORSaboteur", pos_5)
-  NewObject (int_21, "ORSaboteur", pos_5)
-  SideAIMove (int_0, GetSideBasePoint (GetEnemySide ()))
-  SideAIGuardObject (int_21, obj_6)
-  int_1 = TRUE
-  SideAIEncounterAttack (int_0)
-  RemoveShroud (pos_5, 15)
-  int_24 = TRUE
-  PIPCameraTrackObject (obj_6)
-  int_25 = PIPRelease () + 200
-endif;
-if ((int_24 == TRUE) && (ModelTick () == int_25) && (ObjectValid (obj_6) == TRUE))
-  int_25 = PIPRelease () + 300
-  SideAIMove (int_0, GetSideBasePoint (GetEnemySide ()))
-endif;
-if ((ModelTick () == int_19 + 50) && (int_24 == TRUE))
-  Message (23)
-endif;
-if ((ModelTick () == int_19 + 200) && (int_24 == TRUE))
-  PIPRelease ()
-endif;
-if ((int_1 == TRUE) && (int_2 == FALSE))
-  if (ObjectNearToSideBase (obj_6, GetEnemySide ()) == TRUE)
-    MissionOutcome (FALSE)
-    int_2 = TRUE
-    SideAIAggressive (int_0)
-    Message (21)
-    int_13 = PIPRelease ()
-    ObjectChangeSide (obj_7, int_20)
-    ObjectChangeSide (obj_8, int_20)
-    ObjectChangeSide (obj_9, int_20)
-    ObjectChangeSide (obj_10, int_20)
-    ObjectChangeSide (obj_11, int_20)
-    ObjectChangeSide (obj_12, int_20)
-    SideAIExitMap (int_20)
-    PIPCameraTrackObject (obj_6)
-  endif;
-endif;
-if ((int_2 == TRUE) && (ModelTick () == int_13 + 120))
-  PIPRelease ()
-endif;
-if ((EventObjectDestroyed (obj_6) == TRUE) && (int_3 == FALSE))
-  if ((int_2 == FALSE) && (int_1 == TRUE))
-    MissionOutcome (TRUE)
-    Message (22)
-    int_3 = TRUE
-    SideAIAggressive (int_0)
-  endif;
-endif;
-if ((SideUnitCount (int_21) == 0) && (int_15 == FALSE) && (ModelTick () > int_19))
-  Message (17)
-  ObjectInfect (obj_6, "ORSaboteur", int_0)
-  ObjectInfect (obj_7, "IMGeneral", int_0)
-  ObjectInfect (obj_8, "IMGeneral", int_0)
-  ObjectInfect (obj_9, "IMGeneral", int_0)
-  ObjectInfect (obj_10, "IMGeneral", int_0)
-  ObjectInfect (obj_11, "IMGeneral", int_0)
-  ObjectInfect (obj_12, "IMGeneral", int_0)
-  int_15 = TRUE
-  SideAIAggressive (int_0)
-endif;
-if ((ModelTick () == int_13 + 2000) && (int_2 == TRUE))
-  NewObject (GetEnemySide (), "IMGeneral", GetEntrancePoint (GetEnemySide ()))
-  NewObject (GetEnemySide (), "IMGeneral", GetEntrancePoint (GetEnemySide ()))
-  NewObject (GetEnemySide (), "IMGeneral", GetEntrancePoint (GetEnemySide ()))
-  NewObject (GetEnemySide (), "IMGeneral", GetEntrancePoint (GetEnemySide ()))
-  obj_22 = NewObject (GetEnemySide (), "ORSaboteur", GetEntrancePoint (GetEnemySide ()))
-  NewObject (GetEnemySide (), "ORSaboteur", GetEntrancePoint (GetEnemySide ()))
-  NewObject (GetEnemySide (), "ORSaboteur", GetEntrancePoint (GetEnemySide ()))
-  NewObject (GetEnemySide (), "ORSaboteur", GetEntrancePoint (GetEnemySide ()))
-  NewObject (GetEnemySide (), "ORSaboteur", GetEntrancePoint (GetEnemySide ()))
-  NewObject (GetEnemySide (), "ORSaboteur", GetEntrancePoint (GetEnemySide ()))
-  Message (63)
-  int_13 = PIPRelease () + 1000
-  int_16 = TRUE
-endif;
-if ((ModelTick () == int_13 + 25) && (int_2 == TRUE))
-  PIPCameraTrackObject (obj_22)
-endif;
-if ((ModelTick () == int_13 + 150) && (int_2 == TRUE))
-  PIPRelease ()
-endif;
-if ((ObjectValid (obj_6) == TRUE) && (int_2 == TRUE))
-  RemoveShroud (GetObjectPosition (obj_22), 20)
-endif;
-if ((EventSideAttacksSide (GetPlayerSide (), int_0) == TRUE) && (int_4 == FALSE))
-  int_4 = TRUE
-  int_14 = PIPRelease () + 800
-endif;
-if ((ModelTick () == int_14) && (int_4 == TRUE))
-  NewObject (int_0, "IMGeneral", pos_5)
-  NewObject (int_0, "IMGeneral", pos_5)
-  NewObject (int_0, "IMGeneral", pos_5)
-  NewObject (int_0, "IMGeneral", pos_5)
-  NewObject (int_0, "IMGeneral", pos_5)
-  NewObject (int_0, "IMGeneral", pos_5)
-  Message (64)
-endif;
-if ((ModelTick () == int_13) && (int_16 == TRUE))
-  NewObject (int_0, "IMGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_0, "IMGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_0, "IMGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_0, "IMGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_0, "IMGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_0, "IMGeneral", GetNeutralEntrancePoint ())
-  obj_23 = NewObject (int_0, "IMGeneral", GetNeutralEntrancePoint ())
-  NewObject (int_0, "ORSaboteur", GetNeutralEntrancePoint ())
-  NewObject (int_0, "ORSaboteur", GetNeutralEntrancePoint ())
-  NewObject (int_0, "ORSaboteur", GetNeutralEntrancePoint ())
-  NewObject (int_0, "ORSaboteur", GetNeutralEntrancePoint ())
-  NewObject (int_0, "ORSaboteur", GetNeutralEntrancePoint ())
-  NewObject (int_0, "ORSaboteur", GetNeutralEntrancePoint ())
-  NewObject (int_0, "ORSaboteur", GetNeutralEntrancePoint ())
-  NewObject (int_0, "ORSaboteur", GetNeutralEntrancePoint ())
-  SideAIAggressive (int_0)
-  Message (102)
-  int_17 = FALSE
-endif;
-if ((ModelTick () == int_13 + 25) && (int_16 == TRUE))
-  PIPCameraTrackObject (obj_23)
-endif;
-if ((ModelTick () == int_13 + 205) && (int_16 == TRUE))
-  PIPRelease ()
-endif;
-if ((ModelTick () < int_13 + 205) && (int_16 == TRUE))
-  RemoveShroud (GetObjectPosition (obj_23), 20)
-endif;
-if ((int_16 == TRUE) && (EventSideAttacksSide (int_0, GetPlayerSide ()) == TRUE))
-  if (int_18 == FALSE)
-    Message (54)
-    int_18 = TRUE
-  endif;
-endif;
-if ((int_16 == TRUE) && (SideUnitCount (int_0) == 0) && (int_17 == FALSE))
-  int_17 == TRUE
-  int_13 = PIPRelease () + 2500
-  int_18 = FALSE
-endif;
+int(v0)
+int(v1)
+int(v2)
+int(v3)
+int(v4)
+pos(v5)
+obj(v6)
+obj(v7)
+obj(v8)
+obj(v9)
+obj(v10)
+obj(v11)
+obj(v12)
+int(v13)
+int(v14)
+int(v15)
+int(v16)
+int(v17)
+int(v18)
+int(v19)
+int(v20)
+int(v21)
+obj(v22)
+obj(v23)
+int(v24)
+int(v25)
+if(ModelTick() == 0)
+  v0 = CreateSide()
+  v21 = CreateSide()
+  v5 = GetNeutralEntrancePoint()
+  v20 = CreateSide()
+  SideEnemyTo(GetPlayerSide(), v20)
+  SideEnemyTo(v0, GetPlayerSide())
+  SideEnemyTo(GetPlayerSide(), v0)
+  SideEnemyTo(v21, GetPlayerSide())
+  SideEnemyTo(GetPlayerSide(), v21)
+  SideFriendTo(v0, GetEnemySide())
+  SideFriendTo(GetEnemySide(), v0)
+  Message(ATP3M5TLa)
+  v19 = 6000
+endif
+if(ModelTick() == v19)
+  v6 = NewObject(v0, "TLScientist", v5)
+  v7 = NewObject(v0, "INTLTransport", v5)
+  v8 = NewObject(v0, "INTLTransport", v5)
+  v9 = NewObject(v0, "INTLTransport", v5)
+  v10 = NewObject(v0, "INTLWalker", v5)
+  v11 = NewObject(v0, "INTLWalker", v5)
+  v12 = NewObject(v0, "INTLWalker", v5)
+  NewObject(v21, "TLLeech", v5)
+  NewObject(v21, "TLLeech", v5)
+  NewObject(v21, "TLLeech", v5)
+  NewObject(v21, "TLLeech", v5)
+  NewObject(v21, "TLContaminator", v5)
+  NewObject(v21, "TLContaminator", v5)
+  NewObject(v21, "TLContaminator", v5)
+  SideAIMove(v0, GetSideBasePoint(GetEnemySide()))
+  SideAIGuardObject(v21, v6)
+  v1 = TRUE
+  SideAIEncounterAttack(v0)
+  RemoveShroud(v5,15)
+  v24 = TRUE
+  PIPCameraTrackObject(v6)
+  v25 = ModelTick() + 200
+endif
+if((v24 == TRUE) && (ModelTick() == v25) && (ObjectValid(v6) == TRUE))
+  v25 = ModelTick() + 300
+  SideAIMove(v0, GetSideBasePoint(GetEnemySide()))
+endif
+if((ModelTick() == v19 + 50) && (v24 == TRUE))
+  Message(ATP3M5TLd)
+endif
+if((ModelTick() == v19 + 200) && (v24 == TRUE))
+  PIPRelease()
+endif
+if((v1 == TRUE) && (v2 == FALSE))
+  if(ObjectNearToSideBase(v6, GetEnemySide()) == TRUE)
+    MissionOutcome(FALSE)
+    v2 = TRUE
+    SideAIAggressive(v0)
+    Message(ATP3M5TLb)
+    v13 = ModelTick()
+    ObjectChangeSide(v7, v20)
+    ObjectChangeSide(v8, v20)
+    ObjectChangeSide(v9, v20)
+    ObjectChangeSide(v10, v20)
+    ObjectChangeSide(v11, v20)
+    ObjectChangeSide(v12, v20)
+    SideAIExitMap(v20)
+    PIPCameraTrackObject(v6)
+  endif
+endif
+if((v2 == TRUE) && (ModelTick() == v13 + 120))
+  PIPRelease()
+endif
+if((EventObjectDestroyed(v6) == TRUE) && (v3 == FALSE))
+  if((v2 == FALSE) && (v1 == TRUE))
+    MissionOutcome(TRUE)
+    Message(ATP3M5TLc)
+    v3 = TRUE
+    SideAIAggressive(v0)
+  endif
+endif
+if((SideUnitCount(v21) == 0) && (v15 == FALSE) && (ModelTick() > v19))
+  Message(ATP2M3SAf)
+  ObjectInfect(v6, "TLContaminator", v0)
+  ObjectInfect(v7, "TLLeech", v0)
+  ObjectInfect(v8, "TLLeech", v0)
+  ObjectInfect(v9, "TLLeech", v0)
+  ObjectInfect(v10, "TLLeech", v0)
+  ObjectInfect(v11, "TLLeech", v0)
+  ObjectInfect(v12, "TLLeech", v0)
+  v15 = TRUE
+  SideAIAggressive(v0)
+endif
+if((ModelTick() == v13 + 2000) && (v2 == TRUE))
+  NewObject(GetEnemySide(), "TLLeech", GetEntrancePoint(GetEnemySide()))
+  NewObject(GetEnemySide(), "TLLeech", GetEntrancePoint(GetEnemySide()))
+  NewObject(GetEnemySide(), "TLLeech", GetEntrancePoint(GetEnemySide()))
+  NewObject(GetEnemySide(), "TLLeech", GetEntrancePoint(GetEnemySide()))
+  v22 = NewObject(GetEnemySide(), "TLContaminator", GetEntrancePoint(GetEnemySide()))
+  NewObject(GetEnemySide(), "TLContaminator", GetEntrancePoint(GetEnemySide()))
+  NewObject(GetEnemySide(), "TLContaminator", GetEntrancePoint(GetEnemySide()))
+  NewObject(GetEnemySide(), "TLContaminator", GetEntrancePoint(GetEnemySide()))
+  NewObject(GetEnemySide(), "TLContaminator", GetEntrancePoint(GetEnemySide()))
+  NewObject(GetEnemySide(), "TLContaminator", GetEntrancePoint(GetEnemySide()))
+  Message(ATP3M5TLf)
+  v13 = ModelTick() + 1000
+  v16 = TRUE
+endif
+if((ModelTick() == v13 + 25) && (v2 == TRUE))
+  PIPCameraTrackObject(v22)
+endif
+if((ModelTick() == v13 + 150) && (v2 == TRUE))
+  PIPRelease()
+endif
+if((ObjectValid(v6) == TRUE) && (v2 == TRUE))
+  RemoveShroud(GetObjectPosition(v22),20)
+endif
+if((EventSideAttacksSide(GetPlayerSide(), v0) == TRUE) && (v4 == FALSE))
+  v4 = TRUE
+  v14 = ModelTick() + 800
+endif
+if((ModelTick() == v14) && (v4 == TRUE))
+  NewObject(v0, "TLLeech", v5)
+  NewObject(v0, "TLLeech", v5)
+  NewObject(v0, "TLLeech", v5)
+  NewObject(v0, "TLLeech", v5)
+  NewObject(v0, "TLLeech", v5)
+  NewObject(v0, "TLLeech", v5)
+  Message(ATP3M5TLg)
+endif
+if((ModelTick() == v13) && (v16 == TRUE))
+  NewObject(v0, "TLLeech", GetNeutralEntrancePoint())
+  NewObject(v0, "TLLeech", GetNeutralEntrancePoint())
+  NewObject(v0, "TLLeech", GetNeutralEntrancePoint())
+  NewObject(v0, "TLLeech", GetNeutralEntrancePoint())
+  NewObject(v0, "TLLeech", GetNeutralEntrancePoint())
+  NewObject(v0, "TLLeech", GetNeutralEntrancePoint())
+  v23 = NewObject(v0, "TLLeech", GetNeutralEntrancePoint())
+  NewObject(v0, "TLContaminator", GetNeutralEntrancePoint())
+  NewObject(v0, "TLContaminator", GetNeutralEntrancePoint())
+  NewObject(v0, "TLContaminator", GetNeutralEntrancePoint())
+  NewObject(v0, "TLContaminator", GetNeutralEntrancePoint())
+  NewObject(v0, "TLContaminator", GetNeutralEntrancePoint())
+  NewObject(v0, "TLContaminator", GetNeutralEntrancePoint())
+  NewObject(v0, "TLContaminator", GetNeutralEntrancePoint())
+  NewObject(v0, "TLContaminator", GetNeutralEntrancePoint())
+  SideAIAggressive(v0)
+  Message(ATGenSaAttackwarn2)
+  v17 = FALSE
+endif
+if((ModelTick() == v13 + 25) && (v16 == TRUE))
+  PIPCameraTrackObject(v23)
+endif
+if((ModelTick() == v13 + 205) && (v16 == TRUE))
+  PIPRelease()
+endif
+if((ModelTick() < v13 + 205) && (v16 == TRUE))
+  RemoveShroud(GetObjectPosition(v23),20)
+endif
+if((v16 == TRUE) && (EventSideAttacksSide(v0, GetPlayerSide()) == TRUE))
+  if(v18 == FALSE)
+    Message(ATGenTLAttackUs)
+    v18 = TRUE
+  endif
+endif
+if((v16 == TRUE) && (SideUnitCount(v0) == 0) && (v17 == FALSE))
+  v17 == TRUE
+  v13 = ModelTick() + 2500
+  v18 = FALSE
+endif

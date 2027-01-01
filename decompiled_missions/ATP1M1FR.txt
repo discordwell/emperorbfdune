@@ -1,216 +1,213 @@
-// File: ATP1M1FR.tok
-// Size: 3523 bytes, segments: 327, vars: 46
-
-obj (v0)
-int (v1)
-int (v2)
-pos (v3)
-int (v4)
-int (v5)
-int (v6)
-int (v7)
-int (v8)
-int (v9)
-int (v10)
-int (v11)
-int (v12)
-obj (v13)
-int (v14)
-int (v15)
-obj (v16)
-int (v17)
-if (ModelTick () == 0)
-  int_1 = CreateSide ()
-  int_5 = CreateSide ()
-  int_9 = CreateSide ()
-  SideEnemyTo (int_9, GetPlayerSide ())
-  SideEnemyTo (GetPlayerSide (), int_9)
-  SideEnemyTo (int_9, int_1)
-  SideEnemyTo (int_1, int_9)
-  SideEnemyTo (int_5, int_1)
-  SideEnemyTo (int_1, int_5)
-  SideEnemyTo (GetPlayerSide (), int_5)
-  SideEnemyTo (int_5, GetPlayerSide ())
-  SideFriendTo (GetEnemySide (), int_5)
-  SideFriendTo (int_5, GetEnemySide ())
-  SideFriendTo (int_1, GetPlayerSide ())
-  SideFriendTo (GetPlayerSide (), int_1)
-  SideEnemyTo (GetEnemySide (), int_1)
-  SideEnemyTo (int_1, GetEnemySide ())
-  pos_3 = GetUnusedBasePoint ()
-  NewObject (int_1, "StoryFRADVFremen", pos_3)
-  SetThreatLevel ("StoryFRADVFremen", 20)
-  NewObjectOffsetOrientation (int_1, "WormRider", pos_3, Neg (2), 5, 2)
-  NewObjectOffsetOrientation (int_1, "GUMaker", pos_3, Neg (7), 0, 1)
-  NewObjectOffsetOrientation (int_1, "GUMaker", pos_3, 5, 0, 3)
-  obj_0 = NewObjectOffsetOrientation (int_1, "FRCamp", pos_3, 0, Neg (5), 0)
-  NewObjectOffsetOrientation (int_1, "WormRider", pos_3, Neg (7), 5, 2)
-  NewObjectOffsetOrientation (int_1, "WormRider", pos_3, 5, 5, 2)
-  NewObjectOffsetOrientation (int_1, "WormRider", pos_3, Neg (5), Neg (5), 1)
-  NewObjectOffsetOrientation (int_1, "WormRider", pos_3, 5, Neg (5), 3)
-  NewObject (int_1, "IXSlave", pos_3)
-  NewObject (int_1, "IXSlave", pos_3)
-  NewObject (int_1, "IXSlave", pos_3)
-  NewObject (int_1, "IXSlave", pos_3)
-  NewObject (int_1, "IXSlave", pos_3)
-  NewObject (int_1, "IXSlave", pos_3)
-  NewObject (int_1, "IXSlave", pos_3)
-  NewObject (int_1, "IXSlave", pos_3)
-  NewObject (int_1, "HKFlame", pos_3)
-  NewObject (int_1, "HKFlame", pos_3)
-  NewObject (int_1, "HKFlame", pos_3)
-  NewObject (int_1, "ATAPC", pos_3)
-  NewObject (int_1, "ATAPC", pos_3)
-  NewObject (int_1, "ATAPC", pos_3)
-  NewObject (int_1, "ATAPC", pos_3)
-  NewObject (int_1, "ATAPC", pos_3)
-  NewObject (int_1, "ATAPC", pos_3)
-  NewObject (int_1, "ATAPC", pos_3)
-  NewObject (int_1, "ATAPC", pos_3)
-  NewObject (int_1, "ATAPC", pos_3)
-  NewObject (int_1, "ATAPC", pos_3)
-  NewObject (int_1, "ATAPC", pos_3)
-  NewObject (int_1, "ATAPC", pos_3)
-  SideAIHeadlessChicken (int_1)
-  MissionOutcome (TRUE)
-  Message (5)
-  int_7 = 2500
-  int_8 = 4000
-  int_10 = 10000
-  int_2 = TRUE
-endif;
-if ((SideUnitCount (int_1) == 0) && (SideBuildingCount (int_1) == 0) && (int_2 == TRUE))
-  Message (6)
-  int_2 = FALSE
-  MissionOutcome (FALSE)
-endif;
-if ((EventSideAttacksSide (GetEnemySide (), int_1) == TRUE) && (int_4 == FALSE))
-  Message (8)
-  int_4 = TRUE
-endif;
-if (ModelTick () == 3000)
-  NewObject (GetPlayerSide (), "ORChemical", GetEntranceNearToPos (pos_3))
-  NewObject (GetPlayerSide (), "ORStarport", GetEntranceNearToPos (pos_3))
-  NewObject (GetPlayerSide (), "ORStarport", GetEntranceNearToPos (pos_3))
-  PIPCameraLookAtPoint (GetEntranceNearToPos (pos_3))
-endif;
-if (ModelTick () == 3050)
-  Message (35)
-endif;
-if (ModelTick () == 3200)
-  PIPRelease ()
-endif;
-if (ModelTick () == 3380)
-endif;
-if (ModelTick () == 5500)
-  NewObject (int_5, "HKFlameTurret", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "HKFlameTurret", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "HKFlameTurret", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "HKFlameTurret", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "HKFlameTurret", GetEntrancePoint (GetEnemySide ()))
-  obj_13 = NewObject (int_5, "HKFlameTurret", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "HKFlameTurret", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "HKGunTurret", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "HKGunTurret", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "HKGunTurret", GetEntrancePoint (GetEnemySide ()))
-  SideAIAggressiveTowards (int_5, int_1)
-  int_12 = TRUE
-endif;
-if ((ModelTick () == 5525) && (int_12 == TRUE))
-  PIPCameraTrackObject (obj_13)
-  Message (7)
-endif;
-if ((ModelTick () == 5705) && (int_12 == TRUE))
-  PIPRelease ()
-endif;
-if ((int_12 == TRUE) && (SideUnitCount (int_5) > 0))
-  RemoveShroud (GetSidePosition (int_5), 20)
-endif;
-if ((SideNearToSide (int_5, int_1) == TRUE) && (int_6 == FALSE))
-  int_6 = TRUE
-  SideAIAggressive (int_5)
-  Message (8)
-  RadarAlert (GetSidePosition (int_5))
-endif;
-if ((ModelTick () == int_7) && (int_2 == TRUE))
-  NewObject (GetPlayerSide (), "IXScientist", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "IXScientist", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "IXScientist", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "IXScientist", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "IXScientist", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "TLScientist", GetEntrancePoint (GetPlayerSide ()))
-  NewObject (GetPlayerSide (), "TLScientist", GetEntrancePoint (GetPlayerSide ()))
-  int_14 = TRUE
-  int_7 = obj_0 obj_0 (2000) + int_7
-  int_7 = int_7 + 1000
-endif;
-if ((ModelTick () == int_7 + 25) && (int_14 == TRUE))
-  PIPCameraLookAtPoint (GetEntrancePoint (GetPlayerSide ()))
-  Message (91)
-endif;
-if ((ModelTick () == int_7 + 50) && (int_14 == TRUE))
-  PIPCameraStartRotate (2, 1)
-endif;
-if ((ModelTick () == int_7 + 150) && (int_14 == TRUE))
-  PIPCameraStopRotate ()
-endif;
-if ((ModelTick () == int_7 + 160) && (int_14 == TRUE))
-  PIPRelease ()
-endif;
-if ((ModelTick () == int_8) && (int_2 == TRUE) && (int_11 == FALSE))
-  Message (12)
-  AirStrike (int_9, GetEntrancePoint (GetEnemySide ()), int_1, "ORRefineryDock", "ORRefineryDock", "ORRefineryDock", "ORRefineryDock")
-  int_8 = PIPRelease () + 4000
-endif;
-if ((ModelTick () == int_10) && (int_2 == TRUE))
-  NewObject (int_5, "ORFactoryFrigate", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "ORFactoryFrigate", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "HKHelipad", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "HKHelipad", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "HKHelipad", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "HKHelipad", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "HKHelipad", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "HKFlameTurret", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "HKFlameTurret", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "HKFlameTurret", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "HKFlameTurret", GetEntrancePoint (GetEnemySide ()))
-  obj_16 = NewObject (int_5, "HKFlameTurret", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "HKFlameTurret", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "HKFlameTurret", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "ORFactory", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "ORFactory", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "ORFactory", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "ORRefinery", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "ORRefinery", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "ORRefinery", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "ORPopUpTurret", GetEntrancePoint (GetEnemySide ()))
-  NewObject (int_5, "ORPopUpTurret", GetEntrancePoint (GetEnemySide ()))
-  int_15 = TRUE
-  Message (41)
-  SideAIAggressiveTowards (int_5, int_1)
-endif;
-if ((ModelTick () == int_10 + 25) && (int_15 == TRUE))
-  PIPCameraTrackObject (obj_16)
-endif;
-if ((ModelTick () == int_10 + 205) && (int_15 == TRUE))
-  PIPRelease ()
-endif;
-if ((int_15 == TRUE) && (SideUnitCount (int_5) > 0))
-  RemoveShroud (GetSidePosition (int_5), 20)
-endif;
-if ((ModelTick () > int_10) && (int_11 == FALSE))
-  if ((SideUnitCount (int_5) == 0) && (int_2 == TRUE))
-    Message (43)
-    AddSideCash (GetPlayerSide (), 8000)
-    if (ObjectValid (obj_0) == TRUE)
-      ObjectChangeSide (obj_0, GetPlayerSide ())
-    endif;
-    int_11 = TRUE
-  endif;
-endif;
-if ((ModelTick () > int_10) && (int_2 == TRUE) && (SideUnitCount (int_5) == 0))
-  if (int_17 == FALSE)
-    int_17 = TRUE
-    Message (27)
-  endif;
-endif;
+obj(v0)
+int(v1)
+int(v2)
+pos(v3)
+int(v4)
+int(v5)
+int(v6)
+int(v7)
+int(v8)
+int(v9)
+int(v10)
+int(v11)
+int(v12)
+obj(v13)
+int(v14)
+int(v15)
+obj(v16)
+int(v17)
+if(ModelTick() == 0)
+  v1 = CreateSide()
+  v5 = CreateSide()
+  v9 = CreateSide()
+  SideEnemyTo(v9, GetPlayerSide())
+  SideEnemyTo(GetPlayerSide(), v9)
+  SideEnemyTo(v9, v1)
+  SideEnemyTo(v1, v9)
+  SideEnemyTo(v5, v1)
+  SideEnemyTo(v1, v5)
+  SideEnemyTo(GetPlayerSide(), v5)
+  SideEnemyTo(v5, GetPlayerSide())
+  SideFriendTo(GetEnemySide(), v5)
+  SideFriendTo(v5, GetEnemySide())
+  SideFriendTo(v1, GetPlayerSide())
+  SideFriendTo(GetPlayerSide(), v1)
+  SideEnemyTo(GetEnemySide(), v1)
+  SideEnemyTo(v1, GetEnemySide())
+  v3 = GetUnusedBasePoint()
+  NewObject(v1, "INFRCampFire", v3)
+  SetThreatLevel("INFRCampFire",20)
+  NewObjectOffsetOrientation(v1, "INFRTent", v3, Neg(2),5,2)
+  NewObjectOffsetOrientation(v1, "INFRTent2", v3, Neg(7),0,1)
+  NewObjectOffsetOrientation(v1, "INFRTent2", v3,5,0,3)
+  v0 = NewObjectOffsetOrientation(v1, "FRCamp", v3,0, Neg(5),0)
+  NewObjectOffsetOrientation(v1, "INFRTent", v3, Neg(7),5,2)
+  NewObjectOffsetOrientation(v1, "INFRTent", v3,5,5,2)
+  NewObjectOffsetOrientation(v1, "INFRTent", v3, Neg(5), Neg(5),1)
+  NewObjectOffsetOrientation(v1, "INFRTent", v3,5, Neg(5),3)
+  NewObject(v1, "StoryFRFremen", v3)
+  NewObject(v1, "StoryFRFremen", v3)
+  NewObject(v1, "StoryFRFremen", v3)
+  NewObject(v1, "StoryFRFremen", v3)
+  NewObject(v1, "StoryFRFremen", v3)
+  NewObject(v1, "StoryFRFremen", v3)
+  NewObject(v1, "StoryFRFremen", v3)
+  NewObject(v1, "StoryFRFremen", v3)
+  NewObject(v1, "INYak", v3)
+  NewObject(v1, "INYak", v3)
+  NewObject(v1, "INYak", v3)
+  NewObject(v1, "INFemaleCiv", v3)
+  NewObject(v1, "INFemaleCiv", v3)
+  NewObject(v1, "INFemaleCiv", v3)
+  NewObject(v1, "INFemaleCiv", v3)
+  NewObject(v1, "INFemaleCiv", v3)
+  NewObject(v1, "INFemaleCiv", v3)
+  NewObject(v1, "INFemaleCiv", v3)
+  NewObject(v1, "INFemaleCiv", v3)
+  NewObject(v1, "INFemaleCiv", v3)
+  NewObject(v1, "INFemaleCiv", v3)
+  NewObject(v1, "INFemaleCiv", v3)
+  NewObject(v1, "INFemaleCiv", v3)
+  SideAIHeadlessChicken(v1)
+  MissionOutcome(TRUE)
+  Message(ATP1M1FRa)
+  v7 = 2500
+  v8 = 4000
+  v10 = 10000
+  v2 = TRUE
+endif
+if((SideUnitCount(v1) == 0) && (SideBuildingCount(v1) == 0) && (v2 == TRUE))
+  Message(ATP1M1FRb)
+  v2 = FALSE
+  MissionOutcome(FALSE)
+endif
+if((EventSideAttacksSide(GetEnemySide(), v1) == TRUE) && (v4 == FALSE))
+  Message(ATP1M1FRd)
+  v4 = TRUE
+endif
+if(ModelTick() == 3000)
+  NewObject(GetPlayerSide(), "MCV", GetEntranceNearToPos(v3))
+  NewObject(GetPlayerSide(), "ATMongoose", GetEntranceNearToPos(v3))
+  NewObject(GetPlayerSide(), "ATMongoose", GetEntranceNearToPos(v3))
+  PIPCameraLookAtPoint(GetEntranceNearToPos(v3))
+endif
+if(ModelTick() == 3050)
+  Message(ATBuildOtherDefence)
+endif
+if(ModelTick() == 3200)
+  PIPRelease()
+endif
+if(ModelTick() == 3380)
+endif
+if(ModelTick() == 5500)
+  NewObject(v5, "HKLightInf", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKLightInf", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKLightInf", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKLightInf", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKLightInf", GetEntrancePoint(GetEnemySide()))
+  v13 = NewObject(v5, "HKLightInf", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKLightInf", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKTrooper", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKTrooper", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKTrooper", GetEntrancePoint(GetEnemySide()))
+  SideAIAggressiveTowards(v5, v1)
+  v12 = TRUE
+endif
+if((ModelTick() == 5525) && (v12 == TRUE))
+  PIPCameraTrackObject(v13)
+  Message(ATP1M1FRc)
+endif
+if((ModelTick() == 5705) && (v12 == TRUE))
+  PIPRelease()
+endif
+if((v12 == TRUE) && (SideUnitCount(v5) > 0))
+  RemoveShroud(GetSidePosition(v5),20)
+endif
+if((SideNearToSide(v5, v1) == TRUE) && (v6 == FALSE))
+  v6 = TRUE
+  SideAIAggressive(v5)
+  Message(ATP1M1FRd)
+  RadarAlert(GetSidePosition(v5))
+endif
+if((ModelTick() == v7) && (v2 == TRUE))
+  NewObject(GetPlayerSide(), "FRFremen", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "FRFremen", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "FRFremen", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "FRFremen", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "FRFremen", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "FRADVFremen", GetEntrancePoint(GetPlayerSide()))
+  NewObject(GetPlayerSide(), "FRADVFremen", GetEntrancePoint(GetPlayerSide()))
+  v14 = TRUE
+  v7 = Random(2000) + v7
+  v7 = v7 + 1000
+endif
+if((ModelTick() == v7 + 25) && (v14 == TRUE))
+  PIPCameraLookAtPoint(GetEntrancePoint(GetPlayerSide()))
+  Message(ATGenFRReinfUs)
+endif
+if((ModelTick() == v7 + 50) && (v14 == TRUE))
+  PIPCameraStartRotate(2,1)
+endif
+if((ModelTick() == v7 + 150) && (v14 == TRUE))
+  PIPCameraStopRotate()
+endif
+if((ModelTick() == v7 + 160) && (v14 == TRUE))
+  PIPRelease()
+endif
+if((ModelTick() == v8) && (v2 == TRUE) && (v11 == FALSE))
+  Message(ATGenAirstrike)
+  AirStrike(v9, GetEntrancePoint(GetEnemySide()), v1, "HKGunship", "HKGunship", "HKGunship", "HKGunship")
+  v8 = ModelTick() + 4000
+endif
+if((ModelTick() == v10) && (v2 == TRUE))
+  NewObject(v5, "HKFlame", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKFlame", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKFlamer", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKFlamer", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKFlamer", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKFlamer", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKFlamer", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKLightInf", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKLightInf", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKLightInf", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKLightInf", GetEntrancePoint(GetEnemySide()))
+  v16 = NewObject(v5, "HKLightInf", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKLightInf", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKLightInf", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKAssault", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKAssault", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKAssault", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKBuzzsaw", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKBuzzsaw", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKBuzzsaw", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKDevastator", GetEntrancePoint(GetEnemySide()))
+  NewObject(v5, "HKDevastator", GetEntrancePoint(GetEnemySide()))
+  v15 = TRUE
+  Message(ATGenProtect)
+  SideAIAggressiveTowards(v5, v1)
+endif
+if((ModelTick() == v10 + 25) && (v15 == TRUE))
+  PIPCameraTrackObject(v16)
+endif
+if((ModelTick() == v10 + 205) && (v15 == TRUE))
+  PIPRelease()
+endif
+if((v15 == TRUE) && (SideUnitCount(v5) > 0))
+  RemoveShroud(GetSidePosition(v5),20)
+endif
+if((ModelTick() > v10) && (v11 == FALSE))
+  if((SideUnitCount(v5) == 0) && (v2 == TRUE))
+    Message(ATGenProtected)
+    AddSideCash(GetPlayerSide(),8000)
+    if(ObjectValid(v0) == TRUE)
+      ObjectChangeSide(v0, GetPlayerSide())
+    endif
+    v11 = TRUE
+  endif
+endif
+if((ModelTick() > v10) && (v2 == TRUE) && (SideUnitCount(v5) == 0))
+  if(v17 == FALSE)
+    v17 = TRUE
+    Message(ATGenRaiderDefeat)
+  endif
+endif
