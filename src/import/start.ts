@@ -1,5 +1,6 @@
 // Comes before the game: looks whether its files are there, and lets the player choose them if not.
 
+import { showClosed } from './closed';
 import type { GameFile } from './formats/gamefile';
 import type { News, Order, Share } from './import.worker';
 import { markFilesVersion, markOwnCopy, markServerOpen, onShowFiles, OWN_COPY, SIGN, tellArrived, tellCopying } from './ownCopy';
@@ -420,4 +421,4 @@ function drawPart(part: Part): HTMLElement {
 }
 
 onShowFiles(() => void showOverGame());
-void begin();
+if (!showClosed()) void begin();

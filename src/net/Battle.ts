@@ -377,7 +377,10 @@ export class Battle implements Conductor {
     this.asked = [];
     this.heardOf.clear();
     // For whom a computer leads already nobody waits again, and for the others only as long as they had left
-    for (const [id, member] of this.members) member.isReplaced = member.isWaived = this.halt.replaced.includes(id);
+    for (const [id, member] of this.members) {
+      member.isReplaced = this.halt.replaced.includes(id);
+      member.isWaived = member.isReplaced || member.hasLeft;
+    }
     for (const [id, seconds] of this.halt.waits) this.members.get(id)!.waitLeft = Math.min(this.members.get(id)!.waitLeft, seconds);
   }
 
@@ -682,6 +685,8 @@ export class Battle implements Conductor {
 
   /** I go, and the others need not wait for me. */
   async leave(): Promise<void> {
+    // Nobody is left who would end it
+    if (this.halt.paused === this.me) this.pause(false);
     this.circle.tellAll({ battle: this.id, say: 'leave' } satisfies Sure);
     await new Promise(done => setTimeout(done, 150));
   }

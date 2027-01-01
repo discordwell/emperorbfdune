@@ -31,6 +31,7 @@ handle /together* {
 - **Lost packets do not matter:** each message repeats what has not arrived yet (`Line.ts`, `packets.ts`). A line begins over the server, goes directly from browser to browser as soon as that works, and back again when it breaks.
 - **Each second a number for the whole state is compared** (`hashGame`). Who differs, comes late or has loaded his page anew gets the state of the one who leads, as a saved game has it (400 to 600 KB), and goes on from there, in a running battle too (`replaceBattle`).
 - **Who is missing holds the others up for a minute at most,** and for three minutes in the whole battle. Anybody may end the wait. Then a computer leads his side until he is back (`computerLeads`, `personLeads` in `src/simulation/Leaders.ts`).
+- **The menu pauses for all** where everybody fights the computer, as it does for one alone: all read who it was, and anybody goes on (`src/ui/MenuPause.ts`). Against each other it stops nothing, and 'Pause for all' is in it.
 - **When all have loaded their pages anew,** the battle goes on from what a browser has kept (`ownCopy.ts`).
 - The room itself is plain data and pure rules (`RoomState.ts`, `roomRules.ts`); `Room.ts` keeps it on the line, and the server keeps what the one who leads has written down last, for whoever comes when nobody is there.
 

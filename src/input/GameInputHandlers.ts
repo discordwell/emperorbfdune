@@ -72,11 +72,13 @@ const tellNoSaves = ({ selectionPanel }: GameContext): void => selectionPanel.ad
 
 /**
  * The browser's Back goes one step out, like Escape: to the menu, and from there to the main menu. For that the battle
- * has two entries in the browser's history, and the page stands on the second.
+ * has two entries in the browser's history, and the page stands on the second. Where nothing was visited before, a desk's
+ * Back has nowhere to go and needs none: with a second entry no browser would let 'Exit game' close the tab.
  */
 function followBackButton(ctx: GameContext, openMenu: () => void): void {
   const stepIn = (): void => history.pushState({ ...history.state, inside: true }, '');
-  EventBus.on('game:started', () => { if (!history.state?.inside) stepIn(); });
+  const canGoBack = history.length > 1 || matchMedia('(pointer: coarse)').matches;
+  EventBus.on('game:started', () => { if (canGoBack && !history.state?.inside) stepIn(); });
   window.addEventListener('popstate', () => {
     const page = topPage();
     if (page === 'pause' || page === 'result') { void leaveBattle(ctx); return; }

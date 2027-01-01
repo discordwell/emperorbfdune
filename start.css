@@ -47,3 +47,9 @@
 #start-note { user-select: text; -webkit-user-select: text }
 #start-note:empty { display: none }
 #start footer { font-size: .8rem; color: var(--dim) }
+
+/* What stays in a tab that the browser does not close: src/import/closed.ts */
+#closed { position: fixed; inset: 0; z-index: 10000; display: grid; place-content: center; justify-items: center; gap: 1.5rem; padding: 1.25rem; background: radial-gradient(120% 60% at 50% 105%, #7a4316 0, #3b2110 38%, #15100b 75%) #15100b; color: #efe6d3; font: 1.25rem/1.5 system-ui, sans-serif; text-align: center }
+#closed button { font: inherit; font-size: 1rem; color: inherit; cursor: pointer; padding: .8rem 1.4rem; border: 1px solid #6b5a40; border-radius: .4rem; background: #0004 }
+#closed button:hover { border-color: #efe6d3 }
+#closed :focus-visible { outline: 2px solid #efe6d3; outline-offset: 3px }

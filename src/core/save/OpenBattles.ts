@@ -47,9 +47,12 @@ export function lastOpenBattle(): { slot: string; note: string } | null {
   return last ? { slot: last[0], note: last[1].split(MARK)[0] } : null;
 }
 
+/** For a battle that nobody goes back to from the main menu */
+export const newAutosave = (): string => `${AUTO}${Date.now()}`;
+
 /** This page's place in the browser's history is marked with its battle; a reload or the browser's Back finds it again. */
 export function slotOfThisPage(): string {
-  const slot = battleOfThisPage() ?? `${AUTO}${Date.now()}`;
+  const slot = battleOfThisPage() ?? newAutosave();
   history.replaceState({ ...history.state, battle: slot }, '');
   return slot;
 }

@@ -1,10 +1,11 @@
 import { beginWithPicture, lastPicture, smallPicture } from '../rendering/smallPicture';
+import { CLOSED } from '../import/closed';
 import { showNotice } from '../ui/Notice';
 import type { GameContext } from './GameContext';
 import type { BattleSetup } from './Session';
-import { closeBattle, earlierSlot, endBattle, isAutosave, isOpen, openBattle, slotOfThisPage } from './save/OpenBattles';
+import { closeBattle, earlierSlot, endBattle, isAutosave, isOpen, newAutosave, openBattle, slotOfThisPage } from './save/OpenBattles';
 import { captureBattle, packAtOnce, packBattle, undoesCampaign, type SavedBattle } from './save/SaveFile';
-import { QUICK_SLOT, SAVE_SAYS, describeSave, hasSave, isOver, loadOnRestart, saveUnderway, storedAs, whyNot } from './save/SaveGames';
+import { QUICK_SLOT, SAVE_SAYS, describeSave, hasSave, isOver, loadOnRestart, maySave, saveBattle, saveUnderway, storedAs, whyNot } from './save/SaveGames';
 import { deleteSave, leaveSave, listSaves, writeSave, type StoredSave } from './save/SaveStore';
 
 /** Steps between two autosaves: two minutes at the usual speed; and between two small pictures for them */
@@ -168,8 +169,8 @@ export function battleAgain(): BattleSetup | null {
 
 let isWarned = false;
 
-/** The main menu offers the way back. This page's place in the browser's history becomes the menu's. */
-export async function toMainMenu(): Promise<void> {
+/** Writes the battle down for somebody who goes. False when that fails: he is told once, and goes without it the next time. */
+async function keepForLater(): Promise<boolean> {
   if (battle && !isOver(battle.ctx) && !isWarned) {
     const { ctx, slot } = battle;
     try {
@@ -178,11 +179,37 @@ export async function toMainMenu(): Promise<void> {
     } catch (error) {
       isWarned = true;
       await showNotice(`This battle cannot be kept. ${SAVE_SAYS[whyNot(error)]}.`);
-      return;
+      return false;
     }
   }
   await saveUnderway();
+  return true;
+}
+
+/** The main menu offers the way back. This page's place in the browser's history becomes the menu's. */
+export async function toMainMenu(): Promise<void> {
+  if (!await keepForLater()) return;
   // A battle of the campaign has the menu's address: with its mark the page would come back to the battle
   history.replaceState(null, '');
   window.location.replace('/');
+}
+
+/** ms in which a browser closes the tab, if it does */
+const CLOSES = 400;
+
+/**
+ * Ends the game with its tab. A browser closes only a tab that a program has opened or in which nothing else was visited;
+ * in any other the page loads itself anew and only says that one can close it (src/import/start.ts). From there one is
+ * back where one was: the address and its place in the browser's history are still those of the battle.
+ */
+export async function exitGame(ctx: GameContext): Promise<void> {
+  const { together } = ctx;
+  if (!await keepForLater()) return;
+  // The owner of a campaign, who fights it with friends: from such a save he can go on alone
+  if (together && maySave(ctx)) await saveBattle(ctx, newAutosave());
+  await together?.leave();
+  window.close();
+  await new Promise(done => setTimeout(done, CLOSES));
+  sessionStorage.setItem(CLOSED, '1');
+  window.location.reload();
 }

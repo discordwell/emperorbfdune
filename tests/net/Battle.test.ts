@@ -94,3 +94,19 @@ it('whoever leads after his turns were cut goes on from the step that he has pla
   expect(circle.quick).toHaveBeenLastCalledWith(2, expect.objectContaining({ from: 31, to: 0, head: game.tick, since: 50 }));
   battle.stop();
 });
+
+// Who led left for good, by 'Leave' or 'Exit game': the one who led after him forgot that and waited a minute for him
+it('nobody waits for somebody who has left for good, also when he led', () => {
+  const circle = circleOf(1), { battle, play, game } = battleOf(circle);
+  battle.hearQuick(2, lead(50));
+  while (game.tick < 50) play();
+  battle.hearSure(2, { battle: 'b', say: 'leave' });
+  circle.leader = 1;
+  battle.leaderChanged();
+  circle.isHere = () => false;
+  circle.others = [];
+  for (let i = 0; i < 40; i++) { vi.advanceTimersByTime(100); play(); }
+  expect(battle.standing.waits).toEqual([]);
+  expect(game.tick).toBeGreaterThan(60);
+  battle.stop();
+});

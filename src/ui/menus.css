@@ -186,6 +186,8 @@ body:has(.houses.plain) .sky-planet { display: none; }
 .pause .label { margin: -8px 0 0; }
 .pause-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .pause-list .btn { white-space: normal; line-height: 1.15; }
+.pause-list .btn[hidden] { display: none; }
+.pause-list .last { grid-column: 1 / -1; }
 .pause-list .wide { grid-column: 1 / -1; min-height: 52px; font-size: 19px; }
 .options { width: min(820px, 100%); }
 .options-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 0 34px; }
@@ -356,6 +358,7 @@ body:has(.houses.plain) .sky-planet { display: none; }
   .mentat-pages { height: calc(100dvh - 184px); }
   .pause { width: min(560px, 100%); }
   .pause-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pause-list .last { grid-column: auto; }
   .sheet { gap: 10px; }
   .armies { display: none; }
   .result td { padding-block: 6px; }
