@@ -39,6 +39,25 @@ export function failuresOf(program: TokProgram): Failure[] {
   return failures;
 }
 
+/** Variables that hold an object with whose fall the battle is lost: `if (ObjectDestroyed(v106) == TRUE || ...) ... EndGameLose()` */
+export function vitalObjects(program: TokProgram): Set<number> {
+  const slots = new Set<number>();
+  const endsIn = (body: readonly TokStatement[]): boolean => body.some(s => (s.kind === 'call' ? s.funcId === FUNC.EndGameLose : s.kind === 'block' && endsIn(s.body)));
+  const find = (e: TokExpr): void => {
+    if (e.kind !== 'binary') return;
+    if (e.op === '||' || e.op === '&&') { find(e.left); find(e.right); return; }
+    if (e.op !== '==' || e.left.kind !== 'callExpr' || e.left.args[0]?.kind !== 'var') return;
+    const isGone = e.left.funcId === FUNC.ObjectDestroyed ? !isFalse(e.right) : e.left.funcId === FUNC.ObjectValid && isFalse(e.right);
+    if (isGone) slots.add(e.left.args[0].slot);
+  };
+  const look = (block: TokBlock): void => {
+    if (endsIn(block.body)) find(block.condition);
+    nested(block.body).forEach(look);
+  };
+  program.forEach(look);
+  return slots;
+}
+
 /** Variables that count down to a defeat: `if (v72 == 0) EndGameLose()` */
 export function fatalCounters(program: TokProgram): Set<number> {
   const slots = new Set<number>();

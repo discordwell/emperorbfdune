@@ -3,7 +3,7 @@
  * numbers know an answer to that enemy, a second line says it, once in a battle.
  */
 import type { GameContext } from '../core/GameContext';
-import { BuildingType, UnitType, hasComponent } from '../core/ECS';
+import { BuildingType, Owner, UnitType, hasComponent } from '../core/ECS';
 import type { DeathType } from '../core/EventBus';
 import { getShortName } from '../config/DisplayNames';
 import { answerTo, plural } from '../config/Matchups';
@@ -20,8 +20,12 @@ const NAMED = 0.2;
 const TRIED = 0.25;
 
 /** Deaths that nobody fires at anybody */
-const DOOMS: Partial<Record<DeathType, { one: string; many: string }>> = {
+const OWN_FIRE = 'own fire';
+const DOOMS: Partial<Record<DeathType | typeof OWN_FIRE, { one: string; many: string }>> = {
   swallowed: { one: 'eaten by a worm', many: 'a worm' }, storm: { one: 'lost in the sandstorm', many: 'a sandstorm' },
+  leeched: { one: 'eaten up by a Leech', many: 'Leeches' },
+  // Fedaykins with their sound weapon felled a dozen of the player's own men, and it read like an enemy's work
+  [OWN_FIRE]: { one: 'lost to your own fire', many: 'your own fire' },
 };
 
 interface Fight {
@@ -49,7 +53,8 @@ export class LossReport {
     this.fights = this.fights.filter(({ last }) => step - last <= LULL);
     let fight = this.fights.find(other => Math.hypot(other.at.x - at.x, other.at.z - at.z) < NEAR);
     if (!fight) this.fights.push(fight = { key: `losses ${++this.count}`, last: step, at, fell: [], by: new Map(), killers: new Set() });
-    const doom = death && DOOMS[death], by = doom ? death : this.typeOf(killer);
+    const isOwn = killer >= 0 && Owner.playerId[killer] === PLAYER, cause = death && DOOMS[death] ? death : isOwn ? OWN_FIRE : undefined;
+    const doom = cause && DOOMS[cause], by = cause ?? this.typeOf(killer);
     fight.last = step;
     fight.at = at;
     fight.fell.push(name);
@@ -79,6 +84,8 @@ export class LossReport {
       const short = getShortName(name);
       return killers.size === 1 && !short.endsWith('Infantry') ? `${/^[AEIOU]/.test(short) ? 'an' : 'a'} ${short}` : plural(short);
     });
+    // Two types may share one name
+    names.splice(0, names.length, ...new Set(names));
     if (names.length === 0) return '';
     if (named.reduce((sum, [, n]) => sum + n, 0) < total * (1 - NAMED)) names.push('others');
     return ` to ${names.length > 2 ? `${names[0]}, ${names[1]} and ${names[2]}` : names.join(' and ')}`;

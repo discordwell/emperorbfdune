@@ -16,6 +16,9 @@ type GivenList = Record<string, number>;
 
 const openFolder = async (create: boolean): Promise<FileSystemDirectoryHandle> => (await navigator.storage.getDirectory()).getDirectoryHandle(FOLDER, { create });
 
+/** A private window has the storage and refuses to open it. */
+export const canStore = async (): Promise<boolean> => navigator.storage?.getDirectory ? navigator.storage.getDirectory().then(() => true, () => false) : false;
+
 async function readList(): Promise<GivenList> {
   try {
     const file = await (await (await openFolder(false)).getFileHandle(LIST)).getFile();

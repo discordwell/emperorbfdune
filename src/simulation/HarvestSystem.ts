@@ -203,6 +203,13 @@ export class HarvestSystem implements GameSystem {
     job.goal = null;
   }
 
+  /** It was sent aside for a building and not by its player: afterwards it goes on with its work, unless it had been told to stay. */
+  makesRoom(eid: number, sendAside: () => void): void {
+    const wasTold = this.jobs.get(eid)?.stay ?? false;
+    sendAside();
+    this.jobOf(eid).stay = wasTold;
+  }
+
   private stop(eid: number): void {
     const world = this.ctx?.game.getWorld();
     if (!world || !hasComponent(world, Harvester, eid)) return;

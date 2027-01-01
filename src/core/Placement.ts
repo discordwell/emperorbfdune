@@ -7,7 +7,7 @@
 import type { GameContext } from './GameContext';
 import type { BuildingDef } from '../config/BuildingDefs';
 import type { UnitDef } from '../config/UnitDefs';
-import { Health, Position, UnitType, unitQuery } from './ECS';
+import { Body, Health, Position, UnitType, buildingQuery, unitQuery } from './ECS';
 import { FREE, SOLID, footprintOf, groundsFor, originOf, positionOf } from '../simulation/BuildingGrid';
 import { tileToWorld, worldToTile } from '../utils/MathUtils';
 
@@ -25,8 +25,9 @@ export function findFreePlace(ctx: GameContext, typeName: string, x: number, z: 
 function placeForUnit(ctx: GameContext, unit: UnitDef, x: number, z: number): Point | null {
   const at = worldToTile(x, z);
   if (unit.canFly) return tileToWorld(at.tx, at.tz);
-  const canStand = groundTest(ctx, unit);
-  const place = search(ctx, at, tile => tilesOf(unit.size, tile).every(one => canStand(one) && ctx.buildingGrid.cellAt(one.tx, one.tz) !== SOLID));
+  const canStand = groundTest(ctx, unit), inWalls = wallTest(ctx);
+  const isFree = (tile: Tile, open: (one: Tile) => boolean) => tilesOf(unit.size, tile).every(one => canStand(one) && ctx.buildingGrid.cellAt(one.tx, one.tz) !== SOLID && open(one));
+  const place = search(ctx, at, tile => isFree(tile, one => !inWalls(one))) ?? search(ctx, at, tile => isFree(tile, () => true));
   return place && tileToWorld(place.tx, place.tz);
 }
 
@@ -42,6 +43,15 @@ function placeForBuilding(ctx: GameContext, def: BuildingDef, x: number, z: numb
     return true;
   });
   return place && positionOf(fp, place.tx, place.tz);
+}
+
+/** Is this tile between the walls of a building? A leech that stood in a corner of the Great Hall ate it up, and nobody saw it. */
+function wallTest(ctx: GameContext): (tile: Tile) => boolean {
+  const houses = [...buildingQuery(ctx.game.getWorld())].filter(eid => Health.current[eid] > 0);
+  return ({ tx, tz }) => {
+    const { x, z } = tileToWorld(tx, tz);
+    return houses.some(eid => Math.abs(x - Position.x[eid]) < Body.halfX[eid] && Math.abs(z - Position.z[eid]) < Body.halfZ[eid]);
+  };
 }
 
 /** Is this tile on the map, of a ground that bears it, and is nobody there? */

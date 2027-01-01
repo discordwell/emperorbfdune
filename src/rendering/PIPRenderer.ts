@@ -21,7 +21,9 @@ export class PIPRenderer {
   private isKnown: (x: number, z: number) => boolean = () => true;
   private readonly frame = document.createElement('div');
 
-  constructor() {
+  /** `look`: what a press on it does with the place it shows. A tap went through it before, as an order to the ground that it hides. */
+  constructor(look: (x: number, z: number) => void) {
+    this.frame.addEventListener('click', () => look(this.cameraTarget.x, this.cameraTarget.z));
     setLens(this.camera, WIDTH / HEIGHT);
     this.frame.id = 'pip-viewport';
     document.getElementById('ui-overlay')?.append(this.frame);

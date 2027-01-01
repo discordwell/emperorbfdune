@@ -52,7 +52,7 @@ export function showResults(stage: CampaignStage, view: CampaignView, result: De
 
     const onMap = result.territory !== null;
     const panel = el('section', 'talk', [lens(house, enemy, onMap), words, el('div', 'bottom', [
-      result.won || retreated ? null : menuButton('btn', 'Load game', () => void showSaves({ onLoad: load })), menuButton('btn go', 'Continue', done),
+      result.won || retreated ? null : menuButton('btn', 'Load game', () => void showSaves({ onLoad: load, isAfterDefeat: true })), menuButton('btn go', 'Continue', done),
     ])]);
     if (onMap) {
       map.show(view);

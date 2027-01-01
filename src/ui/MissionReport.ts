@@ -9,6 +9,7 @@ import { addPlace, type Place } from '../campaign/PointedPlaces';
 import type { GameContext } from '../core/GameContext';
 import { mentat } from './campaign/Portraits';
 import { button, el } from './dom';
+import { glyph } from './glyphs';
 
 const COLOURS: Record<string, string> = { Mentat: '#ffc65a', Fremen: '#8fd0ff', Sardaukar: '#d3a6ff', Guild: '#ff9a4d', Smuggler: '#b4e494' };
 /** More than any mission says */
@@ -20,7 +21,7 @@ export interface Task {
   of: number;
   text: string;
   /** So many of so many; of 100 it is a part of the work */
-  count: [have: number, want: number] | null;
+  count: [have: number, want: number, what?: string] | null;
   done: boolean;
 }
 
@@ -53,10 +54,12 @@ export class MissionReport {
     this.face.append(mentat(house));
     this.history.hidden = true;
     this.job.hidden = true;
-    this.box = el('div', 'live', [this.history, this.job, button('report-line', [this.face, this.line], () => {
+    const line = button('report-line', [this.face, this.line], () => {
       this.history.hidden = !this.history.hidden;
       this.history.scrollTop = this.history.scrollHeight;
-    })]);
+    }), away = button('report-away', glyph('close', 16), () => { this.isCut = true; });
+    away.setAttribute('aria-label', 'Enough of this');
+    this.box = el('div', 'live', [this.history, this.job, el('div', 'report-now', [line, away])]);
     this.box.id = 'mission-report';
     document.getElementById('lower')!.prepend(this.box);
   }
@@ -81,9 +84,9 @@ export class MissionReport {
     if (!task || (this.job.childElementCount > 0 && JSON.stringify(old) === JSON.stringify(task))) return;
     const head = el('b', '', task.done ? 'Done' : `To do, ${task.step} of ${task.of}`), text = el('span', '', task.text), parts: HTMLElement[] = [head, text];
     if (task.count && !task.done) {
-      const [have, want] = task.count, full = el('i');
+      const [have, want, what] = task.count, full = el('i');
       full.style.width = `${Math.min(100, have / Math.max(1, want) * 100)}%`;
-      parts.push(el('div', 'count', [full, el('span', '', want === 100 ? `${have} %` : `${have} of ${want}`)]));
+      parts.push(el('div', 'count', [full, el('span', '', want === 100 ? `${have} %` : `${have} of ${want}${what ? ` ${what}` : ''}`)]));
     }
     this.job.replaceChildren(...parts);
     this.job.classList.toggle('done', task.done);

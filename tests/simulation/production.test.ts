@@ -477,6 +477,20 @@ describe('ProductionSystem', () => {
       for (let i = 0; i < 600; i++) production.update();
 
       expect(liveUnits).toBe(3); // was 2 before the off-by-one fix
+
+      // The sign stayed lit at the limit, and nothing came any more after losses
+      liveUnits = 1;
+      for (let i = 0; i < 600; i++) production.update();
+      expect(liveUnits).toBe(3);
+    });
+
+    it('ends when the last one is taken back', () => {
+      production.toggleRepeat(0, 'ATLightInf');
+      production.startProduction(0, 'ATLightInf', false);
+      production.cancelQueueItem(0, false, 0, 'infantry');
+      expect(production.isOnRepeat(0, 'ATLightInf')).toBe(false);
+      for (let i = 0; i < 50; i++) production.update();
+      expect(production.getQueue(0, false, 'infantry')).toHaveLength(0);
     });
   });
 

@@ -2,8 +2,8 @@ import { beginWithPicture, lastPicture, smallPicture } from '../rendering/smallP
 import { showNotice } from '../ui/Notice';
 import type { GameContext } from './GameContext';
 import type { BattleSetup } from './Session';
-import { closeBattle, earlierSlot, isAutosave, isOpen, openBattle, slotOfThisPage } from './save/OpenBattles';
-import { captureBattle, packAtOnce, packBattle, type SavedBattle } from './save/SaveFile';
+import { closeBattle, earlierSlot, endBattle, isAutosave, isOpen, openBattle, slotOfThisPage } from './save/OpenBattles';
+import { captureBattle, packAtOnce, packBattle, undoesCampaign, type SavedBattle } from './save/SaveFile';
 import { QUICK_SLOT, SAVE_SAYS, describeSave, hasSave, isOver, loadOnRestart, saveUnderway, storedAs, whyNot } from './save/SaveGames';
 import { deleteSave, leaveSave, listSaves, writeSave, type StoredSave } from './save/SaveStore';
 
@@ -44,7 +44,7 @@ export function keepBattle(ctx: GameContext): void {
         smallPicture(ctx.scene).catch(() => {});
       }
       if (isBusy || now - takenAt < EVERY) return;
-      if (isOver(ctx)) { letGo(); return; }
+      if (isOver(ctx)) { ended(); return; }
       isBusy = true;
       void keepWhilePlaying(ctx, battle.slot).finally(() => { isBusy = false; });
     },
@@ -71,7 +71,7 @@ async function keepWhilePlaying(ctx: GameContext, slot: string): Promise<void> {
 function keepAtOnce(): void {
   if (!battle) return;
   const { ctx, slot } = battle;
-  if (isOver(ctx)) { letGo(); return; }
+  if (isOver(ctx)) { ended(); return; }
   if (ctx.game.getTickCount() === writtenAt) return;
   try {
     const saved = take(ctx), file = packAtOnce(saved), save = storedAs(slot, saved.info, file);
@@ -101,7 +101,7 @@ async function write(slot: string, { info }: SavedBattle, file: Uint8Array<Array
 /** From now on the main menu and this page's place in the browser's history lead back to it. */
 function nowOpen(save: StoredSave): void {
   writtenAt = save.info.tick;
-  openBattle(save.slot, describeSave(save).note);
+  openBattle(save.slot, describeSave(save).note, battle ? nameOf(battle.ctx) : '');
 }
 
 async function tidyUp(own: string): Promise<void> {
@@ -112,6 +112,15 @@ async function tidyUp(own: string): Promise<void> {
     closeBattle(slot);
     await deleteSave(slot);
   }
+}
+
+/** The same for all saves of one battle */
+const nameOf = ({ setup }: GameContext): string => `${setup.mapId} ${setup.seed}`;
+
+/** Won or lost: nobody wants to go back to any moment of it. */
+function ended(): void {
+  if (battle) endBattle(nameOf(battle.ctx));
+  letGo();
 }
 
 /** The battle is over, or the player turns to another one: what the page does from now on is not kept. */
@@ -131,6 +140,8 @@ export function load(slot: string): void {
 export async function quickLoad(ctx: GameContext): Promise<void> {
   const underway = saveUnderway();
   if (underway && await underway !== 'saved') return;
+  const quick = (await listSaves()).find(({ slot }) => slot === QUICK_SLOT);
+  if (quick && undoesCampaign(quick.info)) { ctx.selectionPanel.addMessage('The quick save is from an earlier battle: load it from the menu', 'var(--warn)'); return; }
   if (await hasSave(QUICK_SLOT)) load(QUICK_SLOT);
   else ctx.selectionPanel.addMessage('There is no quick save', 'var(--bad)');
 }

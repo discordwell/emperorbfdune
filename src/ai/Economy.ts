@@ -74,6 +74,7 @@ export class Economy {
   private nextUnitAt = 0;
   private nextShip = 0;
   private hadRefinery = false;
+  private mcvs = 0;
   /** Step after which it buys the next scout */
   private scoutsAgain = MINUTE;
   /** Buildings that found no place, with the step after which it tries again */
@@ -169,7 +170,9 @@ export class Economy {
     if (purchase.cost > budget) return false;
     const { productionSystem } = this.ctx;
     if (purchase.sort === 'upgrade') return productionSystem.startUpgrade(this.player, purchase.name);
-    return productionSystem.startProduction(this.player, purchase.name, purchase.sort === 'building');
+    const isOrdered = productionSystem.startProduction(this.player, purchase.name, purchase.sort === 'building');
+    if (isOrdered && purchase.name === 'MCV') this.mcvs++;
+    return isOrdered;
   }
 
   // --- What to buy ---
@@ -179,7 +182,7 @@ export class Economy {
     const { house, roster } = this;
     if (!roster.has(`${house}ConYard`)) {
       if (roster.has(`${house}Refinery`) && roster.harvesters.length === 0) return this.unit('Harvester');
-      return roster.has('MCV') ? null : this.unit('MCV');
+      return roster.has('MCV') ? null : this.mcv();
     }
     if (this.isBuildingBusy()) return roster.harvesters.length === 0 ? this.unit('Harvester') : null;
     const power = this.ctx.productionSystem.getPowerInfo(this.player);
@@ -234,7 +237,7 @@ export class Economy {
         || this.ctx.productionSystem.getUpgradeProgress(this.player, name) !== null;
     }
     if (next === 'MCV') {
-      return this.roster.has(`${house}ConYard`) + roster.has('MCV') + this.queued('MCV') >= Math.min(1 + n, skill.bases) || !this.settlers.place;
+      return this.mcvs >= skill.mcvs || this.roster.has(`${house}ConYard`) + roster.has('MCV') + this.queued('MCV') >= Math.min(1 + n, skill.bases) || !this.settlers.place;
     }
     const name = this.nameOf(next);
     // A second barracks or factory works faster; of the others one is enough
@@ -252,7 +255,7 @@ export class Economy {
   private purchaseFor(next: Step, step: number): Purchase | null {
     if (next.startsWith('upgrade ')) return this.upgrade(this.nameOf(next.slice(8) as Step));
     if (next !== 'RefineryDock' && next !== 'SmWindtrap' && this.isLarge()) return null;
-    if (next === 'MCV') return this.unit('MCV');
+    if (next === 'MCV') return this.mcv();
     const names = next === 'turret' ? TURRETS[this.house] ?? [] : [this.nameOf(next)];
     for (const name of names) {
       if ((this.noRoom.get(name) ?? 0) > step) continue;
@@ -274,6 +277,8 @@ export class Economy {
     if (!this.isOpen(name, false)) return null;
     return { sort: 'unit', name, cost: this.ctx.productionSystem.getAdjustedCost(this.player, name, false) };
   }
+
+  private mcv(): Purchase | null { return this.mcvs < this.skill.mcvs ? this.unit('MCV') : null; }
 
   private upgrade(name: string): Purchase | null {
     const def = this.ctx.gameRules.buildings.get(name);

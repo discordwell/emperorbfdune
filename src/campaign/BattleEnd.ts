@@ -12,6 +12,8 @@ import { ENEMY, PLAYER } from '../simulation/Diplomacy';
 
 /** The world burns on for a moment before the result is shown. */
 const AFTERMATH = 100;
+/** The death of the Emperor Worm ends the campaign, and its own scene takes ten seconds. */
+const LAST_BATTLE = 13, WORM_DIES = 290;
 /** So long a story mission goes on for a player who can do nothing any more: help may be on its way */
 const HELPLESS_TICKS = 1500;
 const WARN_EVERY = 25;
@@ -75,7 +77,7 @@ export class BattleEnd {
 
   /** Every tick. True once, when the result is to be shown. */
   update(ctx: GameContext): boolean {
-    if (this.outcome) return ctx.game.getTickCount() - this.since === AFTERMATH;
+    if (this.outcome) return ctx.game.getTickCount() - this.since === (this.outcome === 'won' && this.battle.phase === LAST_BATTLE ? WORM_DIES : AFTERMATH);
     if (this.battle.special) {
       // The scripts ask for the last unit, and a lone repair vehicle kept a lost mission open for ever
       this.helplessFor = isHelpless(ctx, PLAYER) ? this.helplessFor + 1 : 0;

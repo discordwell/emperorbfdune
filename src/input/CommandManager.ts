@@ -12,6 +12,8 @@ export interface Held { shift?: boolean; ctrl?: boolean; alt?: boolean }
 
 /** A click up to so many tiles beside ground that can be reached still counts. */
 const SNAP = 3;
+/** So many tiles from a place without a way they still go towards it */
+const FAR_OFF = 60;
 /** World units from which soldiers come when a transport calls them */
 const CALL = 40;
 
@@ -120,6 +122,13 @@ export class CommandManager implements Field {
       intent.act();
       return true;
     }
+    const near = intent.towards && this.nearestTo(intent.towards.eids, intent.towards);
+    if (intent.towards && near) {
+      // In unexplored black nobody can know where a way ends: an army that stood still because of that was shot down
+      this.ctx.selectionPanel.addMessage('No way there: as near as they can go', 'var(--warn)');
+      this.issue({ ...intent.towards, ...near });
+      return true;
+    }
     if (intent.orders.length === 0) {
       if (had || intent.cursor.startsWith('cant')) EventBus.emit('ui:sound', { cue: 'denied' });
       if (intent.cursor === 'cantMove' && had?.kind !== 'tool') this.ctx.selectionPanel.addMessage('No way there', 'var(--warn)');
@@ -185,15 +194,22 @@ export class CommandManager implements Field {
     if (taken.size === 0) this.ctx.selectionPanel.addMessage('No free soldiers nearby', 'var(--warn)');
   }
 
-  canGo(eids: number[], at: Point): boolean {
-    for (let r = 0; r <= SNAP; r++) {
+  canGo(eids: number[], at: Point): boolean { return this.reachable(eids, at, 0, SNAP) !== null; }
+
+  /** The place next to one without a way that they can come to. */
+  private nearestTo(eids: number[], at: Point): Point | null { return this.reachable(eids, at, SNAP + 1, FAR_OFF); }
+
+  /** The first place with a way, in rings of tiles around a point. */
+  private reachable(eids: number[], at: Point, from: number, to: number): Point | null {
+    for (let r = from; r <= to; r++) {
       for (let z = -r; z <= r; z++) {
         for (let x = -r; x <= r; x += Math.abs(z) === r ? 1 : 2 * r) {
-          if (this.commands.canReach(eids, { x: at.x + x * TILE_SIZE, z: at.z + z * TILE_SIZE })) return true;
+          const place = { x: at.x + x * TILE_SIZE, z: at.z + z * TILE_SIZE };
+          if (this.commands.canReach(eids, place)) return place;
         }
       }
     }
-    return false;
+    return null;
   }
 
   hasSpice(at: Point): boolean {

@@ -281,14 +281,14 @@ export class ProductionSystem {
     if (!def || !def.upgradable || def.dockable || def.upgradeTechLevel > this.getPlayerTechLevel(playerId)) return false;
     // Already upgraded?
     if (this.upgradedBuildings.get(playerId)?.has(buildingType)) return false;
-    // Already in upgrade queue?
-    const queue = this.upgradeQueues.get(playerId);
-    if (queue?.some(q => q.typeName === buildingType)) return false;
+    if (this.isUpgrading(playerId, buildingType)) return false;
     // Must own the building
     const owned = this.playerBuildings.get(playerId);
     if (!owned || (owned.get(buildingType) ?? 0) <= 0) return false;
     return true;
   }
+
+  isUpgrading(playerId: number, buildingType: string): boolean { return this.upgradeQueues.get(playerId)?.some(q => q.typeName === buildingType) ?? false; }
 
   startUpgrade(playerId: number, buildingType: string): boolean {
     if (!this.canUpgrade(playerId, buildingType)) return false;
@@ -416,6 +416,14 @@ export class ProductionSystem {
     return keeper(fronts.slice(0, Math.max(0, fronts.indexOf(item))), item)?.typeName ?? null;
   }
 
+  /** One after the other, for as long as its sign is lit: also after a time at the limit of units or without a barracks. */
+  private repeatOrders(): void {
+    for (const [playerId, types] of this.repeatUnits) for (const typeName of types) {
+      const queue = this.queues[this.lineOf(typeName, false)].get(playerId);
+      if (!queue?.some(item => item.typeName === typeName)) this.startProduction(playerId, typeName, false);
+    }
+  }
+
   /** What is ordered but not paid yet. */
   getOwed(playerId: number): number {
     let owed = 0;
@@ -436,9 +444,9 @@ export class ProductionSystem {
         queue.shift();
         const isBuilding = line === 'building';
         EventBus.emit('production:complete', { unitType: item.typeName, owner: playerId, buildingId: 0, isBuilding });
-        if (!isBuilding && this.isOnRepeat(playerId, item.typeName)) this.startProduction(playerId, item.typeName, false);
       }
     }
+    this.repeatOrders();
     for (const playerId of players) this.payFronts(playerId);
     this.updateUpgrades();
     this.starport.updateMarket();
@@ -543,6 +551,8 @@ export class ProductionSystem {
     if (!queue || !item) return false;
     if (item.paid) this.harvestSystem.addSolaris(playerId, item.cost);
     queue.splice(index, 1);
+    // Who takes the last one back wants no more of them
+    if (!queue.some(({ typeName }) => typeName === item.typeName)) this.repeatUnits.get(playerId)?.delete(item.typeName);
     return true;
   }
 }

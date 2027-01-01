@@ -173,7 +173,7 @@
   .cg .talk .lens { grid-area: 1 / 1; margin: 26px 0 12px; }
   .cg .talk .lens .eye { width: auto; height: 100%; max-height: calc(34vh - 44px); }
   .cg .talk .words { grid-area: 2 / 1; align-self: stretch; max-height: none; margin: 0; padding: 14px 18px 8px; }
-  .cg .talk .results { overflow-y: auto; }
+  .cg .talk .results { overflow-y: auto; padding-bottom: 30px; -webkit-mask-image: linear-gradient(#000 calc(100% - 34px), #0000); mask-image: linear-gradient(#000 calc(100% - 34px), #0000); }
   .cg .talk .words > .told { flex: none; }
   .cg .talk .head { gap: 14px; }
   .cg .talk .head .face { width: 68px; height: 68px; }
@@ -210,7 +210,7 @@
   .cg .talk .lens { margin: 34px 26px 34px 40px; }
   .cg .talk .lens .eye { width: min(100%, 100vh - 80px); }
   .cg .talk .words { align-self: stretch; max-height: none; margin: 8px 8px 0 0; padding: 10px 14px 4px 18px; gap: 9px; }
-  .cg .talk .results { overflow-y: auto; }
+  .cg .talk .results { overflow-y: auto; padding-bottom: 30px; -webkit-mask-image: linear-gradient(#000 calc(100% - 34px), #0000); mask-image: linear-gradient(#000 calc(100% - 34px), #0000); }
   .cg .talk .words > .told { flex: none; }
   .cg .talk .head { gap: 12px; }
   .cg .talk .head .face { width: 58px; height: 58px; }

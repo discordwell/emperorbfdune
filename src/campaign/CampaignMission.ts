@@ -55,7 +55,10 @@ export class CampaignMission {
       if (ended) this.end.onRetreat(ctx, ended.side, ended.success);
     }
     const show = this.end.update(ctx);
-    if (this.end.decided && !this.result) this.result = this.take(ctx);
+    if (this.end.decided && !this.result) {
+      this.result = this.take(ctx);
+      ctx.report.setClock(null);
+    }
     return show ? this.result : null;
   }
 

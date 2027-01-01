@@ -29,7 +29,7 @@ const BITES = 25;
 export function updateLarvae(ctx: GameContext, tick: number): void {
   const { damage, arsenal } = ctx.combatSystem;
   const gun = arsenal.bomb('Leech_B');
-  for (const [eid, larva] of ctx.specials.larvae) if ((tick + eid) % BITES === 0) damage.take(eid, gun.bullet.leechDamage * BITES, { eid: -1, owner: larva.owner });
+  for (const [eid, larva] of ctx.specials.larvae) if ((tick + eid) % BITES === 0) damage.take(eid, gun.bullet.leechDamage * BITES, { eid: -1, owner: larva.owner }, 'leeched');
 }
 
 /** A vehicle that dies with a larva in it becomes a leech. */

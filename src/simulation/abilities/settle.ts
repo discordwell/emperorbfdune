@@ -1,7 +1,7 @@
 import type { GameContext } from '../../core/GameContext';
 import type { BuildingDef } from '../../config/BuildingDefs';
 import { MoveTarget, Owner, Position } from '../../core/ECS';
-import { worldToTile } from '../../utils/MathUtils';
+import { TILE_SIZE, worldToTile } from '../../utils/MathUtils';
 import { deployMcv, yardOf } from '../Arrivals';
 import { FREE, footprintOf, groundsFor, positionOf } from '../BuildingGrid';
 import { PLAYER } from '../Diplomacy';
@@ -35,21 +35,22 @@ export function updateSettling(ctx: GameContext): void {
   }
 }
 
-/** The nearest place it can drive to where the yard and a base fit, or else the yard alone. */
+/** The place with the shortest way to it where the yard and a base fit, or else the yard alone. The rock next to it may lie on a cliff, with the way up at the other end of the map. */
 function nearestRock(ctx: GameContext, mcv: number): { x: number; z: number } | null {
-  const def = yardOf(ctx, Owner.playerId[mcv]), x = Position.x[mcv], z = Position.z[mcv], from = worldToTile(x, z);
+  const def = yardOf(ctx, Owner.playerId[mcv]), x = Position.x[mcv], z = Position.z[mcv], from = worldToTile(x, z), mover = ctx.movement.moverOf(mcv);
   if (!def) return null;
   const fp = footprintOf(def);
-  let yardOnly: { x: number; z: number } | null = null;
-  for (let r = 0; r <= LOOKS; r += 2) for (let dz = -r; dz <= r; dz += 2) for (let dx = -r; dx <= r; dx += Math.abs(dz) === r ? 2 : 2 * r) {
+  let base: { x: number; z: number } | null = null, yardOnly: { x: number; z: number } | null = null, toBase = Infinity, toYard = Infinity;
+  for (let r = 0; r <= LOOKS && r * TILE_SIZE < toBase; r += 2) for (let dz = -r; dz <= r; dz += 2) for (let dx = -r; dx <= r; dx += Math.abs(dz) === r ? 2 : 2 * r) {
     const tx = from.tx + dx, tz = from.tz + dz;
     if (!ctx.buildingGrid.fits(def, tx, tz)) continue;
     const place = positionOf(fp, tx, tz);
-    if (!ctx.movement.canReach(x, z, place.x, place.z)) continue;
-    if (bearsBase(ctx, def, tx, tz)) return place;
-    yardOnly ??= place;
+    // From there to here: the map of ways to one goal is made once
+    const far = ctx.movement.travelDistance(place.x, place.z, x, z, mover);
+    if (far < toBase && bearsBase(ctx, def, tx, tz)) { base = place; toBase = far; }
+    if (far < toYard) { yardOnly = place; toYard = far; }
   }
-  return yardOnly;
+  return base ?? yardOnly;
 }
 
 function bearsBase({ terrain, buildingGrid }: GameContext, def: BuildingDef, tx: number, tz: number): boolean {

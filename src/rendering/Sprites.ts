@@ -9,8 +9,10 @@ import { SURROUNDINGS_GLSL, surroundings } from './Surroundings';
  */
 const LAYER_SIZE = 64;
 const LAYERS = 160;
-const FLOATS = 16;
-const PAIRS = FLOATS / 2;
+/** 17 numbers are needed; an even one can be moved in pairs */
+const FLOATS = 18, PAIRS = FLOATS / 2;
+/** For what is not cut by the ground that it stands on. */
+export const NO_GROUND = -1e4;
 const MOST = 6000;
 /** Sorted by depth in so many steps, which is fine enough for smoke. */
 const BUCKETS = 2048;
@@ -102,15 +104,18 @@ export class Sprites {
     this.geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
     this.geometry.setIndex([0, 1, 2, 0, 2, 3]);
     ['place', 'tint', 'look', 'more'].forEach((name, index) => this.geometry.setAttribute(name, new THREE.InterleavedBufferAttribute(this.buffer, 4, index * 4)));
+    this.geometry.setAttribute('ground', new THREE.InterleavedBufferAttribute(this.buffer, 1, 16));
     this.geometry.instanceCount = 0;
     this.mesh = new THREE.Mesh(this.geometry, new THREE.ShaderMaterial({
       uniforms: { ...surroundings, pictures: this.pictures.uniform },
       vertexShader: /* glsl */ `
         attribute vec4 place, tint, look, more; // more: glow, lit by the sun, share of the circle, seen through the shroud
+        attribute float ground; // its height under the middle
         ${SURROUNDINGS_GLSL}
         varying vec4 vTint;
         varying vec3 vPicture, vWorld, vLight;
         varying vec2 vCorner;
+        varying float vRises;
         flat varying vec4 vMore;
         void main() {
           float c = cos(look.y), s = sin(look.y);
@@ -132,10 +137,13 @@ export class Sprites {
           }
           vMore = more;
           gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
-          // It faces the camera, so its lower half would dip into the ground: that half is drawn as if it stood on it. What stands
-          // before the middle of a cloud or a blast stays in front of it.
+          // What a model sets off stands at its own depth, as in the original: walls and loose pieces before the middle of a flame or a
+          // blast are seen before it, and only where it dips into the ground it fades, or one would see a straight cut.
+          bool stands = ground > -5000.0;
+          vRises = stands ? (vWorld.y - ground) / min(place.w * 0.5, 1.2) : 1.0;
+          // Dust and lamps would lose their lower half: that half is drawn as if it stood on the ground.
           vec3 back = normalize(cameraPosition - vWorld);
-          vec3 near = vWorld + back * (look.z > 0.5 ? 2.5 : min(place.w * 0.5, 1.5) + max(place.y - vWorld.y, 0.0) / max(back.y, 0.3));
+          vec3 near = vWorld + back * (stands ? 0.0 : look.z > 0.5 ? 2.5 : min(place.w * 0.5, 1.5) + max(place.y - vWorld.y, 0.0) / max(back.y, 0.3));
           vec4 front = projectionMatrix * viewMatrix * vec4(near, 1.0);
           gl_Position.z = front.z / front.w * gl_Position.w;
         }`,
@@ -144,17 +152,20 @@ export class Sprites {
         ${SURROUNDINGS_GLSL}
         uniform sampler2DArray pictures;
         uniform vec4 soil;
+        // A flame takes the place of some of the light behind it: thirty flames in one place would be a flat white ball.
+        const float softness = 0.7;
         varying vec4 vTint;
         varying vec3 vPicture, vWorld, vLight;
         varying vec2 vCorner;
+        varying float vRises;
         flat varying vec4 vMore;
         void main() {
           vec4 color = texture(pictures, vPicture) * vTint;
           if (vMore.y > 1.5) color.rgb = mix(color.rgb, soil.rgb * max(color.r, max(color.g, color.b)), soil.a);
           color.rgb *= vLight;
           if (vMore.z < 1.0 && atan(-vCorner.x, -vCorner.y) / 6.2831853 + 0.5 > vMore.z) discard;
-          float visible = vMore.w > 0.5 ? 1.0 : seen(vWorld);
-          gl_FragColor = vMore.x > 0.5 ? vec4(color.rgb * visible, 0.0) : vec4(color.rgb * color.a * visible, color.a);
+          float visible = (vMore.w > 0.5 ? 1.0 : seen(vWorld)) * clamp(vRises, 0.0, 1.0);
+          gl_FragColor = vMore.x > 0.5 ? vec4(color.rgb * visible, softness * visible * max(color.r, max(color.g, color.b))) : vec4(color.rgb * color.a * visible, color.a * clamp(vRises, 0.0, 1.0));
         }`,
       transparent: true, depthWrite: false, side: THREE.DoubleSide,
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
@@ -255,14 +266,14 @@ export class Sprites {
   }
 
   /** The same without any wishes, for thousands of particles. */
-  addCloud(x: number, y: number, z: number, size: number, r: number, g: number, b: number, a: number, picture: Picture, index: number, shines = false): void {
+  addCloud(x: number, y: number, z: number, size: number, r: number, g: number, b: number, a: number, picture: Picture, index: number, shines = false, ground = NO_GROUND): void {
     if (this.count >= MOST) return;
     const d = this.data;
     const at = this.count * FLOATS;
     d[at] = x; d[at + 1] = y; d[at + 2] = z; d[at + 3] = size;
     d[at + 4] = r; d[at + 5] = g; d[at + 6] = b; d[at + 7] = a;
     d[at + 8] = picture.layer + Math.min(index, picture.count - 1); d[at + 9] = 0; d[at + 10] = 0; d[at + 11] = 1;
-    d[at + 12] = picture.isGlow ? 1 : 0; d[at + 13] = shines || picture.isSelfLit ? 0 : picture.isSand ? 2 : 1; d[at + 14] = 1; d[at + 15] = 0;
+    d[at + 12] = picture.isGlow ? 1 : 0; d[at + 13] = shines || picture.isSelfLit ? 0 : picture.isSand ? 2 : 1; d[at + 14] = 1; d[at + 15] = 0; d[at + 16] = ground;
     const dx = x - this.eye.x, dy = y - this.eye.y, dz = z - this.eye.z;
     // A flame shines through its own smoke, which comes from the same place and would lie on it as a grey blot.
     this.depths[this.count++] = Math.sqrt(dx * dx + dy * dy + dz * dz) - (picture.isGlow ? 1.5 : 0);

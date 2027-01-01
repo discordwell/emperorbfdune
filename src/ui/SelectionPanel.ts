@@ -3,7 +3,7 @@ import { BuildingType, Harvester, Health, Owner, Shield, UnitType, Veterancy, ha
 import { getShortName } from '../config/DisplayNames';
 import { opens } from '../config/Purpose';
 import { EventBus } from '../core/EventBus';
-import { canPayUpgrade, orderUpgrade } from '../input/BaseControls';
+import { canPayUpgrade, orderUpgrade, whyNoUpgrade } from '../input/BaseControls';
 import { ATTACK_ON_THE_WAY, ROUTE } from '../input/Intent';
 import { sellPrice } from '../simulation/Deaths';
 import { HarvesterState } from '../simulation/HarvestSystem';
@@ -17,7 +17,7 @@ import { explain, keyLine, tooltip } from './Tooltip';
 
 const RANKS = ['', 'Veteran', 'Elite', 'Heroic'];
 const STANCES = ['Aggressive', 'Defensive', 'Hold'];
-const STANCE_HINTS = ['Follows what it sees', 'Shoots what comes in range', 'Never leaves its place'];
+const STANCE_HINTS = ['Follows what it sees', 'Fights near its place and comes back', 'Never leaves its place'];
 const AT_WORK: Record<number, string> = {
   [HarvesterState.Idle]: 'Idle', [HarvesterState.ToSpice]: 'Driving to spice', [HarvesterState.Harvesting]: 'Harvesting', [HarvesterState.Returning]: 'Returning',
   [HarvesterState.Unloading]: 'Unloading', [HarvesterState.Waiting]: 'Waiting for a pad', [HarvesterState.Leaving]: 'Leaving the pad', [HarvesterState.Fleeing]: 'Fleeing',
@@ -83,7 +83,7 @@ export class SelectionPanel {
       const type = this.typeOf(eid);
       kinds.set(type, [...(kinds.get(type) ?? []), eid]);
     }
-    if (!isCompact() && byFinger()) actions.push(this.letGo());
+    if (!isCompact() && byFinger()) actions.unshift(this.letGo());
     const lines = alive.length === 1 ? this.lines(alive[0]) : { note: '', detail: isCompact() ? String(alive.length) : `${alive.length} selected` };
     // Buttons that are rebuilt under a finger swallow the press, so only what differs is drawn anew
     const inside = alive.length === 1 ? this.inside(alive[0]) : [];
@@ -105,7 +105,10 @@ export class SelectionPanel {
   private inRow(who: (HTMLElement | false)[], actions: Action[]): HTMLElement[] {
     const isAll = actions.length <= IN_ROW + 1, row = isAll ? actions : actions.filter(({ isRare }) => !isRare).slice(0, IN_ROW), rest = actions.filter((action) => !row.includes(action));
     const more: Action = { id: 'more', label: 'More', icon: 'more', on: this.isUnfolded, run: () => { click(); this.isUnfolded = !this.isUnfolded; } };
-    const line = el('div', 'sel-row', [el('div', 'sel-who', who), el('div', 'sel-acts', [...row, ...rest.length > 0 ? [more] : [], this.letGo()].map((a) => this.actButton(a)))]);
+    const first = row.filter(({ id }) => id === 'attack' || id === 'stop'), others = row.filter((action) => !first.includes(action)), last = [...rest.length > 0 ? [more] : [], this.letGo()];
+    // What every unit can do stands in the same place whoever is chosen: the thumb finds it without looking
+    const acts = first.length > 0 ? [...first, ...last, ...others] : [...others, ...last];
+    const line = el('div', 'sel-row', [el('div', 'sel-acts', acts.map((a) => this.actButton(a))), el('div', 'sel-who', who)]);
     return this.isUnfolded && rest.length > 0 ? [el('div', 'sel-acts', rest.map((a) => this.actButton(a))), line] : [line];
   }
 
@@ -226,7 +229,7 @@ export class SelectionPanel {
     if (eids.length === 1 && def.upgradable && !def.dockable && def.upgradeTechLevel <= productionSystem.getPlayerTechLevel(PLAYER)
       && !productionSystem.isUpgraded(PLAYER, type) && !productionSystem.getUpgradeProgress(PLAYER, type)) {
       const isPossible = productionSystem.canUpgrade(PLAYER, type), canUpgrade = isPossible && canPayUpgrade(this.ctx, type);
-      actions.push({ id: 'upgrade', label: `Upgrade ${productionSystem.getUpgradeCost(type)}`, icon: 'upgrade', hint: canUpgrade ? `Opens ${opens(this.ctx.gameRules, type, true, (name) => name.startsWith(type.slice(0, 2))).map(getShortName).join(', ')}` : isPossible ? 'Not enough money' : 'Cannot upgrade now', disabled: !canUpgrade, run: () => { if (orderUpgrade(this.ctx, type)) click(); } });
+      actions.push({ id: 'upgrade', label: `Upgrade ${productionSystem.getUpgradeCost(type)}`, icon: 'upgrade', hint: canUpgrade ? `Opens ${opens(this.ctx.gameRules, type, true, (name) => name.startsWith(type.slice(0, 2))).map(getShortName).join(', ')}` : isPossible ? 'Not enough money' : whyNoUpgrade(this.ctx, type), disabled: !canUpgrade, run: () => { if (orderUpgrade(this.ctx, type)) click(); } });
     }
     const hurt = eids.filter((one) => Health.current[one] < Health.max[one]), repairing = eids.filter((one) => repairingBuildings.has(one));
     // Always there: if it went when the building is whole, Sell would come under the mouse

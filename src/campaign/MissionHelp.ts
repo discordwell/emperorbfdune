@@ -3,12 +3,12 @@
  * done first. A script only shows a number, and when it came to nothing the battle was lost "all of a sudden".
  */
 import type { GameContext } from '../core/GameContext';
-import { BuildingType, Health, Owner, Position, buildingQuery } from '../core/ECS';
+import { BuildingType, Health, Owner, Position, UnitType, buildingQuery, unitQuery } from '../core/ECS';
 import { PLAYER } from '../simulation/Diplomacy';
 import { directionOf } from '../utils/Compass';
 import type { SideHouse } from './Battle';
 import { pointAt } from './PointedPlaces';
-import { sidePosition } from './scripting/tok/ScriptPlaces';
+import { scriptPoint, sidePosition } from './scripting/tok/ScriptPlaces';
 
 export interface ClockMeaning {
   /** "... in 5:00" */
@@ -58,4 +58,22 @@ export function sayFirstTask(ctx: GameContext, script: string, tick: number): vo
   const at = { x: Position.x[eid], z: Position.z[eid] }, home = sidePosition(ctx, PLAYER);
   ctx.report.say({ key: '', text: `Mentat : ${task.text(directionOf(at.x - home.x, at.z - home.z))}`, silent: true });
   pointAt(ctx, at);
+}
+
+/** What a line of the script leaves open: the points of the map it speaks of, by their number there, or somebody it speaks of, and what had better be known now already */
+const AFTER_LINES: Record<string, Record<string, { points?: number[]; who?: string; text?: string }>> = {
+  hkp3m5hk: { HKP3M5HKa: { who: 'IXScientist' } },
+  'dat save the duke': { ATSavetheDuke5: { points: [8] } },
+  'hhk heighliner mission': {
+    HHKGUwarning: { text: 'Once the last enemy frigate is destroyed our men must be aboard one of our own before the ship leaves. Save time for the way.' },
+    HKHeighlinerLeave: { points: [1, 12] },
+  },
+};
+
+export function helpAfter(ctx: GameContext, script: string | null, key: string): void {
+  const help = AFTER_LINES[script?.toLowerCase() ?? '']?.[key];
+  if (help?.text) ctx.report.say({ key: '', text: `Mentat : ${help.text}`, silent: true });
+  for (const point of help?.points ?? []) pointAt(ctx, scriptPoint(ctx, point));
+  const who = help?.who && [...unitQuery(ctx.game.getWorld())].find(eid => ctx.typeRegistry.unitTypeNames[UnitType.id[eid]] === help.who && Health.current[eid] > 0);
+  if (typeof who === 'number') pointAt(ctx, { x: Position.x[who], z: Position.z[who] });
 }

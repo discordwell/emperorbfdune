@@ -59,7 +59,7 @@ const VEILED = 0.35, HOLOGRAM = 0.6;
 const SLIDE = 40;
 
 /** How somebody goes down. Who is swallowed or blown away is moved by the worm or the storm. */
-export type DeathKind = Exclude<DeathType, 'swallowed' | 'storm'>;
+export type DeathKind = Exclude<DeathType, 'swallowed' | 'storm' | 'leeched'>;
 const DEATHS: Record<DeathKind, string[]> = {
   normal: ['Shot 1', 'Shot 2', 'Explode'],
   dissolve: ['Gassed 1', 'Shot 1', 'Explode'],
@@ -234,6 +234,8 @@ export class UnitRenderer {
 
   private async model(xaf: string, variant: string): Promise<OriginalModel | null> {
     const base = baseOf(xaf);
+    // A damaged building may blow up soon, and then its pieces must be there
+    if (variant === 'h1' || variant === 'h2') void this.model(xaf, 'h3');
     const model = await loadModel(...filesOf(xaf, variant)).catch(error => { console.error(`${base}_${variant}:`, error); return null; });
     if (!model && variant === 'h0' && !this.missing.has(base)) { this.missing.add(base); console.warn(`No original model for ${base}`); }
     return model;
@@ -638,18 +640,17 @@ export class UnitRenderer {
     }
   }
 
-  /** The building breaks into its pieces, if its makers gave it some. */
-  collapse(eid: number): void {
+  /** The building breaks into its pieces, if its makers gave it some: as soon as they are loaded. */
+  async collapse(eid: number): Promise<void> {
     const actor = this.actors.get(eid);
     if (!actor) return;
     actor.dead = 0;
     actor.work = null;
     actor.variant = 'h3';
-    void this.model(actor.xaf, 'h3').then(model => {
-      if (!model || !(this.actors.get(eid) === actor || this.leaving.has(actor))) return;
-      this.dress(actor, model);
-      actor.performer!.play(model.clip('Explode') ?? { name: 'All', start: 0, end: model.frameCount - 1 }, { loop: false, restart: true });
-    });
+    const model = await this.model(actor.xaf, 'h3');
+    if (!model || !(this.actors.get(eid) === actor || this.leaving.has(actor))) return;
+    this.dress(actor, model);
+    actor.performer!.play(model.clip('Explode') ?? { name: 'All', start: 0, end: model.frameCount - 1 }, { loop: false, restart: true });
   }
 
   // --- Pictures --------------------------------------------------------------

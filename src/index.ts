@@ -186,4 +186,9 @@ function offerDebugging(ctx: GameContext): void {
   });
 }
 
-main().catch(console.error);
+main().catch((error: unknown) => {
+  console.error(error);
+  hideLoading();
+  const canDraw = document.createElement('canvas').getContext('webgl2') !== null;
+  void showNotice(canDraw ? 'The game could not start. Load the page again.' : 'This browser draws nothing in 3D now. Turn on its hardware acceleration, or take another browser.');
+});

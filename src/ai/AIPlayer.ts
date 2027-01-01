@@ -139,6 +139,7 @@ export class Mind {
   /** The battle is lost: everybody to the place from where they get away. */
   flee(to: Point): void {
     this.roster.read();
+    this.hands.firing.clear();
     const all = [...this.roster.fighters, ...this.roster.helpers, ...this.roster.harvesters];
     this.hands.move(all.filter(eid => !this.hands.isGoingTo(eid, to.x, to.z, 12 * TILE_SIZE)), to.x, to.z);
   }

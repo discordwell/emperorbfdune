@@ -1,7 +1,7 @@
 import type { GameContext } from '../core/GameContext';
 import type { BuildingDef } from '../config/BuildingDefs';
 import type { UnitDef } from '../config/UnitDefs';
-import { Body, BuildingType, Health, MoveTarget, Owner, Position, buildingQuery, unitQuery } from '../core/ECS';
+import { Body, BuildingType, Harvester, Health, MoveTarget, Owner, Position, buildingQuery, hasComponent, unitQuery } from '../core/ECS';
 import { TILE_SIZE } from '../utils/MathUtils';
 import { cellPosition, footprintOf, turnsOf } from './BuildingGrid';
 
@@ -85,7 +85,9 @@ export function clearGround(ctx: GameContext, def: BuildingDef, owner: number, a
     ].sort((a, b) => a.far - b.far);
     const open = ways.find(way => !ctx.movement.isBlocked(at.x + way.x, at.z + way.z, ctx.movement.moverOf(eid))) ?? ways[0];
     const infantry = ctx.combatSystem.fighters.infantry[eid] === 1;
-    ctx.commands.execute({ type: 'move', eids: [eid], ...freeSpot(ctx, at.x + open.x, at.z + open.z, infantry, r) });
+    const aside = (): void => ctx.commands.execute({ type: 'move', eids: [eid], ...freeSpot(ctx, at.x + open.x, at.z + open.z, infantry, r) });
+    if (hasComponent(ctx.game.getWorld(), Harvester, eid)) ctx.harvestSystem.makesRoom(eid, aside);
+    else aside();
   }
 }
 

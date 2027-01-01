@@ -4,6 +4,9 @@
  *   node tools/battle/armies.mjs fight "6000: ATInfantry 1, ATMinotaurus 2" lead "6000: ORMortar 1, ORChemical 1" lead --fights 64
  *   node tools/battle/armies.mjs search OR 6000 --against "6000: ATInfantry 1, ATMinotaurus 2" --does lead --they lead --minute 8
  *   node tools/battle/armies.mjs units OR
+ *   node tools/battle/armies.mjs odds    what the computer player's book knows, from some 6300 fights, written to src/ai/Odds.ts.
+ *                        To be made again after every change of weapons or of the handling in src/ai
+ *   node tools/battle/armies.mjs check --fights 300        mixed armies by chance: how often the computer player's book names the winner
  * An army is a list of types and how many of each, or a sum of money and the parts of it that go into each type.
  * Handlings (see armies.ts): march, lead, player, hold, distance.
  *
@@ -20,7 +23,7 @@
  */
 import { bundleBattleCode, root } from './bundle.mjs';
 import { fork } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -45,7 +48,7 @@ const SINCE = {
 if (process.argv[2] === 'work') {
   os.setPriority(0, 15);
   const { Field } = await import(pathToFileURL(process.argv[3]).href), field = await Field.open(root);
-  process.on('message', fights => process.send(fights === 'units' ? field.units() : fights.map(fight => field.fight(fight))));
+  process.on('message', ask => process.send(ask === 'units' ? field.units() : ask.odds ? ask.odds.map(([a, b]) => field.odds(a, b)) : ask.map(fight => field.fight(fight))));
 } else {
   const [task, ...rest] = process.argv.slice(2), { words, options } = read(rest);
   const pool = await openPool(Math.min(4, +options.workers));
@@ -54,7 +57,9 @@ if (process.argv[2] === 'work') {
     if (task === 'units') listUnits([...units.values()].filter(unit => words.length === 0 || words.includes(unit.house)));
     else if (task === 'fight') print(JSON.stringify(await meet(pool, units, words, options)));
     else if (task === 'search') print(JSON.stringify(await search(pool, units, words, options)));
-    else throw new Error('fight, search or units? See the head of tools/battle/armies.mjs');
+    else if (task === 'odds') await measureOdds(pool, units, options);
+    else if (task === 'check') print(JSON.stringify(await check(pool, units, options)));
+    else throw new Error('fight, search, units, odds or check? See the head of tools/battle/armies.mjs');
   } finally {
     pool.close();
   }
@@ -65,7 +70,7 @@ if (process.argv[2] === 'work') {
 function read(args) {
   const words = [], options = {
     ground: 'sand,rock,gap,ramp', seed: '1', seconds: '180', scouts: '1', workers: '4', fights: '', each: false,
-    against: [], does: 'lead', they: 'lead', minute: '', tech: '8', upgraded: 'yes', with: '', only: '', without: '',
+    against: [], does: 'lead', they: 'lead', money: '4000', save: '', minute: '', tech: '8', upgraded: 'yes', with: '', only: '', without: '',
   };
   for (let i = 0; i < args.length; i++) {
     if (!args[i].startsWith('--')) { words.push(args[i]); continue; }
@@ -257,6 +262,143 @@ function neighbours(army, step, money, allowed, units) {
     found.push([...next].filter(([, n]) => n > 0));
   }
   return found;
+}
+
+// --- What the computer player's book knows ---
+
+/** After Lanchester: who has the share f of his army left when the other has nothing was 1 / sqrt(1 - f * f) times as strong. Its logarithm, for the same money. */
+function advantage(outcomes, priceA, priceB) {
+  const gone = name => 1.02 - mean(outcomes.map(({ left }) => Math.min(1, left[name]) ** 2)); // leeches are more in the end than at the start
+  return 0.5 * Math.log(gone('b') / gone('a')) - Math.log(priceA / priceB);
+}
+
+async function measureOdds(pool, units, options) {
+  const types = [...units.values()].filter(unit => unit.armed && !unit.special).map(unit => unit.type).sort(), start = performance.now();
+  const many = async (list, what) => {
+    const outcomes = [], BATCH = 400;
+    for (let at = 0; at < list.length; at += BATCH) {
+      outcomes.push(...await pool.run(list.slice(at, at + BATCH)));
+      tell(`${what}: ${outcomes.length} of ${list.length} fights after ${Math.round((performance.now() - start) / 1000)} s`);
+    }
+    return outcomes;
+  };
+  const led = (a, b) => ({ a: { army: a, does: 'lead' }, b: { army: b, does: 'lead' } });
+
+  // Every type alone against every other, once on each ground. In a mixed army no match is as hopeless as alone: the others help
+  const MOST = 1.2;
+  const pairs = types.flatMap((_, i) => types.slice(0, i).map((_, j) => [i, j])), alone = types.map(type => spend(+options.money, [[type, 1]], units));
+  const duels = await many(pairs.flatMap(([i, j]) => plan(0, 8, options).filter((_, n) => n % 2 === (n >> 1) % 2).map(fight => ({ ...fight, ...led(alone[i], alone[j]) }))), 'type against type');
+  const table = types.map(() => types.map(() => 0));
+  pairs.forEach(([i, j], n) => {
+    table[i][j] = Math.max(-MOST, Math.min(MOST, advantage(duels.slice(n * 4, n * 4 + 4), priceOf(alone[i], units), priceOf(alone[j], units))));
+    table[j][i] = -table[i][j];
+  });
+
+  // Mixed armies tell what each is worth beside others
+  const mixed = meetings(+(options.fights || 3500), +options.seed + 1e6, units);
+  const fights = await many(mixed.map(({ a, b }, i) => ({ ...plan(i, 1, options)[0], ...led(a, b) })), 'mixed armies');
+  learn(table, mixed.map(({ a, b }, i) => ({ a: sharesOf(a, types, units), b: sharesOf(b, types, units), more: Math.log(priceOf(a, units) / priceOf(b, units)), lead: fights[i].left.a - fights[i].left.b })));
+
+  writeFileSync(resolve(root, 'src/ai/Odds.ts'), `/** Made by \`node tools/battle/armies.mjs odds\`: nobody writes here by hand. */
+export const MEASURED_TYPES = '${types.join(' ')}'.split(' ');
+
+/**
+ * What a type is worth against each type before it in the list, for the same money and beside others as in real armies, one row for every
+ * type from the second on: the logarithm of the odds, times 100. 0 is even, 69 twice as strong, -69 half as strong.
+ */
+export const MEASURED_ODDS = [
+${table.slice(1).map((row, i) => `  '${row.slice(0, i + 1).map(x => Math.round(100 * x)).join(' ')}',`).join('\n')}
+];
+`);
+}
+
+function sharesOf(army, types, units) {
+  const all = priceOf(army, units);
+  return army.map(([type, count]) => [types.indexOf(type), count * units.get(type).cost / all]);
+}
+
+/**
+ * Corrects the table until it foretells the mixed fights: one value for each type and one for each pair, both held near 0 so that chance
+ * does not write the table. Steps down the slope of the squared error.
+ */
+function learn(table, fights) {
+  const n = table.length, STEPS = 800, HOLD_TYPE = 0.01, HOLD_PAIR = 0.015, rate = 30 / fights.length;
+  const ofType = new Float64Array(n), ofPair = new Float64Array(n * n), slopeType = new Float64Array(n), slopePair = new Float64Array(n * n);
+  let scale = 1;
+  const worth = (i, j) => table[i][j] + ofType[i] - ofType[j] + ofPair[i * n + j] - ofPair[j * n + i];
+  for (let step = 0; step < STEPS; step++) {
+    slopeType.fill(0); slopePair.fill(0);
+    let slopeScale = 0;
+    for (const { a, b, more, lead } of fights) {
+      let odds = more;
+      for (const [i, x] of a) for (const [j, y] of b) odds += x * y * worth(i, j);
+      const said = Math.tanh(scale * odds), slope = (said - lead) * (1 - said * said);
+      slopeScale += slope * odds;
+      for (const [i, x] of a) for (const [j, y] of b) {
+        const part = slope * scale * x * y;
+        slopeType[i] += part; slopeType[j] -= part;
+        slopePair[i * n + j] += part; slopePair[j * n + i] -= part;
+      }
+    }
+    scale -= rate * slopeScale * 0.1;
+    for (let i = 0; i < n; i++) ofType[i] -= rate * slopeType[i] + HOLD_TYPE * ofType[i];
+    for (let i = 0; i < n * n; i++) ofPair[i] -= rate * slopePair[i] + HOLD_PAIR * ofPair[i];
+  }
+  const learned = table.map((row, i) => row.map((_, j) => i === j ? 0 : worth(i, j)));
+  learned.forEach((row, i) => { table[i] = row; });
+}
+
+/** Mulberry32 */
+function chanceFrom(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Pairs of armies by chance, each of a house and a sub-house and one to five types; every other pair for different sums of money. */
+function meetings(count, seed, units) {
+  const chance = chanceFrom(seed), pick = list => list[Math.floor(chance() * list.length)];
+  const fighters = [...units.values()].filter(unit => unit.armed && !unit.special);
+  /** In rows as the stage puts them up (see `muster`), with two tiles to spare: who stands beside whom is chance there too. */
+  const fits = army => {
+    const list = army.flatMap(([type, count]) => Array.from({ length: count }, () => ({ ...units.get(type), lot: chance() }))).sort((p, q) => p.reach - q.reach || p.lot - q.lot);
+    let depth = 0;
+    for (let wide = 19, deep = 0; list.length > 0;) {
+      const { room } = list.shift();
+      if (wide + room > 19) { depth += deep; wide = deep = 0; }
+      wide += room;
+      deep = Math.max(deep, room);
+      if (list.length === 0) depth += deep;
+    }
+    return depth < 12;
+  };
+  const army = money => {
+    const houses = [pick(['AT', 'HK', 'OR']), pick(['FR', 'IM', 'IX', 'TL', 'GU'])], own = fighters.filter(unit => houses.includes(unit.house) && unit.cost <= money);
+    const found = spend(money, [...new Set(Array.from({ length: 1 + Math.floor(chance() * 5) }, () => pick(own).type))].map(type => [type, 0.3 + chance()]), units);
+    return fits(found) ? found : army(money);
+  };
+  return Array.from({ length: count }, (_, i) => {
+    const money = 1500 + chance() * 5500, more = i % 2 === 0 ? 1 : Math.exp((chance() - 0.5) * 1.2);
+    return { a: army(money), b: army(money * more) };
+  });
+}
+
+/** How often the computer player's book names the winner of four fights. */
+async function check(pool, units, options) {
+  const EACH = 4, pairs = meetings(+(options.fights || 300), +options.seed, units);
+  const said = await pool.ask({ odds: pairs.map(({ a, b }) => [a, b]) });
+  const outcomes = await pool.run(pairs.flatMap(({ a, b }, i) => plan(i * EACH, EACH, options).map(fight => ({ ...fight, a: { army: a, does: options.does }, b: { army: b, does: options.they } }))));
+  const rows = pairs.map((pair, i) => {
+    const leads = outcomes.slice(i * EACH, (i + 1) * EACH).map(({ left }) => left.a - left.b);
+    return { ...pair, even: i % 2 === 0, said: round(said[i]), lead: round(mean(leads)), leads: leads.map(x => round(x)) };
+  });
+  if (options.save) writeFileSync(options.save, rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+  const right = list => `${Math.round(100 * list.filter(row => (row.said > 1) === (row.lead > 0)).length / list.length)} % of ${list.length}`;
+  return { sameMoney: right(rows.filter(row => row.even)), all: right(rows), clear: right(rows.filter(row => Math.abs(row.lead) > 0.3)), whenSure: right(rows.filter(row => row.said > 1.4 || row.said < 1 / 1.4)) };
 }
 
 // --- Units ---

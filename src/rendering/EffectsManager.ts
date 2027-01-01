@@ -57,6 +57,7 @@ export class EffectsManager {
     const isSand = (x: number, z: number): boolean => terrain.isSand(Math.floor(x / TILE_SIZE), Math.floor(z / TILE_SIZE));
     const world = (): World => worldOf(ctx.activeMapId);
     this.scene = scene;
+    effects.particles.groundAt = ground;
     this.marks = new Marks(ground, 1500);
     this.tracks = new Marks(ground, 2500);
     this.wounds = new Wounds(effects, this.ribbons, this.marks, units, ground, isSand, world);
@@ -144,17 +145,18 @@ export class EffectsManager {
     this.scene.shake(Math.min(1, radius * 0.12));
   }
 
-  /** The walls give way: the explosion that the rules name, pieces, dust, and a fire that burns out. */
+  /** The walls give way: the one explosion that the rules name, and pieces. */
   buildingFalls(name: string, x: number, y: number, z: number, width: number, depth: number, owner: number): void {
     const def = this.ctx.gameRules.buildings.get(name), extent = Math.max(width, depth);
     // Of some buildings the rules name a bullet that goes off (simulation/abilities)
-    this.wounds.explode(this.ctx.artMap.has(def?.explosionType ?? '') ? def!.explosionType : 'MidExplosion', x, y + 1, z);
+    this.wounds.explode(this.ctx.artMap.has(def?.explosionType ?? '') ? def!.explosionType : 'MidExplosion', x, y, z);
     const isWall = def?.wall ?? false, at = { x, y: this.ground(x, z) + 1, z };
     this.wounds.debris(extent > 7 ? 'DebrisLarge' : extent > 3 ? 'DebrisMedium' : 'DebrisSmall', this.scene.camera.position.clone().set(at.x, at.y, at.z), isWall ? 3 : Math.min(14, 4 + Math.round(extent)), { speed: 8 + extent * 0.45, spread: extent * 0.6, owner });
-    this.dust.round(x, z, width, depth, isWall ? 4 : Math.min(46, Math.round(width + depth) * 2), 1 + extent * 0.07);
-    this.wounds.burn(x, z, extent * 1.35, 0.9);
-    if (!isWall) this.wounds.blaze(x, z, width * 0.8, depth * 0.8, 180 + Math.round(extent * 16), 0.5 + extent * 0.05);
+    this.scorch(x, z, width, depth);
   }
+
+  /** The burnt ground under what fell. */
+  scorch(x: number, z: number, width: number, depth: number): void { this.wounds.burn(x, z, Math.max(width, depth) * 1.35, 0.9); }
 
   /** A new building does not stand on the burnt ground of the one before it. */
   clearGround(eid: number): void { const [width, depth] = this.extentOf(eid); this.marks.wipe(Position.x[eid], Position.z[eid], width * 1.5 + 3, depth * 1.5 + 3); }

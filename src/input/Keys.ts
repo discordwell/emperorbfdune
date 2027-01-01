@@ -1,7 +1,7 @@
 import type { GameContext } from '../core/GameContext';
-import { Health, Owner, Position, buildingQuery, unitQuery } from '../core/ECS';
 import { byFinger } from '../ui/hand';
 import { aimPalaceWeapon } from '../ui/PalaceWeapon';
+import { baseOf } from './BaseControls';
 import type { EventList } from './EventList';
 import { ATTACK_ON_THE_WAY } from './Intent';
 
@@ -28,7 +28,6 @@ interface Key {
 }
 
 const SPEEDS = [0.5, 1, 2];
-const bookmarks = new Map<string, { x: number; z: number }>();
 let lastKind = 0;
 
 /** All keys of the battle in one table. The help shows the same table, so it cannot say anything that does not work. */
@@ -67,8 +66,8 @@ const KEYS: Key[] = [
   { group: 'View', on: ' ', help: ['Space', 'To the last event; again: the one before'], run: ({ ctx, events }) => { if (!events.goToNext()) toBase(ctx); } },
   { group: 'View', on: 'h', help: ['H', 'To your base'], run: ({ ctx }) => toBase(ctx) },
   { group: 'View', on: 'home', help: ['Home', 'The usual view'], run: ({ ctx }) => ctx.scene.straighten() },
-  { group: 'View', on: 'f3 f4', help: ['F3 F4', 'To a place (Ctrl: remember it)'], run: ({ ctx }, key) => { const at = bookmarks.get(key); if (at) ctx.scene.panTo(at.x, at.z); } },
-  { group: 'View', on: 'ctrl+f3 ctrl+f4', run: ({ ctx }, key) => { bookmarks.set(key, ctx.scene.getCameraTarget()); ctx.selectionPanel.addMessage('Place remembered'); } },
+  { group: 'View', on: 'f3 f4', help: ['F3 F4', 'To a place (Ctrl: remember it)'], run: ({ ctx }, key) => { const at = ctx.scene.bookmarks.get(key); if (at) ctx.scene.panTo(at.x, at.z); } },
+  { group: 'View', on: 'ctrl+f3 ctrl+f4', run: ({ ctx }, key) => { const { x, z } = ctx.scene.getCameraTarget(); ctx.scene.bookmarks.set(key, { x, z }); ctx.selectionPanel.addMessage('Place remembered'); } },
 
   { group: 'Game', on: '- _', help: ['- =', 'Slower, faster'], run: ({ ctx }) => changeSpeed(ctx, -1) },
   { group: 'Game', on: '= +', run: ({ ctx }) => changeSpeed(ctx, 1) },
@@ -114,14 +113,6 @@ function changeSpeed(ctx: GameContext, step: number): void {
   const now = Math.max(0, SPEEDS.indexOf(ctx.game.getSpeed()));
   const speed = SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, now + step))];
   ctx.game.setSpeed(speed);
-}
-
-/** The construction yard, another building, or the first units of a mission */
-function baseOf({ game, commands }: GameContext): { x: number; z: number } | null {
-  const isMine = (eid: number): boolean => Owner.playerId[eid] === 0 && Health.current[eid] > 0;
-  const buildings = buildingQuery(game.getWorld()).filter(isMine);
-  const base = buildings.find(eid => commands.isYard(eid)) ?? buildings[0] ?? unitQuery(game.getWorld()).find(isMine);
-  return base === undefined ? null : { x: Position.x[base], z: Position.z[base] };
 }
 
 function toBase(ctx: GameContext): void {

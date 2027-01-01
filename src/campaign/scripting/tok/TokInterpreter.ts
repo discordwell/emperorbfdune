@@ -17,7 +17,7 @@ import { SCRIPT_FUNCTIONS, clock, type ScriptValue } from './ScriptFunctions';
 import { ScriptState } from './ScriptState';
 import { thinRaids } from '../Raids';
 import { clockMeaning, sayFirstTask } from '../../MissionHelp';
-import { causesOf, failuresOf, fatalCounters, type Failure } from './Outlook';
+import { causesOf, failuresOf, fatalCounters, vitalObjects, type Failure } from './Outlook';
 import { TOK_TYPE_NAMES } from './TokNames';
 import { NO_BASE_LEFT } from '../../BattleEnd';
 import { getDisplayName } from '../../../config/DisplayNames';
@@ -28,9 +28,11 @@ import { PLAYER } from '../../../simulation/Diplomacy';
 const CLOCK_FROM = 10 * 1500, CLOCK_LEAST = 1500;
 /** Seconds: with less there is no time to read a line too */
 const SOON = 30;
+/** Shares of its health at which the player is told that something must not fall */
+const ALARMS = [0.5, 0.25, 0.1];
 
 export class TokInterpreter {
-  static readonly transient = ['program', 'types', 'listeners', 'nameless', 'failures', 'fatal', 'reasons'];
+  static readonly transient = ['program', 'types', 'listeners', 'nameless', 'failures', 'fatal', 'vital', 'reasons'];
 
   private program: TokProgram = [];
   private scriptId = '';
@@ -42,6 +44,8 @@ export class TokInterpreter {
   /** What the script will call a failure, and the variables that count down to a defeat */
   private failures: Failure[] = [];
   private fatal = new Set<number>();
+  /** Variables with an object with whose fall the battle is lost */
+  private vital = new Set<number>();
   /** Conditions of the lines that are being read, the outermost first */
   private reasons: TokExpr[] = [];
   /** The clock at the top is ours and not the script's */
@@ -50,6 +54,8 @@ export class TokInterpreter {
   private shown: { slot: number; seconds: number } | null = null;
   /** Who was pointed at because he must not get away, by side */
   private fleeing = new Set<number>();
+  /** How much of such an object there was when the script gave it its health, and at which share the player was last told of it, by handle */
+  private watched = new Map<number, { most: number; told: number }>();
   /** What the objects were that the script knew and that have fallen: the name in the rules, or the number of the script's own name for it */
   private fallen = new Map<number, string | number>();
   /** Objects that this pass has made and keeps no hold of */
@@ -67,6 +73,7 @@ export class TokInterpreter {
     this.types = varDecls;
     this.failures = failuresOf(program);
     this.fatal = fatalCounters(program);
+    this.vital = vitalObjects(program);
     for (const [slot, type] of varDecls) {
       this.vars[slot] = type === VarType.Pos ? { x: 0, z: 0 } : type === VarType.Obj ? NO_OBJECT : 0;
     }
@@ -118,7 +125,23 @@ export class TokInterpreter {
     else if (this.ownClock) ctx.report.setClock(null);
     this.ownClock = times.length > 0;
 
+    for (const slot of this.vital) this.watchOver(ctx, Number(this.vars[slot]), tick);
     for (const failure of near) if (failure.kind === 'flight' && !truthy(this.value(failure.who, ctx, tick))) this.pointAtFugitive(ctx, failure.who, tick);
+  }
+
+  /** Says while there is still time that what everything depends on is being destroyed: the Great Hall of the Ordos fell to a single leech that nobody saw. */
+  private watchOver(ctx: GameContext, handle: number, tick: number): void {
+    const eid = this.objects.entity(ctx.game.getWorld(), handle);
+    if (eid < 0 || Health.current[eid] <= 0 || ctx.diplomacy.isEnemy(PLAYER, Owner.playerId[eid])) return;
+    const known = this.watched.get(handle) ?? { most: 0, told: 1 };
+    this.watched.set(handle, known);
+    known.most = Math.max(known.most, Health.current[eid]);
+    const share = Health.current[eid] / known.most, next = ALARMS.find(alarm => alarm < known.told && share <= alarm);
+    if (share > known.told + 0.2) known.told = 1;
+    if (next === undefined) return;
+    known.told = Math.min(...ALARMS.filter(alarm => share <= alarm));
+    ctx.report.pointAt({ x: Position.x[eid], z: Position.z[eid], side: Owner.playerId[eid], until: tick + 250 });
+    ctx.report.say({ key: 'Vital', silent: true, text: `Mentat : ${this.nameOf(ctx, eid)} is under attack, ${Math.max(1, Math.round(share * 100))}% is left. Without that the battle is lost.` });
   }
 
   private pointAtFugitive(ctx: GameContext, { funcId, args }: TokFuncCallExpr, tick: number): void {
@@ -130,7 +153,7 @@ export class TokInterpreter {
     ctx.report.pointAt({ x: Position.x[who], z: Position.z[who], side, until: tick + 50 });
     if (this.fleeing.has(side)) return;
     this.fleeing.add(side);
-    ctx.report.say({ key: 'GetsAway', text: `Mentat : ${this.nameOf(ctx, who)} sighted on the way out. The arrow shows where. Stop this, or our goal is lost.` });
+    ctx.report.say({ key: 'GetsAway', text: `Mentat : ${this.nameOf(ctx, who)} sighted. The arrow shows where. Let nobody through, or the objective is missed.` });
   }
 
   private kindOf(ctx: GameContext, eid: number): string | number {
@@ -148,7 +171,10 @@ export class TokInterpreter {
     const causes = this.reasons.flatMap(condition => causesOf(condition, e => truthy(this.value(e, ctx, tick))));
     for (const cause of causes) {
       const compared = cause.kind === 'binary' ? cause : null, asked = compared ? compared.left : cause;
-      if (asked.kind === 'var' && this.fatal.has(asked.slot)) return 'Time has run out.';
+      if (asked.kind === 'var' && this.fatal.has(asked.slot)) {
+        const what = clockMeaning(this.scriptId, asked.slot)?.counts;
+        return what ? `${what}: time has run out.` : 'Time has run out.';
+      }
       if (asked.kind !== 'callExpr') continue;
       const first = asked.args[0] ? Number(this.value(asked.args[0], ctx, tick)) : NO_OBJECT, fell = this.fallen.get(first);
       switch (asked.funcId) {

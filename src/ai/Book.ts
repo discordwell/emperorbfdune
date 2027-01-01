@@ -3,10 +3,12 @@ import type { BuildingDef } from '../config/BuildingDefs';
 import type { UnitDef } from '../config/UnitDefs';
 import { BuildingType, UnitType, hasComponent } from '../core/ECS';
 import { TILE_SIZE } from '../utils/MathUtils';
+import { MEASURED_ODDS, MEASURED_TYPES } from './Odds';
 
 /** What a type is worth in a fight, read once from the rules. */
 export interface Kind {
   name: string;
+  index: number;
   unit: UnitDef | null;
   building: BuildingDef | null;
   cost: number;
@@ -44,11 +46,13 @@ export class Book {
   private buildings: Kind[];
   /** All types by name */
   readonly kinds = new Map<string, Kind>();
+  private advantages: Float32Array;
 
   constructor(private ctx: GameContext) {
     const { gameRules: rules, typeRegistry: types } = ctx;
     this.units = types.unitTypeNames.map(name => this.read(name, rules.units.get(name)!, null));
     this.buildings = types.buildingTypeNames.map(name => this.read(name, null, rules.buildings.get(name)!));
+    this.advantages = new Float32Array(this.kinds.size ** 2).fill(NaN);
   }
 
   named(name: string): Kind {
@@ -70,7 +74,7 @@ export class Book {
     const ground = damage(0), air = damage(1);
     const hitsGround = ground.some(d => d > 0), hitsAir = air.some(d => d > 0);
     const kind: Kind = {
-      name, unit, building, cost: def.cost, health: def.health + (unit?.shieldHealth ?? 0),
+      name, index: this.kinds.size, unit, building, cost: def.cost, health: def.health + (unit?.shieldHealth ?? 0),
       armour: types.armourIdMap.get(def.armour) ?? 0,
       speed: unit?.speed ?? 0,
       range: Math.max(...loadout.reach), reach: loadout.reach,
@@ -88,26 +92,56 @@ export class Book {
   }
 
   /**
-   * How a fight would go: 1 is even, 2 is a clear win. After Lanchester: the damage each side deals to the other's
-   * mix, times the health it has to deal it with.
+   * How a fight would go: 1 is even, 2 is a clear win. Every type against every type of the other side, as they fought for
+   * the same money, weighted by what each is worth; and then who has more.
    */
   odds(ours: Combatant[], theirs: Combatant[]): number {
-    const against = this.strength(theirs, ours);
-    if (against <= 0) return 99;
-    return Math.sqrt(this.strength(ours, theirs) / against);
+    const a = mixOf(ours), b = mixOf(theirs);
+    if (b.worth <= 0) return 99;
+    if (a.worth <= 0) return 0;
+    let sum = 0;
+    for (const [kind, worth] of a.parts) for (const [other, much] of b.parts) sum += worth * much * this.advantage(kind, other);
+    return a.worth / b.worth * Math.exp(sum / (a.worth * b.worth));
   }
 
-  private strength(side: Combatant[], other: Combatant[]): number {
-    let health = 0, damage = 0, otherHealth = 0;
-    for (const b of other) otherHealth += b.health;
-    for (const a of side) {
-      if (!a.kind.armed) continue;
-      health += a.health;
-      if (otherHealth <= 0) { damage++; continue; }
-      for (const b of other) damage += a.kind.edge * this.damage(a.kind, b.kind) * b.health / otherHealth;
-    }
-    return health * damage;
+  /** Logarithm of the odds of one type against another for the same money: measured where both have fought, else reckoned from the rules. */
+  private advantage(a: Kind, b: Kind): number {
+    const key = a.index * this.kinds.size + b.index;
+    let value = this.advantages[key];
+    if (Number.isNaN(value)) this.advantages[key] = value = MEASURED.get(a.name)?.get(b.name) ?? this.reckoned(a, b);
+    return value;
   }
+
+  /** After Lanchester: the damage that each does to the other, times the health it has to do it with. */
+  private reckoned(a: Kind, b: Kind): number {
+    const power = (one: Kind, other: Kind) => one.health * one.edge * this.damage(one, other) / one.cost ** 2;
+    const ours = power(a, b), theirs = power(b, a);
+    if (ours <= 0 && theirs <= 0) return 0;
+    return Math.max(-MOST, Math.min(MOST, Math.log(ours / theirs) / 2));
+  }
+}
+
+/** What is only reckoned counts for no more than this: in a mixed army the others help out where one alone would be lost. */
+const MOST = 1.2;
+
+const MEASURED = new Map(MEASURED_TYPES.map(type => [type, new Map<string, number>()]));
+MEASURED_ODDS.forEach((row, i) => row.split(' ').forEach((value, j) => {
+  const a = MEASURED_TYPES[i + 1], b = MEASURED_TYPES[j];
+  MEASURED.get(a)!.set(b, Number(value) / 100);
+  MEASURED.get(b)!.set(a, -Number(value) / 100);
+}));
+
+/** The armed ones by type. Who is hurt fights on with the same gun, but not for as long. */
+function mixOf(side: Combatant[]): { worth: number; parts: Map<Kind, number> } {
+  const parts = new Map<Kind, number>();
+  let worth = 0;
+  for (const { kind, health } of side) {
+    if (!kind.armed) continue;
+    const much = kind.cost * Math.sqrt(Math.min(1, health / kind.health));
+    worth += much;
+    parts.set(kind, (parts.get(kind) ?? 0) + much);
+  }
+  return { worth, parts };
 }
 
 /**

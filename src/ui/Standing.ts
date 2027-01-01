@@ -13,6 +13,8 @@ import { sideName } from './Sides';
 const PLAYER = 0;
 /** World units round the flying sand in which one should get out of its way */
 const STORM_COMES = HAZE + 16;
+/** World units that an army walks in about ten seconds */
+const MARCH = 80;
 /** Steps after which a harvester without work is a matter for the player */
 const IDLE = 150;
 const SECOND = 25;
@@ -41,12 +43,22 @@ export function showStanding(ctx: GameContext): void {
     scene.panTo(Position.x[alive[0]], Position.z[alive[0]]);
   };
 
+  /** Does its way lead through the storm within the next seconds? An army that only heard of it when it was there lost four men of five. */
+  const marchesInto = (eid: number, at: { x: number; z: number }): boolean => {
+    if (MoveTarget.active[eid] !== 1) return false;
+    const x = Position.x[eid], z = Position.z[eid], dx = MoveTarget.x[eid] - x, dz = MoveTarget.z[eid] - z, way = Math.hypot(dx, dz), far = Math.min(way, MARCH);
+    if (way < 1) return false;
+    const along = Math.max(0, Math.min(far, ((at.x - x) * dx + (at.z - z) * dz) / way));
+    return Math.hypot(x + dx / way * along - at.x, z + dz / way * along - at.z) < HAZE;
+  };
+
   /** Harvesters get out of its way by themselves. */
   const storm = (units: number[]): Message | null => {
     const { at } = ctx.sandstorm;
     if (!at) return null;
     const inDanger = units.filter(eid => {
       const { tx, tz } = worldToTile(Position.x[eid], Position.z[eid]);
+      if (marchesInto(eid, at)) return !hasComponent(game.getWorld(), Harvester, eid) && !commands.unitDef(eid)?.canFly;
       return !hasComponent(game.getWorld(), Harvester, eid) && !commands.unitDef(eid)?.canFly && terrain.isSand(tx, tz) && Math.hypot(at.x - Position.x[eid], at.z - Position.z[eid]) < STORM_COMES;
     });
     return inDanger.length ? { text: `Sandstorm: ${namesOf(inDanger)} in its way, get off the sand`, weight: 'warning', color: 'var(--bad)', go: take(inDanger) } : null;

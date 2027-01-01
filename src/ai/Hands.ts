@@ -4,10 +4,14 @@ import { use } from '../simulation/abilities';
 
 /** The orders a computer player gives. The same ones a person gives with the mouse. */
 export class Hands {
+  /** Big guns that hit an enemy from where they stand: no other order reaches them */
+  readonly firing = new Set<number>();
+
   constructor(private ctx: GameContext) {}
 
   /** Go there and do not stop to fight. */
   move(eids: number[], x: number, z: number): void {
+    eids = eids.filter(eid => !this.firing.has(eid));
     if (eids.length === 0) return;
     this.release(eids);
     this.ctx.movement.orderMove(eids, x, z);
@@ -15,6 +19,7 @@ export class Hands {
 
   /** Go there and fight what comes in the way. */
   attackMove(eids: number[], x: number, z: number): void {
+    eids = eids.filter(eid => !this.firing.has(eid));
     if (eids.length === 0) return;
     this.release(eids);
     this.ctx.movement.orderMove(eids, x, z);
@@ -23,7 +28,7 @@ export class Hands {
 
   /** `force`: also somebody who is no enemy */
   attack(eids: number[], target: number, force = false): void {
-    const news = eids.filter(eid => (AttackTarget.active[eid] !== 1 || AttackTarget.entityId[eid] !== target) && !isBusy(this.ctx, eid));
+    const news = eids.filter(eid => !this.firing.has(eid) && (AttackTarget.active[eid] !== 1 || AttackTarget.entityId[eid] !== target) && !isBusy(this.ctx, eid));
     if (news.length === 0) return;
     this.release(news);
     for (const eid of news) this.ctx.combatSystem.attack(eid, target, force);

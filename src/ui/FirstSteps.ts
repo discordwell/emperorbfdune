@@ -37,6 +37,8 @@ const MANY = 12;
 const RESERVE = 5;
 /** World units round an army in which a building counts as reached. */
 const AT_ENEMY = 36;
+/** So near to a gun stand those who cover it */
+const BESIDE = 28;
 
 export interface Hint {
   text: string;
@@ -156,7 +158,8 @@ export function firstSteps(ctx: GameContext): () => Hint | null {
     const worth = army.reduce((sum, { kind }) => sum + kind.cost, 1);
     const gain = ({ name, cost }: UnitDef): number => {
       const kind = book.named(name), share = army.filter(one => one.kind === kind).length * cost / worth;
-      return odds([...army, { kind, health: kind.health * Math.min(SAMPLE / cost, AT_MOST) }], against) / (1 + MIXED * share);
+      const sample = Array.from({ length: Math.ceil(Math.min(SAMPLE / cost, AT_MOST)) }, () => ({ kind, health: kind.health }));
+      return odds([...army, ...sample], against) / (1 + MIXED * share);
     };
     return (payable.length ? payable : open).sort((a, b) => gain(b) - gain(a))[0]?.name;
   };
@@ -237,12 +240,18 @@ export function firstSteps(ctx: GameContext): () => Hint | null {
         && aims.filter(aim => aim === eid).length < Math.min(army.length, MANY) / 4)
       .sort((a, b) => (commands.unitDef(b)?.cost ?? 0) - (commands.unitDef(a)?.cost ?? 0))[0];
   };
+  /** One among many: who runs at the gun behind them is shot down on the way. */
+  const isCovered = (foe: number, army: Fighter[]): boolean => {
+    const at = { x: Position.x[foe], z: Position.z[foe] }, { sight } = ctx.combatSystem;
+    return units(Owner.playerId[foe]).filter(eid => eid !== foe && commands.isArmed(eid) && sight.sees(PLAYER, Position.x[eid], Position.z[eid])
+      && Math.hypot(Position.x[eid] - at.x, Position.z[eid] - at.z) < BESIDE).length > army.length / 4;
+  };
   const gather = (army: Fighter[]): void => { const { x, z } = middleOf(army)!; take(army); ctx.orders.give({ type: 'move', eids: army.map(({ eid }) => eid), x, z }); };
   /** Once the army has left it is not told to go home, whatever it loses. Who is made meanwhile goes after it. */
   const attacking = (army: Fighter[]): Step[] => [
     () => {
       const foe = unanswered(army);
-      if (foe === undefined) return null;
+      if (foe === undefined || isCovered(foe, army)) return null;
       return { text: `${getShortName(nameOf(foe))} shoots at your army. Press here: all against it`, go: () => { take(army); ctx.orders.give({ type: 'attack', eids: army.map(({ eid }) => eid), target: foe }); } };
     },
     () => {

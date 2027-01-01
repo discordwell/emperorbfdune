@@ -1,12 +1,14 @@
 import type { GameContext } from '../core/GameContext';
 import { SAVE_SAYS, describeSave, exportBattle, importBattle, newSlot, saveBattle } from '../core/save/SaveGames';
-import { SAVE_VERSION } from '../core/save/SaveFile';
+import { SAVE_VERSION, undoesCampaign } from '../core/save/SaveFile';
 import { deleteSave, listSaves, type StoredSave } from '../core/save/SaveStore';
 import { SaveMismatch } from '../core/save/StateImage';
 import { el } from './dom';
 import { menuButton, openPage } from './menuScreen';
 
 interface SavePageOptions {
+  /** The campaign has gone on by the defeat alone, which one wants to undo */
+  isAfterDefeat?: boolean;
   onLoad: (slot: string) => void;
   /** The battle that can be saved here */
   ctx?: GameContext;
@@ -15,7 +17,7 @@ interface SavePageOptions {
 const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 /** The list of saved games; in a battle with a line above it for a new one. */
-export function showSaves({ onLoad, ctx }: SavePageOptions): Promise<void> {
+export function showSaves({ onLoad, ctx, isAfterDefeat = false }: SavePageOptions): Promise<void> {
   return new Promise(resolve => {
     const grid = el('div', 'saves');
     const message = el('p', 'label');
@@ -29,7 +31,14 @@ export function showSaves({ onLoad, ctx }: SavePageOptions): Promise<void> {
       const title = el('b'), about = el('span'), isOld = info.version !== SAVE_VERSION;
       title.textContent = name;
       about.textContent = isOld ? 'From another version of the game' : note;
-      const go = menuButton('btn', 'Load', () => load(slot));
+      let isWarned = false;
+      const go = menuButton('btn', 'Load', () => {
+        if (isWarned || isAfterDefeat || !undoesCampaign(info)) { load(slot); return; }
+        isWarned = true;
+        go.textContent = 'Load it?';
+        go.classList.add('danger');
+        say('The campaign goes back to this battle. What came after it is lost.');
+      });
       go.disabled = isOld;
       let sure = false;
       const remove = menuButton('btn', 'Delete', () => {

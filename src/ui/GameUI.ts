@@ -26,6 +26,8 @@ export function setupGameUI(ctx: GameContext, openMenu: () => void): void {
   guardPresses(byId('ui-overlay'));
   const speed = byId('game-speed');
   updates.push(() => setText(speed, ctx.game.isPaused() ? 'paused' : ctx.game.getSpeed() === 1 ? '' : `x${ctx.game.getSpeed()}`));
+  // The radar is drawn with each step of the game; while that stands still one may look around all the same
+  updates.push(() => { if (ctx.game.isPaused()) ctx.minimapRenderer.update(ctx.game.getWorld()); });
   setInterval(() => { for (const update of updates) update(); }, 100);
   setInterval(() => { ctx.sidebar.refresh(); ctx.selectionPanel.refresh(); }, 200);
 }
@@ -154,11 +156,14 @@ function powerRing(ctx: GameContext): () => void {
 
 /**
  * The numbered groups with the picture of who is most in them. A finger has here what the keys do. They stand under the
- * panel, which opens above them: the second of two presses finds the same button.
+ * panel, which opens above them: the second of two presses finds the same button. For a finger each has its place for
+ * good: when a group died the others moved up, and who meant the second one made a new first one.
  */
 function groups(ctx: GameContext): () => void {
   const row = byId('control-groups');
-  const { selectionManager, commands, pictures } = ctx;
+  const { selectionManager, commandManager, commands, pictures, buildingPlacement } = ctx;
+  // Units are wanted now: what was to be placed waits on its picture again, and an order that waited for its place is off
+  const take = (choose: () => void) => (): void => { click(); buildingPlacement.layAside(); commandManager.setMode(null); choose(); };
   const numbers = Array.from({ length: 9 }, (_, i) => i + 1);
   const mostly = (eids: number[]): string => {
     const names = eids.map((eid) => (commands.unitDef(eid) ?? commands.buildingDef(eid))?.name ?? '');
@@ -176,16 +181,20 @@ function groups(ctx: GameContext): () => void {
     if (next === signature) return;
     signature = next;
     const named = (act: string, node: HTMLButtonElement): HTMLButtonElement => { node.dataset.act = act; return node; };
-    const army = named('army', button('group all', glyph('army', 26), () => { click(); selectionManager.selectArmy(); }));
+    const army = named('army', button('group all', glyph('army', 26), take(() => selectionManager.selectArmy())));
     army.setAttribute('aria-label', 'The whole army');
     explain(army, () => '<b>The whole army</b><div class="use">Again: the view goes there</div>', 'above');
-    row.replaceChildren(...hasArmy ? [army] : [], ...list.map(({ n, size, type, on }) => {
-      const picture = el('div', 'pic'), node = named(`group ${n}`, button(`group${on ? ' on' : ''}`, [picture, el('b', '', String(n)), el('span', 'n', String(size))], () => { click(); selectionManager.recallGroup(n); }));
+    const add = canAdd ? named(`new group ${free}`, button('group add', '<b>+</b><span>Group</span>', () => { click(); selectionManager.setGroup(free); })) : el('div', 'group gone');
+    const places = isTouch ? numbers.slice(0, Math.max(0, ...list.map(({ n }) => n))) : list.map(({ n }) => n);
+    row.replaceChildren(...hasArmy ? [army] : [], ...canAdd || (isTouch && list.length > 0) ? [add] : [], ...places.map(place => {
+      const group = list.find(({ n }) => n === place);
+      if (!group) return el('div', 'group gone');
+      const { n, size, type, on } = group;
+      const picture = el('div', 'pic'), node = named(`group ${n}`, button(`group${on ? ' on' : ''}`, [picture, el('b', '', String(n)), el('span', 'n', String(size))], take(() => selectionManager.recallGroup(n))));
       pictures.apply(type, picture);
       node.setAttribute('aria-label', `Group ${n}: ${size} units`);
       return node;
     }));
-    if (canAdd) row.appendChild(named(`new group ${free}`, button('group add', '<b>+</b><span>Group</span>', () => { click(); selectionManager.setGroup(free); })));
   };
 }
 
@@ -218,7 +227,7 @@ function placeBar(ctx: GameContext): () => void {
     buildingPlacement.giveBack(hand.typeName);
   });
   const back = button('', `${glyph('close', 22)}<span>Back</span>`, () => { click(); if (buildingPlacement.isActive()) buildingPlacement.back(); else commandManager.setMode(null); });
-  const word = go.querySelector('span')!;
+  const word = go.querySelector('span')!, backWord = back.querySelector('span')!;
   bar.append(go, back);
   return () => {
     const hand = buildingPlacement.describe(), mode = commandManager.getMode(), hasCircle = mode?.kind === 'aim' && mode.radius !== undefined;
@@ -228,6 +237,8 @@ function placeBar(ctx: GameContext): () => void {
     // With a mouse, too, there must be a way out for what fits nowhere
     bar.classList.toggle('refund', hand?.hasNoRoom === true);
     go.style.display = hand || hasCircle ? '' : 'none';
+    // Each point of a route is ordered at once: this ends it and throws nothing away
+    setText(backWord, mode?.kind === 'route' ? 'Done' : 'Back');
     setText(word, hand?.hasNoRoom ? 'Money back' : hand ? hand.isWall ? hand.line === null ? 'Start' : 'End' : 'Place' : 'Fire');
     go.disabled = hand ? hand.problem !== '' && hand.line === null && !hand.hasNoRoom : !commandManager.getTarget();
   };

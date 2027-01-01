@@ -44,7 +44,7 @@ export function createView(ctx: GameContext): View {
   const unitRenderer = new UnitRenderer(ctx, effects, fogOfWar, remembered);
   const effectsManager = new EffectsManager(ctx, effects, unitRenderer, fogOfWar);
   const minimapRenderer = new MinimapRenderer(ctx, unitRenderer, fogOfWar, remembered);
-  const pipRenderer = new PIPRenderer();
+  const pipRenderer = new PIPRenderer((x, z) => scene.panTo(x, z));
   pipRenderer.setShroud((x, z) => { const { tx, tz } = worldToTile(x, z); return fogOfWar.isTileExplored(tx, tz); });
   scene.setPIPRenderer(pipRenderer);
 

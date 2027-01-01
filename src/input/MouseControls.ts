@@ -71,7 +71,7 @@ export class MouseControls {
     if (!this.at || this.dragging || this.left?.boxing) return 'normal';
     const { x, y, held } = this.at;
     if (this.placement.isActive()) {
-      const isOver = this.isOwnUnit(x, y);
+      const isOver = this.isForUnit(x, y);
       this.placement.yieldToUnit(isOver);
       this.tip.hide();
       return isOver ? 'select' : this.placement.describe()!.problem ? 'cantMove' : 'place';
@@ -104,7 +104,7 @@ export class MouseControls {
 
   private leftDown(e: PointerEvent): void {
     if (this.placement.isActive()) {
-      if (this.placement.describe()!.line !== null || !this.isOwnUnit(e.clientX, e.clientY)) {
+      if (this.placement.describe()!.line !== null || !this.isForUnit(e.clientX, e.clientY)) {
         this.placement.press(e.clientX, e.clientY);
         return;
       }
@@ -113,6 +113,9 @@ export class MouseControls {
     if (this.command.getMode()) this.command.carryOut(this.command.intentAt(e.clientX, e.clientY, heldIn(e)), heldIn(e));
     else if (this.selection.isEnabled()) this.left = { x: e.clientX, y: e.clientY, boxing: false };
   }
+
+  /** With a building in hand a click is for the unit under it only where the building cannot stand: units on a good site make room. */
+  private isForUnit(x: number, y: number): boolean { return this.isOwnUnit(x, y) && !this.placement.fitsUnder(x, y); }
 
   private isOwnUnit(x: number, y: number): boolean {
     const under = this.picker.at(x, y, 0);
@@ -180,7 +183,7 @@ export class MouseControls {
 
   private onDouble = (e: MouseEvent): void => {
     const under = this.picker.at(e.clientX, e.clientY);
-    if (!e.shiftKey && !this.command.getMode() && this.selection.canSelect(under)) this.selection.selectKind([under], heldIn(e).ctrl === true);
+    if (!this.command.getMode() && this.selection.canSelect(under)) this.selection.selectKind([under], heldIn(e).ctrl === true, e.shiftKey);
   };
 
   /** A click on one's own units chooses them, unless they can be boarded or are to be used. */

@@ -45,6 +45,8 @@ const COVER_FROM = 12 * TILE_SIZE, COVER_GAP = 2;
 const COMPANY = 20 * TILE_SIZE, LONGER = 3 * TILE_SIZE, LEAD = 2 * TILE_SIZE;
 /** Steps between two calls for help by the same building. */
 const AID_AGAIN = 25;
+/** Whoever stands so near to an attacker belongs to him */
+const ARMY_ROUND = 14 * TILE_SIZE;
 
 /** Incidental buildings of rules.txt that are no buildings */
 const SCENERY = /^(INBarrel|INCrash|GPSFX|GPIN|CNIN|BeaconFlare)|Wreck$/;
@@ -611,6 +613,7 @@ export class CombatSystem implements GameSystem {
     const x = Position.x[eid], z = Position.z[eid];
     const near = Array.from(this.found.subarray(0, this.nearby.units(x, z, AID_FROM, this.found)))
       .map(helper => ({ helper, gap: this.away(helper, x, z) })).sort((a, b) => a.gap - b.gap || a.helper - b.helper);
+    if (f.of(eid).unit?.harvester && this.isArmyAt(attacker, near)) return;
     for (const { helper, gap } of near) {
       if (gap > AID_FROM) return;
       if (!f.isFriend(Owner.playerId[helper], eid) || !f.isFoe(Owner.playerId[helper], attacker)) continue;
@@ -623,6 +626,16 @@ export class CombatSystem implements GameSystem {
       this.aidsUntil[helper] = this.step + AID_FOR;
       this.engage(helper, attacker);
     }
+  }
+
+  /** Do more stand round this enemy than those could beat who would come? For one harvester they ran one by one into a whole army. */
+  private isArmyAt(attacker: number, near: { helper: number }[]): boolean {
+    const f = this.fighters, side = Owner.playerId[attacker], worth = (eid: number) => (f.lives(eid) && f.of(eid).guns.length > 0 ? f.of(eid).unit?.cost ?? 0 : 0);
+    let help = 0, foes = 0;
+    for (const { helper } of near) if (f.lives(helper) && f.isFoe(Owner.playerId[helper], attacker) && (this.aids(helper) || this.isIdle(helper))) help += worth(helper);
+    const count = this.nearby.units(Position.x[attacker], Position.z[attacker], ARMY_ROUND, this.found);
+    for (let i = 0; i < count; i++) if (Owner.playerId[this.found[i]] === side) foes += worth(this.found[i]);
+    return foes > help;
   }
 
   /** A fighter without order or enemy who may leave its place. */

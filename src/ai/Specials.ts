@@ -235,7 +235,7 @@ export class Specials {
     const men = drop.men.filter(eid => roster.owns(eid) && Position.x[eid] >= 0);
     const { goal, carrier } = drop;
     this.endDrop();
-    army.strikeAt(men, goal);
+    army.strikeAt(men, goal, 'landing');
     this.hands.move([carrier], army.home.x, army.home.z);
   }
 

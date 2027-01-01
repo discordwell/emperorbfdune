@@ -1,7 +1,7 @@
 /** What the side bar and the panel want from the base becomes an order. They say at once why something cannot be had. */
 import type { GameContext } from '../core/GameContext';
 import { getDisplayName, getShortName } from '../config/DisplayNames';
-import { Health, Owner, buildingQuery, unitQuery } from '../core/ECS';
+import { Health, Owner, Position, buildingQuery, unitQuery } from '../core/ECS';
 import { EventBus } from '../core/EventBus';
 import { noRoom } from './BuildingPlacement';
 
@@ -12,6 +12,14 @@ export function hasBase({ game, commands }: GameContext): boolean {
   const world = game.getWorld(), isMine = (eid: number): boolean => Owner.playerId[eid] === PLAYER && Health.current[eid] > 0;
   return buildingQuery(world).some(eid => isMine(eid) && (commands.isYard(eid) || commands.makesUnits(eid)))
     || unitQuery(world).some(eid => isMine(eid) && commands.unitDef(eid)?.name === 'MCV');
+}
+
+/** The construction yard, another building, or the first units of a mission */
+export function baseOf({ game, commands }: GameContext): { x: number; z: number } | null {
+  const isMine = (eid: number): boolean => Owner.playerId[eid] === PLAYER && Health.current[eid] > 0;
+  const buildings = buildingQuery(game.getWorld()).filter(isMine);
+  const base = buildings.find(eid => commands.isYard(eid)) ?? buildings[0] ?? unitQuery(game.getWorld()).find(isMine);
+  return base === undefined ? null : { x: Position.x[base], z: Position.z[base] };
 }
 
 export function orderBuild(ctx: GameContext, name: string, isBuilding: boolean): boolean {
@@ -47,8 +55,12 @@ export function whatIsMissing({ productionSystem, house }: GameContext, name: st
 export function orderUpgrade(ctx: GameContext, name: string): boolean {
   const { productionSystem } = ctx, isPossible = productionSystem.canUpgrade(PLAYER, name), isPaid = canPayUpgrade(ctx, name);
   if (isPossible && isPaid) ctx.orders.give({ type: 'upgrade', name });
-  else sayNo(ctx, isPossible ? 'Not enough money' : 'Cannot upgrade now');
+  else sayNo(ctx, isPossible ? 'Not enough money' : whyNoUpgrade(ctx, name));
   return isPossible && isPaid;
+}
+
+export function whyNoUpgrade({ productionSystem }: GameContext, name: string): string {
+  return productionSystem.isUpgraded(PLAYER, name) ? 'Upgraded already' : productionSystem.isUpgrading(PLAYER, name) ? 'The upgrade is on its way' : 'Cannot upgrade now';
 }
 
 export function canPayUpgrade({ productionSystem, harvestSystem }: GameContext, name: string): boolean {

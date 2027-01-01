@@ -227,6 +227,12 @@ export class BuildingPlacement {
     if (this.lineFrom && (this.lineFrom.tx !== this.at.tx || this.lineFrom.tz !== this.at.tz)) this.layLine();
   }
 
+  /** Can it stand just where the pointer is, not only near there? */
+  fitsUnder(x: number, y: number): boolean {
+    this.move(x, y);
+    return this.hand !== null && this.at.fits && !this.isAside;
+  }
+
   /** A click on an own unit takes the unit: the building is not shown then. */
   yieldToUnit(isOver: boolean): void {
     if (!this.hand || this.lineFrom || isOver === this.isOverUnit) return;

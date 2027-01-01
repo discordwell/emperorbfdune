@@ -10,8 +10,6 @@ interface Rig {
   getZoom(): number;
   setRotation(angle: number): void;
   getCameraRotation(): number;
-  /** Of the large picture: the opening of a battle gives way to the script. */
-  endSwoop?(): void;
 }
 
 interface View { x: number; z: number; zoom: number; angle: number }
@@ -25,7 +23,6 @@ export class ScriptCamera {
   private stored: View | null = null;
 
   private view(rig: Rig): View {
-    rig.endSwoop?.();
     const { x, z } = rig.getCameraTarget();
     return { x, z, zoom: rig.getZoom(), angle: rig.getCameraRotation() };
   }
@@ -34,7 +31,6 @@ export class ScriptCamera {
     this.glide = null;
     this.spin = 0;
     this.tracked = -1;
-    rig.endSwoop?.();
     rig.snapTo(x, z);
     rig.setZoom(USUAL_DISTANCE);
   }

@@ -38,8 +38,8 @@ export class Pictures {
     if (queue) { queue.push(done); return; }
     this.waiting.set(type, [done]);
 
-    // The Fremen of some missions and the Ghola are types of their own, without a picture
-    const art = [type, type.replace(/^Story/, '').replace('IMGeneral', 'IMADVSardaukar')].map(name => this.artMap.get(name)).find(entry => entry?.icon);
+    // The Fremen of some missions, the Ghola and the smugglers' Quad are types of their own, without a picture
+    const art = [type, type.replace(/^Story/, '').replace('IMGeneral', 'IMADVSardaukar').replace('SMQuad', 'ATTrike')].map(name => this.artMap.get(name)).find(entry => entry?.icon);
     const file = art?.icon.split(/[\\/]+/).pop()?.replace(/\.tga$/i, '');
     const settle = (url: string | null): void => {
       this.urls.set(type, url);

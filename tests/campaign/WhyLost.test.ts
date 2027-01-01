@@ -32,6 +32,20 @@ async function play(mission: string) {
 }
 
 describe.skipIf(!existsSync(resolve(root, 'extracted/MISSIONS0001')))('a lost battle', () => {
+  // A single leech, hidden in its walls, ate up the Great Hall while the clock promised six more minutes
+  it('warns while what everything depends on is being destroyed', async () => {
+    const { ctx, step, said } = await play('Ordos Homeworld Defense'), { ecs } = code;
+    step(1000);
+    const hall = ecs.buildingQuery(ctx.game.getWorld()).find(eid => ctx.typeRegistry.buildingTypeNames[ecs.BuildingType.id[eid]] === 'ORINhall')!;
+    step(30);
+    const before = said.filter(line => line.startsWith('Vital')).length;
+    ecs.Health.current[hall] *= 0.4;
+    step(30);
+    const warnings = said.filter(line => line.startsWith('Vital')).slice(before);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/[34]\d% is left/);
+  }, 60_000);
+
   // "Defeat, objective missed" came while twenty-eight men were on their way to the enemy, and nobody knew why
   it('says that the last building fell', async () => {
     const { step, said, results, buildingsFall } = await play('ATP1D7FR');

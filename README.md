@@ -31,7 +31,7 @@ Choose or drop any of these, together or one after the other:
 
 The files stay in your browser, and nothing is sent anywhere. The next visit starts at once. `Game files` in the menu, or http://localhost:8080/?files, leads back to this page, to add a disc or to remove everything.
 
-It needs a browser from 2023 or later, in a normal window, not a private one. Only Chromium has been tried through to a battle; Firefox up to the films, Safari not at all. Safari deletes what a page has kept after seven days of use without a visit to it.
+It needs a browser from 2023 or later, in a normal window, not a private one. Chromium, Firefox and Safari's engine (WebKit) have each been played through a battle with saving and loading; Safari itself, on a Mac or a phone, has not. Safari deletes what a page has kept after seven days of use without a visit to it.
 
 ## Put it on a web server
 

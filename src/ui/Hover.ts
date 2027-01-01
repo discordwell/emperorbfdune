@@ -7,7 +7,7 @@ import type { Cursor } from '../input/Cursors';
 import { TerrainType } from '../rendering/TerrainRenderer';
 import type { SeenBuilding } from '../rendering/Remembered';
 import { sellPrice } from '../simulation/Deaths';
-import { NEUTRAL } from '../simulation/Diplomacy';
+import { NEUTRAL, PLAYER } from '../simulation/Diplomacy';
 import { poolRadius } from '../simulation/Hazards';
 import { tileToWorld, worldToTile } from '../utils/MathUtils';
 import { actsOf } from './acts';
@@ -80,7 +80,13 @@ export class Hover {
       + (owner === 0 ? '' : this.side(owner))
       + row([share < 0.995 ? `${percent(share)} health` : '', rank].filter(Boolean).join(', '))
       + (use ? `<div class="use">${use}</div>` : '')
-      + row(this.click(eid, intent)) + this.missionNote(eid);
+      + row(this.click(eid, intent)) + row(this.attacksAnyway(eid)) + this.missionNote(eid);
+  }
+
+  /** A mission may want somebody punished who is nobody's enemy yet */
+  private attacksAnyway(eid: number): string {
+    const { commands, selectionManager, diplomacy } = this.ctx, owner = Owner.playerId[eid];
+    return owner !== PLAYER && owner !== NEUTRAL && diplomacy.get(PLAYER, owner) === 'neutral' && relationOf(this.ctx, owner) === 'neutral' && selectionManager.getSelectedEntities().some(one => commands.isArmed(one)) ? 'Ctrl and click: attack' : '';
   }
 
   private click(eid: number, { cursor }: Intent): string {
@@ -103,7 +109,7 @@ export class Hover {
     const relation = relationOf(this.ctx, owner);
     if (owner === NEUTRAL && relation === 'neutral') return '';
     const name = this.ctx.opponents[owner - 1] ? sideName(this.ctx, owner) : sideLabel(this.ctx, owner);
-    return `<div class="row"><span class="${relation === 'enemy' ? 'no' : 'yes'}">${name}</span></div>`;
+    return `<div class="row"><span class="${relation === 'enemy' ? 'no' : relation === 'friend' ? 'yes' : ''}">${name}</span></div>`;
   }
 
   /** Missions can hang a text of their own on a unit. */

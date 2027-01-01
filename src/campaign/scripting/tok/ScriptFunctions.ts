@@ -30,7 +30,7 @@ import { transportLine } from '../../LessonLines';
 import { isCapital } from '../../Planning';
 import { termsOf } from '../../../ai/Skill';
 import { vanish } from '../SideOrders';
-import { isOldNews } from '../../MissionHelp';
+import { helpAfter, isOldNews } from '../../MissionHelp';
 import { pointAt } from '../../PointedPlaces';
 
 export type ScriptValue = number | TokPos;
@@ -420,6 +420,7 @@ export const SCRIPT_FUNCTIONS: Partial<Record<number, ScriptFunction>> = {
   [FUNC.Message]: call => {
     const line = getMissionMessage(int(call, 0));
     if (!call.ctx.mission?.first?.isTooEarly(call.ctx, line.key) && !isOldNews(call.ctx, line.key)) call.ctx.report.say(line);
+    helpAfter(call.ctx, call.script.getScriptId(), line.key);
   },
   [FUNC.GiftingMessage]: () => {},
   [FUNC.TimerMessageRemove]: call => call.ctx.report.setClock(null),

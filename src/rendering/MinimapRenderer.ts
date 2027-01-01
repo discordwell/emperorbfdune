@@ -61,7 +61,8 @@ const NEAR = 24;
  */
 export class MinimapRenderer {
   private canvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
-  private ctx = this.canvas.getContext('2d')!;
+  /** Drawn by the processor: on the graphics card it would make the page wait until all pictures of the battlefield before it are done. */
+  private ctx = this.canvas.getContext('2d', { willReadFrequently: true })!;
   private ground = document.createElement('canvas'); // One pixel for each tile
   private fog = document.createElement('canvas');
   private pings: Ping[] = [];
@@ -122,7 +123,7 @@ export class MinimapRenderer {
         image.data[i + 3] = 255;
       }
     }
-    this.ground.getContext('2d')!.putImageData(image, 0, 0);
+    this.ground.getContext('2d', { willReadFrequently: true })!.putImageData(image, 0, 0);
   }
 
   private renderFog(): void {
@@ -134,7 +135,7 @@ export class MinimapRenderer {
     const image = new ImageData(width, height);
     // A little lighter than on the battlefield, so that the ground can still be read
     for (let i = 0; i < shade.length; i++) image.data[i * 4 + 3] = shade[i] < 118 ? 245 - shade[i] * 1.19 : (255 - shade[i]) * 0.77;
-    this.fog.getContext('2d')!.putImageData(image, 0, 0);
+    this.fog.getContext('2d', { willReadFrequently: true })!.putImageData(image, 0, 0);
   }
 
   // --- From the world to the dial and back -------------------------------------------
@@ -226,6 +227,10 @@ export class MinimapRenderer {
       const side = TILE_SIZE * f.scale;
       for (const { tx, tz } of this.land) ctx.fillRect(tx * side - f.w * f.scale / 2, tz * side - f.h * f.scale / 2, side, side);
     }
+    // Where the map ends, also where nobody has been
+    ctx.strokeStyle = 'rgba(122, 116, 255, .4)';
+    ctx.lineWidth = f.size / 176;
+    ctx.strokeRect(-f.w * f.scale / 2, -f.h * f.scale / 2, f.w * f.scale, f.h * f.scale);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
 
     const ring = (x: number, z: number, radius: number, color: string, width: number): void => {
@@ -291,7 +296,7 @@ export class MinimapRenderer {
     const { ctx } = this, now = performance.now();
     this.pings = this.pings.filter((ping) => now - ping.born < PING_STAYS);
     for (const ping of this.pings) {
-      const age = now - ping.born, far = Math.max(0, 1 - age / CLOSE_IN) ** 2, half = (5 + far * 60) * dot;
+      const age = now - ping.born, far = Math.max(0, 1 - age / CLOSE_IN) ** 2, half = (5 + far * 34) * dot;
       const [x, y] = at(ping.x, ping.z);
       ctx.save();
       ctx.translate(x, y);

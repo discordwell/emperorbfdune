@@ -3,13 +3,14 @@ import * as THREE from 'three';
 import type { GameContext } from '../core/GameContext';
 import { EventBus, type DeathType, type SpecialEvent } from '../core/EventBus';
 import { Body, BuildingType, Health, Owner, Position, buildingQuery, hasComponent, unitQuery } from '../core/ECS';
+import { ruinSize, type RuinSize } from '../simulation/Ruins';
 import { setupEnemyLosses } from '../ui/EnemyLosses';
 import { TILE_SIZE } from '../utils/MathUtils';
-import { FallingBuildings } from './battle/FallingBuildings';
 import type { DeathKind } from './UnitRenderer';
 
 /** Farther from the middle of the picture than this nobody feels it. */
 const FELT_WITHIN = 60;
+const FALLS_SHAKE: Record<RuinSize, number> = { small: 0.12, medium: 0.35, large: 0.7 };
 /** What blows up with special units: how far, in world units */
 const BANGS: Partial<Record<SpecialEvent, number>> = { reactor: 7, saboteur: 5, infiltrator: 6, bombs: 5, mineBurst: 2.5 };
 
@@ -20,9 +21,8 @@ export function showBattle(ctx: GameContext): void {
     if (Math.hypot(middle.x - x, middle.z - z) < FELT_WITHIN) scene.shake(strength);
   };
   scene.setMapBounds(terrain.getMapWidth() * TILE_SIZE, terrain.getMapHeight() * TILE_SIZE);
-  const falling = new FallingBuildings(ctx, unitRenderer, effectsManager, shake);
 
-  showDeaths(ctx, falling, shake);
+  showDeaths(ctx, shake);
   showFights(ctx);
   const onceTheyStand = showSpecials(ctx);
   showDesert(ctx, shake);
@@ -34,7 +34,6 @@ export function showBattle(ctx: GameContext): void {
     for (const show of onceTheyStand.splice(0)) show();
     effects.tick();
     effectsManager.tick();
-    falling.tick();
     fogOfWar.update();
     if (game.getTickCount() % 25 === 0) terrain.flushSpiceVisuals();
   });
@@ -47,8 +46,11 @@ export function showBattle(ctx: GameContext): void {
   });
 }
 
-/** The whole base in the picture with the people before it, or what a mission gives instead of one. Who only watches begins at the first of the others. */
-function showBase({ game, scene, house }: GameContext): void {
+/**
+ * The whole base in the picture with the people before it, or what a mission gives instead of one. Who only watches begins
+ * at the first of the others.
+ */
+function showBase({ game, scene, house, setup }: GameContext): void {
   const side = house.gameMode === 'observer' ? 1 : 0;
   const world = game.getWorld(), area = new THREE.Box3(), at = new THREE.Vector3(), room = new THREE.Vector3();
   const isMine = (eid: number): boolean => Owner.playerId[eid] === side && Health.current[eid] > 0;
@@ -60,25 +62,38 @@ function showBase({ game, scene, house }: GameContext): void {
   }
   if (area.isEmpty()) return;
   scene.showArea(area);
-  scene.swoopDown();
+  // A mission has a camera of its own for its opening
+  if (!setup.battle) scene.swoopDown();
 }
 const FAR_OFF = 30;
+const EMPEROR_WORM = 'GUWormhead';
 
 /** How a unit goes, if the weapon does not say it. */
 function kindOfDeath(size: number, isInfantry: boolean, given: DeathType = 'normal'): DeathType {
+  if (given === 'leeched') given = 'normal'; // like any other vehicle
   if (given !== 'normal' || isInfantry) return given;
   return size >= 3 ? 'wreck' : size >= 2 ? 'explode' : 'normal';
 }
 
-function showDeaths(ctx: GameContext, falling: FallingBuildings, shake: (x: number, z: number, strength: number) => void): void {
-  const { game, gameRules, unitRenderer, effectsManager, fogOfWar, remembered } = ctx;
+function showDeaths(ctx: GameContext, shake: (x: number, z: number, strength: number) => void): void {
+  const { game, gameRules, unitRenderer, effectsManager, fogOfWar, remembered, scene } = ctx;
   EventBus.on('unit:died', ({ entityId: eid, deathType, silent, consumed }) => {
     if (unitRenderer.isGone(eid)) return;
     const x = Position.x[eid], z = Position.z[eid], isBuilding = hasComponent(game.getWorld(), BuildingType, eid);
     const isSeen = Owner.playerId[eid] === 0 || (isBuilding ? remembered.isInSight(eid) : fogOfWar.sees(x, z));
     // It became something else, went in somewhere or used itself up: nothing of it is left. Nor may fire give away a building that falls unseen
     if (silent || consumed || (isBuilding && !isSeen)) unitRenderer.takeAway(eid);
-    else if (isBuilding) falling.add(eid);
+    else if (isBuilding) {
+      const name = unitRenderer.nameOf(eid), y = Position.y[eid], width = Body.halfX[eid] * 2, depth = Body.halfZ[eid] * 2, owner = Owner.playerId[eid];
+      const falls = unitRenderer.collapse(eid);
+      // What the whole campaign has led to: it dies in a scene of its own, and everybody looks there, wherever his army stands
+      if (name === EMPEROR_WORM) { scene.panTo(x, z); shake(x, z, 1); effectsManager.scorch(x, z, width, depth); }
+      // As in the original all at once: one blast, and the walls fly apart
+      else void falls.finally(() => {
+        effectsManager.buildingFalls(name, x, y, z, width, depth, owner);
+        shake(x, z, FALLS_SHAKE[ruinSize(name, gameRules.buildings.get(name) ?? null)]);
+      });
+    }
     else {
       const def = gameRules.units.get(unitRenderer.nameOf(eid)), size = def?.size ?? 1, isInfantry = def?.infantry ?? false;
       const kind = kindOfDeath(size, isInfantry, deathType);

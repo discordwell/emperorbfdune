@@ -37,6 +37,15 @@ describe.skipIf(!existsSync(FILES))('The original models', () => {
     expect(maker?.stretches).toEqual([{ start: 302, end: 330, times: 12 }, { start: 84, end: 164, times: 1 }]);
   });
 
+  it('let an explosion flash only until its dome of fire opens', () => {
+    for (const name of ['explosion.XBF', 'MidExplosion.xbf', 'BigExplosion.xbf']) {
+      const { fx } = model('Explosion', name), flash = fx.emitters.findIndex(({ texture }) => texture === '!%Flash');
+      const frames = (kind: 'emit' | 'emitStop'): number[] => fx.events.flatMap(event => event.kind === kind && event.emitter === flash ? [event.frame] : []);
+      expect([frames('emit'), frames('emitStop')], name).toEqual([[0], [4]]);
+      expect(fx.events.map(({ frame }) => frame), name).toEqual(fx.events.map(({ frame }) => frame).sort((a, b) => a - b));
+    }
+  });
+
   it('show construction cranes while a building rises', () => {
     const { events } = readFxData(readXbf(find('Buildings', 'AT_Palace_HC.xbf')).extra);
     const crane = events.filter(event => 'node' in event && event.node === 'minicrane02');

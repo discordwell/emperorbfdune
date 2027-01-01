@@ -78,7 +78,7 @@ In battle, against an enemy whom the briefing calls a normal attacker:
 | Nobody attacks in the first mission for | 150 s | 100 s | 50 s |
 | Builds a lost yard again, gets help from a side house | no | no | yes |
 | The mentat says of an attack | from where, and who | from where | nothing |
-| The computer's reinforcements grow from minute | never | 30 | 20 |
+| The computer's reinforcements grow, and it attacks with everything when clearly ahead, from minute | never | 30 | 20 |
 | The player's buildings mend by themselves | yes | no | no |
 
 The words in the briefing ("weak", "strong", "attacker", "defender") change first troops, turrets, size and pace of the attacks: `WORDS` in Skill.ts. The strength bar counts the same numbers.

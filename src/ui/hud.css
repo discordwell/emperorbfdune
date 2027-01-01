@@ -3,7 +3,6 @@
    the crystal and on what is the player's own. Type and the plates of the menus come from ui.css. */
 :root {
   --tile-w: 80px; --tile-h: 70px; --gap: 5px;
-  --grid-w: calc(3 * var(--tile-w) + 2 * var(--gap));
   --dial: 188px; --edge: 14px;
   --lit: #ff6a3c; --amber: #ffb84d; --unlit: #686ce6; --rim: #5f5af2; --sand: #f0dc9c; --ready: #3fdcb0;
   --glass: #0a0912cf; --well: #08070d;
@@ -11,6 +10,8 @@
   --glow: 0 0 9px #ff8d4052;
   --strip: linear-gradient(90deg, #08070dd9, #08070db3 78%, #08070d00);
 }
+/* Reckoned anew where fingers make the pictures larger */
+:root, .touch { --grid-w: calc(3 * var(--tile-w) + 2 * var(--gap)); }
 #game-container { position: relative; width: 100%; height: 100%; }
 #game-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 #ui-overlay { position: absolute; inset: 0; z-index: 20; pointer-events: none; touch-action: none; }
@@ -193,7 +194,10 @@
 /* --- What people say in a mission: over the panel of the selection, and under a scene like a subtitle --- */
 #mission-report { display: none; width: max-content; max-width: min(560px, 100%); }
 #mission-report.open, #mission-report.has-task { display: block; }
-#mission-report:not(.open) .report-line { display: none; }
+#mission-report:not(.open) .report-now, .mission-film .report-away { display: none; }
+.report-now { position: relative; }
+.report-away { position: absolute; top: 0; right: 0; width: 36px; height: 36px; display: grid; place-items: center; color: var(--dim); }
+.report-away:hover { color: #fff; }
 .report-task { padding: 7px 14px 9px; margin-bottom: 4px; background: var(--glass); border-left: 4px solid var(--amber); font-size: 16px; line-height: 1.25; }
 .report-task[hidden] { display: none; }
 .report-task b { margin-right: 8px; color: var(--amber); }
@@ -201,7 +205,7 @@
 .report-task .count { position: relative; height: 18px; margin-top: 6px; overflow: hidden; background: #00000073; font-size: 13px; line-height: 18px; text-align: center; }
 .report-task .count i { position: absolute; left: 0; top: 0; bottom: 0; background: #2f7d3a; }
 .report-task .count span { position: relative; color: #fff; text-shadow: 0 1px 2px #000; }
-.report-line { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 6px 14px 7px 10px; text-align: left; background: var(--glass); border-left: 4px solid var(--c); font-size: 16px; line-height: 1.25; }
+.report-line { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 6px 38px 7px 10px; text-align: left; background: var(--glass); border-left: 4px solid var(--c); font-size: 16px; line-height: 1.25; }
 .report-line b, .report-history b { margin-right: 8px; }
 .report-line .face { display: block; width: 52px; height: 52px; border-radius: 50%; overflow: hidden; background: #0a0603; box-shadow: 0 0 0 1.5px var(--c); }
 .report-line .face img { display: block; width: 100%; height: 100%; object-fit: contain; }
@@ -229,6 +233,8 @@
 .group.on { border-image: none; border-color: var(--amber); box-shadow: 0 0 12px #ff9a3a8c; }
 .group.add { align-content: center; font-size: 12px; color: var(--sand); }
 .group.add b { position: static; }
+/* Keeps a place, and a finger that finds nobody there gives no order to the ground */
+.group.gone { visibility: visible; pointer-events: auto; border: 0; background: none; box-shadow: none; }
 #selection-info { display: none; flex-direction: column; align-items: flex-start; gap: 7px; max-width: 100%; }
 #selection-info.open { display: flex; }
 .sel-who { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -236,7 +242,7 @@
 .sel-many { display: flex; align-items: flex-end; gap: 9px; }
 .sel-many > .sel-line { color: var(--sand); text-shadow: 0 0 2px #000, 0 0 4px #000, 0 1px 3px #000; }
 .sel-pic { position: relative; width: 56px; height: 56px; flex: none; background: #2a2654 center / cover no-repeat; box-shadow: 0 0 0 1px var(--rim); }
-.sel-pic.no-picture { display: none; }
+.sel-pic.no-picture { width: 0; margin-right: -3px; background: none; box-shadow: none; }
 .sel-name { font-size: 17px; }
 .sel-name em { font-style: normal; font-size: 13px; color: var(--amber); margin-left: 8px; }
 .sel-line { font-size: 13px; color: var(--dim); margin-top: 3px; }
@@ -280,11 +286,11 @@
 #place-bar .go { color: #3d0f03; }
 #place-bar .go:disabled { color: var(--unlit); background: #08070da6; border-image: none; border-color: #2e2c55; box-shadow: none; }
 .touch #place-bar.open, #place-bar.refund { display: flex; }
-/* The words stand on the two buttons that they explain */
 /* While an order waits for its place a tap is meant for the ground */
 .aiming #feed, .aiming #feed * { pointer-events: none !important; }
+/* The words stand on the two buttons that they explain */
 .touch #command-mode { position: static; transform: none; padding-left: 10px; background: var(--strip); }
-.touch.placing #selection-info, .touch.placing #control-groups, .touch.aiming #selection-info, .touch.aiming #control-groups { display: none; }
+.touch.placing #selection-info, .touch.aiming #selection-info { display: none; }
 /* A tap beside one of the small pictures or buttons is no order for the map behind them */
 .touch #selection-info { pointer-events: auto; }
 /* A finger that has gone leaves the button as it was */
@@ -338,6 +344,7 @@
   .tab[data-tab] .glyph { width: 26px !important; height: 26px !important; }
 
   #lower { gap: 5px; max-width: none; align-items: flex-start; }
+  /* From above: seldom orders, orders, groups. The lower two never move */
   #selection-info { gap: 5px; }
   .sel-row { display: flex; gap: 6px; max-width: 100%; }
   .sel-row .sel-who { flex: 0 1 auto; gap: 5px; overflow: hidden; height: 50px; padding: 2px; }
@@ -351,7 +358,8 @@
   .kinds { height: 46px; flex-wrap: nowrap; overflow: auto hidden; gap: 4px; scrollbar-width: none; touch-action: pan-x; }
   .kinds > * { flex: none; }
   .kind { width: 46px; height: 46px; box-shadow: inset 0 0 0 1px var(--rim); }
-  .sel-many { flex-direction: row-reverse; gap: 6px; }
+  .sel-many { flex-direction: row-reverse; gap: 6px; max-width: 100%; }
+  .sel-many, .kinds { flex: 0 1 auto; min-width: 0; }
   .sel-many > .sel-line { flex: none; align-self: center; margin: 0; font-size: 20px; line-height: 20px; }
   .small { width: 30px; height: 30px; box-shadow: inset 0 0 0 1px var(--rim); }
   .sel-acts { flex: none; flex-wrap: nowrap; gap: 4px; }
@@ -361,7 +369,8 @@
   #place-bar button { height: 50px; }
   #palace-weapon { width: 112px; height: 46px; margin: 0; padding: 0 4px; flex-direction: column; justify-content: center; font-size: 12px; line-height: 15px; }
   #mission-report { max-width: min(400px, 100%); }
-  .report-line { min-height: 44px; padding: 4px 12px 5px 8px; gap: 9px; font-size: 14px; }
+  .report-away { width: 44px; height: 44px; }
+  .report-line { min-height: 44px; padding: 4px 44px 5px 8px; gap: 9px; font-size: 14px; }
   .report-line .face { width: 40px; height: 40px; }
 }
 
@@ -409,13 +418,14 @@
   #grid.goes-on { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 34px), #0005); mask-image: linear-gradient(90deg, #000 calc(100% - 34px), #0005); }
   #lower { left: 6px; right: 6px; bottom: calc(66px + var(--safe-b)); }
   .list-open:not(.placing) #lower { bottom: calc(150px + var(--safe-b)); }
-  .sel-row { flex-wrap: wrap; }
+  .sel-row { flex-direction: column-reverse; }
   .retreat-banner { top: calc(150px + var(--safe-t)); }
   #palace-weapon { position: absolute; z-index: 10; right: calc(12px + var(--safe-r)); top: calc(136px + var(--safe-t)); }
 }
 
+.no-base #purse { visibility: hidden; }
 .observing #purse, .observing #power-status, .observing #sidebar, .observing #commands .cmd:not(.menu) { display: none; }
-#pip-viewport { position: absolute; z-index: 12; display: none; pointer-events: none; box-shadow: 0 0 0 2px var(--amber), 0 0 0 5px var(--well); }
+#pip-viewport { position: absolute; z-index: 12; display: none; pointer-events: auto; cursor: pointer; box-shadow: 0 0 0 2px var(--amber), 0 0 0 5px var(--well); }
 #help-overlay { position: absolute; z-index: 200; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(1180px, 100vw - 24px); max-height: calc(100vh - 24px); overflow: auto; background: var(--ink-solid); }
 .help { columns: 4 250px; column-gap: 28px; }
 .help section { break-inside: avoid; margin-bottom: 12px; }
@@ -423,3 +433,4 @@
 .help dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 14px; }
 .help dt { white-space: nowrap; }
 .help dd { color: var(--dim); }
+@media (prefers-reduced-motion: reduce) { .tile, .tile .pic, .tab, #palace-weapon i, #power-status { animation: none !important; } }

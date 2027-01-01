@@ -119,6 +119,8 @@ export class Sidebar {
     this.tab = tab;
     this.grid.scrollTop = this.grid.scrollLeft = 0;
     this.refresh();
+    // What waits for its place is what one opens it for
+    this.tiles.find(({ root }) => root.classList.contains('ready'))?.root.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   /** Opens the tab with this button and marks it for a while. Its key is the name of what it makes, or that of a building behind `up:`. */

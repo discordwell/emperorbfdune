@@ -24,8 +24,8 @@ export interface Spot { x: number; z: number }
 /** What the pupil has to do at this moment. */
 export interface Now {
   text: string;
-  /** So many of so many */
-  count?: [have: number, want: number];
+  /** So many of so many, and of what if the text does not say it */
+  count?: [have: number, want: number, what?: string];
   /** Where the thing or the place lies that is meant */
   mark?: Spot & { /** A beacon burns there */ light?: boolean };
   /** What is to be pressed: the button that builds this, or the one in the panel that does this */
@@ -395,7 +395,7 @@ export const LESSON_STEPS: Step[] = [
       if (room.units(PLAYER, BIKE, SOLDIER).length === 0) bikes(room);
       const fighters = room.units(PLAYER, BIKE, SOLDIER);
       const left = [...room.buildings(room.base), ...room.units(room.base)];
-      const count: [number, number] = [BASE - left.length, BASE];
+      const count: [number, number, string] = [BASE - left.length, BASE, 'destroyed'];
       const [next] = left.sort((a, b) => nearest(fighters, a) - nearest(fighters, b));
       const there = next === undefined ? room.point(8) : placeOf(next);
       const busy = fighters.some(eid => AttackTarget.active[eid] === 1)

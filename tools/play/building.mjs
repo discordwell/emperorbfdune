@@ -31,7 +31,9 @@ await p.mouse.move(500, 300); await wait(150); await p.mouse.click(500, 300); aw
 check('too far away it says so and stays in the hand', /too far from your base/.test(await label()) && await inHand() === 'ATBarracks' && await count('ATBarracks') === had, await label());
 await T(() => ctx.scene.snapTo(ctx.scene.cameraTarget.x + 70, ctx.scene.cameraTarget.z)); await wait(80);
 
-await T(() => { const c = ctx.scene.cameraTarget, s = ctx.buildingGrid.findSite(rules.buildings.get('ATBarracks'), c.x, c.z + 20, 0); window.MAN = spawnUnit('ATMongoose', 0, s.x, s.z); ctx.scene.snapTo(s.x, s.z - 4); T.run(3); });
+// Where it cannot stand a click is for the unit
+const home = await T(() => ({ x: ctx.scene.cameraTarget.x, z: ctx.scene.cameraTarget.z }));
+await T(() => { const c = ctx.scene.cameraTarget; window.MAN = spawnUnit('ATMongoose', 0, c.x - 70, c.z); ctx.scene.snapTo(c.x - 70, c.z - 4); T.run(3); });
 // A model may still be on its way
 await p.waitForFunction(() => T.at(MAN)); await wait(300); const man = await T(() => T.at(MAN));
 await p.mouse.move(man.x, man.y); await wait(150); await shot(p, 'place-over-unit');
@@ -41,7 +43,13 @@ await p.keyboard.press('b'); await wait(50); await p.keyboard.press('a'); await 
 check('so does another order', await inHand() === '' && await T(() => ctx.commandManager.getMode()?.kind === 'attackMove'), await label());
 await p.mouse.move(man.x + 130, man.y + 60); await p.mouse.click(man.x + 130, man.y + 60); await wait(80);
 check('and the click that follows gives the order', await T(() => T.go(MAN).a === 1 || ctx.combatSystem.isAttackMove(MAN)) && await count('ATBarracks') === had);
-await T(() => { ctx.selectionManager.clear(); T.run(100); });
+// Where it can stand he makes room
+await T(({ x, z }) => { ctx.selectionManager.clear(); const s = ctx.buildingGrid.findSite(rules.buildings.get('ATBarracks'), x, z + 20, 0); window.MAN2 = spawnUnit('ATMongoose', 0, s.x, s.z); ctx.scene.snapTo(s.x, s.z - 4); T.run(3); }, home);
+await p.waitForFunction(() => T.at(MAN2)); await wait(300); await p.keyboard.press('b'); await wait(50);
+const second = await T(() => T.at(MAN2)), stood = () => T(() => [_ecsRefs.Position.x[MAN2], _ecsRefs.Position.z[MAN2]].map(Math.round).join()), from = await stood();
+await p.mouse.move(second.x, second.y); await wait(150); await shot(p, 'place-on-unit'); await p.mouse.click(second.x, second.y); await wait(80); await T(() => T.run(60));
+check('on good ground the building is placed, and the unit there makes room', await count('ATBarracks') === had + 1 && await inHand() === '' && await stood() !== from, [from, await stood()]);
+await T(({ x, z }) => { ctx.scene.snapTo(x, z); T.finish('ATBarracks'); T.run(60); }, home);
 
 await T(() => { T.finish('ATSmWindtrap'); T.finish('ATPillbox'); }); await wait(60);
 const turn = []; for (let i = 0; i < 4; i++) { await p.keyboard.press('b'); await wait(50); turn.push(await inHand()); }
@@ -61,7 +69,7 @@ await tile('ATBarracks').click(); await wait(60);
 const site = await T(() => { const s = ctx.buildingGrid.findSite(rules.buildings.get('ATBarracks'), ctx.scene.cameraTarget.x, ctx.scene.cameraTarget.z + 16, 0); ctx.scene.snapTo(s.x, s.z - 6); return s; }); await wait(80);
 let at = await T(s => T.ground(s.x, s.z), site);
 await p.mouse.move(at.x, at.y); await wait(80); await shot(p, 'place-good'); await p.mouse.click(at.x, at.y); await wait(120);
-check('a left click places it', await count('ATBarracks') === had + 1);
+check('a left click places it', await count('ATBarracks') === had + 2, [await count('ATBarracks'), had]);
 check('the others still wait', (await shelf()).slice(0, 2).join() === 'ATSmWindtrap,ATPillbox', await shelf());
 await T(() => T.run(400));
 

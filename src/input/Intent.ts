@@ -46,7 +46,13 @@ export interface Aim {
 }
 
 /** What a click would do. The pointer shows it before the click, and the click does just that. */
-export interface Intent { cursor: Cursor; orders: UnitOrder[]; act?: () => void }
+export interface Intent {
+  cursor: Cursor;
+  orders: UnitOrder[];
+  act?: () => void;
+  /** Where no way leads: the order for a place as near to it as they can come, which is only looked for when somebody clicks */
+  towards?: { type: 'move' | 'attackMove'; eids: number[]; x: number; z: number; queue: boolean };
+}
 
 export interface Field {
   world: World;
@@ -104,7 +110,7 @@ export function intentOf(field: Field, selected: number[], look: Look, mode: Mod
   if (!ground) return NOTHING;
   // One that is gone without our knowing is attacked like one that stands
   if (look.remembered && !mode && !look.goThere && units.some(eid => commands.isArmed(eid)) && field.canGo(units, ground)) return { cursor: 'attack', orders: [{ type: 'attackMove', eids: units, ...ground, queue }] };
-  if (!field.canGo(units, ground)) return { cursor: 'cantMove', orders: [] };
+  if (!field.canGo(units, ground)) return { cursor: 'cantMove', orders: [], towards: { type: mode?.kind === 'attackMove' ? 'attackMove' : 'move', eids: units, ...ground, queue } };
   if (mode?.kind === 'attackMove') return { cursor: 'attackMove', orders: [{ type: 'attackMove', eids: units, ...ground, queue }] };
   const harvests = field.hasSpice(ground) && units.every(eid => hasComponent(field.world, Harvester, eid));
   return { cursor: harvests ? 'harvest' : 'move', orders: [{ type: 'move', eids: units, ...ground, queue }] };

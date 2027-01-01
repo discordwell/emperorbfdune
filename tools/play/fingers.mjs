@@ -101,7 +101,7 @@ await wait(400); // the panel takes no press just after the bar with Back has cl
 await press('More'); await press('Route');
 await tap(mid[0] - 60, mid[1] - 20); await tap(mid[0] + 50, mid[1] + 10); await tap(mid[0], mid[1] - 40);
 check('Route and three taps: one place after the other', await T(() => ctx.selectionManager.getSelectedEntities().some(e => (ctx.commands.routeOf(e)?.points.length ?? 0) >= 3)), await T(() => ctx.selectionManager.getSelectedEntities().map(e => ctx.commands.routeOf(e)?.points.length)));
-await press('Back');
+await press('Done');
 await press('Let go'); await press('The whole army');
 check('Army takes the whole army', (await T(() => T.sel())).length >= 5, (await T(() => T.sel())).length);
 const stances = () => T(() => [...new Set(ctx.selectionManager.getSelectedEntities().map(e => ctx.combatSystem.getStance(e)))].join());

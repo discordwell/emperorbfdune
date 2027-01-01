@@ -2,10 +2,12 @@
 import { ecs, openStage, type Stage } from './stage';
 import { board, canUse, primaryAction, use } from '../../src/simulation/abilities';
 import { raiseBuilding } from '../../src/simulation/Arrivals';
+import { clearGround } from '../../src/simulation/Doors';
 import { HarvesterState } from '../../src/simulation/HarvestSystem';
 import { Rest } from '../../src/simulation/combat/Fighters';
 import { PACE } from '../../src/simulation/combat/Damage';
 import { simRng } from '../../src/utils/DeterministicRNG';
+import { worldToTile } from '../../src/utils/MathUtils';
 
 const { Health, Owner, Position } = ecs;
 
@@ -580,6 +582,16 @@ export const scenes: Record<string, Scene> = {
     for (const man of men) s.ctx.combatSystem.setSuppressed(man, true);
     const steps = s.run(200, () => !men.some(s.alive));
     check('it drives through three Sardaukar', !men.some(s.alive) && s.alive(saw), steps);
+  },
+  // A Factory was put where it was looking for spice: it drove aside and stood there, idle, for the rest of the battle
+  harvesterMakesRoom(s, check) {
+    const harvester = s.spawn('Harvester', 2, 0, 0), { terrain, gameRules } = s.ctx, here = worldToTile(s.sand.x, s.sand.z);
+    for (let dx = 8; dx < 12; dx++) for (let dz = -2; dz < 2; dz++) terrain.setSpice(here.tx + dx, here.tz + dz, 1.2);
+    clearGround(s.ctx, gameRules.buildings.get('HKFactory')!, 2, s.sand);
+    check('a harvester makes room for a building', ecs.MoveTarget.active[harvester] === 1);
+    s.run(700, () => ecs.Harvester.spiceCarried[harvester] > 0);
+    check('and goes back to its work', ecs.Harvester.spiceCarried[harvester] > 0, at(s, harvester));
+    for (let dx = 8; dx < 12; dx++) for (let dz = -2; dz < 2; dz++) terrain.setSpice(here.tx + dx, here.tz + dz, 0);
   },
   hangingHarvester(s, check) {
     const load = s.spawn('Harvester', 1, 6, 0), tank = s.spawn('HKAssault', 2, 0, 0);

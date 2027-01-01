@@ -1,14 +1,15 @@
 import * as THREE from 'three';
 import { ONCE, type Emitter } from './original/FxData';
 import { MODEL_SCALE } from './original/OriginalModel';
-import type { Picture, Sprites } from './Sprites';
+import { NO_GROUND, type Picture, type Sprites } from './Sprites';
 
 /**
  * Smoke, sparks, flames and dust as the original's emitters describe them. Time runs in frames, 25 a second.
  * There are thousands of them at once, so their numbers lie side by side in one array and not in objects.
- * Bx, By, Bz: what each tick takes from the speed, gravity included.
+ * Bx, By, Bz: what each tick takes from the speed, gravity included. Ground: its height under what a model sets off in the
+ * air and lets fly.
  */
-const enum At { X, Y, Z, Vx, Vy, Vz, Bx, By, Bz, Age, Life, Size, R, G, B, A, Count }
+const enum At { X, Y, Z, Vx, Vy, Vz, Bx, By, Bz, Age, Life, Size, R, G, B, A, Ground, Count }
 type Follow = (out: THREE.Vector3) => boolean;
 
 const MOST = 4000;
@@ -23,6 +24,8 @@ const LAMP = 2;
 const VENT = 150;
 /** How bright the clouds of one emitter together become; they never lie all on one spot */
 const VENT_LIGHT = 3.6, VAPOUR_LIGHT = 3;
+/** Nearer to the ground than this share of its size a cloud lies on it. */
+const LIES = 0.12;
 const white = new THREE.Color(1, 1, 1);
 const way = new THREE.Vector3();
 const spot = new THREE.Vector3();
@@ -39,11 +42,14 @@ export class Particles {
   private readonly follows: (Follow | null)[] = [];
   private readonly soft = new WeakMap<Emitter, Emitter>();
 
+  /** The height of the ground, set when there is one. */
+  groundAt: (x: number, z: number) => number = () => NO_GROUND;
+
   constructor(private readonly sprites: Sprites) {}
 
   get count(): number { return this.emitters.length; }
 
-  /** One time of an emitter. place is the node in the world; follow gives the node's place later for what stays at it. */
+  /** One time of an emitter. place is the node in the world; a model's own emitters also say where the node is later, for what stays at it. */
   burst(given: Emitter, place: THREE.Matrix4, follow: Follow | null = null, house: THREE.Color = white): void {
     const emitter = this.soft.get(given) ?? this.soften(given), isSteady = isLamp(emitter);
     const stays = emitter.wait === ONCE || isSteady || emitter.speed === 0 && emitter.gravity === 0 && emitter.mode !== 'up';
@@ -51,6 +57,9 @@ export class Particles {
     if (crowd > MANY && !stays && emitter.life > 8 && Math.random() < (crowd - MANY) / (MOST - MANY)) return;
     const picture = this.sprites.picture(emitter.texture, emitter.pictures);
     spot.setFromMatrixPosition(place);
+    const floor = follow && !stays ? this.groundAt(spot.x, spot.z) : NO_GROUND;
+    // What is set off on the ground lies on it
+    const ground = spot.y - floor > emitter.size * MODEL_SCALE * LIES ? floor : NO_GROUND;
     const tint = emitter.texture.includes('=') ? house : white;
     // A node's own way is its -z side, like the front of the models.
     axis.set(place.elements[8], place.elements[9], place.elements[10]).normalize().negate();
@@ -67,6 +76,7 @@ export class Particles {
       n[at + At.Size] = emitter.size * MODEL_SCALE / 2 * (isSteady || emitter.wait === ONCE && emitter.pictures === 1 ? 0.6 : 1);
       n[at + At.R] = emitter.color[0] / 255 * tint.r; n[at + At.G] = emitter.color[1] / 255 * tint.g; n[at + At.B] = emitter.color[2] / 255 * tint.b;
       n[at + At.A] = emitter.alpha / 255;
+      n[at + At.Ground] = ground;
       this.emitters.push(emitter);
       this.pictures.push(picture);
       this.follows.push(stays ? follow : null);
@@ -97,6 +107,7 @@ export class Particles {
       } else {
         n[at + At.X] += n[at + At.Vx]; n[at + At.Y] += n[at + At.Vy]; n[at + At.Z] += n[at + At.Vz];
         n[at + At.Vx] -= n[at + At.Bx]; n[at + At.Vy] -= n[at + At.By]; n[at + At.Vz] -= n[at + At.Bz];
+        if (n[at + At.Ground] !== NO_GROUND && age % 4 === 0) n[at + At.Ground] = this.groundAt(n[at + At.X], n[at + At.Z]);
       }
       const { colorAfter, growAfter } = emitter;
       if (colorAfter >= 0 && age > colorAfter) {
@@ -129,7 +140,7 @@ export class Particles {
       if (follow?.(spot)) { n[at + At.X] = spot.x; n[at + At.Y] = spot.y; n[at + At.Z] = spot.z; }
       sprites.addCloud(
         n[at + At.X] + n[at + At.Vx] * on, n[at + At.Y] + n[at + At.Vy] * on, n[at + At.Z] + n[at + At.Vz] * on, size,
-        n[at + At.R], n[at + At.G], n[at + At.B], rise ? a * Math.min(1, age / rise) : a, picture, index, emitter.shines,
+        n[at + At.R], n[at + At.G], n[at + At.B], rise ? a * Math.min(1, age / rise) : a, picture, index, emitter.shines, n[at + At.Ground],
       );
     }
   }

@@ -33,7 +33,7 @@ vi.mock('../../src/core/save/SaveFile', () => {
   return {
     captureBattle: (ctx: GameContext) => ({ info: { name: '', time: Date.now(), house: 'Atreides', place: 'Koth Crater', tick: ctx.game.getTickCount() } }),
     packBattle: async (saved: unknown) => pack(saved), packAtOnce: pack,
-    unpackBattle: async (file: Uint8Array) => JSON.parse(new TextDecoder().decode(file)), restoreCampaign: () => {},
+    unpackBattle: async (file: Uint8Array) => JSON.parse(new TextDecoder().decode(file)), restoreCampaign: () => {}, undoesCampaign: () => false,
   };
 });
 /** The graphics card never gets round to it. */
@@ -96,6 +96,18 @@ describe('a battle when its page goes', () => {
     await playTo(6000);
     leave();
     expect(saves.size).toBe(1);
+  });
+
+  // Two autosaves of one battle: who had won it after loading a save by its name was led back to the older one
+  it('is not offered from an older save when it was won from a later one', async () => {
+    await playTo(5000);
+    leave();
+    newTab();
+    expect((await freshPage()).lastOpenBattle()).not.toBeNull();
+    newTab();
+    await playTo(8000, 'victory');
+    leave();
+    expect((await freshPage()).lastOpenBattle()).toBeNull();
   });
 
   it('gives its place in the history to the main menu, which has the same address in the campaign', async () => {

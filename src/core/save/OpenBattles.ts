@@ -10,8 +10,10 @@ export const isAutosave = (slot: string): boolean => slot.startsWith(AUTO);
 export const earlierSlot = (slot: string): string => `${slot}${EARLIER}`;
 export const isEarlier = (slot: string): boolean => slot.endsWith(EARLIER);
 
-/** From the slot to what the main menu says about it */
+/** From the slot to what the main menu says about it, and which battle it is */
 type Open = Record<string, string>;
+/** Parts the two */
+const MARK = '\u0000';
 
 function read(): Open {
   try { return JSON.parse(localStorage.getItem(KEY) ?? '{}'); } catch { return {}; }
@@ -19,9 +21,9 @@ function read(): Open {
 
 export const isOpen = (slot: string): boolean => slot in read();
 
-export function openBattle(slot: string, note: string): void {
+export function openBattle(slot: string, note: string, battle = ''): void {
   const { [slot]: _before, ...others } = read();
-  localStorage.setItem(KEY, JSON.stringify({ ...others, [slot]: note }));
+  localStorage.setItem(KEY, JSON.stringify({ ...others, [slot]: battle ? note + MARK + battle : note }));
 }
 
 /** Nobody wants to go back to it: it was won, lost or begun again. The save itself stays in the list. */
@@ -30,10 +32,15 @@ export function closeBattle(slot: string): void {
   localStorage.setItem(KEY, JSON.stringify(others));
 }
 
+/** All open autosaves of a battle that has ended: who had loaded a save by its name was offered the same battle again by the main menu. */
+export function endBattle(battle: string): void {
+  if (battle) localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(Object.entries(read()).filter(([, note]) => note.split(MARK)[1] !== battle))));
+}
+
 /** The one that was left last */
 export function lastOpenBattle(): { slot: string; note: string } | null {
   const last = Object.entries(read()).at(-1);
-  return last ? { slot: last[0], note: last[1] } : null;
+  return last ? { slot: last[0], note: last[1].split(MARK)[0] } : null;
 }
 
 /** This page's place in the browser's history is marked with its battle; a reload or the browser's Back finds it again. */

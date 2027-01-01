@@ -120,6 +120,7 @@ export class SandwormSystem {
       idle = idle.filter(eid => !isNear(eid));
       const rock = worm.kind === 'great' ? null : this.nearestRock(ctx, x, z, Math.min(3, Math.ceil(Math.sqrt(party.length) / 2)), owner);
       const { strayed } = ctx.combatSystem;
+      const surprised = party.filter(eid => !strayed.has(eid)).length;
       const posts = party.map(eid => [eid, strayed.get(eid) ?? { x: Position.x[eid], z: Position.z[eid] }] as const);
       if (rock) ctx.commands.execute({ type: 'move', eids: party, ...rock });
       else for (const eid of party) {
@@ -127,7 +128,7 @@ export class SandwormSystem {
         ctx.commands.execute({ type: 'move', eids: [eid], x: Position.x[eid] + Math.sin(away) * RUNS, z: Position.z[eid] + Math.cos(away) * RUNS });
       }
       for (const [eid, post] of posts) strayed.set(eid, post);
-      EventBus.emit('worm:flight', { owner, count: party.length });
+      if (surprised > 0) EventBus.emit('worm:flight', { owner, count: surprised });
     }
   }
 

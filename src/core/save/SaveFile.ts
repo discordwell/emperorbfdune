@@ -9,7 +9,7 @@ import { captureState, restoreState } from './GameState';
 import { SaveMismatch, type StateImage } from './StateImage';
 
 /** Raise this when the state of the game changes its meaning. Other versions are refused. */
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
 /** What a list of saves shows. */
 export interface SaveInfo {
@@ -23,6 +23,17 @@ export interface SaveInfo {
   tick: number;
   /** The battle as it was seen then, small */
   picture?: string;
+  /** Where the campaign stood, as a check number */
+  campaign?: number;
+}
+
+const campaignNow = (): string | null => localStorage.getItem(CAMPAIGN_KEY);
+const checkOf = (text: string): number => { let sum = 7; for (let i = 0; i < text.length; i++) sum = Math.imul(sum ^ text.charCodeAt(i), 0x5bd1e995) >>> 0; return sum; };
+
+/** Has the campaign gone on since this battle, or has another one begun? Loading it would undo that. */
+export function undoesCampaign({ campaign }: SaveInfo): boolean {
+  const now = campaignNow();
+  return campaign !== undefined && now !== null && checkOf(now) !== campaign;
 }
 
 export interface SavedBattle {
@@ -41,11 +52,11 @@ const HEAD = MAGIC.length + 2;
 
 /** Takes the battle as it is between two ticks. Quick: the packing comes later and beside the game. */
 export function captureBattle(ctx: GameContext, name = '', picture?: string): SavedBattle {
-  const { setup } = ctx;
+  const { setup } = ctx, campaign = setup.house.gameMode === 'campaign' ? campaignNow() : null;
   return {
-    info: { version: SAVE_VERSION, name, time: Date.now(), tick: ctx.game.getTickCount(), house: setup.house.name, place: battleTitle(setup), picture },
+    info: { version: SAVE_VERSION, name, time: Date.now(), tick: ctx.game.getTickCount(), house: setup.house.name, place: battleTitle(setup), picture, ...campaign === null ? {} : { campaign: checkOf(campaign) } },
     setup,
-    campaign: setup.house.gameMode === 'campaign' ? localStorage.getItem(CAMPAIGN_KEY) : null,
+    campaign,
     // Nobody changes an order or a check once it is written: the lists alone are copied
     orders: [...ctx.orders.record],
     checks: [...ctx.checks],

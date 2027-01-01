@@ -25,17 +25,19 @@ check('both buttons turn it', Math.abs(now.turn) > 0.3, now.turn);
 await p.keyboard.press('Home'); await wait(50); now = await view();
 check('Home sets it straight', Math.abs(now.turn - Math.PI * 1.25) < 0.01 && now.zoom > 80 && now.zoom < 81);
 
+/** The view is where it was sent, however slow the machine draws. */
+const arrived = async () => { await wait(300); await p.waitForFunction(() => !ctx.scene.isPanning()); };
 const men = await T(() => { const c = ctx.scene.cameraTarget; return [0, 1, 2].map(i => spawnUnit('ATInfantry', 0, c.x + 40 + i * 2, c.z)); });
 await T(m => ctx.selectionManager.select(m), men);
 await p.keyboard.press('Control+5'); await T(() => ctx.selectionManager.clear());
 await p.keyboard.press('5'); await wait(50);
 check('a number takes the group', (await T(() => T.sel())).length === 3);
-await p.waitForTimeout(450); await p.keyboard.press('5'); await p.keyboard.press('5'); await p.waitForTimeout(1500); now = await view();
+await p.waitForTimeout(450); await p.keyboard.press('5'); await p.keyboard.press('5'); await arrived(); now = await view();
 check('twice goes there', Math.abs(now.x - home.x - 42) < 8, now.x - home.x);
-await p.keyboard.press('h'); await p.waitForTimeout(1500); now = await view();
+await p.keyboard.press('h'); await arrived(); now = await view();
 check('H goes to the yard', Math.abs(now.x - home.x) < 20, now.x - home.x);
 await T(m => { _ecsRefs.Health.current[m[0]] = 0; _eventBus.emit('unit:died', { entityId: m[0], killerEntity: -1 }); }, men);
-await p.keyboard.press(' '); await p.waitForTimeout(1500); now = await view();
+await p.keyboard.press(' '); await arrived(); now = await view();
 check('Space goes to the last event', Math.abs(now.x - home.x - 40) < 8, now.x - home.x);
 await p.keyboard.press('Escape'); await p.waitForTimeout(200);
 check('Esc first lets go of the units', (await T(() => T.sel())).length === 0 && !await T(() => ctx.game.isPaused()));

@@ -57,8 +57,7 @@ function onKey(e: KeyboardEvent): void {
   if (!page || !page.element.isConnected || isCovered()) return;
   const typing = e.target instanceof HTMLInputElement && e.target.type === 'text';
   if (e.key === 'Escape') {
-    if (typing) (e.target as HTMLElement).blur();
-    else if (page.back) { click(); page.back(); }
+    if (page.back) { click(); page.back(); } else if (typing) (e.target as HTMLElement).blur();
   } else if (e.key.startsWith('Arrow') && !typing) {
     const across = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
     const slider = e.target instanceof HTMLInputElement && e.target.type === 'range';

@@ -25,6 +25,7 @@ export function setupEnemyLosses(ctx: GameContext): void {
   const counts = (name: string) => hasScript ? isBuilding(name) : ctx.mission ? countsForBattle(ctx, name) : victorySystem.counts(name);
   const standing = (side: number, isMeant: (name: string) => boolean) => buildingQuery(ctx.game.getWorld())
     .filter(eid => Owner.playerId[eid] === side && Health.current[eid] > 0 && isMeant(nameOf(eid)));
+  const standingOfEnemies = () => buildingQuery(ctx.game.getWorld()).filter(eid => Health.current[eid] > 0 && ctx.diplomacy.isEnemy(0, Owner.playerId[eid]) && isBuilding(nameOf(eid))).length;
   // A skirmish goes on until the units are gone too; the campaign asks for buildings only
   const remainsOf = (side: number) => ({
     buildings: standing(side, counts),
@@ -60,11 +61,12 @@ export function setupEnemyLosses(ctx: GameContext): void {
     const left = remainsOf(side).buildings.length, isLast = left <= LAST;
     if (!remembered.isInSight(entityId) && !isLast) return;
     remembered.forget(entityId);
-    const others = standing(side, isBuilding).length - left;
+    // In a mission of the story several sides are one enemy for the player
+    const others = (hasScript ? standingOfEnemies() : standing(side, isBuilding).length) - left;
     const rest = !isLast ? '' : left > 0 ? `, ${count(left, 'building')} left` : others === 0 ? ', the last building' : '';
     // The sides of a mission are made of people and buildings of several houses, now and then the player's own
     say(`${ctx.diplomacy.isUnled(side) ? 'Enemy' : sideName(ctx, side)}: ${getShortName(nameOf(entityId))} destroyed${rest}`);
-    if (!isLast || left === 0 || others === 0 || hasExplained) return;
+    if (!isLast || left === 0 || others === 0 || hasScript || hasExplained) return;
     hasExplained = true;
     say('His Windtraps need not fall');
   });

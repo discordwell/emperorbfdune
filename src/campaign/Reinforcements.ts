@@ -75,7 +75,8 @@ export class Reinforcements {
     const door = attacks ? start : entranceNear(ctx, start);
     const home = sidePosition(ctx, id);
     const { value } = this.sides[id];
-    const { reinforcements, harderFromMinute } = termsOf(ctx), late = Math.max(0, ctx.game.getTickCount() / MINUTE - harderFromMinute);
+    const terms = termsOf(ctx), { harderFromMinute } = terms, reinforcements = this.battle.phase === 3 ? terms.thirdChapter.reinforcements : terms.reinforcements;
+    const late = Math.max(0, ctx.game.getTickCount() / MINUTE - harderFromMinute);
     const share = id === PLAYER ? reinforcements.player : reinforcements.computer * (1 + late / 6);
     const percent = this.sides[id].percent * share / 100;
     if (id === ENEMY && ctx.mission?.computer.bringsYard(ctx)) place(ctx, id, 'MCV', door);

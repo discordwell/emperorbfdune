@@ -44,6 +44,9 @@ const FRONT = 16, BASE = 31;
 const WIDTH = 19;
 const START = 15000;
 
+/** Tiles that a unit takes in its row, and its row in depth */
+const roomFor = (def: { infantry: boolean; size: number }) => (def.infantry ? 1.2 : 2 + def.size * 0.4);
+
 export type Army = [type: string, count: number][];
 export interface Side { army: Army; does: Handling }
 export interface Fight {
@@ -73,7 +76,7 @@ export interface Outcome {
 interface Leader { think(step: number): void; hitAt?(eid: number, x: number, z: number, attacker: number): void }
 interface Camp { player: number; units: number[]; scouts: number[]; base: Point; place: Point; enemy: Point; middle: Point }
 
-export interface UnitFacts { type: string; house: string; cost: number; tech: number; upgrade: string; from: string; also: string[]; armed: boolean; flies: boolean; infantry: boolean; special: boolean }
+export interface UnitFacts { type: string; house: string; cost: number; tech: number; upgrade: string; from: string; also: string[]; armed: boolean; flies: boolean; infantry: boolean; special: boolean; reach: number; room: number }
 
 export class Field {
   private book: Book;
@@ -100,8 +103,15 @@ export class Field {
       return {
         type: def.name, house: def.name.slice(0, 2), cost: def.cost, tech: def.techLevel, upgrade: def.upgradedPrimaryRequired ? def.primaryBuilding : '',
         from: def.primaryBuilding, also: def.secondaryBuildings, armed: kind.armed, flies: kind.flies, infantry: kind.infantry, special: def.engineer || def.harvester || def.mcv,
+        reach: Math.max(...kind.reach), room: roomFor(def),
       };
     });
+  }
+
+  /** What a computer player would say before the fight: 1 is even, 2 a clear win for `a`. */
+  odds(a: Army, b: Army): number {
+    const side = (army: Army) => army.flatMap(([type, count]) => Array.from({ length: count }, () => { const kind = this.book.named(type); return { kind, health: kind.health }; }));
+    return this.book.odds(side(a), side(b));
   }
 
   fight(f: Fight): Outcome {
@@ -177,7 +187,7 @@ export class Field {
     };
     const list = army.flatMap(([type, count]) => Array.from({ length: count }, () => ({ type, reach: Math.max(...book.named(type).reach), lot: simRng.random() })))
       .sort((p, q) => p.reach - q.reach || p.lot - q.lot);
-    const room = (type: string) => (ctx.gameRules.units.get(type)!.infantry ? 1.2 : 2 + ctx.gameRules.units.get(type)!.size * 0.4);
+    const room = (type: string) => roomFor(ctx.gameRules.units.get(type)!);
     let along = FRONT;
     while (list.length > 0) {
       const row: string[] = [];
@@ -285,7 +295,7 @@ class Distance extends March {
       if (!kind.armed) continue;
       const room = (e: typeof enemies[0]) => this.hands.distance(eid, e.x, e.z) - Body.radius[eid] - e.kind.reach[combat.isDeployed(e.eid) ? 1 : 0];
       const near = enemies.reduce((p, q) => room(p) <= room(q) ? p : q), gap = this.hands.distance(eid, near.x, near.z) - Body.radius[near.eid];
-      if (kind.reach[1] > kind.reach[0]) { this.hands.aim([eid], near.eid, () => kind.reach); continue; }
+      if (kind.reach[1] > kind.reach[0]) { this.hands.aim([eid], near.eid); continue; }
       const further = kind.reach[0] > near.kind.reach[combat.isDeployed(near.eid) ? 1 : 0] + MARGIN && kind.speed > near.kind.speed * 0.8;
       const away = Math.max(1, this.hands.distance(eid, near.x, near.z)), back = 5 * T;
       const x = Position.x[eid] + (Position.x[eid] - near.x) / away * back, z = Position.z[eid] + (Position.z[eid] - near.z) / away * back;

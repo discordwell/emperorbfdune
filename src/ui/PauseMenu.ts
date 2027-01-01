@@ -56,6 +56,7 @@ export class PauseMenu {
       retreat ? sureButton('btn', 'Retreat', `The battle is lost then. Saves ${RETREAT_UNITS} units`, () => { this.close(); retreat(); }) : null,
       sureButton('btn', 'Give up', 'Really? It counts as lost', () => { this.close(); campaign.giveUp(); }),
       sureButton('btn', 'Back to the map', 'The battle begins anew there', () => campaign.backToMap()),
+      menuButton('btn', 'Main menu', toMainMenu),
     ] : [
       sureButton('btn', 'Restart', 'Restart now?', () => restart(ctx)),
       // A single mission and the lesson count for nothing: there is nothing to give up

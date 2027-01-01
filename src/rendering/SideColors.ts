@@ -28,15 +28,15 @@ const look = (color: string): string => SAME.get(color) ?? color;
 
 /** One that neither a house nor the script has given to anybody; the same each time. */
 function freeColor(side: number): string {
-  const taken = new Set([...ofPlayer, ...[...ofScript.values()].map(given => COLORS[given])].map(look)), free = COLORS.filter(color => !taken.has(look(color)));
+  const taken = new Set([sideColor(PLAYER), ...ofPlayer, ...[...ofScript.values()].map(given => COLORS[given])].map(look)), free = COLORS.filter(color => !taken.has(look(color)));
   return free[side % Math.max(1, free.length)] ?? '#ffffff';
 }
 
 /** For the screen: "#0085e2". */
 export function sideColor(side: number): string {
   const given = ofScript.get(side);
-  // The sides of scripts are red unless they say otherwise, and so is a Harkonnen
-  if (given !== undefined && side !== PLAYER && look(COLORS[given]) === look(ofPlayer[PLAYER])) return freeColor(side);
+  // The sides of scripts are red unless they say otherwise, and so is a Harkonnen, unless the script paints him too
+  if (given !== undefined && side !== PLAYER && look(COLORS[given]) === look(sideColor(PLAYER))) return freeColor(side);
   return given !== undefined ? COLORS[given] ?? NOBODY : ofPlayer[side] ?? (side >= HOSTILE ? NOBODY : COLORS[6]);
 }
 

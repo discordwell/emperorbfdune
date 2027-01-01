@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { textureDataOf, type ShapeMovement, type Xbf, type XbfNode } from '../../import/formats/xbf';
+import { tendBlasts } from './Blasts';
 import { tendChimneys } from './Chimneys';
 import { readFxData, type Clip, type FxData } from './FxData';
 import { fetchModelsAhead, openModel } from './OriginalFiles';
@@ -85,6 +86,7 @@ export class OriginalModel {
   constructor(readonly name: string, xbf: Xbf, textures: string[], frames = Infinity) {
     this.fx = readFxData(xbf.extra);
     tendChimneys(this.fx);
+    tendBlasts(this.fx);
     for (const clip of this.fx.clips) if (!this.clips.has(clip.name)) this.clips.set(clip.name, clip);
     // What has come up stays up, also where the makers gave that no name: the worm with its rider
     const up = this.clips.get('Deploy Gun');

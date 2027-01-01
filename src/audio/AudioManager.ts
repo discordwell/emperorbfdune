@@ -68,12 +68,14 @@ export class AudioManager {
       const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as Partial<typeof FIRST_VOLUMES>;
       for (const key of Object.keys(FIRST_VOLUMES) as (keyof typeof FIRST_VOLUMES)[]) this.volumes[key] = saved[key] ?? FIRST_VOLUMES[key];
     } catch { /* no saved settings */ }
+    // Not only the first time: a phone silences a page that was away, during a call for example, until it is touched again
     const unlock = (): void => {
       if (this.films > 0) return; // the click was for the film
       const { ctx } = this.getMixer();
+      if (ctx.state === 'running' && !this.wanted) return;
       void ctx.resume().then(() => {
-        if (ctx.state !== 'running') return;
-        for (const type of ['pointerdown', 'keydown', 'touchend'] as const) document.removeEventListener(type, unlock, true);
+        if (ctx.state !== 'running' || this.films > 0) return;
+        this.player?.resume();
         this.startWanted();
       });
     };

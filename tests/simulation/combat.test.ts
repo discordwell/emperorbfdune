@@ -188,4 +188,15 @@ describeWithRules('Combat', () => {
     step(200);
     expect(Health.current[barrel]).toBe(0);
   });
+
+  // Four walkers put on a cliff ran down one by one, each time a harvester in front of a whole army was hit
+  it('idle fighters help a harvester against one enemy, but do not run into an army for it', () => {
+    for (const [foes, helps] of [[1, true], [8, false]] as const) {
+      const { combat, spawn, step, attack } = arena();
+      const harvester = spawn('Harvester', 1, 100, 100), friends = [spawn('ATMongoose', 1, 70, 100), spawn('ATMongoose', 1, 70, 106)];
+      for (let i = 0; i < foes; i++) attack(spawn('HKAssault', 2, 106 + i % 4 * 3, 100 + Math.floor(i / 4) * 3), harvester);
+      step(60);
+      expect([foes, friends.some(eid => combat.targetOf(eid) >= 0)]).toEqual([foes, helps]);
+    }
+  });
 });

@@ -15,7 +15,7 @@ type EventCallback<T = unknown> = (data: T) => void;
  * - 'swallowed': Gone down the throat of a sandworm
  * - 'storm':     Carried off by a whirlwind
  */
-export type DeathType = 'normal' | 'explode' | 'dissolve' | 'electrify' | 'crush' | 'burn' | 'bigExplosion' | 'wreck' | 'swallowed' | 'storm';
+export type DeathType = 'normal' | 'explode' | 'dissolve' | 'electrify' | 'crush' | 'burn' | 'bigExplosion' | 'wreck' | 'swallowed' | 'storm' | 'leeched';
 
 /** What special units did, for the picture, the sound and the message list. */
 export type SpecialEvent =

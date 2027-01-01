@@ -4,7 +4,7 @@ import type { GameFile } from './formats/gamefile';
 import type { News, Order } from './import.worker';
 import { markFilesVersion, markOwnCopy, onShowFiles, OWN_COPY, SIGN, tellArrived, tellCopying } from './ownCopy';
 import { canPlay, PARTS, stateOf, type Part } from './recognise';
-import { forget, look, type Kept } from './storage';
+import { canStore, forget, look, type Kept } from './storage';
 
 const GAME = '/dist/game.js';
 /** Asks for this page although the game could start: /?files */
@@ -47,7 +47,7 @@ async function serviceWorkerAnswers(): Promise<void> {
 
 async function begin(): Promise<void> {
   // Without the option the browser may take what sw.js imports from its cache, and never see a new version.
-  const canKeep = isSecureContext && 'serviceWorker' in navigator && 'storage' in navigator && await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
+  const canKeep = isSecureContext && 'serviceWorker' in navigator && await canStore() && await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
     .then(() => true, error => { console.warn('No service worker:', error); return false; });
   const isWished = new URLSearchParams(location.search).has(WISH);
   if (!isWished && await gameAnswers()) return play();

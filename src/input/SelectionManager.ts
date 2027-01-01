@@ -59,11 +59,11 @@ export class SelectionManager {
     this.select(isIn ? now.filter(eid => !eids.includes(eid)) : [...now, ...eids.filter(eid => !now.includes(eid))]);
   }
 
-  /** All of the kinds that are selected, on the screen or on the whole map. */
-  selectKind(like: number[], everywhere: boolean): void {
+  /** All of the kinds that are selected, on the screen or on the whole map; `adds`: to those who are chosen already. */
+  selectKind(like: number[], everywhere: boolean, adds = false): void {
     const kinds = new Set(like.filter(eid => hasComponent(this.getWorld(), UnitType, eid)).map(eid => UnitType.id[eid]));
     const same = this.units().filter(eid => kinds.has(UnitType.id[eid]) && (everywhere || this.picker.isOnScreen(eid)));
-    if (same.length > 0) this.select(same);
+    if (same.length > 0) this.select(adds ? [...new Set([...this.getSelectedEntities(), ...same])] : same);
   }
 
   hasArmy(): boolean { return this.units().some(eid => this.goesWithArmy(eid)); }

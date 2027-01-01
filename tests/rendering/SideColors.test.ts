@@ -10,3 +10,9 @@ it('gives no side of a script the colour of the player', () => {
   setSideColors(['OR', 'AT'], new Map([[2, 9]]));
   expect(sideColor(2)).toBe('#ff0000');
 });
+
+// The civil war of the Harkonnen: the script paints the player blue and all sides of his brother red. The brother's came in six colours
+it('leaves the sides of a script red when it has painted the player too', () => {
+  setSideColors(['HK', 'HK'], new Map([[0, 0], [1, 1], [3, 1], [5, 1]]));
+  expect([0, 1, 3, 5].map(sideColor)).toEqual(['#0085e2', '#af2416', '#af2416', '#af2416']);
+});

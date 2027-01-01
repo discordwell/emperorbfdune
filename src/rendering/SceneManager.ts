@@ -47,7 +47,7 @@ export function placeCamera(camera: THREE.Camera, target: THREE.Vector3, distanc
 
 /** The camera, the picture of the battlefield, and the shadow that the sun throws. */
 export class SceneManager implements RenderSystem {
-  static readonly state = ['cameraTarget', 'distance', 'rotation'];
+  static readonly state = ['cameraTarget', 'distance', 'rotation', 'bookmarks'];
 
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
@@ -57,6 +57,8 @@ export class SceneManager implements RenderSystem {
 
   /** The point on the ground in the middle of the picture. */
   readonly cameraTarget = new THREE.Vector3(55, 0, 55);
+  /** Places the player wants to come back to, by key */
+  readonly bookmarks = new Map<string, { x: number; z: number }>();
   private distance = USUAL_DISTANCE;
   private rotation = USUAL_ROTATION;
   private tilt = USUAL_TILT;
@@ -153,11 +155,6 @@ export class SceneManager implements RenderSystem {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     this.swoop = { distance: this.distance, rotation: this.rotation, seconds: 0 };
     this.followSwoop(0);
-  }
-
-  /** Somebody else leads the view from here on: it is where the swoop would have brought it. */
-  endSwoop(): void {
-    if (this.swoop) this.followSwoop(SWOOP_SECONDS);
   }
 
   private followSwoop(seconds: number): void {

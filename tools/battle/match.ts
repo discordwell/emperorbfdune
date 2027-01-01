@@ -148,7 +148,7 @@ export async function playMatch(root: string, setup: BattleSetup, options: Match
     players.forEach((p, n) => { p.idleMoney += ctx.harvestSystem.getSolaris(n + 1); });
     if (i % 750 === 0) tellTheFallen();
     if (options.tell && i % (STEPS_PER_MINUTE * 2) === 0) tell(`-- ${standing(ctx, players.length)}`);
-    const alive = playersWithBuildings(ctx, players.length);
+    const alive = playersNotBeaten(ctx, players.length);
     if (alive.length <= 1) record.winner = alive.length === 1 ? alive[0] - 1 : null;
   }
   tellTheFallen();
@@ -167,12 +167,12 @@ export async function playMatch(root: string, setup: BattleSetup, options: Match
   return record;
 }
 
-function playersWithBuildings(ctx: GameContext, count: number): number[] {
-  const has = new Set<number>();
-  for (const eid of buildingQuery(ctx.game.getWorld())) {
-    if (Health.current[eid] > 0 && !ctx.gameRules.buildings.get(ctx.typeRegistry.buildingTypeNames[BuildingType.id[eid]])?.wall) has.add(Owner.playerId[eid]);
-  }
-  return Array.from({ length: count }, (_x, i) => i + 1).filter(p => has.has(p));
+/** By the game's own rule: windtraps, harvesters and aircraft keep nobody in the battle, a single soldier does. */
+function playersNotBeaten(ctx: GameContext, count: number): number[] {
+  return Array.from({ length: count }, (_x, i) => i + 1).filter(player => {
+    const { buildings, units } = ctx.victorySystem.remainsOf(ctx.game.getWorld(), player);
+    return buildings.length + units.length > 0;
+  });
 }
 
 function worthStanding(ctx: GameContext, player: number): number {
