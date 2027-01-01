@@ -27,19 +27,19 @@ for tool in python3 node ffmpeg git curl; do
 done
 GAME="$(full "${1:-$HOME/game}")"
 DISCS="$(full "${2:-$GAME/isos}")"
-# A Mac has shasum, Linux has sha1sum
-sums() { if command -v sha1sum > /dev/null; then sha1sum "$@"; else shasum -a 1 "$@"; fi; }
+# A Mac has shasum, and a sha1sum that reads no list from a pipe; Linux has sha1sum
+sums() { if command -v shasum > /dev/null; then shasum -a 1 "$@"; else sha1sum "$@"; fi; }
 say() { printf '\n== %s\n' "$*"; }
 
 say "Discs"
 mkdir -p "$DISCS" "$GAME"
-if ! (cd "$DISCS" && sums -c <<< "$SUMS") > /dev/null 2>&1; then
+if ! (cd "$DISCS" && sums -c - <<< "$SUMS") > /dev/null 2>&1; then
   for n in 1 2 3 4; do
     (cd "$DISCS" && for try in 1 2 3 4 5; do curl -sSfL -C - -o "EMPEROR$n.iso" "$FROM/EMPEROR$n.iso" && break; sleep 5; done) &
   done
   wait
 fi
-(cd "$DISCS" && sums -c <<< "$SUMS")
+(cd "$DISCS" && sums -c - <<< "$SUMS")
 
 say "Unpacking"
 python3 "$REPO/tools/unpack_discs.py" "$GAME/gamedata" "$DISCS"/EMPEROR{1,2,3,4}.iso
