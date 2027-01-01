@@ -14,7 +14,7 @@ import '../import/BinkFilmElement';
 import { openText } from '../import/files';
 import { filmId, readFilmTexts, type FilmText } from '../import/formats/filmtexts';
 import { hasOwnCopy, onArrived } from '../import/ownCopy';
-import { stateOf } from '../import/recognise';
+import { isReadable } from '../import/recognise';
 import { look } from '../import/storage';
 import { button, el } from './dom';
 import { glyph } from './glyphs';
@@ -66,7 +66,7 @@ export async function playFilmsOnce(occasion: Occasion, ids: readonly string[]):
 
 /** These films can be shown and have not been. While the player's disc is being copied, some of them may be there before the others. */
 export async function isNew(occasion: Occasion, ids: readonly string[]): Promise<boolean> {
-  if (seen().includes(occasion) || (hasOwnCopy() && stateOf('opening', await look()) !== 'there')) return false;
+  if (seen().includes(occasion) || (hasOwnCopy() && !isReadable('opening', await look()))) return false;
   const films = await loadFilms();
   return ids.some(id => films[id]);
 }

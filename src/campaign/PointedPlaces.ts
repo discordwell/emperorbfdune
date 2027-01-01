@@ -10,6 +10,8 @@ export interface Place {
   z: number;
   /** The side made by the script that is meant; null for a place on the ground */
   side: number | null;
+  /** What the script has just put there */
+  who?: 'Reinforcements' | 'Enemies';
   /** In steps */
   until: number;
 }
@@ -18,6 +20,8 @@ const SHOWN_STEPS = 90 * 25;
 /** Two places this near are one */
 const SAME = 8 * TILE_SIZE;
 const MOST = 3;
+/** World units round a place in which units belong together */
+const GROUP = 12 * TILE_SIZE;
 
 /** The mission points at a place on the map, or at somebody who stands there. */
 export function pointAt(ctx: GameContext, at: { x: number; z: number }): void {
@@ -25,9 +29,17 @@ export function pointAt(ctx: GameContext, at: { x: number; z: number }): void {
   if (at.x <= 0 && at.z <= 0) return;
   // A goal has its own mark, which goes along with whoever is meant: an arrow stayed where the Duke had stood
   if (ctx.mission?.goals.marks.some(({ target }) => { const { x, z } = spotOf(target); return Math.hypot(x - at.x, z - at.z) < TILE_SIZE; })) return;
-  const meant = [...unitQuery(ctx.game.getWorld())].find(eid => isStranger(ctx, Owner.playerId[eid]) && Health.current[eid] > 0
-    && Math.hypot(Position.x[eid] - at.x, Position.z[eid] - at.z) < TILE_SIZE);
-  ctx.report.pointAt({ x: at.x, z: at.z, side: meant === undefined ? null : Owner.playerId[meant], until: ctx.game.getTickCount() + SHOWN_STEPS });
+  // A convoy that has just come in stands around the place that is pointed at: the arrow stayed at the edge of the map when it drove on
+  const away = (eid: number): number => Math.hypot(Position.x[eid] - at.x, Position.z[eid] - at.z);
+  const [meant] = [...unitQuery(ctx.game.getWorld())].filter(eid => isStranger(ctx, Owner.playerId[eid]) && Health.current[eid] > 0 && away(eid) < SAME).sort((a, b) => away(a) - away(b));
+  ctx.report.pointAt({ x: at.x, z: at.z, side: meant === undefined ? null : Owner.playerId[meant], who: whoCame(ctx, at), until: ctx.game.getTickCount() + SHOWN_STEPS });
+}
+
+/** Yellow arrows came and went without a word: scripts point at where they have just made units, the player's own or those that come for him. */
+function whoCame(ctx: GameContext, at: { x: number; z: number }): Place['who'] {
+  const there = [...unitQuery(ctx.game.getWorld())].filter(eid => Health.current[eid] > 0 && Math.hypot(Position.x[eid] - at.x, Position.z[eid] - at.z) < GROUP);
+  const enemies = there.filter(eid => ctx.diplomacy.isEnemy(PLAYER, Owner.playerId[eid])).length, own = there.filter(eid => Owner.playerId[eid] === PLAYER || ctx.diplomacy.isFriend(PLAYER, Owner.playerId[eid])).length;
+  return enemies > own ? 'Enemies' : own > 0 ? 'Reinforcements' : undefined;
 }
 
 /** A side that a script made, neither a house nor the map's own. */

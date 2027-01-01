@@ -18,10 +18,11 @@ import type { House } from './Arrakis';
 import type { CampaignBattle } from './Battle';
 import { termsOf } from '../ai/Skill';
 import { place, unitsWorth } from '../core/CampaignSpawn';
-import { BuildingType, Combat, Health, Owner, buildingQuery, hasComponent } from '../core/ECS';
+import { BuildingType, Combat, Health, Owner, buildingQuery, hasComponent, unitQuery } from '../core/ECS';
 import { PLAYER } from '../simulation/Diplomacy';
 import { TILE_SIZE } from '../utils/MathUtils';
 import { messageOf } from './CampaignData';
+import { announceAttack } from './ComputerSide';
 import { isLesson } from './Lesson';
 import { placeOf, sidePosition, unusedBasePoint } from './scripting/tok/ScriptPlaces';
 
@@ -80,7 +81,11 @@ export class FirstMission {
   update(ctx: GameContext, tick: number): void {
     const { quietSeconds, squads, everySeconds, worth } = termsOf(ctx).firstMission;
     const line = tick === quietSeconds * TICKS_PER_SECOND ? messageOf(warning(ctx)) : undefined;
-    if (line) ctx.report.say(line);
+    if (line) {
+      ctx.report.say(line);
+      const guards = this.palace(ctx)?.side;
+      announceAttack(ctx, [...unitQuery(ctx.game.getWorld())].filter(eid => Health.current[eid] > 0 && Owner.playerId[eid] !== guards && hasComponent(ctx.game.getWorld(), Combat, eid) && ctx.diplomacy.isEnemy(PLAYER, Owner.playerId[eid])));
+    }
     if (this.sent >= squads || tick < (this.sent + 1) * everySeconds * TICKS_PER_SECOND) return;
     this.sent++;
     const palace = this.palace(ctx);

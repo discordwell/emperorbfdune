@@ -1,8 +1,10 @@
 import type { AudioManager } from '../audio/AudioManager';
 import { FIRST_VOLUMES } from '../audio/Loudness';
+import type { PlaceOfMusic } from '../audio/MusicPlaces';
+import { EventBus } from '../core/EventBus';
 import { keepGraphics, readGraphics, type Graphics } from '../rendering/Quality';
 import { helpText } from '../input/Keys';
-import { el } from './dom';
+import { el, setText } from './dom';
 import { hasHints, setHints } from './FirstSteps';
 import { byFinger } from './hand';
 import { choice, menuButton, openPage } from './menuScreen';
@@ -45,6 +47,8 @@ export function applySettings(battle: BattleSettings): void {
   battle.setLeftClickOrders(settings.leftClickOrders);
 }
 
+const PLACES: Record<PlaceOfMusic, string> = { own: 'Game files', server: 'This server' };
+
 export function showOptions(audio: AudioManager, battle?: BattleSettings): Promise<void> {
   return new Promise(resolve => {
     const settings = readSettings();
@@ -78,13 +82,22 @@ export function showOptions(audio: AudioManager, battle?: BattleSettings): Promi
     const fullscreen = document.documentElement.requestFullscreen
       ? toggle('Full screen', document.fullscreenElement !== null, on => { void (on ? document.documentElement.requestFullscreen() : document.exitFullscreen()); })
       : null;
-    const close = (): void => { page.close(); resolve(); };
+    const from = el('span'), piece = el('small');
+    const tellMusic = (): void => {
+      const heard = audio.heardMusic();
+      setText(from, heard ? PLACES[heard.from] : 'Nowhere');
+      setText(piece, heard?.title ?? '');
+    };
+    tellMusic();
+    EventBus.on('music:changed', tellMusic);
+    const close = (): void => { EventBus.off('music:changed', tellMusic); page.close(); resolve(); };
     const page = openPage(el('div', 'screen over', [el('div', 'glass sheet options', [
       el('h2', 'title', 'Options'),
       el('div', 'options-columns', [
         el('div', '', [
           toggle('Sound', !audio.isMuted(), on => { if (on === audio.isMuted()) audio.toggleMute(); }),
           slider('Music', settings.music, 1, value => { settings.music = value; audio.setVolume('music', value); }),
+          el('div', 'setting', [el('span', '', 'Music from'), el('span', 'music-from', [from, piece])]),
           slider('Effects', settings.effects, 1, value => { settings.effects = value; audio.setVolume('effects', value); }),
           slider('Voices', settings.voices, 1, value => { settings.voices = value; audio.setVolume('voices', value); }),
           byFinger() ? null : slider('Scroll speed', settings.scrollSpeed, 2, value => { settings.scrollSpeed = value; battle?.setScrollSpeed(value); }),

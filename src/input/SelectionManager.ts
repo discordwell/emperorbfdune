@@ -4,7 +4,7 @@ import {
 } from '../core/ECS';
 import { EventBus } from '../core/EventBus';
 import type { SceneManager } from '../rendering/SceneManager';
-import type { Picker } from './Picker';
+import type { Boxed, Picker } from './Picker';
 
 const PLAYER = 0;
 /** Pressing the number of a group twice within this time goes there. */
@@ -55,6 +55,19 @@ export class SelectionManager {
 
   clear(): void { this.select([]); }
 
+  /** Told of the units in a box that it did not take, or of all that do not belong to the whole army */
+  onLeftOut: (eids: number[], isWholeArmy?: boolean) => void = () => {};
+
+  /** The army in the box; if there is none, the others. With Shift those who are not chosen yet, first of the army; if all are, they go out. */
+  selectBox({ army, others }: Boxed, add = false): void {
+    const now = add ? this.getSelectedEntities() : [], isNew = (eid: number) => !now.includes(eid);
+    const newArmy = army.filter(isNew), newOthers = others.filter(isNew);
+    if (newArmy.length > 0) this.select([...now, ...newArmy]);
+    else if (newOthers.length > 0) this.select([...now, ...newOthers]);
+    else this.select(now.filter(eid => !army.includes(eid) && !others.includes(eid)));
+    if (newArmy.length > 0 && newOthers.length > 0) this.onLeftOut(newOthers);
+  }
+
   /** Shift: put them to the others, or take them out if all are in already. */
   toggle(eids: number[]): void {
     const now = this.getSelectedEntities();
@@ -76,7 +89,10 @@ export class SelectionManager {
     const army = this.units().filter(eid => this.goesWithArmy(eid)), now = this.getSelectedEntities();
     if (army.length === 0) return;
     if (army.length === now.length && army.every(eid => now.includes(eid))) this.lookAt(army);
-    else this.select(army);
+    else {
+      this.select(army);
+      this.onLeftOut(this.units().filter(eid => !army.includes(eid)), true);
+    }
   }
 
   /** Tab: only the next kind of a mixed selection, after the last one all of them again. */

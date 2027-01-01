@@ -112,7 +112,7 @@ export class RememberedFigures {
       figure.frame = figure.nextFrame = model.clip('Stationary')?.start ?? 0;
       figure.house.copy(sidePaint(seen.owner));
       figure.paint = 1.35; // The shroud takes more than half of the light, and the house's colour must still be read
-      figure.place.makeRotationY(seen.turn + Math.PI).setPosition(seen.x, seen.y, seen.z);
+      figure.place.makeRotationY(seen.turn).setPosition(seen.x, seen.y, seen.z);
       this.stage.add(figure);
     });
   }

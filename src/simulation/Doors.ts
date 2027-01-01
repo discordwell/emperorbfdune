@@ -4,6 +4,7 @@ import type { UnitDef } from '../config/UnitDefs';
 import { Body, BuildingType, Harvester, Health, MoveTarget, Owner, Position, buildingQuery, hasComponent, unitQuery } from '../core/ECS';
 import { TILE_SIZE } from '../utils/MathUtils';
 import { cellPosition, footprintOf, turnsOf } from './BuildingGrid';
+import { DESERT } from './Diplomacy';
 
 export interface Door { eid: number; x: number; z: number; }
 
@@ -70,18 +71,27 @@ export function freeSpot(ctx: GameContext, x: number, z: number, infantry: boole
   return { x, z };
 }
 
+/** Do men or vehicles of an enemy stand where the walls of a building would come down? Only those whom its owner sees. */
+export function isHeldByEnemy(ctx: GameContext, def: BuildingDef, owner: number, at: { x: number; z: number }): boolean {
+  const { fighters, sight } = ctx.combatSystem, { body } = footprintOf(def), halfX = body.w * TILE_SIZE / 2, halfZ = body.h * TILE_SIZE / 2;
+  return unitQuery(ctx.game.getWorld()).some(eid => fighters.isFoe(owner, eid) && Owner.playerId[eid] !== DESERT
+    && Math.abs(Position.x[eid] - at.x) < halfX + Body.radius[eid] && Math.abs(Position.z[eid] - at.z) < halfZ + Body.radius[eid]
+    && fighters.lives(eid) && !fighters.flies[eid] && fighters.shownTo(eid, owner)
+    && sight.sees(owner, Position.x[eid], Position.z[eid], fighters.onRock[eid] === 1));
+}
+
 /** How far outside a new building they wait who stood on its ground. */
 const OUTSIDE = 2 * TILE_SIZE;
 
 /** Own units that stand where a building is put leave over the nearest side, but not through its door. Who has an order goes anyway. */
 export function clearGround(ctx: GameContext, def: BuildingDef, owner: number, at: { x: number; z: number }): void {
-  const fp = footprintOf(def), halfX = fp.w * TILE_SIZE / 2, halfZ = (fp.h - fp.apron) * TILE_SIZE / 2, apron = fp.apron * TILE_SIZE;
+  const { body, apron: { h: rows } } = footprintOf(def), halfX = body.w * TILE_SIZE / 2, halfZ = body.h * TILE_SIZE / 2, apron = rows * TILE_SIZE;
   for (const eid of unitQuery(ctx.game.getWorld())) {
     if (Owner.playerId[eid] !== owner || Health.current[eid] <= 0 || MoveTarget.active[eid] === 1 || ctx.movement.isFlyer(eid)) continue;
     const r = Body.radius[eid], x = Position.x[eid] - at.x, z = Position.z[eid] - at.z;
-    if (Math.abs(x) > halfX + r || z > halfZ + r || z < -halfZ - apron - r) continue;
+    if (Math.abs(x) > halfX + r || z < -halfZ - r || z > halfZ + apron + r) continue;
     const ways = [
-      { x: -halfX - r - OUTSIDE, z, far: x + halfX }, { x: halfX + r + OUTSIDE, z, far: halfX - x }, { x, z: halfZ + r + OUTSIDE, far: halfZ - z },
+      { x: -halfX - r - OUTSIDE, z, far: x + halfX }, { x: halfX + r + OUTSIDE, z, far: halfX - x }, { x, z: -halfZ - r - OUTSIDE, far: z + halfZ },
     ].sort((a, b) => a.far - b.far);
     const open = ways.find(way => !ctx.movement.isBlocked(at.x + way.x, at.z + way.z, ctx.movement.moverOf(eid))) ?? ways[0];
     const infantry = ctx.combatSystem.fighters.infantry[eid] === 1;

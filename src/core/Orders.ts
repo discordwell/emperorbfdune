@@ -25,6 +25,9 @@ export class Orders {
     if (!this.replay) this.waiting.push({ player, order: structuredClone(order) });
   }
 
+  /** What was ordered and is not carried out yet */
+  get pending(): readonly GivenOrder[] { return this.waiting; }
+
   /** The orders since the last step, for whoever must send them to other computers first. */
   take(): GivenOrder[] {
     const orders = this.waiting;

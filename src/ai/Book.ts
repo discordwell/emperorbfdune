@@ -104,6 +104,14 @@ export class Book {
     return a.worth / b.worth * Math.exp(sum / (a.worth * b.worth));
   }
 
+  /** How well a type is matched against these for the same money, as a logarithm: 0 is even, -0.7 half as good, 0.7 twice as good. */
+  matchUp(kind: Kind, theirs: Combatant[]): number {
+    const { worth, parts } = mixOf(theirs);
+    let sum = 0;
+    for (const [other, much] of parts) sum += much * this.advantage(kind, other);
+    return worth > 0 ? sum / worth : 0;
+  }
+
   /** Logarithm of the odds of one type against another for the same money: measured where both have fought, else reckoned from the rules. */
   private advantage(a: Kind, b: Kind): number {
     const key = a.index * this.kinds.size + b.index;

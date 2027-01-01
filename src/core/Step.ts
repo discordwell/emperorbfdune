@@ -7,6 +7,7 @@ import { Health, Owner, unitQuery } from './ECS';
 import { GameConstants } from '../utils/Constants';
 import { isOnArrakis } from '../config/Worlds';
 import { hashGame } from './SimulationHash';
+import { announceAttack } from '../campaign/ComputerSide';
 import { EventBus } from './EventBus';
 import { runDeferredActions } from './Deferred';
 import { registerSpecials, updateSpecials } from '../simulation/abilities';
@@ -32,8 +33,8 @@ export function registerStep(ctx: GameContext): void {
     for (let player = 0; player < ctx.totalPlayers; player++) ctx.gameStats.recordCreditsEarned(player, amount);
   });
   EventBus.on('combat:hit', ({ damage, attackerOwner }) => ctx.gameStats.recordDamage(attackerOwner, damage));
-  EventBus.on('computer:attack', ({ side, men }) => { if (side === ENEMY) ctx.mission?.computer.announce(ctx, men); });
-  ctx.game.setRules({ begin: tick => ctx.orders.run(ctx, tick), end: tick => step(ctx, tick) });
+  EventBus.on('computer:attack', ({ side, men }) => { if (side === ENEMY && ctx.mission) announceAttack(ctx, men); });
+  ctx.game.setRules({ isAsked: () => ctx.orders.pending.length > 0, begin: tick => ctx.orders.run(ctx, tick), end: tick => step(ctx, tick) });
 }
 
 /** What follows after the systems (movement, combat, harvest, computer players) have had their turn. */

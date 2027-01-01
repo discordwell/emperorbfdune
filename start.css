@@ -34,6 +34,16 @@
 #start-parts .copying span, #start-parts .incomplete span { color: var(--mark) }
 #start-lacks { color: var(--mark); font-weight: 600 }
 #start-help { color: var(--dim) }
+#start-server { display: grid; grid-template-columns: minmax(0, 12rem) auto; justify-content: start; gap: .5rem }
+/* Who has nothing here and may use the server begins with it */
+#start.empty #start-load { order: -1; background: var(--mark); border-color: var(--mark); color: #1f1304; padding-block: 1.6rem; font-size: 1.15rem }
+#start.empty h1 { order: -2 }
+#start.empty:has(#start-load:not([hidden])) .buttons button { background: #0004; border-color: var(--edge); color: inherit; padding-block: .9rem; font-size: 1rem }
+/* To give the password is the nearest way back into the game */
+#start.locked-out :is(#start-choose, #start-help, #start-forget) { order: 1 }
+#start-server input { font: inherit; color: inherit; padding: .5rem .75rem; border: 1px solid var(--edge); border-radius: .4rem; background: #0004 }
+#start-server input::placeholder { color: var(--dim); opacity: 1 }
+#start-server button { padding: .5rem 1rem; font-weight: 400 }
 #start-note { user-select: text; -webkit-user-select: text }
 #start-note:empty { display: none }
 #start footer { font-size: .8rem; color: var(--dim) }

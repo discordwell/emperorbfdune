@@ -21,13 +21,21 @@ const CARRYALLS: ClockMeaning = { counts: 'The Carryalls are out of reach' }, LA
 /** By script, in small letters, and the variable of it that is shown */
 const CLOCKS: Record<string, Record<number, ClockMeaning>> = {
   'ordos homeworld defense': {
-    104: { counts: 'Attack on the Great Hall', after: 'Transports full of explosives drive at the Great Hall now, one after the other. Shoot them on the way: they blow up beside whoever they reach.' },
+    104: { counts: 'Explosives set out for the Great Hall', after: 'Transports full of explosives drive at the Great Hall now, one after the other. Shoot them on the way: they blow up beside whoever they reach.' },
   },
   'hhk heighliner mission': { 29: { counts: 'The ship leaves' } },
   atendmission: { 72: WORM }, hkendmission: { 68: WORM }, orendmission: { 68: WORM },
   atp1m19gn: { 34: CARRYALLS, 35: LANDING }, hkp1m18gn: { 28: CARRYALLS, 29: LANDING }, orp1m16gn: { 37: CARRYALLS, 38: LANDING },
   hkp2m12sm: { 12: { counts: 'The bomb on the Harvester goes off' } },
 };
+
+/**
+ * What a script makes whole again at this tick, by script and the variable of the object. Until then the player has no way to
+ * it, so it neither falls nor is he alarmed: the Great Hall was told three times to be lost, and then stood as new.
+ */
+const KEPT: Record<string, { slot: number; until: number }> = { 'ordos homeworld defense': { slot: 106, until: 5000 } };
+
+export const isKept = (script: string, slot: number, tick: number): boolean => { const kept = KEPT[script.toLowerCase()]; return kept?.slot === slot && tick < kept.until; };
 
 export const clockMeaning = (script: string, slot: number): ClockMeaning | undefined => CLOCKS[script.toLowerCase()]?.[slot];
 

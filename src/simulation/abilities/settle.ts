@@ -1,6 +1,6 @@
 import type { GameContext } from '../../core/GameContext';
 import type { BuildingDef } from '../../config/BuildingDefs';
-import { MoveTarget, Owner, Position } from '../../core/ECS';
+import { Health, MoveTarget, Owner, Position, buildingQuery } from '../../core/ECS';
 import { TILE_SIZE, worldToTile } from '../../utils/MathUtils';
 import { deployMcv, yardOf } from '../Arrivals';
 import { FREE, footprintOf, groundsFor, positionOf } from '../BuildingGrid';
@@ -50,7 +50,9 @@ function nearestRock(ctx: GameContext, mcv: number): { x: number; z: number } | 
     if (far < toBase && bearsBase(ctx, def, tx, tz)) { base = place; toBase = far; }
     if (far < toYard) { yardOnly = place; toYard = far; }
   }
-  return base ?? yardOnly;
+  // Whoever has a yard wants room, and not the last gap of the base that he left
+  const hasYard = buildingQuery(ctx.game.getWorld()).some(eid => Owner.playerId[eid] === Owner.playerId[mcv] && Health.current[eid] > 0 && ctx.commands.isYard(eid));
+  return base ?? (hasYard ? null : yardOnly);
 }
 
 function bearsBase({ terrain, buildingGrid }: GameContext, def: BuildingDef, tx: number, tz: number): boolean {

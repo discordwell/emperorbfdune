@@ -46,8 +46,12 @@ export async function setUpSkirmish(stage: MenuStage): Promise<Skirmish | null> 
         strengths.textContent = HOUSES[battle.house].strengths.map((one, i) => i ? one.toLowerCase() : one).join(', ');
       };
       tellHouse();
-      const side = el('p', 'side-text');
-      const tellSide = (): void => { side.textContent = battle.side ? `${SIDES[battle.side].name}: ${SIDES[battle.side].brings}` : 'No side house'; };
+      // A phone held across has no room for the line below, only for the name
+      const side = el('p', 'side-text'), ally = el('small');
+      const tellSide = (): void => {
+        side.textContent = battle.side ? `${SIDES[battle.side].name}: ${SIDES[battle.side].brings}` : 'No side house';
+        ally.textContent = battle.side ? SIDES[battle.side].name : '';
+      };
       const sides = choice(
         [...SIDE_IDS.map(id => ({ value: id as Skirmish['side'], label: [emblem(id)], title: SIDES[id].name })), { value: '' as const, label: 'None', title: 'No side house' }],
         battle.side, id => { battle.side = id; tellSide(); }, 'btn pick',
@@ -61,7 +65,7 @@ export async function setUpSkirmish(stage: MenuStage): Promise<Skirmish | null> 
       tellWatch();
       you.replaceChildren(
         el('div', 'party-row', [el('span', 'party-who', 'You'), houses, name, watch]), strengths,
-        el('div', 'party-row', [el('span', 'party-who', 'Side house'), sides]), side,
+        el('div', 'party-row', [el('span', 'party-who', ['Side house', ally]), sides]), side,
       );
     };
 
@@ -96,8 +100,8 @@ export async function setUpSkirmish(stage: MenuStage): Promise<Skirmish | null> 
         const node = menuButton('place', String(i + 1), () => { battle.place = battle.place === i + 1 ? 0 : i + 1; drawPlaces(); });
         node.classList.toggle('on', battle.place === i + 1);
         node.setAttribute('aria-label', `Start at ${i + 1}`);
-        node.style.left = `${100 - x / map.width * 100}%`;
-        node.style.top = `${100 - z / map.height * 100}%`;
+        node.style.left = `${x / map.width * 100}%`;
+        node.style.top = `${z / map.height * 100}%`;
         return node;
       }));
       about.replaceChildren(

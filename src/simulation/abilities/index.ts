@@ -8,12 +8,13 @@ import type { UnitDef } from '../../config/UnitDefs';
 import { AttackTarget, Health, MoveTarget, Owner, Position, unitQuery } from '../../core/ECS';
 import { EventBus } from '../../core/EventBus';
 import { Rest } from '../combat/Fighters';
-import { hasBigGun, packWhenSent, setUp, setUpUnled, updateBigGuns } from './bigGuns';
+import { hasBigGun, packWhenSent, setUpAgain, setUpOnTheWay, setUpUnled, turnGuns, updateBigGuns } from './bigGuns';
 import { updateCrushing } from './crush';
 import { canBeDeviated, deviate, updateDeviated } from './deviator';
 import { engineerAtWork, engineerCanUse } from './engineer';
 import { canBeLeeched, contaminate, hatch, plantLarva, updateLarvae } from './leech';
 import { canFold, fold, updateAsleep } from './niab';
+import { interceptIntruders } from './intruders';
 import { dropBombs, letSaboteurOut, updateAirMines } from './ordosAir';
 import { canProject, endProjection, project, updateReplicas, vanish } from './projector';
 import { updateRepair } from './repair';
@@ -24,8 +25,10 @@ import { updateStealth } from './stealth';
 import { loseCarrier, unload, updateBoarding } from './transport';
 import { callWorm, canCallWorm, updateCalling, dismount } from './wormRider';
 
-export { board, canBoard } from './transport';
+export { board, canGoInto } from './transport';
+export { canTeach } from './instructor';
 export { engineerCanUse } from './engineer';
+export { gunOf, turnGuns, type Gun } from './bigGuns';
 
 export type AbilityId = 'selfDestruct' | 'bigGun' | 'fold' | 'project' | 'unload' | 'callWorm' | 'dismount' | 'settle' | 'dropBombs';
 /** Where, or with whom. */
@@ -44,7 +47,7 @@ const always = () => true;
 
 export const ABILITIES: readonly Ability[] = [
   { id: 'selfDestruct', needs: 'nothing', has: def => def.selfDestruct || def.saboteur || def.infiltrator, can: (ctx, eid) => !ctx.specials.fuses.has(eid), use: startFuse },
-  { id: 'bigGun', needs: 'nothing', has: (_def, ctx, eid) => hasBigGun(ctx, eid), can: (ctx, eid) => !ctx.specials.settingUp.has(eid), use: (ctx, eid) => setUp(ctx, eid, !ctx.combatSystem.isDeployed(eid)) },
+  { id: 'bigGun', needs: 'nothing', has: (_def, ctx, eid) => hasBigGun(ctx, eid), can: always, use: (ctx, eid) => turnGuns(ctx, [eid]) },
   { id: 'fold', needs: 'place', has: def => def.niabTank, can: (ctx, eid, aim) => aim ? canFold(ctx, eid, aim.x, aim.z) : !ctx.specials.asleep.has(eid), use: (ctx, eid, aim) => fold(ctx, eid, aim.x, aim.z) },
   { id: 'project', needs: 'unit', has: def => def.projector, can: (ctx, eid, aim) => aim === undefined || (aim.eid !== undefined && canProject(ctx, eid, aim.eid)), use: (ctx, eid, aim) => project(ctx, eid, aim.eid!) },
   { id: 'unload', needs: 'nothing', has: def => def.apc, can: (ctx, eid) => (ctx.specials.passengers.get(eid)?.length ?? 0) > 0, use: (ctx, eid) => { unload(ctx, eid); } },
@@ -104,7 +107,7 @@ export function registerSpecials(ctx: GameContext): void {
     if (bullet.leech) return canBeLeeched(ctx, target) ? 3 : 0.05;
     return 1;
   };
-  // Nobody fires at a building that is not finished, nor does it fire
+  // A turret fires when it is finished
   EventBus.on('building:placed', ({ entityId, ticks }) => {
     if (ticks) combat.rest(entityId, Rest.Rising, true);
   });
@@ -150,11 +153,17 @@ export function updateSpecials(ctx: GameContext, tick: number): void {
   updateStealth(ctx, tick);
   updateRepair(ctx, tick);
   updateAirMines(ctx, tick);
+  interceptIntruders(ctx, tick);
   if (tick % 2 === 0) updateCrushing(ctx);
   for (const eid of unitQuery(ctx.game.getWorld())) {
     const def = defOf(ctx, eid);
     if (!def) continue;
-    if (def.kobra || def.deployInf) { packWhenSent(ctx, eid); setUpUnled(ctx, eid); }
+    if (def.kobra || def.deployInf) {
+      setUpOnTheWay(ctx, eid, tick);
+      packWhenSent(ctx, eid);
+      setUpUnled(ctx, eid);
+      setUpAgain(ctx, eid);
+    }
     else if (AttackTarget.active[eid] === 1 && (def.engineer || def.saboteur || def.infiltrator)) workOnTarget(ctx, eid, def);
   }
 }

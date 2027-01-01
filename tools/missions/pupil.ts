@@ -1,9 +1,9 @@
 /**
  * Plays the lesson (ATTutorial) as a pupil who does what stands on his screen
  * and nothing else, and lists every step with the moment it began:
- *   npx tsx tools/missions/pupil.ts [--minutes=30] [--slow=10] [--seed=2] [--texts: what he reads] [--where]
+ *   npx tsx tools/missions/pupil.ts [--minutes=30] [--slow=10] [--seed=2] [--clumsy] [--texts: what he reads] [--where]
  *   npx tsx tools/missions/pupil.ts --seeds=8 [...]    one line for each of eight pupils
- * `slow`: seconds the pupil takes before he does the next thing.
+ * `slow`: seconds the pupil takes before he does the next thing. `clumsy`: he takes fifteen, and his first soldiers at the ramp all fall.
  */
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';

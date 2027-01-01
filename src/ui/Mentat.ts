@@ -1,6 +1,7 @@
 import type { BuildingDef } from '../config/BuildingDefs';
 import { getDisplayName, getFactionName, getShortName } from '../config/DisplayNames';
 import { opens, purposeOfBuilding, purposeOfUnit } from '../config/Purpose';
+import { armourInWords } from '../config/Words';
 import type { GameRules } from '../config/RulesParser';
 import type { GameContext } from '../core/GameContext';
 import type { UnitDef } from '../config/UnitDefs';
@@ -49,7 +50,7 @@ export function showMentat({ gameRules: rules, pictures, house, productionSystem
     const title = el('h3');
     title.textContent = getDisplayName(name);
     const facts: Fact[] = [
-      ['Cost', productionSystem.getAdjustedCost(0, name, building !== undefined)], ['Health', def.health], ['Armour', def.armour], ['Build time', `${Math.round(productionSystem.getBuildTime(0, def) / 25)} s`],
+      ['Cost', productionSystem.getAdjustedCost(0, name, building !== undefined)], ['Health', def.health], ['Armour', armourInWords(def.armour)], ['Build time', `${Math.round(productionSystem.getBuildTime(0, def) / 25)} s`],
       ...(unit ? [['Speed', unit.speed.toFixed(1)] as Fact] : []), ['Sight', `${def.viewRange} tiles`],
       ...(building && building.powerGenerated > 0 ? [['Power', `+${building.powerGenerated}`] as Fact] : []),
       ...(building && building.powerUsed > 0 ? [['Power', `−${building.powerUsed}`] as Fact] : []),
@@ -99,7 +100,7 @@ function weapon(rules: GameRules, def: UnitDef | BuildingDef): HTMLElement[] {
     const bar = el('i');
     bar.style.width = `${Math.min(100, percent / 2)}%`;
     bar.classList.toggle('weak', percent < 60);
-    return el('li', '', [el('span', '', armour), el('span', 'bar', [bar]), el('b', '', `${percent}%`)]);
+    return el('li', '', [el('span', '', armourInWords(armour)), el('span', 'bar', [bar]), el('b', '', `${percent}%`)]);
   });
   return [el('h4', '', 'Weapon'), table(facts), ...(against.length ? [el('ul', 'against', against)] : [])];
 }

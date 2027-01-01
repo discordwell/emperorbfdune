@@ -9,6 +9,7 @@ import { onArrived } from '../import/ownCopy';
 import { Announcer } from './Announcer';
 import { amplitude, FIRST_VOLUMES, type Ear } from './Loudness';
 import { Mixer, pathOf, type LogRow, type PlayOptions } from './Mixer';
+import { MusicPlaces } from './MusicPlaces';
 import { MusicPlayer, type MusicScene } from './MusicPlayer';
 import { StoryVoice } from './StoryVoice';
 import { PRIORITIES, readAnnouncements, readMusic, readRecordings, readSoundEvents, type SoundEvent } from './SoundTables';
@@ -53,6 +54,7 @@ export class AudioManager {
   private unknown = new Set<string>();
   private announcer: Announcer | null = null;
   private player: MusicPlayer | null = null;
+  private readonly places = new MusicPlaces();
   private tables: Promise<void> | null = null;
   private wanted: { scene: MusicScene; phase: number | null } | null = null;
   private house = '';
@@ -89,7 +91,7 @@ export class AudioManager {
     // The player may begin while the sound is still on its way from his disc
     onArrived(() => {
       this.mixer?.forgetMissing();
-      this.player?.forgetMissing();
+      void this.places.lookAgain().then(() => this.player?.forgetMissing());
       if (this.events.size > 0) return;
       this.tables = null;
       void this.loadFirst(this.house);
@@ -119,13 +121,13 @@ export class AudioManager {
         return text;
       };
       try {
-        const [events, messages, music, recordings] = await Promise.all([readSoundEvents(read), readAnnouncements(read), readMusic(read), readRecordings(read)]);
+        const [events, messages, music, recordings] = await Promise.all([readSoundEvents(read), readAnnouncements(read), readMusic(read), readRecordings(read), this.places.lookAgain()]);
         for (const name of RARE) { const event = events.get(name); if (event) event.priority = PRIORITIES.indexOf('high'); }
         this.events = events;
         const mixer = this.getMixer();
         this.announcer = new Announcer(mixer, messages, () => this.muted, { story: () => this.story.secondsLeft, unit: silence => this.unitTalks(silence) });
         this.announcer.setPlayerFaction(this.house);
-        this.player = new MusicPlayer(mixer, music);
+        this.player = new MusicPlayer(mixer, music, track => this.places.of(track), () => EventBus.emit('music:changed', {}));
         this.story.setRecordings(recordings);
         this.startWanted();
       } catch (e) {
@@ -271,7 +273,8 @@ export class AudioManager {
   /** `phase` of the campaign, for its battles: more pieces the further the story goes. */
   playMusic(scene: MusicScene, phase: number | null = null): void { this.wanted = { scene, phase }; this.startWanted(); }
   playVictoryMusic(): void { this.playMusic('score'); }
-  getCurrentTrackName(): string | null { return this.player?.title ?? null; }
+  /** The piece that is heard now. */
+  heardMusic(): MusicPlayer['heard'] { return this.player?.heard ?? null; }
 
   // --- Controls ---
 

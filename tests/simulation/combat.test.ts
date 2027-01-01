@@ -24,6 +24,15 @@ describeWithRules('Combat', () => {
     expect(shots).toHaveBeenCalledTimes(2);
   });
 
+  it('a turret that falls in the same step does not stop the others from turning to an engineer', () => {
+    const { spawn, step, combat } = arena();
+    const barracks = spawn('ATBarracks', 1, 100, 100), turret = spawn('ATPillbox', 1, 108, 100), man = spawn('ATInfantry', 1, 100, 110), engineer = spawn('HKEngineer', 2, 100, 114);
+    step(1);
+    combat.unregisterUnit(turret);
+    combat.intercept(engineer, barracks);
+    expect(combat.targetOf(man)).toBe(engineer);
+  });
+
   it('the dead do not fire', () => {
     const { spawn, step, attack } = arena();
     const gun = spawn('ATInfantry', 1, 100, 100), target = spawn('HKAssault', 2, 100, 106);
@@ -148,7 +157,7 @@ describeWithRules('Combat', () => {
     attack(gun, man);
     step(60);
     expect(before).toBe(900);
-    expect(taken).toBe(Math.round(350 * 0.7 * 0.5 * PACE.units));
+    expect(taken).toBeCloseTo(350 * 0.7 * 0.5 * PACE.units);
   });
 
   it('a Buzzsaw that dies in the fire of the flamethrower it shot does not fire its second gun', () => {
@@ -189,6 +198,16 @@ describeWithRules('Combat', () => {
     expect(Health.current[barrel]).toBe(0);
   });
 
+  // Men who were sent at a barrel to blow up the turret beside it fired at the turret instead, until they were dead
+  it('an order on a barrel beside a turret is carried out', () => {
+    const { spawn, step, attack } = arena();
+    const man = spawn('HKAssault', 1, 60, 60), barrel = spawn('INBarrel1', 2, 70, 60), turret = spawn('ATPillbox', 2, 70, 66);
+    attack(man, barrel);
+    step(150);
+    expect(Health.current[barrel]).toBe(0);
+    expect(Health.current[turret]).toBeGreaterThan(0);
+  });
+
   // Four walkers put on a cliff ran down one by one, each time a harvester in front of a whole army was hit
   it('idle fighters help a harvester against one enemy, but do not run into an army for it', () => {
     for (const [foes, helps] of [[1, true], [8, false]] as const) {
@@ -198,14 +217,5 @@ describeWithRules('Combat', () => {
       step(60);
       expect([foes, friends.some(eid => combat.targetOf(eid) >= 0)]).toEqual([foes, helps]);
     }
-  });
-
-  // An engineer went past three idle tanks through the whole base and took the construction yard
-  it('idle tanks go for an engineer who comes near a building', () => {
-    const { combat, spawn, step } = arena();
-    spawn('ATConYard', 1, 100, 100);
-    const tank = spawn('ATMongoose', 1, 100, 134), engineer = spawn('OREngineer', 2, 100, 84);
-    step(60);
-    expect(combat.targetOf(tank)).toBe(engineer);
   });
 });

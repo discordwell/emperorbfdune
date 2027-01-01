@@ -66,9 +66,8 @@ export class GuildShips {
     if (!this.model || port === undefined) return;
     const figure = new Figure(this.model), performer = new Performer(figure, this.effects.particles);
     figure.aboveShroud = true;
-    // A building's door looks towards -z
     const flight: Flight = {
-      owner, port, pad: new THREE.Vector3(Position.x[port], Position.y[port] + PAD, Position.z[port]), front: Rotation.y[port] + Math.PI,
+      owner, port, pad: new THREE.Vector3(Position.x[port], Position.y[port] + PAD, Position.z[port]), front: Rotation.y[port],
       side: Position.x[port] > this.ctx.terrain.getMapWidth() ? -1 : 1,
       figure, performer, at: new THREE.Vector3(), before: new THREE.Matrix4(), now: new THREE.Matrix4(), turn: 0, bank: 0, speed: 0, away: 0,
     };

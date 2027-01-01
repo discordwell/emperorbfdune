@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { openPicture } from './original/OriginalFiles';
 import { LayeredPictures, resize } from './original/Shelf';
-import { SURROUNDINGS_GLSL, surroundings } from './Surroundings';
+import { solids, SURROUNDINGS_GLSL, surroundings } from './Surroundings';
 
 /**
  * All flat pictures in the air and on the ground: smoke, sparks, flashes, dust, selection rings, rank signs.
@@ -37,12 +37,15 @@ const SIGN = /^@?!(health|shield|harv|empty|halo|guard|veteran)/i;
 
 const rise = (share: number): number => share >= 1 ? 1 : share * share * (3 - 2 * share);
 
-/** Some clouds run on over the border of their picture, and a straight line shows where it ends. How wide each such side fades, as a share of the picture. */
-function cutSides(pixels: Uint8Array, width: number, height: number): { left: number; right: number; top: number; bottom: number } | null {
+/**
+ * Some clouds run on over the border of their picture, and a straight line shows where it ends. How wide each such side fades, as a share
+ * of the picture. What can hardly be seen counts as well: a fire lays forty clouds of smoke over each other, and together they had a flat foot.
+ */
+function cutSides(pixels: Uint8Array, width: number, height: number, isClear: boolean): { left: number; right: number; top: number; bottom: number } | null {
   const fade = (count: number, pixel: (i: number) => number): number => {
     let most = 0;
-    for (let i = 0; i < count; i++) { const at = pixel(i) * 4; most = Math.max(most, pixels[at], pixels[at + 1], pixels[at + 2]); }
-    return most > 12 ? 0.35 : 1e-3;
+    for (let i = 0; i < count; i++) { const at = pixel(i) * 4; most = Math.max(most, isClear ? pixels[at + 3] : Math.max(pixels[at], pixels[at + 1], pixels[at + 2])); }
+    return most > 12 ? 0.35 : most > 2 ? 0.2 : 1e-3;
   };
   const sides = {
     left: fade(height, i => i * width), right: fade(height, i => i * width + width - 1),
@@ -52,7 +55,7 @@ function cutSides(pixels: Uint8Array, width: number, height: number): { left: nu
 }
 
 /** One picture of a cloud, flame or sign in the size of its layer. */
-function paint(picture: { width: number; height: number; pixels: Uint8Array }, { isGlow, isCover, isHouse, isSand, isSign }: { isGlow: boolean; isCover: boolean; isHouse: boolean; isSand: boolean; isSign: boolean }): Uint8Array {
+export function paint(picture: { width: number; height: number; pixels: Uint8Array }, { isGlow, isClear, isCover, isHouse, isSand, isSign }: { isGlow: boolean; isClear: boolean; isCover: boolean; isHouse: boolean; isSand: boolean; isSign: boolean }): Uint8Array {
   const { width, height } = picture, pixels = new Uint8Array(picture.pixels), out = new Uint8Array(LAYER_SIZE * LAYER_SIZE * 4);
   for (let i = 0; i < pixels.length; i += 4) {
     // Its ground is not quite black, and would be seen as a square
@@ -64,11 +67,12 @@ function paint(picture: { width: number; height: number; pixels: Uint8Array }, {
     if (isSand) { const grey = (pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3; for (let k = 0; k < 3; k++) pixels[i + k] += (grey - pixels[i + k]) * 0.55; }
   }
   resize(pixels, width, height, out, LAYER_SIZE, false);
-  const cut = (isGlow || isCover) && !isSign ? cutSides(pixels, width, height) : null;
+  const cut = (isGlow || isCover || isClear) && !isSign ? cutSides(pixels, width, height, isClear) : null;
   if (!cut && !isCover) return out;
   for (let y = 0, at = 0; y < LAYER_SIZE; y++) for (let x = 0; x < LAYER_SIZE; x++, at += 4) {
     const u = x / (LAYER_SIZE - 1), v = y / (LAYER_SIZE - 1);
     let strength = cut ? rise(u / cut.left) * rise((1 - u) / cut.right) * rise(v / cut.top) * rise((1 - v) / cut.bottom) : 1;
+    if (isClear) { out[at + 3] *= strength; continue; }
     if (!isCover) { for (let k = 0; k < 3; k++) out[at + k] *= strength; continue; }
     const bright = Math.max(out[at], out[at + 1], out[at + 2]);
     // The lumps of sand are drawn large, many over each other, and have no soft rim of their own.
@@ -109,7 +113,7 @@ export class Sprites {
     this.geometry.setAttribute('ground', new THREE.InterleavedBufferAttribute(this.buffer, 1, 16));
     this.geometry.instanceCount = 0;
     this.mesh = new THREE.Mesh(this.geometry, new THREE.ShaderMaterial({
-      uniforms: { ...surroundings, pictures: this.pictures.uniform },
+      uniforms: { ...surroundings, ...solids, pictures: this.pictures.uniform },
       vertexShader: /* glsl */ `
         attribute vec4 place, tint, look, more; // more: glow, lit by the sun, share of the circle, seen through the shroud
         attribute float ground; // its height under the middle
@@ -117,7 +121,7 @@ export class Sprites {
         varying vec4 vTint;
         varying vec3 vPicture, vWorld, vLight;
         varying vec2 vCorner;
-        varying float vRises;
+        varying float vRises, vSoft;
         flat varying vec4 vMore;
         void main() {
           float c = cos(look.y), s = sin(look.y);
@@ -143,6 +147,7 @@ export class Sprites {
           // blast are seen before it, and only where it dips into the ground it fades, or one would see a straight cut.
           bool stands = ground > -5000.0;
           vRises = stands ? (vWorld.y - ground) / min(place.w * 0.5, 1.2) : 1.0;
+          vSoft = stands ? min(place.w * 0.5, 0.8) : 0.0;
           // Dust and lamps would lose their lower half: that half is drawn as if it stood on the ground.
           vec3 back = normalize(cameraPosition - vWorld);
           vec3 near = vWorld + back * (stands ? 0.0 : look.z > 0.5 ? 2.5 : min(place.w * 0.5, 1.5) + max(place.y - vWorld.y, 0.0) / max(back.y, 0.3));
@@ -154,12 +159,15 @@ export class Sprites {
         ${SURROUNDINGS_GLSL}
         uniform sampler2DArray pictures;
         uniform vec4 soil;
+        uniform highp sampler2D solids;
+        uniform vec2 pixel, lens;
+        float far(float depth) { return lens.x * lens.y / (lens.y - depth * (lens.y - lens.x)); }
         // A flame takes the place of some of the light behind it: thirty flames in one place would be a flat white ball.
         const float softness = 0.7;
         varying vec4 vTint;
         varying vec3 vPicture, vWorld, vLight;
         varying vec2 vCorner;
-        varying float vRises;
+        varying float vRises, vSoft;
         flat varying vec4 vMore;
         void main() {
           vec4 color = texture(pictures, vPicture) * vTint;
@@ -167,8 +175,11 @@ export class Sprites {
           if (vMore.y > 1.5) color.rgb = mix(color.rgb, soil.rgb * max(color.r, max(color.g, color.b)), soil.a);
           color.rgb *= vLight;
           if (vMore.z < 1.0 && atan(-vCorner.x, -vCorner.y) / 6.2831853 + 0.5 > vMore.z) discard;
-          float visible = (vMore.w > 0.5 ? 1.0 : seen(vWorld)) * clamp(vRises, 0.0, 1.0);
-          gl_FragColor = vMore.x > 0.5 ? vec4(color.rgb * visible, softness * visible * max(color.r, max(color.g, color.b))) : vec4(color.rgb * color.a * visible, color.a * clamp(vRises, 0.0, 1.0));
+          float shown = clamp(vRises, 0.0, 1.0);
+          // Nor does one see a straight cut where it comes through a roof or a wall
+          if (vSoft > 0.0 && lens.x > 0.0) shown *= clamp((far(texture2D(solids, gl_FragCoord.xy * pixel).r) - far(gl_FragCoord.z)) / vSoft, 0.0, 1.0);
+          float visible = (vMore.w > 0.5 ? 1.0 : seen(vWorld)) * shown;
+          gl_FragColor = vMore.x > 0.5 ? vec4(color.rgb * visible, softness * visible * max(color.r, max(color.g, color.b))) : vec4(color.rgb * color.a * visible, color.a * shown);
         }`,
       transparent: true, depthWrite: false, side: THREE.DoubleSide,
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
@@ -229,11 +240,11 @@ export class Sprites {
     const hasAlpha = pictures.some(each => each?.pixels.some((value, i) => i % 4 === 3 && value < 255));
     const isGlow = marks.includes('!') && !marks.includes('@');
     // '@' without an alpha channel: what is bright covers what is behind
-    const isCover = marks.includes('@') && !hasAlpha;
+    const isCover = marks.includes('@') && !hasAlpha, isClear = hasAlpha && !isGlow;
     const isSand = /sand|dust/i.test(name), isSign = SIGN.test(name);
     for (let index = 0; index < count; index++) {
       last = pictures[index] ?? last;
-      this.pictures.put(layer + index, paint(last, { isGlow, isCover, isHouse, isSand, isSign }));
+      this.pictures.put(layer + index, paint(last, { isGlow, isClear, isCover, isHouse, isSand, isSign }));
     }
     this.known.set(`${name}*${count}`, { layer, count, isGlow, isSelfLit: isGlow || marks.includes('%') && !isSand, isHouse, isSand });
   }

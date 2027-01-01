@@ -8,20 +8,39 @@ export function panelsNow(): Box[] {
   return PANELS.map(id => document.getElementById(id)?.getBoundingClientRect()).filter(box => box !== undefined && box.width > 0 && box.height > 0) as Box[];
 }
 
+/** How many steps to either side it is looked for */
+const SIDEWAYS = 5;
+
 const isIn = ({ x, y }: Spot, box: Box): boolean => x > box.left && x < box.right && y > box.top && y < box.bottom;
 const wider = ({ left, top, right, bottom }: Box, by: number): Box => ({ left: left - by, top: top - by, right: right + by, bottom: bottom + by });
 
+const meets = (a: Box, b: Box): boolean => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+export const boxAt = ({ x, y }: Spot, halfWidth: number, halfHeight: number): Box => ({ left: x - halfWidth, top: y - halfHeight, right: x + halfWidth, bottom: y + halfHeight });
+
+/** The first of these that covers neither a panel nor what has its place already; without one the first that at least leaves the others alone. */
+export function firstWithRoom<T extends { boxes: Box[] }>(choices: T[], taken: readonly Box[], panels: readonly Box[]): T {
+  const isClear = ({ boxes }: T, of: readonly Box[]): boolean => !boxes.some(box => of.some(other => meets(box, other)));
+  const apart = choices.filter(choice => isClear(choice, taken));
+  return apart.find(choice => isClear(choice, panels)) ?? apart[0] ?? choices[0];
+}
+
 export const isFree = (spot: Spot, picture: Box, panels: readonly Box[]): boolean => isIn(spot, picture) && !panels.some(box => isIn(spot, box));
 
-/** The middle of the longest free piece above and below `x`. */
-export function middleOfFree(x: number, picture: Box, panels: readonly Box[]): Spot {
-  const over = panels.filter(box => x > box.left && x < box.right).sort((a, b) => a.top - b.top);
-  let from = picture.top, best = { from, to: from };
-  for (const { top, bottom } of [...over, { top: picture.bottom, bottom: picture.bottom }]) {
-    if (top - from > best.to - best.from) best = { from, to: top };
-    from = Math.max(from, bottom);
-  }
-  return { x, y: (best.from + best.to) / 2 };
+/** The middle of the longest free piece above and below `x`, `room` pixels away from every panel. Where there is none, a little to the side. */
+export function middleOfFree(x: number, picture: Box, panels: readonly Box[], room: number): Spot {
+  const inner = wider(picture, -room), boxes = panels.map(box => wider(box, room)).sort((a, b) => a.top - b.top);
+  const longest = (at: number): { from: number; to: number } => {
+    let from = inner.top, best = { from, to: from };
+    for (const { top, bottom } of [...boxes.filter(box => at > box.left && at < box.right), { top: inner.bottom, bottom: inner.bottom }]) {
+      if (top - from > best.to - best.from) best = { from, to: top };
+      from = Math.max(from, bottom);
+    }
+    return best;
+  };
+  const tried = Array.from({ length: 2 * SIDEWAYS + 1 }, (_, i) => x + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 2 * room).filter(at => at > inner.left && at < inner.right);
+  const at = tried.find(one => longest(one).to > longest(one).from) ?? x, { from, to } = longest(at);
+  return { x: at, y: (from + to) / 2 };
 }
 
 /** From a free spot in this direction as far as the edge of the picture or the first panel, `room` pixels before it. */

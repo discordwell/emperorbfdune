@@ -1,7 +1,7 @@
 /** What the chosen units can do on their own account, for the panel, the pointer's tip and the buttons for fingers. */
 import type { GameContext } from '../core/GameContext';
 import { Health, MoveTarget, Owner } from '../core/ECS';
-import { abilityOf, canUse, type AbilityId } from '../simulation/abilities';
+import { abilityOf, canUse, gunOf, type AbilityId } from '../simulation/abilities';
 import type { GlyphName } from './glyphs';
 
 interface Look { label: string; /** What the same button says once it is done */ back?: string; icon: GlyphName; hint: string }
@@ -80,8 +80,16 @@ export function statusOf(ctx: GameContext, eid: number): string {
   if (commands.routeOf(eid)?.type === 'patrol') return 'On patrol';
   if (combatSystem.isAttackMove(eid)) return 'Attacks on the way';
   if (combatSystem.fighters.hidden[eid]) return 'Hidden from the enemy';
+  const gun = gunOf(ctx, eid);
+  if (gun?.state === 'setUp') return `Set up, range ${Math.round(gun.reachSetUp)}`;
   // The red shield over its head says the same
   return combatSystem.getGuardPosition(eid) && MoveTarget.active[eid] !== 1 ? 'Guards this place' : '';
+}
+
+/** '5 of 8 guns set up', or nothing when there are none among them. */
+export function gunsOf(ctx: GameContext, eids: readonly number[]): string {
+  const guns = eids.flatMap(eid => Health.current[eid] > 0 ? gunOf(ctx, eid) ?? [] : []), standing = guns.filter(({ state }) => state === 'setUp').length;
+  return guns.length === 0 ? '' : standing === guns.length ? `all ${standing} guns set up` : `${standing} of ${guns.length} guns set up`;
 }
 
 function seconds(ctx: GameContext, end: { until: number } | undefined): string {

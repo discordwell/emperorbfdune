@@ -2,6 +2,7 @@ import type { BuildingDef } from './BuildingDefs';
 import { getDisplayName } from './DisplayNames';
 import { primaryTurretName, type GameRules } from './RulesParser';
 import type { UnitDef } from './UnitDefs';
+import { list } from './Words';
 import { mainWeapon } from '../simulation/combat/Arsenal';
 
 /** In a few words what a thing is for, read from the rules that the battle itself uses. */
@@ -38,16 +39,12 @@ export function goodAgainst(rules: GameRules, turretAttach: string): string {
   return `${good[0] === 'aircraft' ? 'Only' : 'Good'} against ${list(good)}${weak.length > 0 ? `, weak against ${list(weak)}` : ''}`;
 }
 
-function list(names: string[]): string {
-  return names.length < 2 ? names.join() : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-}
-
 /** What a unit can do beside shooting, and whether that is all it is for. */
 function skillOf(unit: UnitDef): { says: string; isAll?: boolean } | null {
   const { name } = unit;
   const skills: [unknown, string, isAll?: boolean][] = [
     [name.endsWith('Harvester'), 'Brings in spice, which is your money'], [name.endsWith('MCV'), 'Becomes another Construction Yard'],
-    [unit.engineer, 'Takes over an enemy building or mends one of yours, once', true], [unit.saboteur, 'Blows up a building, and itself', true], [unit.infiltrator, 'Finds hidden units and blows itself up'],
+    [unit.engineer, 'Takes over an enemy building or mends one of yours, once', true], [unit.saboteur, 'Blows up a building and itself, and hurts all within three tiles, yours too', true], [unit.infiltrator, 'Finds hidden units and blows itself up'],
     [unit.eyeInTheSky, 'Flies to a place and drops a Saboteur'], [unit.repair, 'Repairs vehicles near it'], [unit.advancedCarryall, 'Lifts vehicles, also the enemy\'s'],
     [name.endsWith('Carryall'), 'Lifts harvesters over sand and cliffs'], [unit.apc, `Carries ${unit.passengerCapacity} men`], [unit.deviator, 'Makes enemy vehicles fight for you for a while', true],
     [unit.leech, 'Puts a larva into vehicles', true], [unit.projector, 'Makes false copies of units'], [unit.niabTank, 'Jumps to any place'],
@@ -72,7 +69,8 @@ export function purposeOfBuilding(rules: GameRules, def: BuildingDef): string {
   if (def.powerGenerated > 0) return 'Gives power to the other buildings';
   if (name.endsWith('ConYard')) return 'Builds all other buildings';
   if (def.outpost) return 'Switches on the radar';
-  if (def.refinery) return 'Turns spice into money';
+  if (def.dockable) return 'A second place to unload beside a refinery, with a harvester and a carryall';
+  if (def.refinery) return 'Turns spice into money. Brings a harvester and a carryall';
   if (def.wall) return 'Stops men and vehicles';
   if (name.endsWith('Helipad')) return 'Aircraft get new ammunition here';
   if (name.endsWith('Starport')) return 'Buys units from the Guild, at changing prices';

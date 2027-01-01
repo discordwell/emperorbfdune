@@ -46,6 +46,15 @@ describe.skipIf(!existsSync(FILES))('The original models', () => {
     }
   });
 
+  it('let one look through glass by its alpha, also where its picture bears a ! beside the @: added as light it was a white lamp', () => {
+    for (const [name, glass] of [['TL_Fleshvat_H0.XBF', '!@fv_window128.tga'], ['GU_refinery_H0.xbf', '!@fv_window128.tga']]) {
+      const vat = model('Buildings', name), { clear } = vat.ranges, part = vat.geometry.getAttribute('part'), index = vat.geometry.getIndex()!, picture = vat.textureNames.indexOf(glass);
+      const places = Array.from({ length: index.count }, (_, i) => i).filter(i => part.getY(index.getX(i)) === picture);
+      expect(places.length, name).toBeGreaterThan(0);
+      expect(places.every(i => i >= clear.start && i < clear.start + clear.count), name).toBe(true);
+    }
+  });
+
   it('show construction cranes while a building rises', () => {
     const { events } = readFxData(readXbf(find('Buildings', 'AT_Palace_HC.xbf')).extra);
     const crane = events.filter(event => 'node' in event && event.node === 'minicrane02');

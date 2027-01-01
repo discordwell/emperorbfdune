@@ -30,12 +30,16 @@ export function sideLabel(ctx: GameContext, side: number): string {
   return side === NEUTRAL && relation === 'neutral' ? 'Neutral' : `${sideName(ctx, side)}, ${relation}`;
 }
 
-/** The house most of a side's people come from, without the civilians who go with them; of its buildings only when it has nobody. */
+/**
+ * The house most of a side's people come from, without the civilians who go with them; of its buildings only when it has
+ * nobody. The barrels beside them belong to no house: a base whose men had fallen became one of "Civilians".
+ */
 function mostOf(ctx: GameContext, side: number): string {
   const world = ctx.game.getWorld(), { unitTypeNames, buildingTypeNames } = ctx.typeRegistry;
   const own = (query: ArrayLike<number>) => Array.from(query).filter(eid => Owner.playerId[eid] === side && Health.current[eid] > 0);
-  let houses = own(unitQuery(world)).map(eid => ctx.gameRules.units.get(unitTypeNames[UnitType.id[eid]] ?? '')?.house ?? '');
-  if (houses.length === 0) houses = own(buildingQuery(world)).map(eid => ctx.gameRules.buildings.get(buildingTypeNames[BuildingType.id[eid]] ?? '')?.house ?? '');
+  const people = own(unitQuery(world)).map(eid => ctx.gameRules.units.get(unitTypeNames[UnitType.id[eid]] ?? '')?.house ?? '');
+  const places = own(buildingQuery(world)).map(eid => ctx.gameRules.buildings.get(buildingTypeNames[BuildingType.id[eid]] ?? '')?.house ?? '');
+  const houses = [people.filter(Boolean), places.filter(house => house && house !== 'Incidental'), places].find(list => list.length > 0) ?? [];
   const count = new Map<string, number>();
   for (const house of houses) count.set(house, (count.get(house) ?? 0) + 1);
   const isCivil = (house: string) => Number(house === 'Incidental');

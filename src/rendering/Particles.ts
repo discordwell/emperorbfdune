@@ -22,8 +22,8 @@ const DUST_RISES = 6;
 const LAMP = 2;
 /** Life, in ticks, of smoke that stands over a vent */
 const VENT = 150;
-/** How bright the clouds of one emitter together become; they never lie all on one spot */
-const VENT_LIGHT = 3.6, VAPOUR_LIGHT = 3;
+/** How bright the clouds of one emitter together become; they never lie all on one spot, and those of a carryall lie in a long band, soft and white as in the pictures of the original */
+const VENT_LIGHT = 3.6, VAPOUR_LIGHT = 10;
 /** Nearer to the ground than this share of its size a cloud lies on it. */
 const LIES = 0.12;
 const white = new THREE.Color(1, 1, 1);

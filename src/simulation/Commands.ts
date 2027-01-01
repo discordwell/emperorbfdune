@@ -10,6 +10,7 @@ import type { TypeRegistry } from '../core/TypeRegistry';
 import type { CombatSystem } from './CombatSystem';
 import type { AbilityId, Aim } from './abilities';
 import type { MovementSystem } from './MovementSystem';
+import { wayOutOf } from './BuildingGrid';
 import { INFANTRY, VEHICLE } from './Navigation';
 import { simRng } from '../utils/DeterministicRNG';
 import { TILE_SIZE } from '../utils/MathUtils';
@@ -56,7 +57,9 @@ export interface UnitAbilities {
   of(eid: number): AbilityId | null;
   primaryAction(eid: number): 'done' | 'place' | 'unit' | null;
   use(eid: number, aim: Aim): boolean;
-  canBoard(man: number, carrier: number): boolean;
+  /** Big guns are set up or packed together. */
+  turnGuns(eids: number[]): void;
+  canGoInto(man: number, place: number): boolean;
   board(man: number, carrier: number): void;
   canWorkOn(eid: number, target: number): boolean;
   /** These units need a click on the map before they can act. */
@@ -131,7 +134,11 @@ export class Commands {
   private act(units: number[]): void {
     const { abilities } = this.deps;
     const waiting = { place: [] as number[], unit: [] as number[] };
+    const guns = units.filter(eid => abilities.of(eid) === 'bigGun');
+    abilities.turnGuns(guns);
+    for (const eid of guns) this.leave(eid);
     for (const eid of units) {
+      if (guns.includes(eid)) continue;
       const next = abilities.primaryAction(eid);
       if (next === 'done') this.leave(eid);
       else if (next) waiting[next].push(eid);
@@ -215,8 +222,8 @@ export class Commands {
       const building = this.buildingDef(eid);
       if (!building) return movement.isFlyer(eid) || movement.canReach(Position.x[eid], Position.z[eid], x, z, movement.moverOf(eid));
       // From before its door, for what comes out of it
-      const door = Position.z[eid] - Body.halfZ[eid] - 2 * TILE_SIZE;
-      return movement.canReach(Position.x[eid], door, x, z, building.name.endsWith('Barracks') ? INFANTRY : VEHICLE);
+      const way = wayOutOf(eid), ahead = 2 * TILE_SIZE;
+      return movement.canReach(Position.x[eid] + way.x * (Body.halfX[eid] + ahead), Position.z[eid] + way.z * (Body.halfZ[eid] + ahead), x, z, building.name.endsWith('Barracks') ? INFANTRY : VEHICLE);
     });
   }
 
@@ -236,7 +243,8 @@ export class Commands {
   makesUnits(eid: number): boolean {
     this.makers ??= new Set([...this.deps.rules.units.values()].flatMap(def => [def.primaryBuilding, ...def.primaryBuildingAlts]));
     const name = this.buildingDef(eid)?.name ?? '';
-    return this.makers.has(name) || name.includes('Starport');
+    // A frigate on a heighliner is listed as a maker too, but nobody can buy there
+    return (this.makers.has(name) && !name.includes('Frigate')) || name.includes('Starport');
   }
 
   isArmed(eid: number): boolean { return hasComponent(this.deps.getWorld(), Combat, eid); }
@@ -245,6 +253,12 @@ export class Commands {
   goesWithArmy(eid: number): boolean {
     const def = this.unitDef(eid);
     return def !== null && !def.harvester && !def.engineer && (def.repair || this.isArmed(eid));
+  }
+
+  /** A carryall, or what hangs on one */
+  isHauled(eid: number): boolean {
+    const def = this.unitDef(eid);
+    return def !== null && (def.carryall || (!def.canFly && this.deps.movement.isFlyer(eid)));
   }
 
   /** Can this unit or turret hurt the target at all? */
@@ -256,9 +270,9 @@ export class Commands {
   /** What the owner of that unit or building is to this player */
   relationOf(player: number, eid: number): Relation { return this.deps.diplomacy.get(player, Owner.playerId[eid]); }
 
-  /** Does this unit walk up to the target instead of shooting at it: capture, mend, blow up, board? */
+  /** Does this unit walk up to the target instead of shooting at it: capture, mend, blow up, board, teach? */
   canEnter(eid: number, target: number): boolean {
-    return this.deps.abilities.canBoard(eid, target) || this.deps.abilities.canWorkOn(eid, target);
+    return this.deps.abilities.canGoInto(eid, target) || this.deps.abilities.canWorkOn(eid, target);
   }
 
   actionOf(eid: number): AbilityId | null {
@@ -347,7 +361,7 @@ export class Commands {
   /** On the way to something. True when it is done, or cannot be done any more. */
   private enter(eid: number, target: number): boolean {
     const { abilities } = this.deps;
-    if (abilities.canBoard(eid, target)) {
+    if (abilities.canGoInto(eid, target)) {
       abilities.board(eid, target);
       return false;
     }

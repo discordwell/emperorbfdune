@@ -1,6 +1,6 @@
 import type { BuildingDef } from '../config/BuildingDefs';
 import { TerrainType, type TerrainRenderer } from '../rendering/TerrainRenderer';
-import { APRON, FREE, SOLID, footprintOf, type BuildingGrid, type Footprint } from '../simulation/BuildingGrid';
+import { APRON, DECK, FREE, SOLID, footprintOf, type BuildingGrid, type Footprint } from '../simulation/BuildingGrid';
 import { GameConstants } from '../utils/Constants';
 import { TILE_SIZE } from '../utils/MathUtils';
 import type { Tile } from '../rendering/SiteMarks';
@@ -19,7 +19,7 @@ const MARGIN = 8;
 
 /** Where a kind of building can stand. Worked out once for the buildings that stand now, then asked with every move of the pointer. */
 export class Sites {
-  /** Everywhere: first tiles, door side left, as in BuildingGrid.fits */
+  /** Everywhere: first tiles, as in BuildingGrid.fits */
   readonly all: Tile[] = [];
   readonly version: number;
   private readonly fp: Footprint;
@@ -75,6 +75,25 @@ export class Sites {
     return first && { ...first.tile, shutsIn: true };
   }
 
+  /** Would it still find a place with another building at `at`? That one also brings the ground around it within reach. */
+  hasRoomBeside(other: Cells, at: Tile): boolean {
+    const { fp, grid, def } = this, reach = GameConstants.MAX_BUILDING_PLACEMENT_TILE_DIST;
+    const otherAt = (x: number, z: number) => x < 0 || z < 0 || x >= other.w || z >= other.h ? FREE : other.cells[z * other.w + x];
+    const isClear = ({ tx, tz }: Tile) => fp.cells.every((cell, i) => {
+      const there = otherAt(tx + i % fp.w - at.tx, tz + Math.floor(i / fp.w) - at.tz);
+      return cell === FREE || there === FREE || cell === APRON && there !== SOLID;
+    });
+    if (def.dockable || this.all.some(isClear)) return true;
+    const isNear = (tx: number, tz: number) => other.cells.some((cell, i) => {
+      const x = at.tx + i % other.w - tx, z = at.tz + Math.floor(i / other.w) - tz;
+      return cell >= DECK && x >= -reach && z >= -reach && x < fp.w + reach && z < fp.h + reach;
+    });
+    for (let tz = at.tz - reach - fp.h + 1; tz < at.tz + other.h + reach; tz++) {
+      for (let tx = at.tx - reach - fp.w + 1; tx < at.tx + other.w + reach; tx++) if (isClear({ tx, tz }) && grid.fits(def, tx, tz) && isNear(tx, tz)) return true;
+    }
+    return false;
+  }
+
   /** What is in the way when its first tile lies here */
   why(tx: number, tz: number): string {
     const { grid, fp, def } = this;
@@ -94,9 +113,7 @@ export class Sites {
     const { grid, terrain } = this, there = grid.cellAt(tx, tz);
     const name = (building: number) => (this.nameOf(building) ?? 'other building').toLowerCase();
     if (there > APRON) return `${name(grid.buildingAt(tx, tz))} in the way`;
-    if (there === APRON) { // the building lies behind its apron
-      for (let z = tz; z < tz + 8; z++) if (grid.buildingAt(tx, z) >= 0) return `door of the ${name(grid.buildingAt(tx, z))}`;
-    }
+    if (there === APRON) return `door of the ${name(grid.doorAt(tx, tz))}`;
     const ground = terrain.getTerrainType(tx, tz);
     if (ground === TerrainType.InfantryRock || ground === TerrainType.NBRock || ground === TerrainType.Cliff) return 'rocks';
     if (ground === TerrainType.Ramp) return 'on a ramp';
@@ -106,13 +123,13 @@ export class Sites {
   /** All tiles that its walls could cover somewhere */
   ground(): Tile[] {
     if (this.def.dockable) return this.all.flatMap(({ tx, tz }) => Array.from({ length: this.fp.w * this.fp.h }, (_, i) => ({ tx: tx + i % this.fp.w, tz: tz + Math.floor(i / this.fp.w) })));
-    const { fp, x0, z0, w, h } = this, deep = this.fp.h - this.fp.apron, steps = new Int32Array((w + 1) * (h + 1));
+    const { fp: { body }, x0, z0, w, h } = this, steps = new Int32Array((w + 1) * (h + 1));
     for (const { tx, tz } of this.all) {
-      const x = tx - x0, z = tz + fp.apron - z0;
+      const x = tx + body.x - x0, z = tz + body.z - z0;
       steps[z * (w + 1) + x]++;
-      steps[z * (w + 1) + x + fp.w]--;
-      steps[(z + deep) * (w + 1) + x]--;
-      steps[(z + deep) * (w + 1) + x + fp.w]++;
+      steps[z * (w + 1) + x + body.w]--;
+      steps[(z + body.h) * (w + 1) + x]--;
+      steps[(z + body.h) * (w + 1) + x + body.w]++;
     }
     const sum = summed(steps, w + 1), tiles: Tile[] = [];
     for (let z = 0; z < h; z++) for (let x = 0; x < w; x++) if (sum[z * (w + 1) + x] > 0) tiles.push({ tx: x + x0, tz: z + z0 });
@@ -204,7 +221,7 @@ export class Sites {
     this.seen = new Int32Array(n);
     this.stack = new Int32Array(n);
     const doors: number[][] = [];
-    for (const building of grid.buildingsOf(this.owner)) if (building.fp.apron > 0) doors.push(this.doorSquares(building.fp, building));
+    for (const building of grid.buildingsOf(this.owner)) if (building.fp.apron.h > 0) doors.push(this.doorSquares(building.fp, building));
     // A vehicle where the building comes down is pushed aside
     const standing = vehicles.map(({ x, z }) => this.squares(Math.floor(x / TILE_SIZE) - 3, Math.floor(z / TILE_SIZE) - 3, 6, 6));
     this.flood();
@@ -212,7 +229,11 @@ export class Sites {
     this.ways = [...doors, ...standing].filter(way => way.some(i => this.seen[i] === this.round));
   }
 
-  private doorSquares(fp: Footprint, { tx, tz }: Tile): number[] { return this.squares(tx, tz, fp.w - 1, fp.apron); }
+  /** Those on the apron, no wider than it, with the first tiles of the building behind: some aprons are one tile deep. */
+  private doorSquares({ w, h, apron }: Footprint, { tx, tz }: Tile): number[] {
+    const x = Math.max(0, apron.x - 1), z = Math.max(0, apron.z - 1);
+    return this.squares(tx + x, tz + z, Math.min(w, apron.x + apron.w + 1) - x - 1, Math.min(h, apron.z + apron.h + 1) - z - 1);
+  }
 
   private squares(tx: number, tz: number, wide: number, deep: number): number[] {
     const squares: number[] = [];
@@ -236,17 +257,17 @@ export class Sites {
   private closesWay({ tx, tz }: Tile): boolean {
     const { fp, open, outside } = this, door = this.doorSquares(fp, { tx, tz });
     // A square touches the walls from one tile before them on
-    const wide = fp.w + 1, deep = fp.h - fp.apron + 1;
-    const rim = this.rim(tx - 2 - this.x0, tz + fp.apron - 2 - this.z0, wide + 1, deep + 1);
+    const { body, apron } = fp, hasDoor = apron.h > 0, wide = body.w + 1, deep = body.h + 1, x = tx + body.x, z = tz + body.z;
+    const rim = this.rim(x - 2 - this.x0, z - 2 - this.z0, wide + 1, deep + 1);
     // Where one can walk round the walls in one piece, they part nothing
     const pieces = rim.filter((isOpen, i) => isOpen && !rim.at(i - 1)).length;
-    if (pieces <= 1) return fp.apron > 0 && !door.some(i => open[i] === 1 && outside[i] === 1);
-    const body = this.squares(tx - 1, tz + fp.apron - 1, wide, deep).filter(i => open[i] === 1);
-    for (const i of body) open[i] = 0;
+    if (pieces <= 1) return hasDoor && !door.some(i => open[i] === 1 && outside[i] === 1);
+    const walls = this.squares(x - 1, z - 1, wide, deep).filter(i => open[i] === 1);
+    for (const i of walls) open[i] = 0;
     this.flood();
-    for (const i of body) open[i] = 1;
+    for (const i of walls) open[i] = 1;
     const isOpen = (way: number[]) => way.some(i => this.seen[i] === this.round);
-    return !this.ways.every(isOpen) || fp.apron > 0 && !isOpen(door);
+    return !this.ways.every(isOpen) || hasDoor && !isOpen(door);
   }
 
   /** The rim of a rectangle, once round: which of its squares are open? */
@@ -277,6 +298,16 @@ export class Sites {
       if (i < (h - 2) * w) visit(i + w);
     }
   }
+}
+
+type Cells = Pick<Footprint, 'w' | 'h' | 'cells'>;
+
+/** Pieces of wall as if they were one building */
+export function inOnePiece(tiles: Tile[]): { fp: Cells; at: Tile } {
+  const at = { tx: Math.min(...tiles.map(t => t.tx)), tz: Math.min(...tiles.map(t => t.tz)) };
+  const w = Math.max(...tiles.map(t => t.tx)) - at.tx + 1, h = Math.max(...tiles.map(t => t.tz)) - at.tz + 1, cells = new Uint8Array(w * h);
+  for (const { tx, tz } of tiles) cells[(tz - at.tz) * w + tx - at.tx] = SOLID;
+  return { fp: { w, h, cells }, at };
 }
 
 /** Every number becomes the sum of all that lie left of it and above. */

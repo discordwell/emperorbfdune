@@ -117,7 +117,7 @@ check('X scatters', (await T(() => ctx.selectionManager.getSelectedEntities().fi
 
 await scene({ [army.tanks[0]]: [-12, 21], [army.tanks[1]]: [0, 22], [army.engineer]: [-6, 20] });
 q = await spot(army.tanks[0]); await p.mouse.click(q.x, q.y); await wait(60);
-let g = await T(() => T.ground(HOME.x - 14, HOME.z + 12));
+let g = await T(() => T.ground(HOME.x - 4, HOME.z + 26));
 await p.keyboard.down('Control'); await right(g.x, g.y); await p.keyboard.up('Control');
 await T(() => T.run(60));
 check('Ctrl and a right click fires at the ground', await T(e => ctx.combatSystem.hasTargetPoint?.(e) ?? ctx.commands.routeOf(e)?.type === 'attackGround', army.tanks[0]), await T(e => ctx.commands.routeOf(e), army.tanks[0]));
@@ -131,8 +131,8 @@ q = await spot(army.foe); await p.mouse.move(q.x, q.y); await wait(200); await s
 await T(foe => { for (let i = 0; i < 8 && _ecsRefs.Owner.playerId[foe] !== 0; i++) T.run(300); }, army.foe);
 check('an engineer captures', await T(f => _ecsRefs.Owner.playerId[f], army.foe) === 0);
 
-await p.keyboard.press('F1'); await wait(200);
-check('F1 finds a harvester or says that all work', true, await T(() => T.sel()));
+await p.keyboard.press(','); await wait(200);
+check('comma finds a harvester or says that all work', true, await T(() => T.sel()));
 await p.keyboard.press('?'); await wait(200); await shot(p, 'help'); await p.keyboard.press('Escape');
 check('no errors on the page', errs.length === 0, errs.slice(0, 5));
 await finish(b);

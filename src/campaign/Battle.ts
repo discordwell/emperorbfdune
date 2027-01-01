@@ -70,8 +70,8 @@ export interface BattleResult {
   won: boolean;
   /** What the mission script asked for was done: not the same as winning */
   objectiveMet: boolean;
-  /** Half of the scripts never say whether it was */
-  hasObjective?: boolean;
+  /** The second task in our own words; half of the territories have none */
+  task?: string;
   /** What lost it, in the words that the player heard */
   why?: string;
   /** Ten units got away: the battle is lost, an army is saved */

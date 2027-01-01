@@ -2,6 +2,7 @@ import type { GameContext } from '../../core/GameContext';
 import { AttackTarget, Health, MoveTarget, Owner, Position } from '../../core/ECS';
 import { EventBus } from '../../core/EventBus';
 import { freeSpot } from '../Doors';
+import { canTeach, teach } from './instructor';
 import { defOf, tell } from './Specials';
 
 const TOUCH = 1.5;
@@ -14,9 +15,14 @@ export function canBoard(ctx: GameContext, man: number, carrier: number): boolea
     && (ctx.specials.passengers.get(carrier)?.length ?? 0) < def.passengerCapacity;
 }
 
-/** Send men to a carrier; whoever finds it full stays outside. */
+/** Is there something for this man to go into: room in a carrier, or a barracks where he can teach? */
+export function canGoInto(ctx: GameContext, man: number, place: number): boolean {
+  return canBoard(ctx, man, place) || canTeach(ctx, man, place);
+}
+
+/** Send men into a carrier or a barracks; whoever finds it full stays outside. */
 export function board(ctx: GameContext, men: readonly number[], carrier: number): boolean {
-  const able = men.filter(man => canBoard(ctx, man, carrier));
+  const able = men.filter(man => canGoInto(ctx, man, carrier));
   for (const man of able) {
     if (ctx.specials.boarding.get(man)?.eid === carrier) continue;
     AttackTarget.active[man] = 0;
@@ -29,9 +35,10 @@ export function board(ctx: GameContext, men: readonly number[], carrier: number)
 export function updateBoarding(ctx: GameContext): void {
   for (const [man, { eid: carrier }] of ctx.specials.boarding) {
     // Sent away, or onto a building or an enemy: five saboteurs climbed in who should have blown up a yard
-    if (!canBoard(ctx, man, carrier) || ctx.combatSystem.wasSentAway(man) || AttackTarget.active[man] === 1) { ctx.specials.boarding.delete(man); continue; }
+    if (!canGoInto(ctx, man, carrier) || ctx.combatSystem.wasSentAway(man) || AttackTarget.active[man] === 1) { ctx.specials.boarding.delete(man); continue; }
     if (!ctx.combatSystem.approach(man, carrier, TOUCH)) continue;
     ctx.specials.boarding.delete(man);
+    if (ctx.combatSystem.fighters.building[carrier]) { teach(ctx, man); continue; }
     putInside(ctx, man, carrier);
     tell('boarded', carrier);
   }

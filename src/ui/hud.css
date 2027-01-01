@@ -41,8 +41,17 @@
 #solaris-count.flash-red { color: #ffb39f; }
 #solaris-count.flash-green { color: #d2f5b8; }
 #income-rate { position: absolute; left: calc(50% + 66px); font-size: 14px; text-shadow: 0 0 3px #000, 0 1px 2px #000; }
-#clock { position: absolute; left: 0; top: 3px; font-size: 15px; letter-spacing: .04em; color: var(--sand); font-variant-numeric: tabular-nums; }
+#clock { position: absolute; left: 0; top: 3px; font-size: 15px; letter-spacing: .04em; color: var(--sand); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#clock .glyph { display: inline-block; vertical-align: -2px; margin: 0 2px 0 -3px; }
+.touch #clock::after { content: ""; position: absolute; inset: -8px -12px; }
+:where(body:not(.touch)) #clock:hover { color: var(--bone); }
 #game-speed { display: block; color: var(--amber); }
+/* The game stands still, and takes orders */
+#pause-sign { display: none; position: absolute; z-index: 12; left: calc(50% - var(--grid-w) / 2); top: calc(52px + var(--safe-t)); transform: translateX(-50%); padding: 6px 22px 8px; text-align: center; white-space: nowrap; font-size: 14px; color: var(--sand); background: var(--strip); box-shadow: 0 0 0 1px var(--amber); }
+#pause-sign b { display: block; font-size: 22px; line-height: 24px; letter-spacing: .06em; color: var(--amber); }
+:where(body:not(.touch)) #pause-sign:hover { background: #2a1712; }
+.paused:not(.menu-open) #pause-sign { display: block; }
+.paused:not(.menu-open) #ui-overlay::before { content: ""; position: absolute; inset: 0; z-index: 9; box-shadow: inset 0 0 0 3px #ffb84da6; }
 #power-status { white-space: nowrap; position: absolute; left: 0; top: calc(20px + var(--dial)); display: flex; align-items: center; gap: 1px; font-size: 14px; color: var(--sand); font-variant-numeric: tabular-nums; }
 #power-status { padding: 1px 5px 1px 2px; background: #08070d8c; }
 #power-status.short { color: var(--bad); animation: blink 1.2s steps(2, jump-none) infinite; }
@@ -137,8 +146,6 @@
 /* The button that leads on, in the side bar or the panel, or the tab in which it is */
 .tile.here::after, .tab.here::after, .act.here::after { content: ""; position: absolute; z-index: 3; inset: -3px; border: 3px solid var(--amber); box-shadow: 0 0 10px #ffb84da6; animation: here 1.4s ease-in-out infinite; pointer-events: none; }
 @keyframes here { 50% { opacity: .25; } }
-.tile.denied { animation: shake .25s; }
-@keyframes shake { 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
 
 /* The weapon of the palace, whatever tab is open */
 #palace-weapon { flex: none; width: var(--grid-w); height: 36px; margin-top: 6px; padding: 0 10px; display: flex; justify-content: space-between; align-items: center; color: var(--sand); overflow: hidden; }
@@ -166,14 +173,15 @@
 .msg i { display: none; margin-right: 7px; }
 .msg.live i { display: block; }
 .msg.old { opacity: 0; }
+.msg[hidden] { display: none; }
+.behind { padding-right: 12px; color: var(--sand); }
 .msg .times:not(:empty) { margin-left: 8px; opacity: .8; }
 /* What stays as long as something is so */
 #states .msg { background: linear-gradient(90deg, #2a1712f0, #1a1110d9 78%, #1a111000); border-left: 3px solid var(--c); }
 /* The quiet line for beginners */
 .step { padding: 0; color: var(--sand); background: linear-gradient(90deg, #0a0912e6, #0a0912b8); border-left: 3px solid var(--house); }
-.step[hidden] { display: none; }
 .step button { padding: 5px 6px 6px 10px; text-align: left; }
-.step .end { align-self: stretch; padding: 0 9px; color: var(--dim); }
+.step .end { align-self: stretch; padding: 0 3px 0 9px; color: var(--dim); }
 .step .end .glyph { width: 13px; height: 13px; }
 :where(body:not(.touch)) .step .end:hover { color: var(--bone); }
 .touch .step .end { min-width: 44px; display: grid; place-items: center; }
@@ -188,10 +196,13 @@
 .goal b:empty { display: none; }
 .goal.extra { color: var(--dim); font-size: 14px; }
 .goal.done { color: var(--good); }
+.goal.missed { color: var(--bad); }
 .goal.fresh { animation: fresh 2.4s ease-out; }
 @keyframes fresh { 0%, 40% { box-shadow: inset 0 0 0 2px var(--c); } 100% { box-shadow: inset 0 0 0 2px transparent; } }
-#command-mode { position: fixed; left: 50%; top: calc(10px + var(--safe-t)); transform: translateX(-50%); display: none; background: linear-gradient(90deg, #08070d00, #08070de0 12%, #08070de0 88%, #08070d00); color: var(--sand); padding: 5px 34px 6px; font-size: 16px; white-space: nowrap; }
+#command-mode { position: fixed; left: 50%; top: calc(10px + var(--safe-t)); transform: translateX(-50%); display: none; background: linear-gradient(90deg, #08070d00, #08070de0 12%, #08070de0 88%, #08070d00); color: var(--sand); padding: 5px 34px 6px; font-size: 16px; text-align: center; width: max-content; max-width: max(300px, 100vw - 860px); /* clear of the lines on the left */ }
 #command-mode.no { color: #ff8d72; }
+#command-mode small { display: block; font-size: 13px; color: var(--bone); }
+#command-mode small:empty { display: none; }
 #attack-flash { position: absolute; inset: 0; z-index: 5; opacity: 0; box-shadow: inset 0 0 30px 5px #ff3b1c70; }
 #attack-flash.active { animation: hurt 1.4s ease-out forwards; }
 @keyframes hurt { from { opacity: .8; } to { opacity: 0; } }
@@ -317,10 +328,11 @@ body:not(.touch) .act.brief { padding: 0 6px; }
 /* With a mouse, too, there must be a way out for what fits nowhere */
 .touch #place-bar.open, #place-bar.refund { display: flex; }
 /* While an order waits for its place a tap is meant for the ground */
-.aiming #feed, .aiming #feed * { pointer-events: none !important; }
+.aiming #feed, .aiming #feed *:not(#goals, #goals *) { pointer-events: none !important; }
 /* The words stand on the two buttons that they explain */
-.touch #command-mode { position: static; transform: none; padding-left: 10px; background: var(--strip); }
-.touch.placing #selection-info, .touch.aiming #selection-info { display: none; }
+.touch #command-mode { position: static; transform: none; padding-left: 10px; background: var(--strip); width: auto; max-width: none; text-align: left; }
+/* The click is meant for the ground under the panel */
+.placing #selection-info, .touch.aiming #selection-info { display: none; }
 /* A tap beside one of the small pictures or buttons is no order for the map behind them */
 .touch #selection-info { pointer-events: auto; }
 /* A finger that has gone leaves the button as it was */
@@ -338,7 +350,7 @@ body:not(.touch) .act.brief { padding: 0 6px; }
 .touch #sidebar { padding-top: 48px; }
 .touch .tab[data-tab="Upgrades"], .touch .tab[data-tab="Starport"] { height: 44px; }
 .touch #alerts { --sign: 44px; gap: 4px; }
-.touch .msg.live { min-height: 36px; }
+.touch .msg.live { min-height: 44px; }
 
 @media (min-width: 1600px) and (min-height: 900px) {
   :root { --tile-w: 98px; --tile-h: 84px; --dial: 236px; --edge: 18px; }
@@ -365,7 +377,7 @@ body:not(.touch) .act.brief { padding: 0 6px; }
   #feed::before { content: ""; height: 44px; }
   #alerts { position: absolute; left: 52px; top: 0; }
   .msg { font-size: 15px; padding-right: 24px; }
-  .msg:not(.step).live { min-height: 44px; }
+  .msg.live { min-height: 44px; }
   /* One line for all of them, until a finger opens it */
   #goals:not(.open) .goal:not(.first) { display: none; }
   .goal { min-height: 44px; font-size: 14px; }
@@ -377,6 +389,8 @@ body:not(.touch) .act.brief { padding: 0 6px; }
   #objective { padding-right: 12px; font-size: 17px; }
   #clock { font-size: 14px; }
   #game-speed { display: inline; margin-left: 5px; }
+  .paused:not(.menu-open) #pause-sign { display: flex; align-items: center; gap: 8px; left: 50%; top: calc(8px + var(--safe-t)); height: 44px; padding: 0 12px; }
+  #pause-sign b { font-size: 17px; letter-spacing: 0; }
   .stack::after, .more { display: none !important; }
   .stack { display: none; height: auto; }
   .list-open:not(.placing) .stack { display: flex; }
@@ -414,7 +428,7 @@ body:not(.touch) .act.brief { padding: 0 6px; }
   #place-bar button { height: 50px; }
   #palace-weapon { width: 112px; height: 46px; margin: 0; padding: 0 4px; flex-direction: column; justify-content: center; font-size: 12px; line-height: 15px; }
   #mission-report { max-width: min(400px, 100%); }
-  .report-away { width: 44px; height: 44px; }
+  .report-away { width: 44px; height: min(100%, 44px); }
   .report-line { min-height: 44px; padding: 4px 44px 5px 8px; gap: 9px; font-size: 14px; }
   .report-line .face { width: 40px; height: 40px; }
 }
@@ -436,14 +450,20 @@ body:not(.touch) .act.brief { padding: 0 6px; }
   #lower { max-width: calc(100vw - 80px - var(--safe-l) - var(--safe-r)); }
   .list-open:not(.placing) #lower { max-width: calc(100vw - var(--grid-w) - 92px - var(--safe-l) - var(--safe-r)); }
   .retreat-banner { top: calc(60px + var(--safe-t)); left: 60px; translate: none; }
-  /* Under the clock: on the left the lines lay over it, and the first tap sent a line away instead of taking aim */
-  #palace-weapon { position: fixed; right: calc(128px + var(--safe-r)); top: calc(72px + var(--safe-t)); height: 44px; }
+  /* Beside the menu, where no line ever comes. The signs stand right of it */
+  #palace-weapon { position: fixed; left: calc(var(--edge) + 52px + var(--safe-l)); top: calc(var(--edge) + var(--safe-t)); height: 44px; }
+  .palace #alerts { left: 168px; }
+  /* Below the signs, which reach past the middle beside a palace weapon, and between the messages and the clock */
+  .paused:not(.menu-open) #pause-sign { left: 56%; top: calc(60px + var(--safe-t)); }
 }
 /* A small one has no room for everything beside the open list */
 @media (max-width: 760px) and (max-height: 520px) and (orientation: landscape) {
   .small:nth-child(n+4), .list-open .sel-inside { display: none; }
   .list-open .sel-one > div:last-child { display: none; }
   .list-open .sel-one { padding: 0; }
+  /* One kind of six was left of them: they stand over the orders, which stay where they are */
+  .list-open:not(.placing) .sel-row { flex-wrap: wrap; }
+  .list-open:not(.placing) .sel-who:has(.kinds) { order: -1; }
 }
 @media (max-height: 380px) and (orientation: landscape) { :root, .touch { --tile-h: 58px; --dial: 94px; } .touch .tab[data-tab], .tab[data-tab] { min-height: 40px; } }
 
@@ -472,7 +492,10 @@ body:not(.touch) .act.brief { padding: 0 6px; }
   .sel-row { flex-direction: column-reverse; }
   .sel-rest { flex-wrap: wrap; }
   .retreat-banner { top: calc(150px + var(--safe-t)); }
+  .palace .retreat-banner { top: calc(190px + var(--safe-t)); }
   #palace-weapon { position: absolute; z-index: 10; right: calc(12px + var(--safe-r)); top: calc(138px + var(--safe-t)); }
+  /* Between the menu and the money */
+  .paused:not(.menu-open) #pause-sign { left: calc(58px + var(--safe-l)); transform: none; gap: 5px; padding: 0 8px; }
 }
 
 .no-base #purse { visibility: hidden; }

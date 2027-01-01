@@ -54,6 +54,10 @@ interface Ping { x: number; z: number; color: string; born: number }
 const INSIDE = 0.825, REACH = 0.97;
 /** ms in which the beam goes round, in which an alarm closes in on its place, and for which it marks it */
 const BEAM = 1100, CLOSE_IN = 900, PING_STAYS = 3200;
+/** ms in which the beam goes round afterwards, and from one round to the next: it is on half of the pictures of 2001. Part of a circle that it lights, up to the outer ring */
+const SWEEP = 2600, SWEEP_AGAIN = 5200, WEDGE = 0.042, OUTER = 0.98;
+/** So near to a mark of a mission a click on the radar means it; the radar is 176 wide */
+const MARK = 9;
 /** World units within which one alarm is enough while it lasts */
 const NEAR = 24;
 
@@ -159,6 +163,13 @@ export class MinimapRenderer {
     return { x: clamp(f.w / 2 + dx * f.cos + dy * f.sin, f.w), z: clamp(f.h / 2 - dx * f.sin + dy * f.cos, f.h) };
   }
 
+  /** The mark under the pointer, or the nearest one beside it: it is small, and a finger is not. */
+  markAt(x: number, y: number): Point | null {
+    const at = this.worldAt(x, y), edge = this.worldAt(x + 14, y), away = (p: Point): number => Math.hypot(p.x - at.x, p.z - at.z);
+    const [nearest] = [...this.places].sort((a, b) => away(a) - away(b));
+    return nearest && away(nearest) <= Math.hypot(edge.x - at.x, edge.z - at.z) ? nearest : null;
+  }
+
   // --- Drawing ---------------------------------------------------------------------------
 
   update(world: World): void {
@@ -198,17 +209,26 @@ export class MinimapRenderer {
       this.drawMap(world, f, at, dot);
     } else this.drawPlaces(at, dot);
     ctx.restore();
+    const part = (performance.now() - Math.max(0, this.wokeAt + BEAM)) % SWEEP_AGAIN / SWEEP;
+    if (this.radarActive && part >= 0 && part < 1) this.sweep(middle, part * Math.PI * 2 - Math.PI / 2, WEDGE, 0.7, OUTER);
+  }
+
+  /** Light that ends in a bright edge at this angle. */
+  private sweep(middle: number, angle: number, share: number, strength: number, reach: number): void {
+    const { ctx } = this, light = ctx.createConicGradient(angle - share * Math.PI * 2, middle, middle);
+    light.addColorStop(0, 'rgba(60, 235, 150, 0)');
+    light.addColorStop(share, `rgba(60, 235, 150, ${strength})`);
+    light.addColorStop(share + 0.002, 'rgba(60, 235, 150, 0)');
+    ctx.fillStyle = light;
+    ctx.beginPath();
+    ctx.arc(middle, middle, middle * reach, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   /** What is drawn after it shows only where the beam has been. */
   private drawBeam(middle: number, angle: number): void {
     const { ctx } = this;
-    const light = ctx.createConicGradient(angle - 0.7, middle, middle);
-    light.addColorStop(0, 'rgba(60, 235, 150, 0)');
-    light.addColorStop(0.11, 'rgba(60, 235, 150, .75)');
-    light.addColorStop(0.112, 'rgba(60, 235, 150, 0)');
-    ctx.fillStyle = light;
-    ctx.fillRect(0, 0, middle * 2, middle * 2);
+    this.sweep(middle, angle, 0.11, 0.75, 1);
     ctx.beginPath();
     ctx.moveTo(middle, middle);
     ctx.arc(middle, middle, middle, -Math.PI / 2, angle - 0.25);
@@ -372,6 +392,7 @@ export class MinimapRenderer {
       ctx.arc(x, y, radius * dot, 0, Math.PI * 2);
       ctx.stroke();
     }
+    ctx.globalAlpha = 1;
   }
 
   /** The four corners of the screen, projected on the ground. */

@@ -40,9 +40,10 @@ export class Shots {
   private targetSerial = i32();
   private strength = f32();
   private expected = f32();
+  private atBuilding = new Uint8Array(MOST);
   private found = new Int32Array(1024);
   private aim = { x: 0, z: 0 };
-  private by: Culprit = { eid: -1, owner: 0 };
+  private by: Required<Culprit> = { eid: -1, owner: 0, atBuilding: false };
   private fireEvent = {
     attackerX: 0, attackerZ: 0, targetX: 0, targetZ: 0, weaponType: '', attackerEntity: 0, targetEntity: 0,
     impactType: 0, impactDamage: 0, instant: false,
@@ -66,7 +67,7 @@ export class Shots {
     EventBus.emit('combat:fire', e);
     if (target >= 0) EventBus.emit('unit:attacked', { attackerEid: shooter, targetEid: target });
 
-    this.by.eid = shooter; this.by.owner = Owner.playerId[shooter];
+    this.by.eid = shooter; this.by.owner = Owner.playerId[shooter]; this.by.atBuilding = target >= 0 && f.building[target] === 1;
     if (gun.flight === Flight.Instant) {
       if (gun.blast > 0) this.damage.blast(gun, x, z, target >= 0 && f.flies[target] === 1, this.by, strength);
       else if (target >= 0) this.damage.hit(gun, target, this.by, strength);
@@ -98,6 +99,7 @@ export class Shots {
     }
     this.age[i] = 0; this.life[i] = life;
     this.owner[i] = this.by.owner;
+    this.atBuilding[i] = this.by.atBuilding ? 1 : 0;
     this.shooter[i] = shooter; this.shooterSerial[i] = f.serial[shooter];
     this.target[i] = target; this.targetSerial[i] = target >= 0 ? f.serial[target] : 0;
     this.strength[i] = strength;
@@ -118,6 +120,7 @@ export class Shots {
     const shooter = this.shooter[i];
     this.by.eid = f.serial[shooter] === this.shooterSerial[i] && f.lives(shooter) ? shooter : -1;
     this.by.owner = this.owner[i];
+    this.by.atBuilding = this.atBuilding[i] === 1;
     let target = this.target[i];
     if (target >= 0 && (f.serial[target] !== this.targetSerial[i] || !f.lives(target))) target = this.target[i] = -1;
     this.age[i]++;
@@ -238,8 +241,8 @@ export class Shots {
     this.gun.length = this.count;
   }
 
-  private columns: (Float32Array | Int32Array)[] = [
+  private columns: (Float32Array | Int32Array | Uint8Array)[] = [
     this.serial, this.x, this.y, this.z, this.vx, this.vz, this.fromX, this.fromY, this.fromZ, this.toX, this.toY, this.toZ,
-    this.age, this.life, this.owner, this.shooter, this.shooterSerial, this.target, this.targetSerial, this.strength, this.expected,
+    this.age, this.life, this.owner, this.shooter, this.shooterSerial, this.target, this.targetSerial, this.strength, this.expected, this.atBuilding,
   ];
 }

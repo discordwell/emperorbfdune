@@ -4,11 +4,14 @@ import { EventBus, type DeathType } from '../core/EventBus';
 import { simRng } from '../utils/DeterministicRNG';
 import { GameConstants } from '../utils/Constants';
 import { TILE_SIZE } from '../utils/MathUtils';
+import type { Peril } from './MovementSystem';
 
 /** How far the sand flies round it, in world units */
 export const HAZE = 14;
 /** `[StormUnit]` in rules.txt: three tiles wide, speed 3, on sand only */
 const REACH = 6, SPEED = 3 * 0.04;
+/** Whoever drives by keeps so far from its middle. */
+const ROOM = 10;
 
 /** Steps in which it only gathers: it rose in the middle of a marching column and killed in the same second as it was told of. */
 const BREWS = 75;
@@ -23,6 +26,8 @@ export class Sandstorm {
   private nextWait(): number {
     return GameConstants.STORM_MIN_WAIT + Math.floor(simRng.random() * GameConstants.STORM_MAX_WAIT);
   }
+
+  perils(): Peril[] { return this.storm ? [{ x: this.storm.x, z: this.storm.z, room: ROOM, isWorm: false }] : []; }
 
   get at(): { x: number; z: number } | null { return this.storm; }
 

@@ -31,23 +31,25 @@ const MOST_UNITS = 200;
 const BASE_REACH = 50 * TILE_SIZE;
 
 /**
- * Maps and scripts count quarter turns clockwise, seen from above, and here they go the other way round. Read the same way,
- * starports and factories opened onto a cliff.
+ * Maps and scripts count quarter turns clockwise, seen from above, and begin with a front that looks away from the usual
+ * view. Read otherwise, starports and factories open onto a cliff: of 89 fronts on 16 maps every second row was blocked.
  */
-export const turnsFrom = (clockwise: number): number => -clockwise & 3;
+export const turnsFrom = (clockwise: number): number => 2 - clockwise & 3;
+
+/** A ship lies beside its dock, half over nothing. The search for solid ground put one at the other end of the Heighliner. */
+const DOCKED = /FactoryFrigate$/;
 
 /**
  * Puts a unit or building on the free place nearest to a spot. Returns -1 when the map is full or the name unknown.
- * `turns`: where its front is, 0 north, 1 west, 2 south, 3 east; the usual view looks from the north-west.
+ * `turns`: where its front is, 0 towards +z, 1 +x, 2 -z, 3 -x.
  */
 export function place(ctx: GameContext, side: number, typeName: string, spot: Spot, turns = 0, margin = 0): number {
-  const free = findFreePlace(ctx, typeName, spot.x, spot.z, turns, margin);
+  const free = DOCKED.test(typeName) ? spot : findFreePlace(ctx, typeName, spot.x, spot.z, turns, margin);
   if (!free) return -1;
   const world = ctx.game.getWorld();
   if (ctx.gameRules.buildings.has(typeName)) return ctx.spawnBuilding(world, typeName, side, free.x, free.z, turns);
   const eid = ctx.spawnUnit(world, typeName, side, free.x, free.z);
-  // Nobody has turned a building whose front is in the north, nor a unit that looks to the south
-  if (eid >= 0) Rotation.y[eid] = (turns + 2 & 3) * (Math.PI / 2);
+  if (eid >= 0) Rotation.y[eid] = (turns & 3) * (Math.PI / 2);
   return eid;
 }
 

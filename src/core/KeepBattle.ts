@@ -18,6 +18,8 @@ const EARLIER_EVERY = 3;
 let battle: { ctx: GameContext; slot: string } | null = null;
 /** Step of the last look at it, and of the last that was written */
 let takenAt = 0, writtenAt = 0;
+/** Orders that the last written state holds: in a pause they become more while the step stays the same */
+let writtenOrders = 0;
 let kept = 0, lastKept: { saved: SavedBattle; file: Uint8Array<ArrayBuffer> } | null = null;
 
 /**
@@ -27,6 +29,7 @@ let kept = 0, lastKept: { saved: SavedBattle; file: Uint8Array<ArrayBuffer> } | 
 export function keepBattle(ctx: GameContext): void {
   battle = { ctx, slot: slotOfThisPage() };
   takenAt = writtenAt = ctx.game.getTickCount();
+  writtenOrders = ctx.orders.record.length;
   kept = 0;
   lastKept = null;
   void tidyUp(battle.slot).catch(error => console.error('Battles cannot be kept here:', error));
@@ -72,12 +75,12 @@ function keepAtOnce(): void {
   if (!battle) return;
   const { ctx, slot } = battle;
   if (isOver(ctx)) { ended(); return; }
-  if (ctx.game.getTickCount() === writtenAt) return;
+  if (ctx.game.getTickCount() === writtenAt && ctx.orders.record.length === writtenOrders) return;
   try {
     const saved = take(ctx), file = packAtOnce(saved), save = storedAs(slot, saved.info, file);
     try {
       leaveSave(save, file);
-      nowOpen(save);
+      nowOpen(save, saved);
     } catch {
       // No room there: the database may still be quick enough
       write(slot, saved, file).catch(whyNot);
@@ -92,15 +95,16 @@ function take(ctx: GameContext): SavedBattle {
   return captureBattle(ctx, '', lastPicture());
 }
 
-async function write(slot: string, { info }: SavedBattle, file: Uint8Array<ArrayBuffer>): Promise<void> {
-  const save = storedAs(slot, info, file);
+async function write(slot: string, saved: SavedBattle, file: Uint8Array<ArrayBuffer>): Promise<void> {
+  const save = storedAs(slot, saved.info, file);
   await writeSave(save, file);
-  if (battle?.slot === slot) nowOpen(save); // and not over by now
+  if (battle?.slot === slot) nowOpen(save, saved); // and not over by now
 }
 
 /** From now on the main menu and this page's place in the browser's history lead back to it. */
-function nowOpen(save: StoredSave): void {
+function nowOpen(save: StoredSave, { orders }: SavedBattle): void {
   writtenAt = save.info.tick;
+  writtenOrders = orders.length;
   openBattle(save.slot, describeSave(save).note, battle ? nameOf(battle.ctx) : '');
 }
 

@@ -72,10 +72,10 @@ describe.skipIf(!HAS_GAME)('harvesters', () => {
     a.placeBase(ctx, 1, 1, false);
     for (let i = 0; i < 700; i++) a.step(ctx);
     const [harvester] = a.units(ctx, 'Harvester'), { gate } = ctx.harvestSystem.refineries.all[0];
-    ctx.commands.execute({ type: 'move', eids: [harvester], x: gate.x - 10, z: gate.z - 16 });
+    ctx.commands.execute({ type: 'move', eids: [harvester], x: gate.x + 10, z: gate.z + 16 });
     for (let i = 0; i < 1500; i++) a.step(ctx);
     const [there] = a.harvesters(ctx);
-    expect(Math.hypot(there.x - gate.x + 10, there.z - gate.z + 16)).toBeLessThan(6);
+    expect(Math.hypot(there.x - gate.x - 10, there.z - gate.z - 16)).toBeLessThan(6);
     for (let i = 0; i < 500; i++) a.step(ctx);
     expect(a.harvesters(ctx)[0]).toEqual(there);
     ctx.commands.execute({ type: 'move', eids: [harvester], x: 113, z: 61 });
@@ -96,6 +96,21 @@ describe.skipIf(!HAS_GAME)('harvesters', () => {
     for (let i = 0; i < 4000 && a.harvesters(ctx)[0].state !== a.HarvesterState.Harvesting; i++) a.step(ctx);
     expect(a.harvesters(ctx)[0].state).toBe(a.HarvesterState.Harvesting);
     expect(share()).toBeGreaterThanOrEqual(0.8);
+  }, 60_000);
+
+  it('go on being mended when a carryall that came for them had reserved a pad', async () => {
+    const [a] = games;
+    const ctx = await a.createBattle(root, setup);
+    a.placeBase(ctx, 1, 1, false);
+    while (a.harvesters(ctx)[0].state !== a.HarvesterState.Harvesting) a.step(ctx);
+    const [harvester] = a.units(ctx, 'Harvester'), share = () => a.Health.current[harvester] / a.Health.max[harvester], { gate } = ctx.harvestSystem.refineries.all[0];
+    a.Health.current[harvester] = a.Health.max[harvester] * 0.3;
+    while (a.harvesters(ctx)[0].state !== a.HarvesterState.Mending) a.step(ctx);
+    a.Position.x[harvester] = gate.x; a.Position.z[harvester] = gate.z;
+    a.Harvester.spiceCarried[harvester] = 1;
+    ctx.harvestSystem.landing(harvester);
+    for (let i = 0; i < 1000; i++) a.step(ctx);
+    expect(share()).toBeGreaterThan(0.35);
   }, 60_000);
 
   it('leave the spice beside an enemy base alone, unless they are sent there', async () => {
@@ -132,6 +147,53 @@ describe.skipIf(!HAS_GAME)('harvesters', () => {
     expect(a.harvesters(ctx)[0].y).toBeLessThan(4);
     for (let i = 0; i < 4000 && ctx.harvestSystem.getSolaris(1) === 0; i++) a.step(ctx);
     expect(ctx.harvestSystem.getSolaris(1)).toBeGreaterThan(0);
+  }, 60_000);
+
+  it('come down beside the yard when their last refinery falls while they hang over it', async () => {
+    const [a] = games;
+    const ctx = await a.createBattle(root, setup);
+    a.placeBase(ctx, 1, 1, true);
+    const yard = a.place(ctx, 'ATConYard'), hangs = () => a.harvesters(ctx)[0].state === a.HarvesterState.Carried;
+    while (!hangs() || a.harvesters(ctx)[0].y < 4) a.step(ctx);
+    const [harvester] = a.units(ctx, 'Harvester'), [carryall] = a.units(ctx, 'Carryall'), [refinery] = a.buildings(ctx, 'ATRefinery');
+    a.Health.current[refinery] = 0;
+    a.EventBus.emit('unit:died', { entityId: refinery, killerEntity: -1 });
+    for (const eid of [harvester, carryall]) { a.Position.x[eid] = a.Position.x[yard]; a.Position.z[eid] = a.Position.z[yard]; }
+    a.Harvester.spiceCarried[harvester] = 5;
+    for (let i = 0; i < 500 && hangs(); i++) a.step(ctx);
+    expect(hangs()).toBe(false);
+  }, 60_000);
+
+  it('are not set down among enemy soldiers that their side sees', async () => {
+    const [a] = games;
+    const ctx = await a.createBattle(root, setup);
+    a.placeBase(ctx, 1, 1, true);
+    const hangs = () => a.harvesters(ctx)[0].state === a.HarvesterState.Carried;
+    while (!hangs() || a.harvesters(ctx)[0].y < 4 || a.Harvester.spiceCarried[a.units(ctx, 'Harvester')[0]] > 0) a.step(ctx);
+    const [harvester] = a.units(ctx, 'Harvester'), field = ctx.harvestSystem.landing(harvester).at;
+    const soldiers = Array.from({ length: 10 }, (_, i) => ctx.spawnUnit(ctx.game.getWorld(), 'HKLightInf', 0, field.x + (i % 5 - 2) * 4, field.z + (i < 5 ? 6 : -6)));
+    for (let i = 0; i < 1500 && hangs(); i++) a.step(ctx);
+    const near = soldiers.filter(eid => Math.hypot(a.Position.x[eid] - a.Position.x[harvester], a.Position.z[eid] - a.Position.z[harvester]) < 16);
+    expect([hangs(), near.length]).toEqual([false, 0]);
+  }, 60_000);
+
+  it('leave a field that enemy soldiers hold before they are shot at, and work there again when these have gone', async () => {
+    const [a] = games;
+    const ctx = await a.createBattle(root, setup);
+    a.placeBase(ctx, 1, 1, false);
+    while (a.harvesters(ctx)[0].state !== a.HarvesterState.Harvesting) a.step(ctx);
+    const [harvester] = a.units(ctx, 'Harvester'), field = { ...a.harvesters(ctx)[0] };
+    const soldiers = [-4, 0, 4].map(z => ctx.spawnUnit(ctx.game.getWorld(), 'HKLightInf', 0, field.x + 24, field.z + z));
+    for (const eid of soldiers) ctx.combatSystem.setSuppressed(eid, true);
+    const distance = () => Math.hypot(a.Position.x[harvester] - field.x - 24, a.Position.z[harvester] - field.z);
+    ctx.combatSystem.sight.reveal(1, field.x + 24, field.z, 12, 1500);
+    for (let i = 0; i < 400; i++) a.step(ctx);
+    let least = Infinity;
+    for (let i = 0; i < 1100; i++) { a.step(ctx); if (a.harvesters(ctx)[0].state === a.HarvesterState.Harvesting) least = Math.min(least, distance()); }
+    expect(least).toBeGreaterThan(30);
+    for (const eid of soldiers) { a.Health.current[eid] = 0; a.EventBus.emit('unit:died', { entityId: eid, killerEntity: -1 }); }
+    for (let i = 0; i < 6000 && least > 30; i++) { a.step(ctx); if (a.harvesters(ctx)[0].state === a.HarvesterState.Harvesting) least = Math.min(least, distance()); }
+    expect(least).toBeLessThan(30);
   }, 60_000);
 
   it('bring their load to another refinery when an enemy takes theirs', async () => {

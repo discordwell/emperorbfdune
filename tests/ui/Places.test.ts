@@ -4,12 +4,18 @@ import { isSpiceKnown } from '../../src/ui/Standing';
 
 describe('where something happens, in words', () => {
   const size = { width: 200, depth: 200 };
-  it('is the base when it is near one of our buildings, else a part of the map as the view begins', () => {
-    expect(whereIs({ x: 60, z: 50 }, size, [{ x: 50, z: 50 }])).toBe('at your base');
-    expect(whereIs({ x: 20, z: 180 }, size, [])).toBe('east');
-    expect(whereIs({ x: 100, z: 10 }, size, [])).toBe('south-west');
+  it('is the base when it is near one of our buildings, and else the way from there as the view begins', () => {
+    const base = [{ x: 50, z: 50 }, { x: 40, z: 50 }];
+    expect(whereIs({ x: 60, z: 50 }, size, base)).toBe('at your base');
+    expect(whereIs({ x: 45, z: 90 }, size, base)).toBe('south-west');
+    expect(whereIs({ x: 95, z: 95 }, size, base)).toBe('south');
+  });
+
+  it('is a part of the map for who has no base', () => {
+    expect(whereIs({ x: 20, z: 180 }, size, [])).toBe('west');
+    expect(whereIs({ x: 100, z: 10 }, size, [])).toBe('north-east');
     expect(whereIs({ x: 105, z: 95 }, size, [])).toBe('middle of the map');
-    expect(whereIs({ x: 190, z: 90 }, size, [])).toBe('north-west');
+    expect(whereIs({ x: 190, z: 90 }, size, [])).toBe('south-east');
   });
 });
 

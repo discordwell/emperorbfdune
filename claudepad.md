@@ -2,6 +2,24 @@
 
 ## Session Summaries
 
+### 2027-01-01T18:10UTC - The view of 2001, and the first hour of a newcomer (branch love-view)
+- **Half a turn.** Models and maps are mirrored alike (z), but every building got an extra half turn and a footprint to match. Now the front of a building looks towards **+z at turn 0** (`BuildingGrid.IN_RULES`), the usual camera stands at 0.25 pi, and every map, the radar and the shadows lie as in the original (checked at the same places of T9, T22, T23). `Footprint` has `body` and `apron` as rectangles; `wayOutOf(eid)` says where a door leads. Maps and scripts count their turns from a front that looks away from the view: `turnsFrom = 2 - clockwise` (89 fronts on 16 maps; painted plates on the Atreides homeworld).
+- **Saves:** version 6. `src/core/save/older.ts` brings skirmishes of version 4 and everything of version 5 up to date. A saved class that gets a new field needs a line there, or old battles stop at the first use of it. The small picture of a save is waited for, and added later on a slow machine.
+- **The original's models know more than we play.** `npx tsx` a few lines over `readXbf` and `readFxData` list a model's clips and events. Barracks, factories and palaces had "Move Start / Move / Move Stop": the building at work, with its lamps; that is the pose `works` in UnitRenderer. ArtIni.txt names the model of each type: the Carryall is the Guild's.
+- **Line for beginners** (`src/ui/FirstSteps.ts`): first of all enemies in the base, then the last buildings of an enemy, then the yard; scouts go to the map's other starting places with one press; the army gathers on rock; the reason is which building stands idle. It also speaks in missions with a base, of the base only. `node tools/battle/newcomer.mjs --say 1` shows what it says to somebody who does nothing else (13 of 13 won on Easy, 9 to 15 minutes).
+- **Measure Easy by hand:** fresh players through `tools/play/table.mjs`. Two won in 9 and 12 minutes and lost no building. Players who aim with the tool's text are quicker than people.
+- Eight test runs at once take all 16 GB of a machine; five side by side need about 70 s.
+
+### 2027-01-01T12:45UTC - The picture, the phone and the sound, second round (branch love-look)
+- **What the original does was read from its files and its program (GAME.EXE), not guessed:** camera (`UI0001/CAMERA.INI`), the painted ground (`test.CPT`), light of blasts, particles, flying ruins, rings, craters, loudness. Each place in the code says what is the original's and what is ours.
+- **View:** diagonal (225 degrees), 50 degrees steep, usual distance `USUAL_DISTANCE`, swoop at the start of a skirmish. Scripts that set the view to rotation 0 hide faults of turning: dragging and zooming went 90 degrees wrong in the usual view for half a day. `tools/play/camera.mjs` tries both.
+- **Open, for the rules:** the original looks from the OPPOSITE corner (45 degrees in our coordinates) and its doors open to +z. Maps are upside down against the memory of 2001. Front of the buildings and view have to turn together.
+- **Start:** the page asks for the game's files many at a time (`POST /files`, `server/serve.js`, `src/import/files.ts`; the service worker answers the same way from the player's discs) and keeps them in the browser. After a change of the game's files run `npm run manifest`.
+- **A 2D canvas that is redrawn while the game runs belongs to the processor** (`willReadFrequently`): on the graphics card each of its pictures waits for all pictures of the battlefield before it.
+- **Neither types nor tests see a broken shader.** After each merge run a real fight and read the console; two lines of GLSL met without a conflict and the ground was gone.
+- **Pictures of effects only from a battle that runs and is drawn:** steps without drawing start particles at old places.
+- Six fresh players tried it, all would go on. Firefox and WebKit play a battle. Not proven: a real graphics card, a real phone, Safari itself; nobody has listened to the sound.
+
 ### 2027-01-01T07:30UTC - Three rebuilds become one game (branch love-join)
 - `in-love` (look, sound, menus, the player's own discs), `in-battle` (rules of the fight, computer players, mouse and fingers) and `in-campaign` (missions, map, saving) are one game. Who decided: the rules and everything that one does in a battle from battle; how it looks and sounds, side bar, menus from love; scripts, campaign, saving from campaign.
 - **One way into a battle:** `src/core/Session.ts startSession()`, for the page, `tools/battle` and `tools/missions`. `src/core/SystemInit.ts` builds the rules, then the picture (`src/rendering/createView.ts`), then side bar and input (`src/ui/createControls.ts`). `GameContext` is `Rules & Ground & View & Controls`.
@@ -220,18 +238,6 @@
 - VM snapshot `vnc-with-tools` saved with all tools + game running on title screen
 - **Next steps**: (1) Try hooking GetAsyncKeyState in DInput hook DLL, (2) Try game CLI args to skip menu, (3) Inject WndProc call from within DInput hook, (4) Use debugger to find menu click handler
 
-### 2026-03-08T01:05UTC - QEMU VM Game Running: WineD3D + resource.cfg Fix
-- **ROOT CAUSE FOUND**: Game crash at 0x0052A58C was NOT DirectDraw — it was RULES.TXT not found
-- `resource.cfg` had wrong paths: all mapped to `data` instead of `data\model`, `data\3ddata`, etc.
-- Correct `resource.cfg` at `gamedata/resource.cfg` (506 bytes) uses subdirectory paths
-- WineD3D + Mesa llvmpipe software rendering WORKS: DDraw.dll(592K) → wined3d.dll → opengl32.dll → libgallium_wgl.dll
-- dgVoodoo2 does NOT work on Win7 SP1 (needs Platform Update KB2670838 for D3D 11.1)
-- Game reaches title screen, fully interactive (v1.09 confirmed in-game)
-- VM snapshot saved as `game-ready` for instant restore
-- Disassembled GAME.EXE v1.09 (2,510,848 bytes) crash site: game prints error but doesn't bail out → NULL dereference
-- Created `/tmp/qmp-type.py` helper for typing text into VM via QMP
-- Key VM facts: AutoPlay still triggers despite registry, ISO batch files need 8.3 filenames
-
 ## Key Findings
 
 ### Game Engine
@@ -240,6 +246,13 @@
 - XBF is the Xanadu engine's 3D model format
 - Game was the first Westwood-branded RTS to use full 3D
 - Direct3D 7, 4:3 aspect ratios only
+
+### The original's picture and sound (read from its files and its program)
+- Ground: `mix(tile, test.CPT, its alpha) * (ambient + sun * (1 - texture.dat))`. No colour is ever lit brighter than it was painted, in none of its three parts: that makes the flat pools of light round blasts and keeps the houses' colours at night.
+- Particles stand at their real depth, additive unless the texture's name has an `@`. At most 2,000 at once; below 25 pictures a second bursts are left out at random.
+- A building that falls: one explosion, and each loose part of its ruin flies by itself. A machine: its death movement, ten scraps, one explosion, nothing else stays. Craters stay for good (`DamageToTile`, next picture at 64, 128, 192).
+- Loudness: sliders 45/80/80, half volume is 10 dB less, 16 voices, the ear is the camera. `Range` of a sound is read and never used.
+- Health is a ring over the head, no bar. Damage numbers do not exist.
 
 ### File Formats
 

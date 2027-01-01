@@ -8,8 +8,8 @@ import type { BattleResult } from '../../src/campaign/Battle';
 let code: typeof import('../../tools/missions/code/testing');
 beforeAll(async () => { code = await loadBattleCode(resolve(root, 'tools/missions/code/testing.ts')); }, 60_000);
 
-async function play(mission: string) {
-  const { ctx, step } = await code.startBattle(code.setupOf(code.battleOf(mission))), { ecs } = code;
+async function play(mission: string, difficulty?: Parameters<typeof code.setupOf>[1]) {
+  const { ctx, step } = await code.startBattle(code.setupOf(code.battleOf(mission), difficulty)), { ecs } = code;
   const clocks: (string | null)[] = [], said: string[] = [], results: BattleResult[] = [];
   ctx.report.setClock = text => { clocks.push(text); };
   ctx.report.say = ({ key, text }) => { said.push(`${key}: ${text}`); };
@@ -35,7 +35,7 @@ describe.skipIf(!existsSync(resolve(root, 'extracted/MISSIONS0001')))('a lost ba
   // A single leech, hidden in its walls, ate up the Great Hall while the clock promised six more minutes
   it('warns while what everything depends on is being destroyed', async () => {
     const { ctx, step, said } = await play('Ordos Homeworld Defense'), { ecs } = code;
-    step(1000);
+    step(5100); // At 5000 the script makes it whole, until then nobody could help it
     const hall = ecs.buildingQuery(ctx.game.getWorld()).find(eid => ctx.typeRegistry.buildingTypeNames[ecs.BuildingType.id[eid]] === 'ORINhall')!;
     step(30);
     const before = said.filter(line => line.startsWith('Vital')).length;
@@ -96,8 +96,8 @@ describe.skipIf(!existsSync(resolve(root, 'extracted/MISSIONS0001')))('a lost ba
   it('has said what its clock counts down to, and says it again when the clock is set anew', async () => {
     const { ctx, step, clocks, said } = await play('Ordos Homeworld Defense'), { ecs } = code;
     step(900);
-    expect(clocks.at(-1)).toMatch(/^Attack on the Great Hall in 1[78]:\d\d$/);
-    const told = () => said.filter(line => line.includes('Attack on the Great Hall'));
+    expect(clocks.at(-1)).toMatch(/^Explosives set out for the Great Hall in 2[67]:\d\d$/);
+    const told = () => said.filter(line => line.includes('Explosives set out for the Great Hall'));
     expect(told()).toHaveLength(1);
     expect(ctx.mission!.goals.lines[0].text).toContain('Construction Yard');
     step(500);
@@ -106,6 +106,13 @@ describe.skipIf(!existsSync(resolve(root, 'extracted/MISSIONS0001')))('a lost ba
     code.place(ctx, 0, 'ORChemical', { x: ecs.Position.x[hall], z: ecs.Position.z[hall] });
     step(60);
     expect(told()).toHaveLength(2);
-    expect(told()[1]).toContain('5:00');
+    expect(told()[1]).toContain('7:30');
+  }, 60_000);
+
+  // Five minutes after the relief of the hall everything blew up, also on easy
+  it.each([['easy', /in 3[56]:/], ['hard', /in 1[78]:/]] as const)('gives more time by the clocks of its script the easier it is: %s', async (difficulty, minutes) => {
+    const { step, clocks } = await play('Ordos Homeworld Defense', difficulty);
+    step(900);
+    expect(clocks.at(-1)).toMatch(minutes);
   }, 60_000);
 });

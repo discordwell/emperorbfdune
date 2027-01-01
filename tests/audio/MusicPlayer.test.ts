@@ -13,7 +13,7 @@ class FakeAudio extends EventTarget {
   paused = true;
   loop = false;
   private readonly name: string;
-  constructor(src: string) { super(); this.name = /([^/]+)\.mp3$/.exec(src)![1]; }
+  constructor(public src: string) { super(); this.name = /([^/]+)\.mp3$/.exec(src)![1]; }
   play() {
     asked.push(this.name);
     if (here.has(this.name)) { this.paused = false; return Promise.resolve(); }
@@ -27,6 +27,7 @@ class FakeAudio extends EventTarget {
 const param = () => ({ value: 0, setValueAtTime() {}, linearRampToValueAtTime() {}, cancelScheduledValues() {}, setTargetAtTime() {} });
 const node = () => ({ gain: param(), connect: (to: unknown) => to, disconnect() {} });
 const mixer = { ctx: { currentTime: 0, createGain: node, createMediaElementSource: node }, music: {}, note() {} } as unknown as Mixer;
+const player = () => new MusicPlayer(mixer, TRACKS, ({ file }) => [{ from: 'own', address: `/assets/audio/music/${file}.mp3` }], () => {});
 const settle = () => new Promise(resolve => setTimeout(resolve, 5));
 
 beforeEach(() => {
@@ -38,18 +39,18 @@ beforeEach(() => {
 describe('music without the disc of a house', () => {
   it('has the common piece in place of the house\'s own, and does not ask for that one again', async () => {
     here = new Set(['inmenu']);
-    const player = new MusicPlayer(mixer, TRACKS);
-    player.play('menu', 'HK');
+    const one = player();
+    one.play('menu', 'HK');
     await settle();
     expect(asked).toEqual(['hkmenu', 'inmenu']);
-    player.play('menu', 'HK');
+    one.play('menu', 'HK');
     await settle();
     expect(asked).toEqual(['hkmenu', 'inmenu']);
   });
 
   it('falls silent when nothing is there, without asking for ever', async () => {
     here = new Set();
-    new MusicPlayer(mixer, TRACKS).play('battle', 'HK');
+    player().play('battle', 'HK');
     await settle();
     expect([...asked].sort()).toEqual(['harkonnen1', 'harkonnen2', 'harkonnen5']);
   });

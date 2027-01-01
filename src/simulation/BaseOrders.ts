@@ -1,8 +1,9 @@
 import type { GameContext } from '../core/GameContext';
 import type { BaseOrder, Order } from './Commands';
 import { EventBus } from '../core/EventBus';
-import { originOf, footprintOf } from './BuildingGrid';
+import { originOf, footprintOf, positionOf } from './BuildingGrid';
 import { packYard, raiseBuilding, raiseWall } from './Arrivals';
+import { isHeldByEnemy } from './Doors';
 import { toggleRepair } from './Repairs';
 
 type OfType<K> = BaseOrder extends infer O ? O extends { type: infer T } ? K extends T ? O : never : never : never;
@@ -25,7 +26,7 @@ const RULES: Rules = {
     const def = ctx.gameRules.buildings.get(name), { buildingGrid } = ctx;
     if (!def || !takeFinished(ctx, player, name)) return;
     const { tx, tz } = originOf(footprintOf(def), x, z);
-    if (buildingGrid.fits(def, tx, tz) && buildingGrid.isNearOwn(def, tx, tz, player)) {
+    if (buildingGrid.fits(def, tx, tz) && buildingGrid.isNearOwn(def, tx, tz, player) && !isHeldByEnemy(ctx, def, player, { x, z })) {
       raiseBuilding(ctx, def, player, { x, z });
     } else {
       waitForPlace(ctx, player, name);
@@ -34,7 +35,8 @@ const RULES: Rules = {
   wall: (ctx, player, { name, tiles }) => {
     const def = ctx.gameRules.buildings.get(name), { buildingGrid } = ctx;
     if (!def?.wall) return;
-    const free = tiles.filter(({ tx, tz }) => buildingGrid.fits(def, tx, tz) && buildingGrid.isNearOwn(def, tx, tz, player));
+    const free = tiles.filter(({ tx, tz }) => buildingGrid.fits(def, tx, tz) && buildingGrid.isNearOwn(def, tx, tz, player)
+      && !isHeldByEnemy(ctx, def, player, positionOf(footprintOf(def), tx, tz)));
     if (free.length === 0) return;
     const paid = takeFinished(ctx, player, name);
     if (raiseWall(ctx, def, player, free, paid) < free.length) EventBus.emit('money:short', { owner: player });

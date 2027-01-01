@@ -24,7 +24,7 @@ const UNITS: Record<number, Record<House | 'all', NewUnit[]>> = {
     all: [],
   },
   2: {
-    AT: [unit('ATSniper', 'AT_Sniper', 'Sniper'), unit('ATTrike', 'AT_Trike', 'Sand bike')],
+    AT: [unit('ATSniper', 'AT_Sniper', 'Sniper'), unit('ATTrike', 'AT_Trike', 'Trike')],
     HK: [unit('HKBuzzsaw', 'HK_BuzzSaw', 'Buzzsaw'), unit('HKTrooper', 'HK_Trooper', 'Trooper')],
     OR: [unit('ORDustScout', 'Or_DustScout', 'Dust scout'), unit('ORAATrooper', 'OR_AATrooper', 'AA trooper')],
     all: [unit('MCV', 'G_MCV', 'MCV'), unit('Harvester', 'G_Harvester', 'Harvester')],

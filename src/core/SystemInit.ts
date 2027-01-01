@@ -30,7 +30,7 @@ import { Crates } from '../simulation/Crates';
 import { Diplomacy, HOSTILE, NEUTRAL } from '../simulation/Diplomacy';
 import { padHeightAt } from '../simulation/Aircraft';
 import { sellBuilding } from '../simulation/Deaths';
-import { abilityOf, board, canBoard, canUse, canWorkOn, primaryAction, use } from '../simulation/abilities';
+import { abilityOf, board, canGoInto, canUse, canWorkOn, primaryAction, turnGuns, use } from '../simulation/abilities';
 import { Specials } from '../simulation/abilities/Specials';
 import { AIPlayer } from '../ai/AIPlayer';
 import { termsOf } from '../ai/Skill';
@@ -93,9 +93,11 @@ function createRules(ctx: GameContext, { gameRules, artMap, typeRegistry, setup 
   combatSystem.setDiplomacy(diplomacy);
   combatSystem.setFlying(eid => movement.isFlyer(eid));
   combatSystem.setMarch((eids, x, z) => movement.orderMove(eids, x, z));
+  combatSystem.setWayTo((eid, target) => movement.travelDistance(Position.x[eid], Position.z[eid], Position.x[target], Position.z[target], movement.moverOf(eid)));
   movement.setFighters(combatSystem);
   movement.setRooted(eid => combatSystem.isRooted(eid));
   movement.setPads((x, z) => padHeightAt(ctx, x, z));
+  movement.setPerils(() => [...sandstorm.perils(), ...sandwormSystem.perils()]);
   movement.setSpeedModifier(eid => combatSystem.speedFactor(eid) * (sandstorm.covers(Position.x[eid], Position.z[eid]) ? 0.5 : 1));
   [house, ...opponents].forEach(({ prefix }, player) => combatSystem.setPlayerFaction(player, prefix));
 
@@ -116,8 +118,9 @@ function createRules(ctx: GameContext, { gameRules, artMap, typeRegistry, setup 
     abilities: {
       of: eid => canUse(ctx, eid) ? abilityOf(ctx, eid)!.id : null,
       primaryAction: eid => primaryAction(ctx, eid),
+      turnGuns: eids => turnGuns(ctx, eids),
       use: (eid, aim) => use(ctx, eid, aim),
-      canBoard: (man, carrier) => canBoard(ctx, man, carrier),
+      canGoInto: (man, place) => canGoInto(ctx, man, place),
       board: (man, carrier) => { board(ctx, [man], carrier); },
       canWorkOn: (eid, target) => canWorkOn(ctx, eid, target),
       askWhere: (eids, needs) => { if (Owner.playerId[eids[0]] === 0) ctx.askWhere(eids, needs); },

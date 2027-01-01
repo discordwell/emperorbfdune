@@ -76,11 +76,9 @@ export class MouseControls {
     }
     const { x, y, held } = this.at;
     if (this.placement.isActive()) {
-      const isOver = this.isForUnit(x, y);
-      this.placement.yieldToUnit(isOver);
       const hand = this.placement.describe()!;
       this.tip.ofHand(hand, x, y);
-      return isOver ? 'select' : hand.problem ? 'cantMove' : 'place';
+      return hand.problem ? 'cantMove' : 'place';
     }
     this.command.pointOver(x, y);
     const under = this.picker.at(x, y);
@@ -113,23 +111,10 @@ export class MouseControls {
   };
 
   private leftDown(e: PointerEvent): void {
-    if (this.placement.isActive()) {
-      if (this.placement.describe()!.line !== null || !this.isForUnit(e.clientX, e.clientY)) {
-        this.placement.press(e.clientX, e.clientY);
-        return;
-      }
-      this.placement.layAside();
-    }
-    if (this.command.getMode()) this.command.carryOut(this.command.intentAt(e.clientX, e.clientY, heldIn(e)), heldIn(e));
+    // Also where one of his units stands: the click took the unit, and the building was gone from the hand without a word
+    if (this.placement.isActive()) this.placement.press(e.clientX, e.clientY);
+    else if (this.command.getMode()) this.command.carryOut(this.command.intentAt(e.clientX, e.clientY, heldIn(e)), heldIn(e));
     else if (this.selection.isEnabled()) this.left = { x: e.clientX, y: e.clientY, boxing: false };
-  }
-
-  /** With a building in hand a click is for the unit under it only where the building cannot stand: units on a good site make room. */
-  private isForUnit(x: number, y: number): boolean { return this.isOwnUnit(x, y) && !this.placement.fitsUnder(x, y); }
-
-  private isOwnUnit(x: number, y: number): boolean {
-    const under = this.picker.at(x, y, 0);
-    return this.selection.canSelect(under) && this.command.commands.unitDef(under) !== null;
   }
 
   private onMove = (e: PointerEvent): void => {
@@ -174,15 +159,15 @@ export class MouseControls {
     if (left.onNews && !left.boxing) return;
     const { shift, ctrl } = heldIn(e);
     if (left.boxing) {
-      const found = this.picker.inside(this.box.rect(left.x, left.y, e.clientX, e.clientY), this.command.player);
-      if (shift) this.selection.toggle(found);
-      else this.selection.select(found);
+      this.selection.selectBox(this.picker.inside(this.box.rect(left.x, left.y, e.clientX, e.clientY), this.command.player), shift);
       return;
     }
     const under = this.picker.at(e.clientX, e.clientY);
     if (this.command.leftOrders && this.orderWithLeft(under, e)) return;
     if (!this.selection.canSelect(under)) {
-      if (!shift) this.selection.clear();
+      if (shift) return;
+      if (under === null) this.command.tellWhichButton();
+      this.selection.clear();
       return;
     }
     this.chosenAt = e.timeStamp;

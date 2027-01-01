@@ -8,6 +8,7 @@ import type { Difficulty } from '../ui/HouseSelect';
 import { missionSetup } from './CampaignSetup';
 import type { CampaignBattle } from './Battle';
 import { LESSON } from './Lesson';
+import { MISSION_POOL } from './MissionPool';
 import { findScript } from './scripting/MissionScriptLoader';
 import { TOK_SCRIPT_NAMES } from './scripting/tok/TokNames';
 
@@ -56,7 +57,14 @@ const TECH: Record<number, [number, number]> = { 1: [3, 2], 2: [5, 4], 3: [7, 7]
 /** Weak in the first chapter, by chance in the second, strong in the third */
 const STRENGTH: Record<number, 0 | 1 | 2> = { 1: 0, 2: 1, 3: 2 };
 
-export function battleOf(script: string): CampaignBattle {
+/** In which chapter the campaign deals a mission: many that are called P1 or P2 come only in the third */
+function chapterOf(script: string, named: number): number {
+  const dealt = MISSION_POOL.find(({ name }) => name === script)?.phases.filter(phase => phase > 0) ?? [];
+  return dealt.length === 0 || dealt.includes(named) ? named : Math.max(...dealt);
+}
+
+/** `dealt`: with the means of the chapter in which the campaign deals it, and not of the one in its name. */
+export function battleOf(script: string, dealt = false): CampaignBattle {
   if (script === LESSON.script) return LESSON;
   const special = SPECIAL[script];
   if (special) {
@@ -72,7 +80,7 @@ export function battleOf(script: string): CampaignBattle {
   const name = NAME.exec(script);
   if (!capital && !name) throw new Error(`No such mission: ${script}`);
   const player = capital?.[1] ?? name![1].toUpperCase() as House;
-  const phase = capital ? 3 : Number(name![2]);
+  const named = Number(name?.[2]), phase = capital ? 3 : dealt ? chapterOf(script, named) : named;
   const attacks = capital !== undefined || name![3].toUpperCase() === 'M';
   // Any territory at the border will do: scripts have none of their own. Each gets one by its number.
   const borders = Array.from({ length: 33 }, (_, i) => i + 1).filter(t => (attacks ? firstOwner(t) !== player : firstOwner(t) === player)

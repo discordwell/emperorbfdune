@@ -5,7 +5,7 @@ import type { World } from '../core/ECS';
 import type { BuildingDef } from '../config/BuildingDefs';
 import { EventBus } from '../core/EventBus';
 import { TILE_SIZE } from '../utils/MathUtils';
-import { Army, type Mood } from './Army';
+import { Army, type Matter, type Mood } from './Army';
 import { bookOf, type Book } from './Book';
 import { Economy } from './Economy';
 import { Ways, groundOf, type Ground, type Point } from './Ground';
@@ -16,7 +16,7 @@ import { Roster } from './Roster';
 import { Settlers } from './Settlers';
 import { Sight } from './Sight';
 import { Specials } from './Specials';
-import { SKILLS, SKIRMISH_NORMAL, tempered, type Skill, type Strength } from './Skill';
+import { MINUTE, SKILLS, campaignSkill, tempered, type Skill, type Strength } from './Skill';
 
 export interface AISetup {
   player: number;
@@ -33,6 +33,8 @@ export interface AISetup {
 
 /** The steps between two looks at the ways through the map. */
 const NEW_WAYS = 250;
+/** Where somebody is hit one looks so many times sooner. */
+const PRESSING = 4;
 
 /** A computer player. It knows only what its Sight has seen, and gives the same orders as a person. */
 export class AIPlayer implements GameSystem {
@@ -50,10 +52,12 @@ export class AIPlayer implements GameSystem {
 
   constructor(private ctx: GameContext, private setup: AISetup) {
     this.playerId = setup.player;
-    this.skill = setup.temper ? tempered(SKILLS[setup.strength], setup.temper, setup.tech ?? 1, setup.attacks === true) : !ctx.setup.battle && setup.strength === 'normal' ? SKIRMISH_NORMAL : SKILLS[setup.strength];
+    const skill = ctx.setup.battle ? campaignSkill(setup.strength) : SKILLS[setup.strength];
+    this.skill = setup.temper ? tempered(skill, setup.temper, setup.tech ?? 1, setup.attacks === true) : skill;
     EventBus.on('combat:hit', ({ entityId, targetOwner, attackerOwner, attackerEntity, x, z }) => {
       if (targetOwner === this.playerId && attackerOwner !== targetOwner) this.mind?.hitAt(entityId, x, z, attackerEntity);
     });
+    EventBus.on('building:destroyed', ({ owner }) => { if (owner === this.playerId) this.mind?.economy.lost(); });
   }
 
   init(_world: World): void {}
@@ -105,12 +109,15 @@ export class Mind {
   private sight: Sight;
   private roster: Roster;
   private ways: Ways;
-  private economy: Economy;
+  readonly economy: Economy;
   private specials: Specials;
   private settlers: Settlers;
-  private hands: Hands;
   private waysStep = -Infinity;
   private waysBusy = false;
+  private hands: Hands;
+  /** When each matter was last looked after, and until when it has its hands full */
+  private seen = new Map<unknown, number>();
+  private busyUntil = 0;
 
   constructor(private ctx: GameContext, setup: AISetup, private skill: Skill, opening: Opening, base: Point, note: (note: AINote) => void) {
     this.book = bookOf(ctx);
@@ -132,6 +139,7 @@ export class Mind {
     if (step % 12 === 0) { this.roster.read(); this.sight.look(step, 0); }
     if (step % 12 === 6) this.sight.look(step, 1);
     this.findWays(step);
+    if (this.skill.orders < Infinity) { this.oneByOne(step); return; }
     if (step % this.skill.economyEvery === 1) { this.roster.read(); this.economy.think(step, this.army.inDanger); }
     if (step % 25 === 9) this.specials.think(step);
     if (step % 50 === 21) this.settlers.think(step, this.army.home);
@@ -144,6 +152,26 @@ export class Mind {
     this.hands.firing.clear();
     const all = [...this.roster.fighters, ...this.roster.helpers, ...this.roster.harvesters];
     this.hands.move(all.filter(eid => !this.hands.isGoingTo(eid, to.x, to.z, 12 * TILE_SIZE)), to.x, to.z);
+  }
+
+  /** As a person plays: he looks after one thing at a time, and every order takes him a moment. What he does not look at goes on by itself. */
+  private oneByOne(step: number): void {
+    const { army, economy, specials, hands } = this;
+    if (step % 25 === 3) { this.roster.read(); army.keepUp(step); }
+    if (step < this.busyUntil || step % 3 !== 0) return;
+    this.roster.read();
+    const matters: Matter[] = [
+      ...army.matters(step),
+      { key: 'shop', pressing: army.inDanger, see: () => economy.think(step, army.inDanger) },
+      { key: 'specials', pressing: false, see: () => specials.think(step) },
+      { key: 'settlers', pressing: false, see: () => this.settlers.think(step, army.home) },
+    ];
+    const waited = (matter: Matter) => (step - (this.seen.get(matter.key) ?? 0)) * (matter.pressing ? PRESSING : 1);
+    const next = matters.reduce((a, b) => waited(b) > waited(a) ? b : a), before = hands.given + economy.bought;
+    next.see();
+    for (const key of this.seen.keys()) if (!matters.some(matter => matter.key === key)) this.seen.delete(key);
+    this.seen.set(next.key, step);
+    this.busyUntil = step + Math.max(0.5, hands.given + economy.bought - before) * MINUTE / this.skill.orders; // a look without an order is quicker
   }
 
   hitAt(eid: number, x: number, z: number, attacker: number): void {

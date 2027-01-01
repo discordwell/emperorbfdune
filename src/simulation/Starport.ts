@@ -54,15 +54,21 @@ export class Starport {
     return [...this.prices].map(([name, price]) => ({ name, price, stock: this.stock.get(name) ?? 0 }));
   }
 
+  /** The ship that takes more on board */
+  private loading(player: number): Ship | undefined {
+    const last = this.underway(player).at(-1);
+    return last && last.ticksLeft > GameConstants.FRIGATE_COUNTDOWN - LOADING && last.goods.length < GameConstants.STARPORT_MAX_DELIVERY_SINGLE ? last : undefined;
+  }
+
+  /** Steps until something that is bought now is there */
+  timeToDeliver(player: number): number { return this.loading(player)?.ticksLeft ?? GameConstants.FRIGATE_COUNTDOWN; }
+
   /** Puts one unit on the ship that is being loaded, or on a new one. */
   load(player: number, name: string, price: number): void {
     this.stock.set(name, (this.stock.get(name) ?? 1) - 1);
-    const ships = this.ships.get(player) ?? [], last = ships[ships.length - 1];
-    if (last && last.ticksLeft > GameConstants.FRIGATE_COUNTDOWN - LOADING && last.goods.length < GameConstants.STARPORT_MAX_DELIVERY_SINGLE) {
-      last.goods.push({ name, price });
-    } else {
-      this.ships.set(player, [...ships, { goods: [{ name, price }], ticksLeft: GameConstants.FRIGATE_COUNTDOWN, nextOut: null }]);
-    }
+    const ship = this.loading(player);
+    if (ship) ship.goods.push({ name, price });
+    else this.ships.set(player, [...this.underway(player), { goods: [{ name, price }], ticksLeft: GameConstants.FRIGATE_COUNTDOWN, nextOut: null }]);
   }
 
   underway(player: number): readonly Ship[] { return this.ships.get(player) ?? []; }

@@ -4,7 +4,6 @@
  */
 import { perSalvo, type Arsenal, type Loadout } from '../simulation/combat/Arsenal';
 import { TILE_SIZE } from '../utils/MathUtils';
-import { getShortName } from './DisplayNames';
 
 /** Tiles that somebody has to reach farther to shoot first, at what stands still and at what comes towards him */
 const FARTHER_THAN_A_TURRET = 1, FARTHER_THAN_A_UNIT = 2;
@@ -29,7 +28,7 @@ function against(armours: readonly string[], one: Loadout, other: Loadout): { re
  * Where the numbers are clear: which of these units outranges an enemy, or has an armour that he can hardly scratch.
  * Null where it depends. The first of equal choices is taken, so put those first that the player can have soonest.
  */
-export function answerTo(arsenal: Arsenal, armours: readonly string[], enemy: string, choices: readonly string[]): string | null {
+export function answerTo(arsenal: Arsenal, armours: readonly string[], enemy: string, choices: readonly string[]): { name: string; isFarther: boolean } | null {
   const of = (name: string): Loadout | undefined => arsenal.loadouts[arsenal.indexOf(name)];
   const foe = of(enemy);
   if (!foe || foe.guns.length === 0) return null;
@@ -42,9 +41,9 @@ export function answerTo(arsenal: Arsenal, armours: readonly string[], enemy: st
     return [{ name, farther: Math.max(...hits.map(gun => gun.reach)) - Math.max(0, ...back.map(gun => gun.reach)), isSafe: back.every(gun => gun.share <= HARDLY) }];
   });
   const reaches = good.find(({ farther }) => farther >= (foe.unit ? FARTHER_THAN_A_UNIT : FARTHER_THAN_A_TURRET));
-  if (reaches) return `${plural(getShortName(reaches.name))} reach farther than ${plural(getShortName(enemy))}`;
+  if (reaches) return { name: reaches.name, isFarther: true };
   const safe = good.find(({ isSafe }) => isSafe);
-  return safe ? `${plural(getShortName(enemy))} can hardly hurt ${plural(getShortName(safe.name))}` : null;
+  return safe ? { name: safe.name, isFarther: false } : null;
 }
 
 /** "Buzzsaws", and "Infantry" as it is. */

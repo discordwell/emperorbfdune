@@ -36,6 +36,12 @@ export class Carryalls {
     return null;
   }
 
+  /** It hangs over its load and takes it, or lets it go. */
+  grips(eid: number): boolean {
+    const flight = this.trips.get(eid)?.flight;
+    return flight === Flight.Lifting || flight === Flight.Lowering;
+  }
+
   count(owner: number): number {
     let count = 0;
     for (const eid of this.trips.keys()) if (Owner.playerId[eid] === owner) count++;

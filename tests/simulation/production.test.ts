@@ -857,6 +857,22 @@ PrimaryBuilding=ATConYard
       expect(production.getQueue(0, false)).toHaveLength(2);
     });
 
+    it('says before one buys when it will be there, also while a ship is still loading', () => {
+      const wait = (steps: number) => { for (let i = 0; i < steps; i++) production.update(); };
+      for (const [pause, comes] of [[0, 1], [100, 2], [400, 0]]) {
+        landed.length = 0;
+        if (pause > 0) production.buyFromStarport(0, 'ATCombatTank');
+        wait(pause);
+        const promised = production.getDeliveryTime(0);
+        production.buyFromStarport(0, 'ATCombatTank');
+        wait(promised - 1);
+        if (comes > 0) expect(landed).toEqual([]);
+        else expect(landed.splice(0)).toHaveLength(1); // the first ship did not wait for it
+        wait(1);
+        expect(landed).toEqual([Array(comes || 1).fill('ATCombatTank')]);
+      }
+    });
+
     it('says why it does not sell', () => {
       for (let i = 0; i < GameConstants.STARPORT_MAX_DELIVERY_SINGLE; i++) expect(production.getStarportRefusal(0, 'ATCombatTank')).toBeNull(), production.buyFromStarport(0, 'ATCombatTank');
       expect(production.getStarportRefusal(0, 'ATCombatTank')).toMatch(/Sold out/);
@@ -867,7 +883,7 @@ PrimaryBuilding=ATConYard
     });
 
     it('lets out one after the other, leaves, and pays back what is still aboard when the starport falls', () => {
-      const out: string[] = [], credits = harvest.getSolaris(0), price = production.getStarportOffers('', 0).find(({ name }) => name === 'ATCombatTank')!.price;
+      const out: string[] = [], credits = harvest.getSolaris(0), price = production.getStarportOffers(0).find(({ name }) => name === 'ATCombatTank')!.price;
       EventBus.on('starport:letOut', ({ unit }) => out.push(unit));
       for (let i = 0; i < 3; i++) production.buyFromStarport(0, 'ATCombatTank');
       for (let i = 0; i < GameConstants.FRIGATE_COUNTDOWN + 30; i++) production.update();

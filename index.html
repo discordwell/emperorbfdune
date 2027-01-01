@@ -25,12 +25,18 @@
         <button id="start-choose-folder" type="button">Choose a folder</button>
       </div>
       <p id="start-help">EMPEROR1.iso is enough to play. Discs 2 to 4 add films, music and speech. <span id="start-help-folder">A folder can be the installed game or a disc.</span></p>
+      <button id="start-load" type="button" hidden>Load from this server</button>
+      <!-- 2027-01-01, asked for so: one small field, "Password" -->
+      <form id="start-server" hidden>
+        <input id="start-word" type="password" aria-label="Password" placeholder="Password" autocomplete="current-password" required>
+        <button id="start-unlock" type="submit">Open</button>
+      </form>
       <p id="start-note" role="status"></p>
       <button id="start-forget" type="button" class="link" hidden>Remove the files from this browser</button>
       <input id="start-images" type="file" multiple hidden>
       <input id="start-folder" type="file" webkitdirectory multiple hidden>
     </div>
-    <footer>Nothing leaves this computer. Unofficial, not made or endorsed by Electronic Arts.</footer>
+    <footer>What you choose stays on this computer. Unofficial, not made or endorsed by Electronic Arts.</footer>
   </main>
   <div id="loading-screen" class="loading"><div class="loading-bar"><i id="loading-bar"></i></div></div>
   <div id="game-container">
@@ -39,7 +45,7 @@
       <div id="attack-flash"></div>
       <div id="feed"><div id="alerts" hidden></div><div id="objective" hidden></div><div id="states"></div><div id="messages"></div></div>
       <div id="hud">
-        <div id="clock" class="lift"><span id="game-timer">00:00</span><span id="game-speed"></span></div>
+        <button id="clock" type="button" class="lift" aria-label="Pause"><span id="game-timer">00:00</span><span id="game-speed"></span></button>
         <div id="purse"><span id="solaris-count">0</span><span id="income-rate"></span></div>
         <div id="minimap-container"><canvas id="minimap-canvas"></canvas></div>
         <div id="power-status" class="lift"></div>

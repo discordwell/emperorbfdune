@@ -1,3 +1,10 @@
+/** What can be read in parts: a Blob, or a file that is still on a server. */
+export interface Source {
+  readonly size: number;
+  slice(start?: number, end?: number): Source;
+  arrayBuffer(): Promise<ArrayBuffer>;
+}
+
 /** A file that the player gave, or that lies in a disc image or a cabinet of theirs. */
 export interface GameFile {
   /** With '/' between the folders. */

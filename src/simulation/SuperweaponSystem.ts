@@ -21,7 +21,18 @@ interface Kind {
 }
 
 interface Charge { palaceType: string; charge: number; ready: boolean }
-interface Strike { weapon: Superweapon; owner: number; x: number; z: number; ticksLeft: number }
+interface Strike {
+  weapon: Superweapon;
+  owner: number;
+  x: number;
+  z: number;
+  ticksLeft: number;
+  /** Of the palace that fired it; a mission fires without one. */
+  from?: Charge;
+}
+
+/** Share of the charge that a palace keeps when its Hawk or lightning finds nobody. */
+const KEPT = 0.75;
 
 /** Steps from the order until the Hawk or the lightning comes down, and that the Death Hand needs to rise and fall. */
 const WARNING = 40, MISSILE_RISES = 60;
@@ -36,6 +47,8 @@ export interface Palace {
   ready: boolean;
   /** Until it is ready, with as much power as now */
   seconds: number;
+  /** It loads slower because power is short. */
+  slow: boolean;
   /** How far it works around its target, in world units */
   radius: number;
 }
@@ -68,9 +81,10 @@ export class SuperweaponSystem {
   palaceOf(player: number): Palace | null {
     const charge = this.charges.get(player), kind = charge && this.kinds.get(charge.palaceType);
     if (!charge || !kind) return null;
+    const power = this.ctx.productionSystem.getPowerMultiplier(player);
     return {
       type: kind.weapon, charge: charge.charge, loads: kind.loads, ready: charge.ready, radius: kind.radius,
-      seconds: Math.ceil((kind.loads - charge.charge) / (25 * this.ctx.productionSystem.getPowerMultiplier(player))),
+      seconds: Math.ceil((kind.loads - charge.charge) / (25 * power)), slow: power < 1,
     };
   }
 
@@ -82,7 +96,7 @@ export class SuperweaponSystem {
     if (!kind || !charge!.ready) return false;
     charge!.charge = 0;
     charge!.ready = false;
-    this.launch(kind.weapon, player, x, z);
+    this.launch(kind.weapon, player, x, z, charge);
     return true;
   }
 
@@ -90,14 +104,14 @@ export class SuperweaponSystem {
   weaponOf(prefix: string): Superweapon | null { return this.kinds.get(`${prefix}Palace`)?.weapon ?? null; }
 
   /** Missions fire them without a palace. */
-  launch(weapon: Superweapon, owner: number, x: number, z: number): void {
-    const from = this.palacePlace(owner);
-    const kind = [...this.kinds.values()].find(k => k.weapon === weapon)!;
-    const ticks = weapon === 'DeathHand' ? MISSILE_RISES + Math.round(Math.hypot(x - from.x, z - from.z) / kind.speed) : WARNING;
-    const strike = { weapon, owner, x, z, ticksLeft: ticks };
+  launch(weapon: Superweapon, owner: number, x: number, z: number, from?: Charge): void {
+    const palace = this.palacePlace(owner);
+    const kind = this.kindOf(weapon);
+    const ticks = weapon === 'DeathHand' ? MISSILE_RISES + Math.round(Math.hypot(x - palace.x, z - palace.z) / kind.speed) : WARNING;
+    const strike = { weapon, owner, x, z, ticksLeft: ticks, from };
     this.strikes.push(strike);
     if (ticks <= SEEN_BEFORE) this.show(strike);
-    EventBus.emit('superweapon:fired', { owner, type: weapon, x, z, fromX: from.x, fromZ: from.z, ticks });
+    EventBus.emit('superweapon:fired', { owner, type: weapon, x, z, fromX: palace.x, fromZ: palace.z, ticks });
   }
 
   private palacePlace(owner: number): { x: number; z: number } {
@@ -138,25 +152,33 @@ export class SuperweaponSystem {
   }
 
   private show({ weapon, owner, x, z, ticksLeft }: Strike): void {
-    const { radius } = [...this.kinds.values()].find(kind => kind.weapon === weapon)!;
+    const { radius } = this.kindOf(weapon);
     this.ctx.combatSystem.sight.reveal(owner, x, z, radius + SEEN_AROUND, ticksLeft + SEEN_AFTER);
   }
 
-  private comeDown({ weapon, owner, x, z }: Strike): void {
-    const { ctx } = this;
-    const kind = [...this.kinds.values()].find(k => k.weapon === weapon)!, f = ctx.combatSystem.fighters;
-    const struck = (victims: number[]) => EventBus.emit('superweapon:struck', { owner, type: weapon, x, z, radius: kind.radius, victims });
+  /** On whom it works in a circle around this place: the Death Hand on everybody, the others on enemy units. */
+  within(weapon: Superweapon, owner: number, x: number, z: number): number[] {
+    const world = this.ctx.game.getWorld(), f = this.ctx.combatSystem.fighters, { radius } = this.kindOf(weapon);
+    const bodies = weapon === 'DeathHand' ? [...unitQuery(world), ...buildingQuery(world)]
+      : unitQuery(world).filter(eid => f.lives(eid) && !f.isFriend(owner, eid) && !f.of(eid).unit!.worm);
+    return bodies.filter(eid => f.lives(eid) && f.gapTo(x, z, eid) <= radius);
+  }
+
+  private kindOf(weapon: Superweapon): Kind { return [...this.kinds.values()].find(kind => kind.weapon === weapon)!; }
+
+  private comeDown({ weapon, owner, x, z, from }: Strike): void {
+    const { ctx } = this, { bullet, radius, loads } = this.kindOf(weapon), f = ctx.combatSystem.fighters;
+    const near = this.within(weapon, owner, x, z);
+    const struck = (victims: number[]) => EventBus.emit('superweapon:struck', { owner, type: weapon, x, z, radius, victims });
     if (weapon === 'DeathHand') {
-      const world = ctx.game.getWorld(), near = [...unitQuery(world), ...buildingQuery(world)].filter(eid => f.lives(eid) && f.gapTo(x, z, eid) <= kind.radius);
-      ctx.combatSystem.damage.explode(kind.bullet, x, z, { eid: -1, owner });
-      struck(near.filter(eid => !f.lives(eid)));
+      const before = near.map(eid => Health.current[eid]);
+      ctx.combatSystem.damage.explode(bullet, x, z, { eid: -1, owner });
+      struck(near.filter((eid, i) => Health.current[eid] < before[i]));
       return;
     }
     // Neither the Hawk nor the lightning hurts anybody: some run, the others go mad
     const until = ctx.game.getTickCount() + GameConstants.HAWK_STRIKE_DURATION;
-    const victims = unitQuery(ctx.game.getWorld()).filter(eid =>
-      f.lives(eid) && !f.isFriend(owner, eid) && !f.of(eid).unit!.worm && f.gapTo(x, z, eid) <= kind.radius);
-    for (const eid of victims) {
+    for (const eid of near) {
       ctx.combatSystem.forgetOrders(eid);
       if (weapon === 'ChaosLightning') f.berserkFor[eid] = GameConstants.LIGHTNING_DURATION;
       else {
@@ -164,7 +186,8 @@ export class SuperweaponSystem {
         ctx.combatSystem.rest(eid, Rest.Fleeing, true);
       }
     }
-    struck(victims);
+    if (near.length === 0 && from) from.charge = Math.min(loads, from.charge + loads * KEPT);
+    struck(near);
   }
 
   /** Straight to the nearest edge of the map, and over it. */

@@ -23,7 +23,6 @@ for (const map of maps) {
     window.inHand = name => {
       const h = ctx.buildingPlacement;
       h.layAside();
-      h.sent.length = 0;
       ctx.finishedBuildings[0] = [name];
       h.take(name);
     };
@@ -35,7 +34,7 @@ for (const map of maps) {
   });
   await p.waitForTimeout(300);
   for (const kind of ['Refinery', 'Factory', 'SmWindtrap']) {
-    let clicks = 0;
+    let clicks = 0, silent = 0;
     for (const at of points) {
       const q = await T(({ at, kind }) => {
         inHand(`AT${kind}`);
@@ -44,10 +43,13 @@ for (const map of maps) {
       }, { at, kind });
       if (!q) continue;
       clicks++;
-      await p.mouse.move(q.x, q.y);
-      await p.mouse.click(q.x, q.y);
+      // All at once: a quick hand clicks before there is a picture of the building there
+      await Promise.all([p.mouse.move(q.x, q.y), p.mouse.down(), p.mouse.up()]);
+      // That click counts with the next one, or the pointer says why it does not
+      await T(() => new Promise(done => { let n = 3; const wait = () => n-- > 0 ? requestAnimationFrame(wait) : done(); wait(); }));
+      silent += await T(() => { const hand = ctx.buildingPlacement.describe(); return hand && !hand.problem && !/again/.test(hand.note) ? 1 : 0; });
     }
-    console.log(`${map} ${kind}: ${await T(() => { const n = placed; window.placed = 0; return n; })} of ${clicks} clicks place it`);
+    console.log(`${map} ${kind}: ${await T(() => { const n = placed; window.placed = 0; return n; })} of ${clicks} clicks place it, ${silent} do nothing and do not say why`);
   }
   await T(() => {
     const h = ctx.buildingPlacement;

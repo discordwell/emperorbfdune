@@ -1,5 +1,5 @@
 import { byFinger } from './hand';
-import { el } from './dom';
+import { el, shake } from './dom';
 
 type Side = 'left' | 'right' | 'above';
 
@@ -39,6 +39,8 @@ export class Tooltip {
     this.of = null;
     if (this.node) this.node.style.display = 'none';
   }
+
+  shake(): void { if (this.node) shake(this.node); }
 
   isOver(node: EventTarget | null): boolean { return this.node?.contains(node as Node | null) ?? false; }
 }

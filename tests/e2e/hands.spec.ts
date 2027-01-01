@@ -1,10 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
+import { boxOf } from './helpers/boxOf';
 
 /** Mouse and keys in one battle, as a player uses them: panel, side bar, radar. */
 let page: Page;
 const inGame = <R>(f: (ctx: any) => R) => page.evaluate(`(${f})(window.ctx)`) as Promise<R>;
 const queue = () => inGame(ctx => ctx.productionSystem.getQueue(0, true).map((q: any) => q.typeName));
 const money = () => inGame(ctx => ctx.harvestSystem.getSolaris(0));
+/** ms in which Esc opens no menu after something was let go */
+const LET_GO = 1600;
 const chosen = () => inGame(ctx => ctx.selectionManager.getSelectedEntities().length);
 const isStopped = () => inGame(ctx => ctx.game.isPaused());
 const chooseYard = () => inGame(ctx => {
@@ -51,6 +54,10 @@ test('Esc lets go of the chosen units before it opens the menu, and behind the m
   await chooseYard();
   await page.keyboard.press('Escape');
   expect([await chosen(), await isStopped()]).toEqual([0, false]);
+  // Meant for units that fell the moment before
+  await page.keyboard.press('Escape');
+  expect(await isStopped()).toBe(false);
+  await page.waitForTimeout(LET_GO);
   await page.keyboard.press('Escape');
   await expect.poll(isStopped).toBe(true);
   await page.keyboard.press('q');
@@ -94,10 +101,40 @@ test('a building that is taken with its key hangs under the pointer at once, and
   await inGame(ctx => { ctx.finishedBuildings[0].length = 0; ctx.game.pause(); });
 });
 
+test('a click that comes with the jump of the mouse places the building as soon as it is seen there', async () => {
+  await page.mouse.move(640, 200);
+  await inGame(ctx => {
+    const { buildingQuery, Owner, Position } = (window as any)._ecsRefs;
+    const yard = [...buildingQuery(ctx.game.getWorld())].find(e => Owner.playerId[e] === 0 && ctx.commands.isYard(e));
+    ctx.game.pause();
+    ctx.scene.snapTo(Position.x[yard], Position.z[yard]);
+  });
+  // A point of the window means another place once the view has been drawn there
+  const drawn = () => page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  await drawn();
+  const spot = await inGame(ctx => {
+    const { buildingPlacement: hand } = ctx;
+    (ctx.finishedBuildings[0] ??= []).push('ATBarracks');
+    hand.take('ATBarracks');
+    // Not quite where it has room, but beside it
+    let found = null;
+    for (let y = 120; y < 600 && !found; y += 7) for (let x = 250; x < 850 && !found; x += 7) { hand.point({ x, y }); if (hand.at.fits && !hand.isWanted && !hand.isAside) found = { x, y }; }
+    hand.point({ x: 640, y: 200 });
+    return found;
+  });
+  expect(spot).not.toBeNull();
+  await drawn();
+  await Promise.all([page.mouse.move(spot!.x, spot!.y), page.mouse.down(), page.mouse.up()]);
+  await expect.poll(() => inGame(ctx => ctx.buildingPlacement.isActive()), { timeout: 40_000 }).toBe(false);
+  await inGame(ctx => ctx.game.pause());
+  await expect.poll(() => inGame(ctx => ctx.finishedBuildings[0].length), { timeout: 40_000 }).toBe(0);
+});
+
 test('the dark radar leads home and nowhere else', async () => {
   const view = () => inGame(ctx => { const { x, z } = ctx.scene.getCameraTarget(); return [x, z]; });
   await page.keyboard.press('h');
-  await page.waitForTimeout(1200);
+  // On a busy machine the view takes its time to get there
+  for (let last = [0, 0], now = await view(); Math.hypot(now[0] - last[0], now[1] - last[1]) > 0.5; now = await view()) { last = now; await page.waitForTimeout(1200); }
   const before = await view(), radar = (await page.locator('#minimap-canvas').boundingBox())!;
   await page.mouse.click(radar.x + radar.width * 0.35, radar.y + radar.height * 0.35);
   await page.waitForTimeout(1200);
@@ -118,7 +155,7 @@ test('the hint of a button goes with the pointer, also when the side bar was dra
 // With the view diagonal to the map it went off at a right angle
 test('the ground goes with the mouse that drags it, and stays under the one that zooms', async () => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  await inGame(ctx => { ctx.scene.setRotation(Math.PI * 1.25); ctx.scene.snapTo(120, 120); ctx.scene.updateCameraPosition(); });
+  await inGame(ctx => { ctx.scene.setRotation(Math.PI * 0.25); ctx.scene.snapTo(120, 120); ctx.scene.updateCameraPosition(); });
   const under = ([x, y]: number[]) => page.evaluate(([px, py]) => { const at = (window as any).ctx.scene.screenToWorld(px, py); return [at.x, at.z]; }, [x, y]);
   const far = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const held = await under([500, 300]);
@@ -152,6 +189,66 @@ test('a box that begins on a message chooses the units in it', async () => {
   await page.mouse.up();
   expect(await chosen()).toBeGreaterThan(0);
   await inGame(ctx => ctx.selectionManager.clear());
+});
+
+test('a box takes no buildings, and says whom it left out of an army', async () => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const at = await inGame(ctx => {
+    const { buildingQuery, Owner, Position } = (window as any)._ecsRefs;
+    const trap = [...buildingQuery(ctx.game.getWorld())].find(e => Owner.playerId[e] === 0 && ctx.commands.buildingDef(e).powerGenerated > 0);
+    ctx.selectionManager.clear();
+    ctx.scene.snapTo(Position.x[trap], Position.z[trap]);
+    return ctx.picker.toScreen(trap);
+  });
+  const box = async () => {
+    await page.mouse.move(at.x - 45, at.y - 45);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 45, at.y + 45, { steps: 5 });
+    await page.mouse.up();
+  };
+  await box();
+  const kinds = () => inGame(ctx => ctx.selectionManager.getSelectedEntities().map((e: number) => ctx.commands.buildingDef(e)?.name ?? ctx.commands.unitDef(e)?.name));
+  expect((await kinds()).filter((name: string) => /Windtrap/.test(name))).toEqual([]);
+  const told = await inGame(ctx => {
+    const lines: string[] = [], say = ctx.selectionPanel.addMessage.bind(ctx.selectionPanel);
+    ctx.selectionPanel.addMessage = (text: string, color?: string) => { lines.push(text); say(text, color); };
+    const spawn = (name: string) => ctx.spawnUnit(ctx.game.getWorld(), name, 0, 40, 40);
+    ctx.selectionManager.selectBox({ army: [spawn('ATInfantry')], others: [spawn('ATEngineer'), spawn('ATEngineer')] });
+    return lines;
+  });
+  expect(told).toEqual(['Without 2 Engineers: click them to take them']);
+  await inGame(ctx => ctx.selectionManager.clear());
+});
+
+test('a Shift box adds the engineer who is not chosen yet to the tank and the engineers who are', async () => {
+  const sizes = await inGame(ctx => {
+    const spawn = (name: string) => ctx.spawnUnit(ctx.game.getWorld(), name, 0, 40, 40), { selectionManager: selection } = ctx, size = () => selection.getSelectedEntities().length;
+    const army = [spawn('ATMongoose')], others = [spawn('ATEngineer'), spawn('ATEngineer'), spawn('ATEngineer')], lines: string[] = [], say = ctx.selectionPanel.addMessage.bind(ctx.selectionPanel);
+    ctx.selectionPanel.addMessage = (text: string, color?: string) => { lines.push(text); say(text, color); };
+    selection.select([...army, ...others.slice(0, 2)]);
+    selection.selectBox({ army, others }, true);
+    const added = size();
+    selection.selectBox({ army, others }, true); // all of them are chosen: they go out
+    return [added, size(), ...lines];
+  });
+  expect(sizes).toEqual([4, 0]);
+});
+
+test('a place where a building cannot stand is refused with the reason among the messages', async () => {
+  const told = await inGame(ctx => {
+    const lines: string[] = [], say = ctx.selectionPanel.addMessage.bind(ctx.selectionPanel), { buildingPlacement: hand, scene } = ctx, real = scene.screenToWorld.bind(scene);
+    ctx.selectionPanel.addMessage = (text: string, color?: string) => { lines.push(text); say(text, color); };
+    (ctx.finishedBuildings[0] ??= []).push('ATBarracks');
+    hand.takeNext();
+    scene.screenToWorld = () => ({ x: 144, y: 0, z: 144 }); // the middle of the map
+    hand.press(5, 5);
+    scene.screenToWorld = real;
+    const isHeld = hand.isActive();
+    hand.layAside();
+    ctx.finishedBuildings[0].splice(ctx.finishedBuildings[0].indexOf('ATBarracks'), 1);
+    return [isHeld, ...lines];
+  });
+  expect(told).toEqual([true, 'Barracks: too far from your base']);
 });
 
 // For half a second after a message had gone the whole corner swallowed the mouse, also where no line had been

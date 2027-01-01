@@ -18,7 +18,7 @@ export function registerDeaths(ctx: GameContext): void {
   const { gameRules, gameStats } = ctx;
   const { unitTypeNames, buildingTypeNames } = ctx.typeRegistry;
 
-  EventBus.on('unit:died', ({ entityId, silent }) => {
+  EventBus.on('unit:died', ({ entityId, silent, isEnd }) => {
     if (ctx.processedDeaths.has(entityId)) return;
     const world = ctx.game.getWorld();
     const owner = Owner.playerId[entityId];
@@ -33,7 +33,7 @@ export function registerDeaths(ctx: GameContext): void {
       }
       loseBuilding(ctx, entityId, name);
       ctx.deferAction(ruinTicks(name, def), { kind: 'removeEntity', eid: entityId });
-      if (def && def.numInfantryWhenGone > 0) spawnSurvivors(ctx, name, owner, entityId, Math.min(def.numInfantryWhenGone, 5));
+      if (def && def.numInfantryWhenGone > 0 && !isEnd) spawnSurvivors(ctx, name, owner, entityId, Math.min(def.numInfantryWhenGone, 5));
       return;
     }
 

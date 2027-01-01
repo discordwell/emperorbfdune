@@ -2,6 +2,7 @@
 import { HOUSE_NAMES, JUMP_POINT, type House } from '../../campaign/Arrakis';
 import { SIDE_HOUSE_NAMES, type SideHouse } from '../../campaign/Battle';
 import type { BattlePlan, CampaignView } from '../../campaign/CampaignGame';
+import { secondTaskOf } from '../../campaign/goals/SecondTasks';
 import { STORIES } from '../../campaign/goals/StoryGoals';
 import type { StoryText } from '../../campaign/StoryTexts';
 import type { CampaignStage, Sounds } from './CampaignStage';
@@ -122,7 +123,9 @@ function facts(view: CampaignView, plan: BattlePlan, enemy: House | null): HTMLE
   if (story) {
     const plain = (line: string): string => line.replace(/^(To win, |You lose )(.)/, (_, _start, first: string) => first.toUpperCase());
     rows.push(['To win', el('dd', '', [plain(story.win)])], ['You lose', el('dd', '', [plain(story.lose)])]);
-  }
+  } else if (plan.territory !== null && enemy) rows.push(['To win', el('dd', '', [`Destroy all structures and the MCV of House ${HOUSE_NAMES[enemy]}.`])]);
+  const task = plan.territory === null ? null : secondTaskOf(plan.script);
+  if (task) rows.push(['Bonus', el('dd', '', [`${task.text}. You can win without it.`])]);
   if (plan.territory !== null && Object.values(JUMP_POINT).includes(plan.territory) && plan.attacker === view.house) {
     rows.push(['At stake', el('dd', '', 'A failed attack on a capital ends the campaign.')]);
   }

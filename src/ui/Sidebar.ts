@@ -10,8 +10,7 @@ import { sideHousePrefixes } from '../core/CampaignSpawn';
 import { mainWeapon } from '../simulation/combat/Arsenal';
 import type { Line } from '../simulation/ProductionSystem';
 import { TILE_SIZE } from '../utils/MathUtils';
-import { GameConstants } from '../utils/Constants';
-import { button, el, setText } from './dom';
+import { button, el, setText, shake } from './dom';
 import { glyph, type GlyphName } from './glyphs';
 import { byFinger } from './hand';
 import { isCompact } from './layout';
@@ -51,6 +50,8 @@ interface TabView { root: HTMLButtonElement; count: HTMLElement; clock: HTMLElem
 
 const isLine = (kind: Kind): kind is Line => kind === 'building' || kind === 'infantry' || kind === 'vehicle';
 const click = (): void => EventBus.emit('ui:sound', { cue: 'click' });
+/** While something waits for its place a phone shows the ground and no list, see hud.css. */
+const isPutAway = (): boolean => isCompact() && document.body.classList.contains('placing');
 
 /** What can be built, in tabs. It looks at the rules and changes nothing: what is pressed becomes an order. */
 export class Sidebar {
@@ -73,7 +74,7 @@ export class Sidebar {
   private isRead = false;
   private houses: string[];
   /** For a finger, which has no right button */
-  private backButton = button('btn wide', 'Take one back', () => { if (this.hovered) this.takeBack(this.hovered); });
+  private backButton = button('btn wide', '', () => { if (this.hovered) this.takeBack(this.hovered); });
 
   constructor(private ctx: GameContext) {
     const { house, setup: { battle } } = ctx;
@@ -117,10 +118,10 @@ export class Sidebar {
       return;
     }
     click();
-    // On a phone the list makes room for a building in the hand: who presses another tab wants that list, and the building waits
-    const wasPlacing = isCompact() && this.ctx.buildingPlacement.isActive();
-    if (wasPlacing) this.ctx.buildingPlacement.layAside();
-    this.isOpen = !isCompact() || wasPlacing || this.tab !== tab || !this.isOpen;
+    const { buildingPlacement, commandManager } = this.ctx, isAway = isPutAway();
+    // On a phone the list makes room for what is being placed: who presses a tab wants that list, and the building waits on its picture again
+    if (isAway) { buildingPlacement.layAside(); commandManager.setMode(null); }
+    this.isOpen = !isCompact() || isAway || this.tab !== tab || !this.isOpen;
     this.openTab(tab);
     this.refresh();
   }
@@ -178,7 +179,13 @@ export class Sidebar {
     return !hasBase(this.ctx) || (tab === 'Starport' ? this.offers().length === 0 : tab === 'Upgrades' && this.upgradable().length === 0);
   }
 
-  private offers(): Offer[] { return this.ctx.productionSystem.getStarportOffers(this.ctx.house.prefix, PLAYER); }
+  /** What the guild sells of ours, and what every house drives: harvester, MCV and Carryall. In the order of the other lists. */
+  private offers(): Offer[] {
+    const { productionSystem, gameRules } = this.ctx;
+    const offers = new Map(productionSystem.getStarportOffers(PLAYER).map((offer) => [offer.name, offer]));
+    return this.sorted([...gameRules.units].filter(([name, def]) => offers.has(name) && isForSale(def) && (this.ours(name) || def.primaryBuildingAlts.length > 0)))
+      .map(([name]) => offers.get(name)!);
+  }
 
   /** Bring tabs and buttons in line with the game. Cheap: nothing is rebuilt unless the list changed. */
   refresh(): void {
@@ -211,7 +218,7 @@ export class Sidebar {
     const waiting = tab === 'Buildings' ? buildingPlacement.waiting().length : 0, inHand = tab === 'Buildings' && buildingPlacement.describe() ? 1 : 0;
     const ships = tab === 'Starport' ? productionSystem.getShips(PLAYER).reduce((sum, ship) => sum + ship.goods.length, 0) : 0;
     const upgrades = tab === 'Upgrades' ? this.upgradable().map((name) => productionSystem.getUpgradeProgress(PLAYER, name)?.progress ?? 0).filter((progress) => progress > 0) : [];
-    const isShown = tab === this.tab && (this.isOpen || !isCompact()), number = queue.length + waiting + inHand + ships;
+    const isShown = tab === this.tab && !isPutAway() && (this.isOpen || !isCompact()), number = queue.length + waiting + inHand + ships;
     root.classList.toggle('on', isShown);
     root.classList.toggle('off', line ? !this.entries(tab).some(({ type }) => !whatIsMissing(this.ctx, type, line === 'building')) : this.isEmpty(tab));
     root.classList.toggle('call', !isShown && waiting > 0);
@@ -245,13 +252,13 @@ export class Sidebar {
     if (tab === 'Starport') return this.offers().map(({ name }) => ({ key: `offer:${name}`, kind: 'offer', type: name, label: getShortName(name) }));
     if (tab === 'Upgrades') return this.upgradable().map((name) => ({ key: `up:${name}`, kind: 'upgrade', type: name, label: getShortName(name) }));
     if (tab === 'Buildings') {
-      return this.sorted([...gameRules.buildings].filter(([name, def]) => this.ours(name) && def.offered && def.cost > 0 && !this.outOfReach(def)),
-        (name, def) => name.endsWith('ConYard') ? 2 : def.wall || def.aiDefence || def.turretAttach ? 1 : 0)
+      return this.sorted([...gameRules.buildings].filter(([name, def]) => (this.ours(name) || this.ofTakenYard(def)) && def.offered && def.cost > 0 && !this.outOfReach(def)),
+        (name, def) => !this.ours(name) ? 3 : name.endsWith('ConYard') ? 2 : def.wall || def.aiDefence || def.turretAttach ? 1 : 0)
         .map(([name]) => ({ key: name, kind: 'building', type: name, label: getShortName(name) }));
     }
     const kind = tab === 'Infantry' ? 'infantry' : 'vehicle';
     return this.sorted([...gameRules.units].filter(([name, def]) =>
-      this.madeByUs(def) && def.offered && isForSale(def) && pictures.tabOf(name) === tab && !this.outOfReach(def)))
+      this.madeByUs(def) && !this.isDouble(name) && def.offered && isForSale(def) && pictures.tabOf(name) === tab && !this.outOfReach(def)))
       .map(([name]) => ({ key: name, kind, type: name, label: getShortName(name) }));
   }
 
@@ -272,9 +279,20 @@ export class Sidebar {
     return this.houses.some((prefix) => name.startsWith(prefix));
   }
 
-  /** Harvester, MCV and Carryall carry no house in their names: a unit is ours when one of our buildings makes it. */
+  /** Harvester, MCV and Carryall carry no house in their names: a unit is ours when one of our buildings makes it, also a captured one or a camp that a mission gave. */
   private madeByUs(def: UnitDef): boolean {
-    return [def.primaryBuilding, ...def.primaryBuildingAlts].some((maker) => this.ours(maker));
+    return [def.primaryBuilding, ...def.primaryBuildingAlts].some((maker) => this.ours(maker) || this.ctx.productionSystem.ownsBuilding(PLAYER, maker));
+  }
+
+  /** What another house builds, for whoever has taken its Construction Yard */
+  private ofTakenYard(def: BuildingDef): boolean {
+    return [def.primaryBuilding, ...def.primaryBuildingAlts].some((yard) => !this.ours(yard) && yard.slice(0, 2) === def.name.slice(0, 2) && this.ctx.productionSystem.ownsBuilding(PLAYER, yard));
+  }
+
+  /** The same scout in the colours of a captured barracks, while the own one makes him too */
+  private isDouble(name: string): boolean {
+    const { gameRules, productionSystem } = this.ctx, own = gameRules.units.get(this.houses[0] + name.slice(2));
+    return !this.ours(name) && /^(HK|AT|OR)/.test(name) && own !== undefined && productionSystem.ownsBuilding(PLAYER, own.primaryBuilding);
   }
 
   /** Beyond the technology of this mission: it will not come, so it is not shown. */
@@ -400,9 +418,7 @@ export class Sidebar {
   private lettered(): Tile[] { return this.tiles.filter((tile) => isLine(tile.entry.kind)); }
 
   private deny(tile: Tile): void {
-    tile.root.classList.remove('denied');
-    void tile.root.offsetWidth;
-    tile.root.classList.add('denied');
+    shake(tile.root);
   }
 
   /** The last one that was ordered, or a finished building. What was paid for it comes back in full. */
@@ -411,10 +427,7 @@ export class Sidebar {
     if (!isLine(kind)) return;
     const index = productionSystem.getQueue(PLAYER, kind === 'building', kind === 'building' ? undefined : kind).map((item) => item.typeName).lastIndexOf(type);
     if (index >= 0) orders.give({ type: 'cancel', line: kind, index, name: type });
-    else if (kind === 'building') {
-      if (this.isInHand(tile.entry)) buildingPlacement.layAside();
-      buildingPlacement.giveBack(type);
-    }
+    else if (kind === 'building') buildingPlacement.giveBack(type);
     click();
     this.refresh();
   }
@@ -442,12 +455,20 @@ export class Sidebar {
   }
 
   private footOf(tile: Tile): HTMLElement | null {
-    const { entry, view } = tile;
-    return isLine(entry.kind) && view && (view.queued > 0 || view.state === 'ready' || view.state === 'held') ? this.backButton : null;
+    const back = this.whatComesBack(tile);
+    setText(this.backButton, back);
+    return back ? this.backButton : null;
+  }
+
+  /** What `takeBack` would do with it now, in words; empty when there is nothing to take back */
+  private whatComesBack({ entry: { kind }, view }: Tile): string {
+    if (!isLine(kind) || !view) return '';
+    if (view.queued > 0) return 'Take one back';
+    return view.state === 'ready' || view.state === 'held' && this.ctx.buildingPlacement.describe()?.isPaid ? 'Money back' : '';
   }
 
   private describe(tile: Tile): string {
-    const { kind, type, label } = tile.entry, { productionSystem, gameRules, house } = this.ctx;
+    const { kind, type, label } = tile.entry, { productionSystem, gameRules } = this.ctx;
     const rows: string[] = [`<b>${kind === 'upgrade' ? `Upgrade ${label}` : label}</b>`];
     const pair = (...cells: string[]): void => { if (cells.some(Boolean)) rows.push(`<div class="row">${cells.map((c) => `<span>${c}</span>`).join('')}</div>`); };
     const no = (text: string): void => { if (text) rows.push(`<div class="no">${text}</div>`); };
@@ -460,9 +481,9 @@ export class Sidebar {
     }
     const def = kind === 'building' ? gameRules.buildings.get(type) : gameRules.units.get(type);
     if (!def) return rows.join('');
-    const offer = kind === 'offer' ? productionSystem.getStarportOffers(house.prefix, PLAYER).find((o) => o.name === type) : null;
+    const offer = kind === 'offer' ? this.offers().find((o) => o.name === type) : null;
     const ship = productionSystem.getShips(PLAYER)[0];
-    const time = offer ? Math.ceil(GameConstants.FRIGATE_COUNTDOWN / 25) : Math.round(productionSystem.getBuildTime(PLAYER, def) / 25);
+    const time = offer ? Math.ceil(productionSystem.getDeliveryTime(PLAYER) / 25) : Math.round(productionSystem.getBuildTime(PLAYER, def) / 25);
     pair(`$${offer?.price ?? productionSystem.getAdjustedCost(PLAYER, type, kind === 'building')}`, `${time} s`, `${def.health} hp`);
     const building = gameRules.buildings.get(type), unit = gameRules.units.get(type);
     const use = building ? weaponOfPalace(gameRules, type) || purposeOfBuilding(gameRules, building) : unit ? purposeOfUnit(gameRules, unit) : '';
@@ -475,6 +496,8 @@ export class Sidebar {
       if (def.powerUsed > 0) pair(`Power -${def.powerUsed}`);
       if (def.getUnitWhenBuilt) pair(`Comes with a ${getShortName(def.getUnitWhenBuilt)}`);
     }
+    const abroad = isLine(kind) && unit ? this.offers().find((o) => o.name === type) : undefined;
+    if (abroad) pair(`Your Starport sells it for $${abroad.price}`);
     if (offer && ship) pair(`Next ship in ${Math.max(0, Math.ceil(ship.ticksLeft / 25))} s, ${ship.goods.length} aboard`);
     if (offer) no(productionSystem.getStarportRefusal(PLAYER, type)?.replace('Insufficient funds', 'Not enough money') ?? '');
     else if (isLine(kind)) {
@@ -483,6 +506,8 @@ export class Sidebar {
       const front = tile.view?.state === 'waits' ? productionSystem.getQueueProgress(PLAYER, kind === 'building', kind === 'building' ? undefined : kind) : null;
       if (front?.keptFor) no(`The money is kept for the ${getShortName(front.keptFor)}`);
       else if (!missing && (tile.view?.state === 'poor' || tile.view?.state === 'waits')) no('Waits until there is money');
+      const back = this.whatComesBack(tile);
+      if (back && !byFinger()) rows.push(`<div class="use">Right click: ${back.toLowerCase()}</div>`);
       rows.push(keyLine(LETTERS[this.lettered().indexOf(tile)]?.toUpperCase()));
     }
     return rows.join('');

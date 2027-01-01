@@ -75,15 +75,15 @@ export class ComputerSide {
     const near = widest(own);
     return near && space(near) > SAFE_LANDING ? near : widest(all) ?? ctx.startPositions[ENEMY];
   }
+}
 
-  /** Tells the player where an attack comes from and who is in it. */
-  announce(ctx: GameContext, men: number[]): void {
-    const { warnings } = termsOf(ctx);
-    if (warnings === 'nothing' || men.length === 0) return;
-    const base = sidePosition(ctx, PLAYER), middle = { x: men.reduce((sum, eid) => sum + Position.x[eid], 0) / men.length, z: men.reduce((sum, eid) => sum + Position.z[eid], 0) / men.length };
-    const onFoot = men.filter(eid => ctx.gameRules.units.get(ctx.typeRegistry.unitTypeNames[UnitType.id[eid]] ?? '')?.infantry).length;
-    const who = [[onFoot, 'infantry'], [men.length - onFoot, men.length - onFoot === 1 ? 'vehicle' : 'vehicles']].filter(([n]) => n).map(([n, kind]) => `${n} ${kind}`).join(' and ');
-    const from = directionOf(middle.x - base.x, middle.z - base.z);
-    ctx.report.say({ key: 'EnemyAttackComes', passing: true, text: `Mentat : An attack is coming from the ${from}${warnings === 'where' ? '' : `: ${who}`}.` });
-  }
+/** Tells the player where an attack comes from and who is in it. */
+export function announceAttack(ctx: GameContext, men: number[]): void {
+  const { warnings } = termsOf(ctx);
+  if (warnings === 'nothing' || men.length === 0) return;
+  const base = sidePosition(ctx, PLAYER), middle = { x: men.reduce((sum, eid) => sum + Position.x[eid], 0) / men.length, z: men.reduce((sum, eid) => sum + Position.z[eid], 0) / men.length };
+  const onFoot = men.filter(eid => ctx.gameRules.units.get(ctx.typeRegistry.unitTypeNames[UnitType.id[eid]] ?? '')?.infantry).length;
+  const who = [[onFoot, 'infantry'], [men.length - onFoot, men.length - onFoot === 1 ? 'vehicle' : 'vehicles']].filter(([n]) => n).map(([n, kind]) => `${n} ${kind}`).join(' and ');
+  const from = directionOf(middle.x - base.x, middle.z - base.z);
+  ctx.report.say({ key: 'EnemyAttackComes', passing: true, text: `Mentat : An attack is coming from the ${from}${warnings === 'where' ? '' : `: ${who}`}.` });
 }

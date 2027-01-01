@@ -12,7 +12,7 @@ import { handOver, shelve, type ArrayUniform, type Shelved } from './Shelf';
  * one texture array that it shares with others, and the place of every part at every frame in a data texture that the vertex shader reads.
  *
  * The first letters of a texture's name say how it is drawn: '=' pure blue is the player's colour, '!' adds light,
- * '@' is see-through by its alpha, '%' shines by itself.
+ * '@' is see-through by its alpha, also beside a '!' (GAME.EXE 0x54BA82), '%' shines by itself.
  */
 
 /** Model units (left-handed, front at -z) to world units (right-handed, units drive to +z at rotation 0). */
@@ -397,6 +397,19 @@ export class OriginalModel {
     if (this.box.isEmpty()) this.box.set(new THREE.Vector3(-16, 0, -16), new THREE.Vector3(16, 16, 16));
   }
 
+  /** How high it is over this spot of its ground, as it stands there at first; model units. */
+  roofAt(x: number, z: number): number {
+    const { position, part } = this.geometry.attributes, index = this.geometry.getIndex()!, frame = this.clip('Stationary', 'Idle 0')?.start ?? 0;
+    const places = this.nodes.flatMap((node, i) => node.part >= 0 ? [this.findNode(i, frame, new THREE.Matrix4())] : []);
+    const ray = new THREE.Ray(new THREE.Vector3(x, 1e4, z), new THREE.Vector3(0, -1, 0)), corners = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] as const, hit = new THREE.Vector3();
+    let roof = 0;
+    for (let i = 0; i < this.shadowCount; i += 3) {
+      corners.forEach((corner, k) => { const at = index.getX(i + k); corner.fromBufferAttribute(position, at).applyMatrix4(places[part.getX(at)]); });
+      if (ray.intersectTriangle(...corners, false, hit)) roof = Math.max(roof, hit.y);
+    }
+    return roof;
+  }
+
   private findHull(): OriginalModel['hull'] {
     const index = this.nodes.findIndex(node => node.name.startsWith('SLCT'));
     if (index < 0) return null;
@@ -469,7 +482,7 @@ const isGhost = (texture: string): boolean => texture.toLowerCase().startsWith('
 function blendOf(texture: string): Blend {
   const marks = /^[^a-z0-9]*/i.exec(texture)![0];
   if (isGhost(texture)) return 'glow';
-  return marks.includes('!') ? 'glow' : marks.includes('@') ? 'clear' : 'solid';
+  return marks.includes('@') ? 'clear' : marks.includes('!') ? 'glow' : 'solid';
 }
 
 function shapeTexture(numbers: number[]): THREE.DataTexture {

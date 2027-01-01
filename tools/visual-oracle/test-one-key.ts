@@ -15,7 +15,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 const wine = new WineBackend();
-const captureDir = '/Users/discordwell/Projects/emperorbfdune/artifacts/visual-oracle/captures/one-key';
+const captureDir = new URL('../../artifacts/visual-oracle/captures/one-key', import.meta.url).pathname;
 
 // Parse args: either "click x y" or "keyName"
 const isClick = process.argv[2] === 'click';

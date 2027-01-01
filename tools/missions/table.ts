@@ -1,6 +1,7 @@
 /**
  * Plays many missions side by side and lists how they went:
  *   npx tsx tools/missions/table.ts [name part ...] [--minutes=40] [--passive] [--jobs=6] [--out=file.json] [--lands: no missions of the story] [--exact: whole names]
+ *   [--dealt: each in the chapter in which the campaign deals it, and not in the one of its name]
  * or writes docs/MISSIONS.md from a table that was played before, and from one with --passive --minutes=60 if there is one:
  *   npx tsx tools/missions/table.ts --markdown=docs/MISSIONS.md --played=a.json [--idle=b.json]
  */

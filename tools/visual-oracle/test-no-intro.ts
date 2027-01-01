@@ -14,7 +14,7 @@ import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 
 const wine = new WineBackend();
-const captureDir = '/Users/discordwell/Projects/emperorbfdune/artifacts/visual-oracle/captures/cd-nav-test';
+const captureDir = new URL('../../artifacts/visual-oracle/captures/cd-nav-test', import.meta.url).pathname;
 
 function cap(name: string): SessionOp {
   return { type: 'capture', path: path.join(captureDir, `${name}.png`) };
@@ -65,7 +65,7 @@ async function main() {
 
     // Check hook log
     const logPath = path.join(wine['constructor' as any] ? '' : '',
-      '/Users/discordwell/Projects/emperorbfdune/tools/visual-oracle/wine/prefix/drive_c/Westwood/Emperor/dinput-hook.log');
+      new URL('../../tools/visual-oracle/wine/prefix/drive_c/Westwood/Emperor/dinput-hook.log', import.meta.url).pathname);
     if (fs.existsSync(logPath)) {
       const log = fs.readFileSync(logPath, 'utf-8');
       console.log('\n=== DInput Hook Log ===');

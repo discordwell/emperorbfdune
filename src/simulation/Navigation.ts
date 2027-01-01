@@ -27,11 +27,24 @@ const GRAIN_BITS = 5;
 const GRAIN = 1 << GRAIN_BITS;
 const MAX_FIELDS = 64;
 const MAX_ROUTES = 32;
+const MAX_ROADS = 32;
+/** What a stretch of the group's road costs its members against any other: who stands aside or has another ground joins it, unless that is twice as far. */
+const TOGETHER = 0.5;
+
+/** The way that a whole group takes, whatever each of them drives on and wherever he stands. */
+export interface Road {
+  mover: Mover;
+  goal: number;
+  /** One tile in every chunk on the way */
+  tiles: number[];
+}
 
 /** Ways from everywhere (that somebody asked for) to one goal, for one kind of mover. */
 export interface Field {
   mover: Mover;
   goal: number;
+  /** All who go by it keep to this road where they can. */
+  road: Road | null;
   /** The connected ground that the ways lie in */
   land: number;
   /** Cost to the goal per tile, 10 for a tile straight on; NEVER where nobody asked yet */
@@ -49,7 +62,7 @@ export interface Field {
 
 type Buildings = Pick<BuildingGrid, 'isSolid' | 'version'> & Partial<Pick<BuildingGrid, 'cellAt' | 'buildingAt'>>;
 
-interface Route { mover: Mover; node: number; dist: Float32Array; next: Int32Array; lastUse: number; }
+interface Route { mover: Mover; node: number; road: Road | null; dist: Float32Array; next: Int32Array; lastUse: number; }
 
 /** Straight-line order of tiles by distance, for "the nearest place that ..." */
 const RINGS: Int16Array = (() => {
@@ -94,6 +107,7 @@ export class Navigation {
   private nearest = new Map<number, number>();
   private beside = MOVERS.map(() => new Map<number, { body: Set<number>; goal: number; around: number[] }>());
   private routes: Route[] = [];
+  private roads: Road[] = [];
   private fields: Field[] = [];
   private queue: Field[] = [];
   private job: Field | null = null;
@@ -160,6 +174,7 @@ export class Navigation {
     this.fields = [];
     this.queue = [];
     this.routes = [];
+    this.roads = [];
     this.job = null;
     this.clearBuckets();
     for (let z = 0, i = 0; z < h; z++) {
@@ -483,21 +498,39 @@ export class Navigation {
 
   // --- Rough ways from chunk to chunk ---
 
-  private routeTo(mover: Mover, goal: number): Route {
+  /** For a group from its middle to a place. The next group that comes along the same way to the same place takes the same road. */
+  roadTo(mover: Mover, fromX: number, fromZ: number, x: number, z: number): Road | null {
+    const from = this.nearestOpen(mover, fromX, fromZ), land = this.landOf(mover, from), at = land < 0 ? null : this.goalOf(mover, x, z, land);
+    if (!at) return null;
+    const isNear = (a: number, b: number, tiles: number) => Math.abs(a % this.width - b % this.width) <= tiles && Math.abs(Math.floor(a / this.width) - Math.floor(b / this.width)) <= tiles;
+    const known = this.roads.findIndex(road => road.mover === mover && isNear(road.goal, at.goal, 2) && road.tiles.some(tile => isNear(tile, from, CHUNK)));
+    const [road] = known >= 0 ? this.roads.splice(known, 1) : [{ mover, goal: at.goal, tiles: [] as number[] }];
+    if (known < 0) {
+      const { next } = this.routeTo(mover, this.nodeOf[mover][at.sources[0]]);
+      for (let node = this.nodeOf[mover][from]; node >= 0; node = next[node]) road.tiles.push(this.tileAt(this.nodeX[mover][node], this.nodeZ[mover][node]));
+      if (this.roads.length === MAX_ROADS) this.roads.shift();
+    }
+    this.roads.push(road);
+    return road;
+  }
+
+  private routeTo(mover: Mover, goal: number, road: Road | null = null): Route {
     for (const route of this.routes) {
-      if (route.mover === mover && route.node === goal) { route.lastUse = ++this.clock; return route; }
+      if (route.mover === mover && route.node === goal && route.road === road) { route.lastUse = ++this.clock; return route; }
     }
     let route: Route;
     if (this.routes.length < MAX_ROUTES) {
       const nodes = this.lands[mover].length;
-      route = { mover, node: goal, dist: new Float32Array(nodes), next: new Int32Array(nodes), lastUse: 0 };
+      route = { mover, node: goal, road, dist: new Float32Array(nodes), next: new Int32Array(nodes), lastUse: 0 };
       this.routes.push(route);
     } else {
       route = this.routes.reduce((a, b) => a.lastUse < b.lastUse ? a : b);
       route.mover = mover;
       route.node = goal;
+      route.road = road;
     }
     route.lastUse = ++this.clock;
+    const onRoad = new Set(road?.tiles.map(tile => this.nodeOf[mover][this.nearestOpen(mover, this.xOf(tile), this.zOf(tile))]));
     const { dist, next } = route, links = this.links[mover], linkCount = this.linkCount[mover];
     const nodeX = this.nodeX[mover], nodeZ = this.nodeZ[mover];
     dist.fill(Infinity);
@@ -510,7 +543,7 @@ export class Navigation {
       if (key > dist[node]) continue;
       for (let l = 0; l < linkCount[node]; l++) {
         const other = links[node * NEIGHBOURS + l];
-        const far = key + Math.sqrt((nodeX[node] - nodeX[other]) ** 2 + (nodeZ[node] - nodeZ[other]) ** 2);
+        const far = key + Math.sqrt((nodeX[node] - nodeX[other]) ** 2 + (nodeZ[node] - nodeZ[other]) ** 2) * (onRoad.has(node) && onRoad.has(other) ? TOGETHER : 1);
         if (far >= dist[other] - 1e-4) continue;
         dist[other] = far;
         next[other] = node;
@@ -566,9 +599,34 @@ export class Navigation {
    * The ways to a place for somebody who stands on `from`. Beside a building, all its sides are goals.
    * Who is still far away may follow others who go somewhere within `reach` and in sight of the place.
    */
-  fieldTo(mover: Mover, x: number, z: number, from: number, now: number, reach = 0): Field | null {
-    const land = this.landOf(mover, from);
-    if (land < 0) return null;
+  fieldTo(mover: Mover, x: number, z: number, from: number, now: number, reach = 0, road: Road | null = null): Field | null {
+    const land = this.landOf(mover, from), at = land < 0 ? null : this.goalOf(mover, x, z, land);
+    if (!at) return null;
+    const { goal, sources } = at;
+    let known: Field | null = null, closest = Math.max(1, reach / TILE_SIZE);
+    for (const field of this.fields) {
+      if (field.mover !== mover || field.land !== land || field.road !== road) continue;
+      const fx = field.goal % this.width, off = Math.sqrt((fx - goal % this.width) ** 2 + ((field.goal - fx) / this.width - Math.floor(goal / this.width)) ** 2);
+      if (off < closest && (off === 0 || this.clear(mover, this.xOf(field.goal), this.zOf(field.goal), this.xOf(goal), this.zOf(goal), OPEN))) { known = field; closest = off; }
+    }
+    if (known) { known.lastUse = now; return known; }
+    const field = this.freeField(now);
+    field.mover = mover;
+    field.goal = goal;
+    field.road = road;
+    field.land = land;
+    field.sources = sources;
+    field.cost.fill(NEVER);
+    field.band.fill(0);
+    field.asked.fill(0);
+    field.outdated = true;
+    field.lastUse = now;
+    field.serial = ++this.serial;
+    return field;
+  }
+
+  /** The tiles where somebody on this land has arrived at a place, and one that stands for them. */
+  private goalOf(mover: Mover, x: number, z: number, land: number): { goal: number; sources: number[] } | null {
     const tx = Math.max(0, Math.min(this.width - 1, Math.floor(x / TILE_SIZE)));
     const tz = Math.max(0, Math.min(this.height - 1, Math.floor(z / TILE_SIZE)));
     let goal = tz * this.width + tx, sources: number[] = [];
@@ -582,25 +640,7 @@ export class Navigation {
       if (goal < 0) return null;
       sources = [goal];
     }
-    let known: Field | null = null, closest = Math.max(1, reach / TILE_SIZE);
-    for (const field of this.fields) {
-      if (field.mover !== mover || field.land !== land) continue;
-      const fx = field.goal % this.width, off = Math.sqrt((fx - goal % this.width) ** 2 + ((field.goal - fx) / this.width - Math.floor(goal / this.width)) ** 2);
-      if (off < closest && (off === 0 || this.clear(mover, this.xOf(field.goal), this.zOf(field.goal), this.xOf(goal), this.zOf(goal), OPEN))) { known = field; closest = off; }
-    }
-    if (known) { known.lastUse = now; return known; }
-    const field = this.freeField(now);
-    field.mover = mover;
-    field.goal = goal;
-    field.land = land;
-    field.sources = sources;
-    field.cost.fill(NEVER);
-    field.band.fill(0);
-    field.asked.fill(0);
-    field.outdated = true;
-    field.lastUse = now;
-    field.serial = ++this.serial;
-    return field;
+    return { goal, sources };
   }
 
   private freeField(now: number): Field {
@@ -612,7 +652,7 @@ export class Navigation {
       if (oldest && oldest.lastUse < now) return oldest;
     }
     const field: Field = {
-      mover: INFANTRY, goal: -1, land: -1, cost: new Uint16Array(this.width * this.height),
+      mover: INFANTRY, goal: -1, road: null, land: -1, cost: new Uint16Array(this.width * this.height),
       asked: new Uint8Array(this.chunksX * this.chunksZ * PIECES), band: new Uint8Array(this.chunksX * this.chunksZ), sources: [], outdated: true, queued: false, lastUse: now, serial: 0,
     };
     this.fields.push(field);
@@ -641,7 +681,7 @@ export class Navigation {
     if (field.asked[node]) return false;
     field.asked[node] = 1;
     const { chunksX, chunksZ } = this, goal = this.nodeOf[field.mover][field.sources[0]];
-    const route = this.routeTo(field.mover, goal);
+    const route = this.routeTo(field.mover, goal, field.road);
     let asked = false;
     for (let at = node; at >= 0; at = route.next[at]) {
       const chunk = Math.floor(at / PIECES), cx = chunk % chunksX, cz = (chunk - cx) / chunksX;

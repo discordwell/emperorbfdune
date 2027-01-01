@@ -47,7 +47,7 @@ export function createControls(ctx: GameContext): Controls {
   const { scene, unitRenderer, game, orders, audioManager, house } = ctx;
   // Whom a mission calls by a name of his own, a general or a ghola, must be led by hand: the whole army took him into the fight
   const goesWithArmy = (eid: number): boolean => ctx.commands.goesWithArmy(eid) && !ctx.missionScriptRunner?.getTooltipForEntity(eid), getWorld = () => game.getWorld();
-  const picker = new Picker(scene, unitRenderer, goesWithArmy, getWorld);
+  const picker = new Picker(scene, unitRenderer, goesWithArmy, eid => ctx.commands.isHauled(eid), getWorld, ctx.crates);
   const selectionManager = new SelectionManager(scene, picker, goesWithArmy, getWorld);
   const commandManager = new CommandManager(ctx, selectionManager, picker);
   const controls: Controls = {

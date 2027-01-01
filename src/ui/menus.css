@@ -112,6 +112,7 @@ body:has(.houses.plain) .sky-planet { display: none; }
 .setup .start { min-width: 270px; min-height: 52px; font-size: 21px; letter-spacing: .06em; }
 .party-row { display: flex; align-items: center; gap: 8px; min-height: 48px; }
 .party-who { width: 58px; flex: none; color: #a9c4e2; }
+.party-who small { display: none; }
 .party-name { font-size: 19px; color: color-mix(in srgb, var(--house) 78%, #fff); }
 .you { padding-bottom: 10px; margin-bottom: 4px; border-bottom: 1px solid #e08a2c88; }
 .side-text { margin: 1px 0 5px 66px; color: #a9c4e2; }
@@ -195,6 +196,8 @@ body:has(.houses.plain) .sky-planet { display: none; }
 .touch .options input[type="range"] { height: 44px; }
 .options input[type="checkbox"] { accent-color: var(--amber); }
 .touch .options input[type="checkbox"] { width: 30px; height: 30px; }
+.music-from { text-align: right; color: #a9c4e2; }
+.music-from small { display: block; }
 .options output { width: 44px; text-align: right; color: #a9c4e2; }
 .saves { display: grid; gap: 8px; max-height: min(52vh, 460px); overflow: auto; }
 .save-card { display: grid; grid-template-columns: 112px 1fr auto auto; align-items: center; gap: 8px 12px; padding: 6px; background: #03122699; }
@@ -268,7 +271,8 @@ body:has(.houses.plain) .sky-planet { display: none; }
 
 /* --- Phones: the way out of a page that is longer than the screen stays in sight --- */
 @media (max-height: 519px), (max-aspect-ratio: 1/1) {
-  .sheet > .row:last-child { position: sticky; bottom: 0; z-index: 1; margin: 0 -18px -16px; padding: 8px 18px calc(14px + var(--safe-b)); background: #061c37; box-shadow: inset 1.5px -1.5px var(--hairline), inset -1.5px 0 var(--hairline); }
+  /* Down to the edge of the screen: below it, in the margin of the page, the rows rolled on */
+  .sheet > .row:last-child { position: sticky; bottom: calc(-16px - var(--safe-b)); z-index: 1; margin: 0 -18px -16px; padding: 8px 18px calc(14px + var(--safe-b)); background: #061c37; box-shadow: inset 1.5px -1.5px var(--hairline), inset -1.5px 0 var(--hairline); }
 }
 
 /* --- Upright phone: the ring on top, everything else below it ------------------------------------------ */
@@ -340,6 +344,7 @@ body:has(.houses.plain) .sky-planet { display: none; }
   .setup { gap: 6px; padding-top: calc(4px + var(--safe-t)); }
   .setup .glass { padding: 6px 12px; }
   .side-text { display: none; }
+  .party-who small { display: block; font-size: 13px; color: var(--bone); }
   .party-row { min-height: 43px; }
   .setup .btn.pick, .setup .party-row .btn { min-height: 41px; }
   .adding .add { min-height: 36px; }

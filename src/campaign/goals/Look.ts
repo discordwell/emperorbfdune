@@ -8,6 +8,9 @@ import type { TokPos } from '../scripting/tok/TokTypes';
 /** A unit or building by its entity, or a place on the ground */
 export type Target = number | TokPos;
 
+/** World units */
+const NEAR = 50;
+
 export class Look {
   private readonly standing: number[];
   private readonly moving: number[];
@@ -18,6 +21,12 @@ export class Look {
     this.standing = [...buildingQuery(world)].filter(here);
     this.moving = [...unitQuery(world)].filter(here);
     this.buildings = new Set(this.standing);
+  }
+
+  /** What the script says of the second task, once the battle runs */
+  get met(): boolean | null {
+    const { end } = this.ctx.mission!;
+    return end.isObjectiveDecided ? end.objectiveMet : null;
   }
 
   // The numbers of variables are those in decompiled_missions/
@@ -55,6 +64,15 @@ export class Look {
     return [...this.standing, ...this.moving].filter(eid => names.includes(this.nameOf(eid)) && this.isEnemy(eid));
   }
 
+  /** What a side has of these */
+  named(side: number, ...names: string[]): number[] {
+    return [...this.standing, ...this.moving].filter(eid => Owner.playerId[eid] === side && names.includes(this.nameOf(eid)));
+  }
+
+  moneyOf(slot: number): number {
+    return this.ctx.harvestSystem.getSolaris(this.number(slot));
+  }
+
   all(side: number): { buildings: number[]; units: number[] } {
     const own = (eid: number) => Owner.playerId[eid] === side;
     return { buildings: this.standing.filter(own), units: this.moving.filter(own) };
@@ -80,6 +98,15 @@ export class Look {
   /** Has the player been where it stands? */
   explored(target: Target): boolean {
     return this.fog(target, 'isTileExplored');
+  }
+
+  /** Seen, and so near to somebody of the player's that it matters to him now */
+  isNearMen = (eid: number): boolean => this.visible(eid)
+    && this.moving.some(man => Owner.playerId[man] === PLAYER && Math.hypot(Position.x[man] - Position.x[eid], Position.z[man] - Position.z[eid]) < NEAR);
+
+  /** Does anybody shoot or bite at it now? */
+  isAttacked(...eids: number[]): boolean {
+    return this.moving.some(eid => eids.includes(this.ctx.combatSystem.targetOf(eid)));
   }
 
   visible(target: Target): boolean {

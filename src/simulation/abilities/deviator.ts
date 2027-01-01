@@ -25,9 +25,10 @@ export function deviate(ctx: GameContext, target: number, by: Culprit): boolean 
 export function updateDeviated(ctx: GameContext, tick: number): void {
   for (const [eid, { owner, until }] of ctx.specials.deviated) {
     if (tick < until) continue;
+    const holder = Owner.playerId[eid];
     ctx.specials.deviated.delete(eid);
     change(ctx, eid, owner);
-    tell('deviationOver', eid);
+    tell('deviationOver', eid, owner, holder);
   }
 }
 

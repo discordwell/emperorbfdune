@@ -9,7 +9,6 @@ export class BuildingGhost {
   private figure: Figure | null = null;
   private at = { x: 0, y: 0, z: 0 };
   private isGone = false;
-  private isShown = true;
 
   constructor(private readonly stage: Stage, art: ArtEntry | undefined) {
     const base = art?.xaf?.replace(/\.x[ab]f$/i, '');
@@ -21,7 +20,6 @@ export class BuildingGhost {
       this.figure.house.copy(sidePaint(0));
       this.figure.opacity = 0.75;
       this.figure.isPlan = this.figure.aboveShroud = true;
-      this.figure.visible = this.isShown;
       this.moveTo(this.at.x, this.at.y, this.at.z);
       stage.add(this.figure);
     });
@@ -29,13 +27,7 @@ export class BuildingGhost {
 
   moveTo(x: number, y: number, z: number): void {
     this.at = { x, y, z };
-    // As it will stand, with its door towards -z
-    this.figure?.place.makeRotationY(Math.PI).setPosition(x, y, z);
-  }
-
-  show(isShown: boolean): void {
-    this.isShown = isShown;
-    if (this.figure) this.figure.visible = isShown;
+    this.figure?.place.makeTranslation(x, y, z);
   }
 
   remove(): void {

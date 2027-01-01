@@ -20,6 +20,10 @@ export const markOwnCopy = (): void => page().setAttribute('data-own-copy', '');
 export const filesVersion = (): string | null => page().getAttribute('data-files');
 export const markFilesVersion = (version: string): void => page().setAttribute('data-files', version);
 
+/** The server has files for its owner, and lets this browser have them (ownServer.ts). */
+export const isServerOpen = (): boolean => page().hasAttribute('data-own-server');
+export const markServerOpen = (): void => page().setAttribute('data-own-server', '');
+
 /** Percent of the files that are on their way, or null. */
 export const copying = (): number | null => page().dataset.copying === undefined ? null : Number(page().dataset.copying);
 

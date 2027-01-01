@@ -50,6 +50,7 @@ type ScriptFunction = (call: Call) => ScriptValue | void;
 
 /** "Near" is within about five tiles of one another. */
 const NEAR = 5;
+const COMMON_MAKERS = /(Barracks|Factory)$/;
 /** Every side a script may make, and the two that belong to the map */
 const SIDES = 16;
 /** Credits in a crate that a script puts down */
@@ -101,11 +102,14 @@ function make(call: Call, side: number, name: string, at: TokPos, turns = 0): nu
   return call.script.objects.handleOf(eid);
 }
 
-/** The capitals on Arrakis, the assault on a home world and the final battle */
+/** The capitals on Arrakis, the home worlds, one's own and the enemy's, the civil war and the final battle */
 function lastChapter(ctx: GameContext): boolean {
   const battle = ctx.mission?.battle;
-  return battle !== undefined && (battle.special ? battle.phase === 12 || battle.phase === 13 : isCapital(battle.territory ?? 0));
+  return battle !== undefined && (battle.special ? battle.phase >= 11 : isCapital(battle.territory ?? 0));
 }
+
+/** How long the clocks of the script run, over the original */
+export const clockShare = (ctx: GameContext): number => (lastChapter(ctx) ? termsOf(ctx).lastChapter.clock : 1);
 
 /** Another owner: orders are dropped, the colour changes, the enemies look anew. */
 export function changeSide(ctx: GameContext, eid: number, side: number): void {
@@ -269,7 +273,7 @@ export const SCRIPT_FUNCTIONS: Partial<Record<number, ScriptFunction>> = {
 
   // questions
   [FUNC.ObjectValid]: call => yes(entity(call, 0) >= 0),
-  [FUNC.ObjectDestroyed]: call => yes(entity(call, 0) < 0),
+  [FUNC.ObjectDestroyed]: call => yes(entity(call, 0) < 0 && !call.script.objects.hasDeparted(int(call, 0))),
   [FUNC.ObjectGetHealth]: call => { const eid = entity(call, 0); return eid < 0 ? 0 : Math.ceil(Health.current[eid]); },
   [FUNC.ObjectMaxHealth]: call => { const eid = entity(call, 0); return eid < 0 ? 0 : Math.ceil(Health.max[eid]); },
   [FUNC.ObjectIsCarried]: call => { const eid = entity(call, 0); return yes(eid >= 0 && (Position.x[eid] < 0 || call.ctx.deliverySystem.isCarried(eid))); },
@@ -304,8 +308,8 @@ export const SCRIPT_FUNCTIONS: Partial<Record<number, ScriptFunction>> = {
 
   // events of the last tick
   [FUNC.EventSideAttacksSide]: call => yes(call.script.events.find('attack', e => e.bySide === int(call, 0) && e.onSide === int(call, 1))),
-  [FUNC.EventObjectAttacksSide]: call => yes(call.script.events.find('attack', e => e.attacker === int(call, 0) && e.onSide === int(call, 1))),
-  [FUNC.EventObjectDestroyed]: call => yes(call.script.events.find('destroyed', e => e.object === int(call, 0))),
+  [FUNC.EventObjectAttacksSide]: call => yes(call.script.events.find('attack', e => e.attacker === call.script.objects.latest(int(call, 0)) && e.onSide === int(call, 1))),
+  [FUNC.EventObjectDestroyed]: call => yes(call.script.events.find('destroyed', e => e.object === call.script.objects.latest(int(call, 0)))),
   [FUNC.EventObjectConstructed]: call => {
     const event = call.script.events.find('constructed', e => e.side === int(call, 0));
     if (event) call.give(1, event.object);
@@ -331,7 +335,11 @@ export const SCRIPT_FUNCTIONS: Partial<Record<number, ScriptFunction>> = {
     Health.current[eid] = int(call, 1);
     if (int(call, 1) <= 0) EventBus.emit('unit:died', { entityId: eid, killerEntity: -1 });
   },
-  [FUNC.ObjectInfect]: call => { const eid = entity(call, 0); if (eid >= 0) replace(call, eid, typeName(call, 1), int(call, 2)); },
+  // The scripts go on with the same variable afterwards, where ObjectChange gives them a new one
+  [FUNC.ObjectInfect]: call => {
+    const eid = entity(call, 0), { objects } = call.script;
+    if (eid >= 0) objects.inherit(objects.latest(int(call, 0)), replace(call, eid, typeName(call, 1), int(call, 2)));
+  },
   [FUNC.ObjectChange]: call => { const eid = entity(call, 0); return eid < 0 ? NO_OBJECT : replace(call, eid, typeName(call, 1), int(call, 2)); },
   [FUNC.ObjectDetonate]: call => {
     const eid = entity(call, 0);
@@ -369,7 +377,12 @@ export const SCRIPT_FUNCTIONS: Partial<Record<number, ScriptFunction>> = {
   [FUNC.SetThreatLevel]: call => call.ctx.combatSystem.setThreatLevel(typeName(call, 0), int(call, 1)),
 
   // production, deliveries, raids
-  [FUNC.BuildObject]: call => { call.ctx.productionSystem.startProduction(int(call, 0), typeName(call, 1), false); },
+  [FUNC.BuildObject]: call => {
+    const { ctx } = call, name = typeName(call, 1);
+    // The last battles are tuned to flesh vats that stay empty: with a stream of beasts out of them one in five was won instead of four
+    if (lastChapter(ctx) && !COMMON_MAKERS.test(ctx.gameRules.units.get(name)?.primaryBuilding ?? '')) return;
+    ctx.productionSystem.startProduction(int(call, 0), name, false);
+  },
   [FUNC.CarryAllDelivery]: call => {
     const handle = make(call, int(call, 0), typeName(call, 1), pos(call, 2));
     const eid = call.script.objects.entity(call.ctx.game.getWorld(), handle);
@@ -414,7 +427,7 @@ export const SCRIPT_FUNCTIONS: Partial<Record<number, ScriptFunction>> = {
   },
 
   // the end
-  [FUNC.MissionOutcome]: call => { if (call.ctx.mission) call.ctx.mission.end.objectiveMet = int(call, 0) !== 0; },
+  [FUNC.MissionOutcome]: call => call.ctx.mission?.end.tellObjective(int(call, 0) !== 0, call.tick),
   [FUNC.EndGameWin]: call => call.ctx.mission?.end.win(call.ctx),
   [FUNC.EndGameLose]: call => call.ctx.mission?.end.lose(call.ctx, call.why()),
   [FUNC.NormalConditionLose]: call => yes(isBeaten(call.ctx, int(call, 0))),

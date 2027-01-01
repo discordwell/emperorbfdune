@@ -17,18 +17,20 @@ export class Specials {
   readonly larvae = new Map<number, { owner: number; type: string; health: number }>();
   /** Men in a troop carrier. */
   readonly passengers = new Map<number, number[]>();
-  /** Men on their way to a troop carrier. */
+  /** Men on their way into a troop carrier, or into the barracks to teach. */
   readonly boarding = new Map<number, { eid: number }>();
   /** Holograms, with the projector that keeps them up and the unit they copy. */
   readonly replicas = new Map<number, Until & { eid: number; original: number }>();
-  /** Big guns being set up (`to` 1) or taken down (0). */
-  readonly settingUp = new Map<number, Until & { to: 0 | 1 }>();
+  /** Big guns being set up (`to` 1) or taken down (0). `forTarget`: for the target of an order, and not by hand. */
+  readonly settingUp = new Map<number, Until & { to: 0 | 1; forTarget: boolean }>();
   /** What aircraft fired at before they ran out, to go back to it. */
   readonly sorties = new Map<number, { eid: number }>();
   /** The landing pad that was promised to an aircraft until it is loaded. */
   readonly pads = new Map<number, number>();
   /** Whose big gun stands. */
-  readonly deployed = new Map<number, object>();
+  readonly deployed = new Map<number, { forTarget: boolean }>();
+  /** Who packed his gun to get out of poison and sets it up again outside. */
+  readonly displaced = new Map<number, object>();
   /** Niab tanks that have just folded space. */
   readonly asleep = new Map<number, Until>();
   /** Reactors and bombs about to go off. */
@@ -50,7 +52,7 @@ export class Specials {
 
   private get all(): Map<number, unknown>[] {
     return [this.deviated, this.larvae, this.passengers, this.boarding, this.settling, this.replicas, this.settingUp, this.asleep, this.fuses,
-      this.calling, this.fleeing, this.exposed, this.standing, this.stillness, this.deployed, this.sorties, this.pads, this.veiled];
+      this.calling, this.fleeing, this.exposed, this.standing, this.stillness, this.deployed, this.sorties, this.displaced, this.pads, this.veiled];
   }
 
   forget(eid: number): void {

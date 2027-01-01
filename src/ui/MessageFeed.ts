@@ -5,14 +5,16 @@ import { isCompact } from './layout';
 /** How much it matters: what hurts stays longest, small talk is gone at once. */
 export type Weight = 'loss' | 'warning' | 'news' | 'refusal' | 'talk';
 const SIGNS: Record<Weight, GlyphName> = { loss: 'skull', warning: 'alert', news: 'eye', refusal: 'eye', talk: 'eye' };
-const STAYS: Record<Weight, number> = { loss: 15000, warning: 9000, news: 5000, refusal: 3500, talk: 2500 };
+const STAYS: Record<Weight, number> = { loss: 9000, warning: 6000, news: 4000, refusal: 3500, talk: 2500 };
 const COLORS: Record<Weight, string> = { loss: 'var(--bad)', warning: 'var(--warn)', news: 'var(--good)', refusal: 'var(--bad)', talk: 'var(--sand)' };
 const ORDER: Weight[] = ['talk', 'refusal', 'news', 'warning', 'loss'];
 /** Nobody reads faster; the texts of a mission are whole sentences. */
 const READING = 55;
 const FADES = 1200;
-/** So many lines at once; a phone has room for fewer */
-const MOST = 5, MOST_COMPACT = 2;
+/** So many lines at once, with those that stay as long as something is so: a fight is fought behind them. A phone has room for fewer */
+const MOST = 3, MOST_COMPACT = 2;
+/** So many more wait behind a sign until their time is over. A phone has no room for the sign and lets them go */
+const BEHIND = 6;
 /** ms: nobody who has begun to press sees sooner that a line has moved */
 const SETTLES = 500;
 
@@ -49,6 +51,8 @@ class Line {
   }
 
   weight: Weight = 'talk';
+  /** It waits behind the sign */
+  isBehind = false;
 
   say(message: Message): void {
     this.weight = message.weight ?? 'talk';
@@ -73,7 +77,12 @@ export class MessageFeed {
   private readonly events = document.getElementById('messages');
   private readonly states = document.getElementById('states');
   private lines: Line[] = [];
+  /** How many more there are; a press shows them all until they are over, or until the next press */
+  private readonly behind = button('msg live behind', '', () => { this.isUnfolded = !this.isUnfolded; this.fold(); });
+  private isUnfolded = false;
   private readonly held = new Map<string, Line>();
+
+  constructor() { this.events?.after(this.behind); this.fold(); }
 
   tell(message: Message): void {
     if (!this.events) return;
@@ -87,30 +96,47 @@ export class MessageFeed {
       line = new Line(key, message);
       this.lines.push(line);
       this.events.appendChild(line.node);
-      if (this.lines.length > this.room()) this.drop(this.lightest(line));
+      if (this.lines.length > (isCompact() ? this.room() : MOST + BEHIND)) this.drop(this.lightest(this.lines, line));
     }
+    line.isBehind = false;
+    this.fold(line);
     const { node } = line, stays = Math.max(STAYS[line.weight], message.text.length * READING);
     line.fade = setTimeout(() => node.classList.add('old'), stays);
     line.end = setTimeout(() => this.drop(line), stays + FADES);
   }
 
-  private room(): number { return !isCompact() ? MOST : this.held.size > 0 ? MOST_COMPACT - 1 : MOST_COMPACT; }
+  private room(): number { return Math.max(1, (isCompact() ? MOST_COMPACT : MOST) - this.held.size); }
+
+  /** For those that are one too many: behind the sign, where nothing comes back by itself. */
+  private fold(fresh?: Line): void {
+    const inSight = (): Line[] => this.lines.filter(({ isBehind }) => !isBehind);
+    while (!isCompact() && inSight().length > this.room()) this.lightest(inSight(), fresh).isBehind = true;
+    const more = this.lines.filter(({ isBehind }) => isBehind).length;
+    this.isUnfolded &&= more > 0;
+    this.behind.hidden = more === 0;
+    setText(this.behind, this.isUnfolded ? 'Less' : `${more} more`);
+    const turned = this.lines.filter(({ node, isBehind }) => node.hidden !== (isBehind && !this.isUnfolded));
+    if (turned.length > 0) this.keepPlaces(() => { for (const { node } of turned) node.hidden = !node.hidden; });
+  }
 
   /** The line that is missed least: the oldest of the lightest, and not the one that just came. */
-  private lightest(fresh: Line): Line {
-    return this.lines.filter(line => line !== fresh).reduce((least, line) => ORDER.indexOf(line.weight) < ORDER.indexOf(least.weight) ? line : least);
+  private lightest(lines: Line[], fresh?: Line): Line {
+    return lines.filter(line => line !== fresh).reduce((least, line) => ORDER.indexOf(line.weight) < ORDER.indexOf(least.weight) ? line : least);
   }
 
   private drop(line: Line): void {
     line.still();
     this.takeOut(line);
     this.lines = this.lines.filter(other => other !== line);
+    this.fold();
   }
 
   /** Those below it move up. Where a button was takes a press for a moment longer: on the ground it would send the army there. */
-  private takeOut({ node }: Line): void {
+  private takeOut({ node }: Line): void { this.keepPlaces(() => node.remove()); }
+
+  private keepPlaces(change: () => void): void {
     const { feed } = this, buttons = feed ? [...feed.querySelectorAll('.msg.live')].map(line => line.getBoundingClientRect()) : [];
-    node.remove();
+    change();
     for (const { left, top, width, height } of buttons) {
       const shield = el('div', 'shield');
       Object.assign(shield.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
@@ -127,6 +153,8 @@ export class MessageFeed {
       const fresh = new Line(key, message);
       this.held.set(key, fresh);
       this.states.appendChild(fresh.node);
+      if (isCompact() && this.lines.length > this.room()) this.drop(this.lightest(this.lines));
+      this.fold();
     } else if (line) {
       this.takeOut(line);
       this.held.delete(key);

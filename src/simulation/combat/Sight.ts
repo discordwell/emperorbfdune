@@ -1,4 +1,4 @@
-import { Health, Owner, Position, ViewRange, type World, buildingQuery, unitQuery } from '../../core/ECS';
+import { Body, Health, Owner, Position, ViewRange, type World, buildingQuery, unitQuery } from '../../core/ECS';
 import { TILE_SIZE } from '../../utils/MathUtils';
 
 /** Side of a cell in world units. */
@@ -19,6 +19,8 @@ export class Sight {
   private explored = new Uint16Array(0);
   /** Whoever hit something of a player (eid * SIDES + player), and until which step that player sees him wherever he goes. */
   private betrayed = new Map<number, number>();
+  /** By entity: a bit for each player who has seen this building, or a part of it. It does not run away, so he knows it from then on. */
+  private remembered = new Uint16Array(100_000);
   /** Places that a player sees with nobody there. */
   private revealed: { player: number; x: number; z: number; range: number; until: number }[] = [];
   private step = 0;
@@ -65,6 +67,27 @@ export class Sight {
     }
   }
 
+  knowsBuilding(player: number, eid: number): boolean { return player >= SIDES || this.w === 0 || (this.remembered[eid] & (1 << player)) !== 0; }
+  remember(player: number, eid: number): void { this.remembered[eid] |= 1 << player; }
+  /** Another one has the number now, or it belongs to somebody else. */
+  forgetBuilding(eid: number): void { this.remembered[eid] = 0; }
+
+  private lookAtBuildings(world: World, player: number): void {
+    const list = buildingQuery(world);
+    for (let i = 0; i < list.length; i++) {
+      const eid = list[i];
+      if (Owner.playerId[eid] !== player && !this.knowsBuilding(player, eid) && this.seesPartOf(player, eid)) this.remember(player, eid);
+    }
+  }
+
+  private seesPartOf(player: number, eid: number): boolean {
+    const x = Position.x[eid], z = Position.z[eid], halfX = Math.max(0, Body.halfX[eid] - 0.5), halfZ = Math.max(0, Body.halfZ[eid] - 0.5);
+    for (let gz = Math.floor((z - halfZ) / CELL); gz * CELL <= z + halfZ; gz++) {
+      for (let gx = Math.floor((x - halfX) / CELL); gx * CELL <= x + halfX; gx++) if (this.sees(player, gx * CELL, gz * CELL)) return true;
+    }
+    return false;
+  }
+
   /** Somebody hit something of this player. */
   betray(eid: number, player: number, step: number): void {
     if (player >= SIDES || this.w === 0) return;
@@ -109,6 +132,7 @@ export class Sight {
     }
     this.revealed = this.revealed.filter(({ until }) => until > step);
     for (const { player, x, z, range } of this.revealed) if (player === first || player === second) this.markPlace(player, x, z, range);
+    for (const player of [first, second]) this.lookAtBuildings(world, player);
   }
 
   private mark(cells: Uint16Array, player: number, x: number, z: number, range: number): void {

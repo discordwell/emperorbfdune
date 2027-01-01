@@ -15,14 +15,14 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-it('gives a save in a running battle a picture, also where the graphics card is ten seconds behind', async () => {
+// It gave the picture of the save before
+it('gives each save its own picture, also where the graphics card is ten seconds behind', async () => {
   needs = 10000;
   void smallPicture(scene); // The game asks for one at the start and twice a minute
   await vi.advanceTimersByTimeAsync(12000);
   const ofSave = smallPicture(scene);
-  await vi.advanceTimersByTimeAsync(3000);
-  expect(await ofSave).toBe('picture 1');
-  await vi.advanceTimersByTimeAsync(10000);
+  await vi.advanceTimersByTimeAsync(12000);
+  expect(await ofSave).toBe('picture 2');
 
   needs = 20;
   const quick = smallPicture(scene);

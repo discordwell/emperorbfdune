@@ -34,14 +34,22 @@ export class Newcomer {
     Object.assign(ctx, {
       remembered: new Remembered(fog, gameRules, typeRegistry.buildingTypeNames), fogOfWar: { ...fog, isEnabled: () => true },
       selectionManager: new SelectionManager(ctx.scene, null!, () => true, () => ctx.game.getWorld()),
-      sidebar: { start, point: () => {}, suggest: () => {}, upgrade: (type: string) => { orderUpgrade(ctx, type); } },
+      minimapRenderer: { alwaysShown: new Set() }, sidebar: { start, point: () => {}, suggest: () => {}, upgrade: (type: string) => { orderUpgrade(ctx, type); } },
       buildingPlacement: { describe: () => null, waiting: () => finishedBuildings[PLAYER] ?? [], hasRoomFor: (def: never) => siteFor(ctx, def, this.home(), this.home(), PLAYER) !== null },
     });
     this.advise = firstSteps(ctx);
   }
 
-  /** Before every step. */
-  look(): void { this.ctx.remembered.update(this.ctx.game.getWorld()); }
+  /** Before every step. The radar shows the last buildings of an enemy, and then his last units (src/ui/EnemyLosses.ts). */
+  look(): void {
+    const { remembered, game, gameStats, victorySystem, minimapRenderer, opponents } = this.ctx, world = game.getWorld();
+    remembered.update(world);
+    minimapRenderer.alwaysShown = new Set(opponents.flatMap((_, i) => {
+      if (gameStats.buildingsLost[i + 1] === 0) return [];
+      const { units, buildings } = victorySystem.remainsOf(world, i + 1);
+      return buildings.length > 3 ? [] : buildings.length > 0 ? buildings : units;
+    }));
+  }
 
   alive(): { eid: number; owner: number }[] {
     const world = this.ctx.game.getWorld();
@@ -55,7 +63,7 @@ export class Newcomer {
     if (!hint) return this.finish();
     const { ctx } = this, eids = [...ctx.selectionManager.getSelectedEntities()];
     if (/dark part of the radar/.test(hint.text)) return this.scout(eids);
-    if (/then the enemy on the radar/.test(hint.text)) {
+    if (/then the .* on the radar/.test(hint.text)) {
       const to = this.nearest(eids, ctx.remembered.all());
       if (to) ctx.orders.give({ type: 'attackMove', eids, x: to.x, z: to.z });
       return;

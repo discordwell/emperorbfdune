@@ -187,7 +187,7 @@ The scene of `MAPS0001/#<id> .../test.xbf` carries the map in its extra data: se
 | 3 | ground of each tile, in the order of `[TerrainTypes]` in rules.txt: 0 Sand, 1 Rock, 2 Cliff, 3 NBRock, 4 InfRock, 5 DustBowl, 6 MapEdge, 7 Ramp |
 | 4 | 255 where spice lies |
 | 5 | points by group and kind, names of 20 letters: "Base" has Default, Primary ... where a base may start |
-| 7 | what stands there: name, x, owner, z, quarter turns clockwise as seen from above. Owner 0 the player, 1 the computer's house, 2 nobody, 3 everybody's enemy |
+| 7 | what stands there: name, x, owner, z, quarter turns clockwise as seen from above, from a front that looks away from the usual view. Owner 0 the player, 1 the computer's house, 2 nobody, 3 everybody's enemy |
 
 The look of the ground lies beside it. [data, exe 0x425BA0, 0x54EE00, 0x539000]
 

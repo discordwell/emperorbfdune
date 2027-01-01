@@ -2,22 +2,24 @@ import { simRng } from '../../utils/DeterministicRNG';
 import { EventBus, type DeathType } from '../../core/EventBus';
 import { Armour, Body, Health, Owner, Position, Shield, Veterancy, hasComponent, type World } from '../../core/ECS';
 import { GameConstants } from '../../utils/Constants';
+import type { UnitDef } from '../../config/UnitDefs';
 import type { Arsenal, Gun } from './Arsenal';
 import type { Fighters } from './Fighters';
 import type { Nearby } from './Nearby';
 
-/** Who did it. `eid` is -1 when he is dead or nobody. */
-export interface Culprit { eid: number; owner: number }
+/** Who did it. `eid` is -1 when he is dead or nobody. `atBuilding`: a shell meant for a building, which does nothing to his own side. */
+export interface Culprit { eid: number; owner: number; atBuilding?: boolean }
 export const NOBODY: Culprit = { eid: -1, owner: 255 };
 
 /**
  * How much of the damage in rules.txt gets through, so that a person can follow a fight, turn back or bring help. What beats
  * what stays the same. Bombs, reactors, worms and crushing keep their full strength. Engineers and saboteurs take all of it: a
- * walk of ten seconds costs a whole building, so guards must be able to stop them.
+ * walk of ten seconds costs a whole building, so guards must be able to stop them. Construction yards have an armour of their own
+ * that lets little through as it is.
  */
-export const PACE = { intruders: 1, units: 0.4, turrets: 0.2, buildings: 0.055 };
+export const PACE = { intruders: 1, units: 0.4, turrets: 0.2, yards: 0.12, buildings: 0.055 };
 
-/** What the guns of a unit or turret do, as shares of rules.txt; what is not named stays as it is there. */
+/** What guns do, as shares of rules.txt; what is not named stays as it is there. */
 export interface Correction {
   damage?: number;
   /** Radius of the blast. */
@@ -26,15 +28,23 @@ export interface Correction {
   /** Time from one salvo to the next. */
   pause?: number;
 }
-/** Deliberate departures from rules.txt, so that no one unit decides every battle: as few as can be, each with its reason in a line. */
-export const CORRECTIONS: Record<string, Correction> = {};
-/** Share of a rank's bonus on damage and armour that counts, and whether an improved Atreides barracks sends its men out with the first rank. */
-export const RANKS = { damage: 1, armour: 1, trained: true };
+/**
+ * Deliberate departures from rules.txt, so that no one unit decides every battle: as few as can be, each with its reason in a line.
+ * By unit or building for all its guns, or by the name of one gun.
+ */
+export const CORRECTIONS: Record<string, Correction> = {
+  // Four shells at once from as far off as a Kobra that has dug in, and it walks: alone it did a third to a half of all that Atreides destroyed
+  ATMinotaurus: { damage: 0.7 },
+};
+/** Share of a rank's bonus on damage and armour that counts. */
+export const RANKS = { damage: 1, armour: 1 };
 /** So long after a hit something is under fire. */
 const UNDER_FIRE = 75;
 
 /** So much nearer than its middle a blast finds a unit, for each tile of its `Size`: 12.8 of the original's 32 units. */
 const BLAST_BODY = 0.8;
+/** How far from the middle of a blast a unit is out of it. */
+export const blastRoom = (gun: Gun, unit: UnitDef) => gun.blast + unit.size * BLAST_BODY;
 /** Men with masks, whom the gas of their own side does not hurt, and neither their buildings. */
 const MASKED = new Set(['ORChemical']);
 /** Share of a unit's health that makes a hit a severe one. */
@@ -101,7 +111,7 @@ export class Damage {
 
   private blastOne(gun: Gun, eid: number, x: number, z: number, by: Culprit, strength: number, spare: number): void {
     const f = this.fighters;
-    if (eid === spare || !f.lives(eid)) return;
+    if (eid === spare || !f.lives(eid) || (by.atBuilding && Owner.playerId[eid] === by.owner)) return;
     const gap = f.building[eid] ? f.gapTo(x, z, eid) : this.blastGap(x, z, eid);
     if (gap >= gun.blast) return;
     const share = (gun.bullet.reduceDamageWithDistance ? 1 - gap / gun.blast : 1) * this.sideOf(gun, eid, by.owner);
@@ -142,7 +152,7 @@ export class Damage {
     const owner = Owner.playerId[target];
     const e = this.hitEvent;
     e.entityId = target; e.attackerEntity = by.eid; e.x = Position.x[target]; e.z = Position.z[target];
-    e.damage = Math.round(amount); e.targetOwner = owner; e.attackerOwner = by.owner;
+    e.damage = amount; e.targetOwner = owner; e.attackerOwner = by.owner;
     EventBus.emit('combat:hit', e);
     if (owner === 0 && by.owner !== owner) {
       EventBus.emit('unit:damaged', { entityId: target, attackerOwner: by.owner, x: e.x, z: e.z, isBuilding: f.building[target] === 1 });

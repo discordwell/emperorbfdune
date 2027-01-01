@@ -1,5 +1,5 @@
 /** Saving and loading as the player knows them. Nothing here may ever stop the running battle. */
-import { lastPicture, smallPicture } from '../../rendering/smallPicture';
+import { smallPicture } from '../../rendering/smallPicture';
 import { playedTime } from '../../ui/playedTime';
 import type { GameContext } from '../GameContext';
 import { captureBattle, packBattle, restoreCampaign, unpackBattle, type SaveInfo, type SavedBattle } from './SaveFile';
@@ -52,17 +52,29 @@ export function saveBattle(ctx: GameContext, slot: string, name = ''): Promise<S
 
 async function write(ctx: GameContext, slot: string, name: string, before: Promise<unknown> | null): Promise<SaveResult> {
   try {
-    const saved = captureBattle(ctx, name, lastPicture());
+    const saved = captureBattle(ctx, name);
     ctx.scene.render(1);
-    // The graphics card may take long: then the save has the picture of some seconds ago
-    smallPicture(ctx.scene).then(picture => { saved.info.picture = picture ?? saved.info.picture; }, () => {});
+    const picture = smallPicture(ctx.scene).catch(() => undefined);
+    saved.info.picture = await soon(picture);
     await before;
     const file = await packBattle(saved);
     await writeSave(storedAs(slot, saved.info, file), file);
+    if (!saved.info.picture) void picture.then(late => addPicture(slot, saved, late)).catch(() => {});
     return 'saved';
   } catch (error) {
     return whyNot(error);
   }
+}
+
+/** Nobody waits longer for a picture, in milliseconds. */
+const PATIENCE = 1000;
+const soon = (picture: Promise<string | undefined>): Promise<string | undefined> => Promise.race([picture, new Promise<undefined>(done => setTimeout(done, PATIENCE))]);
+
+/** It came late. The save may have been deleted or written anew meanwhile. */
+async function addPicture(slot: string, saved: SavedBattle, picture: string | undefined): Promise<void> {
+  saved.info.picture = picture;
+  const file = await packBattle(saved), now = (await listSaves()).find(save => save.slot === slot);
+  if (picture && now?.info.time === saved.info.time) await writeSave(storedAs(slot, saved.info, file), file);
 }
 
 export async function quickSave(ctx: GameContext): Promise<void> {
@@ -76,9 +88,9 @@ export async function hasSave(slot: string): Promise<boolean> {
 
 /** Hands the battle to the player as a file. */
 export async function exportBattle(ctx: GameContext): Promise<void> {
-  const saved = captureBattle(ctx, '', lastPicture());
+  const saved = captureBattle(ctx);
   ctx.scene.render(1);
-  saved.info.picture = await smallPicture(ctx.scene).catch(() => undefined) ?? saved.info.picture;
+  saved.info.picture = await soon(smallPicture(ctx.scene).catch(() => undefined));
   const url = URL.createObjectURL(new Blob([await packBattle(saved)]));
   const link = document.createElement('a');
   link.href = url;

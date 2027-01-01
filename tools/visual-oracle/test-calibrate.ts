@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const wine = new WineBackend();
-const captureDir = '/Users/discordwell/Projects/emperorbfdune/artifacts/visual-oracle/captures/calibrate';
+const captureDir = new URL('../../artifacts/visual-oracle/captures/calibrate', import.meta.url).pathname;
 
 async function main() {
   try {

@@ -67,3 +67,52 @@ describe('a building in the hand', () => {
     expect(beside).not.toMatchObject(at);
   });
 });
+
+it('a second refinery and then a wall warn where they would take the last place of the Starport that is ordered, and nowhere else', async () => {
+  const battle = await code.createBattle(root, { map: 'M24', seed: 5, person: 'AT', players: [{ prefix: 'OR', difficulty: 'easy' }] });
+  const { BuildingType, Health, Owner, Position, footprintOf, positionOf } = code, { buildingGrid: grid, terrain, gameRules: { buildings } } = battle, world = battle.game.getWorld();
+  const build = (name: string, { x, z }: { x: number; z: number }) => {
+    const eid = battle.spawnBuilding(world, name, 0, x, z);
+    grid.update(world);
+    return eid;
+  };
+  grid.update(world);
+  const yard = code.buildingQuery(world).find(eid => Owner.playerId[eid] === 0 && battle.typeRegistry.buildingTypeNames[BuildingType.id[eid]] === 'ATConYard')!;
+  for (const name of ['ATOutpost', 'ATRefinery', 'ATFactory', 'ATBarracks']) build(name, grid.findSite(buildings.get(name)!, Position.x[yard], Position.z[yard], 0)!);
+  const sites = (name: string) => new code.Sites(grid, terrain, buildings.get(name)!, 0, () => '', []);
+  const refinery = footprintOf(buildings.get('ATRefinery')!), placesNow = () => sites('ATRefinery').all.filter((_, i) => i % 3 === 0);
+  const foretell = (places: { tx: number; tz: number }[]) => { const port = sites('ATStarport'); return places.map(at => port.hasRoomBeside(refinery, at)); };
+  // The base fills until somewhere the last place is at stake
+  let places = placesNow(), foretold = foretell(places);
+  for (let i = 0; i < 20 && !foretold.includes(false); i++) {
+    const site = grid.findSite(buildings.get('ATBarracks')!, Position.x[yard], Position.z[yard], 0);
+    if (!site) break;
+    build('ATBarracks', site);
+    places = placesNow();
+    foretold = foretell(places);
+  }
+  expect(foretold).toContain(true);
+  expect(foretold).toContain(false);
+  const left = places.map(at => {
+    const eid = build('ATRefinery', positionOf(refinery, at.tx, at.tz)), left = sites('ATStarport').all.length;
+    Health.current[eid] = 0;
+    grid.update(world);
+    return left;
+  });
+  expect(left.map(places => places > 0)).toEqual(foretold);
+
+  const fewest = Math.min(...left.filter(places => places > 0)), { tx, tz } = places[left.indexOf(fewest)], wall = footprintOf(buildings.get('ATWall')!);
+  build('ATRefinery', positionOf(refinery, tx, tz));
+  const narrow = sites('ATStarport'), { all } = narrow;
+  const lines = Array.from({ length: 40 }, (_, i) => Array.from({ length: 9 }, (_, n) => ({ tx: all[0].tx - 10 + i + n, tz: all[0].tz + 4 })))
+    .map(line => line.filter(at => grid.fits(buildings.get('ATWall')!, at.tx, at.tz))).filter(line => line.length > 0);
+  const warned = lines.map(line => { const piece = code.inOnePiece(line); return !narrow.hasRoomBeside(piece.fp, piece.at); });
+  expect(warned).toContain(true);
+  expect(warned).toContain(false);
+  expect(lines.map(line => {
+    const pieces = line.map(at => build('ATWall', positionOf(wall, at.tx, at.tz))), isShut = sites('ATStarport').all.length === 0;
+    for (const eid of pieces) Health.current[eid] = 0;
+    grid.update(world);
+    return isShut;
+  })).toEqual(warned);
+}, 60_000);

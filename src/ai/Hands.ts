@@ -7,12 +7,16 @@ export class Hands {
   /** Big guns that hit an enemy from where they stand: no other order reaches them */
   readonly firing = new Set<number>();
 
+  /** Orders given so far, one for each group */
+  given = 0;
+
   constructor(private ctx: GameContext) {}
 
   /** Go there and do not stop to fight. */
   move(eids: number[], x: number, z: number): void {
     eids = eids.filter(eid => !this.firing.has(eid));
     if (eids.length === 0) return;
+    this.given++;
     this.release(eids);
     this.ctx.movement.orderMove(eids, x, z);
   }
@@ -21,6 +25,7 @@ export class Hands {
   attackMove(eids: number[], x: number, z: number): void {
     eids = eids.filter(eid => !this.firing.has(eid));
     if (eids.length === 0) return;
+    this.given++;
     this.release(eids);
     this.ctx.movement.orderMove(eids, x, z);
     this.ctx.combatSystem.setAttackMove(eids);
@@ -30,6 +35,7 @@ export class Hands {
   attack(eids: number[], target: number, force = false): void {
     const news = eids.filter(eid => !this.firing.has(eid) && (AttackTarget.active[eid] !== 1 || AttackTarget.entityId[eid] !== target) && !isBusy(this.ctx, eid));
     if (news.length === 0) return;
+    this.given++;
     this.release(news);
     for (const eid of news) this.ctx.combatSystem.attack(eid, target, force);
   }

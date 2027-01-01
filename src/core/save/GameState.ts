@@ -11,7 +11,7 @@ import { OPENINGS } from '../../ai/Openings';
 import { Roster } from '../../ai/Roster';
 import { Settlers } from '../../ai/Settlers';
 import { Sight } from '../../ai/Sight';
-import { SKILLS, SKIRMISH_NORMAL } from '../../ai/Skill';
+import { SKILLS } from '../../ai/Skill';
 import { Specials } from '../../ai/Specials';
 import { BattleEnd } from '../../campaign/BattleEnd';
 import { ComputerSide } from '../../campaign/ComputerSide';
@@ -98,7 +98,7 @@ export function dataOf(ctx: GameContext): Record<string, object | null> {
   const { loadouts, bombs, pools } = ctx.combatSystem.arsenal;
   return {
     ...Object.fromEntries(fields.filter(([, kind]) => kind === 'data').map(([name]) => [name, ctx[name] as object | null])),
-    loadouts, bombs, pools, kinds: bookOf(ctx).kinds, openings: OPENINGS, skills: SKILLS, skirmishNormal: SKIRMISH_NORMAL,
+    loadouts, bombs, pools, kinds: bookOf(ctx).kinds, openings: OPENINGS, skills: SKILLS,
   };
 }
 

@@ -1,25 +1,36 @@
 // Comes before the game: looks whether its files are there, and lets the player choose them if not.
 
 import type { GameFile } from './formats/gamefile';
-import type { News, Order } from './import.worker';
-import { markFilesVersion, markOwnCopy, onShowFiles, OWN_COPY, SIGN, tellArrived, tellCopying } from './ownCopy';
+import type { News, Order, Share } from './import.worker';
+import { markFilesVersion, markOwnCopy, markServerOpen, onShowFiles, OWN_COPY, SIGN, tellArrived, tellCopying } from './ownCopy';
+import { askServer, listServer, unlock, type ServerFile, type ServerState, type Unlocked } from './ownServer';
 import { canPlay, PARTS, stateOf, type Part } from './recognise';
 import { canStore, forget, look, type Kept } from './storage';
 
 const GAME = '/dist/game.js';
 /** Asks for this page although the game could start: /?files */
 const WISH = 'files';
+/** The player has stopped the loading from the server: it does not go on by itself. */
+const STOPPED = 'ebfd_loading_stopped';
+/** Milliseconds in which a second tap still belongs to the button that was there before. */
+const SECOND_TAP = 1000;
 
 const element = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 const megabytes = (bytes: number): string => bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(1)} GB`;
 
 let worker: Worker | null = null;
-let kept: Kept = { files: new Map(), lacking: new Set() };
+let kept: Kept = { files: new Map(), lacking: new Set(), away: new Map() };
 /** What is being copied, by the part it belongs to. */
-let copying: Map<string, { bytes: number; of: number }> = new Map();
+let copying: Map<string, Share> = new Map();
 let isLooking = false;
 /** All that is to be copied, for the menu of the game. */
 let whole = { bytes: 0, of: 0 };
+/** What is being copied comes from the server, and goes on by itself after the page was loaded anew. */
+let isLoading = false;
+let server: ServerState = 'none';
+/** The parts of the game that the server has. */
+let onServer: ServerFile[] = [];
+let pressedAt = -Infinity;
 /** The game has begun, and this page lies over it when it is asked for. */
 let isPlaying = false;
 /** The game below has read files that have been replaced since. */
@@ -49,6 +60,7 @@ async function begin(): Promise<void> {
   // Without the option the browser may take what sw.js imports from its cache, and never see a new version.
   const canKeep = isSecureContext && 'serviceWorker' in navigator && await canStore() && await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
     .then(() => true, error => { console.warn('No service worker:', error); return false; });
+  if (canKeep) void askServer().then(state => meetServer(state));
   const isWished = new URLSearchParams(location.search).has(WISH);
   if (!isWished && await gameAnswers()) return play();
   kept = await look();
@@ -57,6 +69,70 @@ async function begin(): Promise<void> {
     if (await gameAnswers()) return play();
   }
   showPage(canKeep);
+}
+
+/** `isAsked`: the player has just given the password. */
+async function meetServer(state: ServerState, isAsked = false): Promise<void> {
+  server = state;
+  if (state === 'open') {
+    markServerOpen();
+    // Its music can be heard from now on
+    tellArrived();
+    onServer = await listServer('game');
+    kept = await look();
+    // What was broken off goes on by itself
+    if (isAsked ? stillThere().length > 0 : mayGoOn()) load(!isLineDear());
+  }
+  draw();
+}
+
+/** Two gigabytes over a phone's line only when the player says so. Where the browser does not tell the line, a phone counts as one. */
+function isLineDear(): boolean {
+  const { connection } = navigator as Navigator & { connection?: { type?: string; saveData?: boolean } };
+  return connection?.saveData || (connection?.type ? connection.type === 'cellular' : matchMedia('(pointer: coarse)').matches);
+}
+
+const mayGoOn = (): boolean => kept.away.size > 0 && !isLineDear() && !localStorage.getItem(STOPPED);
+
+/** What the browser has not got of the server's parts. */
+const stillThere = (): ServerFile[] => onServer.filter(({ name }) => !kept.files.has(name));
+
+function load(isKept: boolean): void {
+  if (isKept) localStorage.removeItem(STOPPED);
+  give({ kind: 'onServer', files: onServer, isKept });
+}
+
+/** What has come stays. */
+async function stopLoading(): Promise<void> {
+  localStorage.setItem(STOPPED, '1');
+  endWorker();
+  await lookAgain();
+  draw();
+}
+
+function endWorker(): void {
+  worker?.terminate();
+  worker = null;
+  isLooking = isLoading = false;
+  copying.clear();
+  tellProgress();
+}
+
+const ANSWERS: Record<Unlocked, string> = {
+  open: '', wrong: 'Wrong password.', 'too often': 'Too many tries. Wait a few minutes.', 'no answer': 'The server does not answer.',
+};
+
+async function tryWord(): Promise<void> {
+  const word = element<HTMLInputElement>('start-word'), button = element<HTMLButtonElement>('start-unlock');
+  button.disabled = true;
+  const answer = await unlock(word.value);
+  button.disabled = false;
+  note(ANSWERS[answer]);
+  if (answer !== 'open') return word.select();
+  word.value = '';
+  pressedAt = performance.now();
+  await meetServer('open', true);
+  if (onServer.length === 0) note(canPlay(kept) ? 'The music comes from this server now.' : 'The music is open. The game itself still needs disc 1.');
 }
 
 function play(): void {
@@ -105,6 +181,16 @@ function setUp(): void {
   }
   // A phone has no folders to choose.
   for (const id of ['start-choose-folder', 'start-help-folder']) element(id).hidden = !('webkitdirectory' in folder) || matchMedia('(hover: none) and (pointer: coarse)').matches;
+  element<HTMLFormElement>('start-server').onsubmit = event => {
+    event.preventDefault();
+    void tryWord();
+  };
+  element('start-load').onclick = () => {
+    if (performance.now() - pressedAt < SECOND_TAP) return;
+    pressedAt = performance.now();
+    if (isLoading) void stopLoading();
+    else load(!isToBeRead());
+  };
   element('start-play').onclick = async () => {
     if (isPlaying) return goBack();
     void navigator.storage.persist?.();
@@ -118,12 +204,9 @@ function setUp(): void {
     play();
   };
   element('start-forget').onclick = async () => {
-    if (!confirm('Remove the game files from this browser? Saved games stay.')) return;
-    worker?.terminate();
-    worker = null;
-    isLooking = false;
-    copying.clear();
-    tellProgress();
+    // The cookie is the server's: the page cannot take it back
+    if (!confirm(`Remove the game files from this browser? Saved games stay.${server === 'open' ? ' The password stays known here until you delete the cookies of this page.' : ''}`)) return;
+    endWorker();
     await forget();
     await tellServiceWorker();
     // The game below has nothing left to run on
@@ -178,12 +261,16 @@ async function filesOf(entry: FileSystemEntry): Promise<GameFile[]> {
   }
 }
 
-function take(files: Order): void {
-  if (files.length === 0) return;
+function take(files: GameFile[]): void {
+  if (files.length > 0) give({ kind: 'given', files });
+}
+
+function give(order: Order): void {
   worker ??= startWorker();
-  isLooking = true;
+  if (order.kind === 'given') isLooking = true;
+  else isLoading = order.isKept;
   note('');
-  worker.postMessage(files);
+  worker.postMessage(order);
   draw();
 }
 
@@ -193,7 +280,7 @@ function startWorker(): Worker {
   let before = Promise.resolve();
   const hearNext = (news: News): void => { before = before.then(() => { if (started === worker) return hear(news); }); };
   started.onmessage = ({ data }: MessageEvent<News>) => hearNext(data);
-  started.onerror = ({ message }) => hearNext({ kind: 'failed', isFull: false, reason: message });
+  started.onerror = ({ message }) => hearNext({ kind: 'failed', order: isLoading ? 'onServer' : 'given', isFull: false, reason: message });
   return started;
 }
 
@@ -201,10 +288,13 @@ async function hear(news: News): Promise<void> {
   switch (news.kind) {
     case 'found':
       isLooking = false;
-      copying = new Map(Object.entries(news.sizes).map(([part, of]) => [part, { bytes: 0, of }]));
-      whole = { bytes: 0, of: Object.values(news.sizes).reduce((sum, size) => sum + size, 0) };
-      isOutdated ||= isPlaying && copying.has('game');
-      if (news.count === 0) note('No files of the game in what you chose.');
+      isLoading = news.order === 'onServer';
+      copying = new Map(Object.entries(news.parts).filter(([, { bytes, of }]) => bytes < of));
+      whole = Object.values(news.parts).reduce((sum, { bytes, of }) => ({ bytes: sum.bytes + bytes, of: sum.of + of }), { bytes: 0, of: 0 });
+      isOutdated ||= isPlaying && news.order === 'given' && copying.has('game');
+      // To begin, it is enough that the server has it
+      if (news.order === 'onServer') await lookAgain();
+      else if (news.count === 0) note('No files of the game in what you chose.');
       else if (copying.size === 0) note('All of that is there already.');
       kept = await look();
       break;
@@ -218,13 +308,21 @@ async function hear(news: News): Promise<void> {
       break;
     case 'done':
       copying.clear();
+      // His disc came first
+      if (news.order === 'given' && mayGoOn()) load(true);
+      if (news.order === 'onServer') {
+        isLoading = false;
+        await lookAgain();
+      }
       break;
     case 'failed': {
-      isLooking = false;
+      isLooking = isLoading = false;
       copying.clear();
       const { quota = 0, usage = 0 } = await navigator.storage.estimate();
-      note(news.isFull ? `No room for all of it: the browser has ${megabytes(quota - usage)} left.` : `That did not work: ${news.reason}`);
+      if (news.order === 'onServer') server = await askServer();
       await lookAgain();
+      note(news.isFull ? `No room for all of it: the browser has ${megabytes(quota - usage)} left.${kept.away.size > 0 ? ' The rest is read from this server.' : ''}`
+        : news.order === 'onServer' && server === 'locked' ? canPlay(kept) ? 'This server asks for the password again.' : '' : `That did not work: ${news.reason}`);
     }
   }
   tellProgress();
@@ -241,7 +339,7 @@ async function lookAgain(): Promise<void> {
 const askBeforeLeaving = (event: BeforeUnloadEvent): void => event.preventDefault();
 
 function tellProgress(): void {
-  if (copying.size > 0) addEventListener('beforeunload', askBeforeLeaving);
+  if (copying.size > 0 && !isLoading) addEventListener('beforeunload', askBeforeLeaving);
   else removeEventListener('beforeunload', askBeforeLeaving);
   tellCopying(copying.size > 0 ? Math.floor(100 * whole.bytes / whole.of) : null);
 }
@@ -270,26 +368,52 @@ function drawNow(): void {
   const button = element<HTMLButtonElement>('start-play');
   button.hidden = isEmpty;
   button.disabled = !isReady;
-  button.classList.toggle('copying', share !== undefined);
+  const isCopying = share !== undefined && !isReady;
+  button.classList.toggle('copying', isCopying);
   button.style.setProperty('--done', String(share ? share.bytes / share.of : 0));
-  button.textContent = share ? 'Copying' : isPlaying ? 'Back' : 'Play';
+  button.textContent = isCopying ? 'Copying' : isPlaying ? 'Back' : 'Play';
   const lacks = element('start-lacks');
   lacks.hidden = isEmpty || isReady || share !== undefined || isLooking;
-  lacks.textContent = states[0] === 'incomplete' ? 'The copying was broken off. To play, choose disc 1 again.' : 'To play, disc 1 is still needed.';
+  const isLockedOut = server === 'locked' && states[0] === 'incomplete' && share === undefined && !isLooking;
+  element('start').classList.toggle('locked-out', isLockedOut);
+  lacks.textContent = states[0] !== 'incomplete' ? 'To play, disc 1 is still needed.'
+    : isLockedOut ? 'The game is not all here yet. Give the password again, or choose disc 1.'
+    : 'The copying was broken off. To play, choose disc 1 again.';
+  element('start-server').hidden = server !== 'locked';
+  const more = element('start-load'), rest = stillThere().reduce((sum, { size = 0 }) => sum + size, 0);
+  more.hidden = server !== 'open' || rest === 0;
+  more.textContent = isLoading ? 'Stop loading' : isToBeRead() ? 'Use this server' : `Load from this server, ${megabytes(rest)}`;
   element('start-choose').ariaBusy = String(isLooking);
-  element('start-forget').hidden = isEmpty;
+  // All of it is only on the server
+  element('start-forget').hidden = isEmpty || (isReady && kept.files.size === 0 && copying.size === 0);
   element('start-help').hidden = PARTS.every(({ id }, i) => states[i] === 'there' || copying.has(id));
   if (isLooking) note(copying.size > 0 ? NEXT : LOOKING);
   else if ([NEXT, LOOKING].includes(element('start-note').textContent)) note('');
 }
 
-function drawPart({ id, title, disc }: Part): HTMLElement {
+/** Nothing is here, and not all of it is to come over this line: then it is played from the server. */
+const isToBeRead = (): boolean => !canPlay(kept) && isLineDear();
+
+/** How much of a part is here that can be read from the server meanwhile. */
+function shareHere({ owns }: Part): number {
+  const all = onServer.filter(({ name }) => owns(name)), sum = (files: ServerFile[]): number => files.reduce((bytes, { size = 0 }) => bytes + size, 0);
+  return sum(all.filter(({ name }) => kept.files.has(name))) / sum(all);
+}
+
+const inPercent = (share: number): string => `${Math.floor(100 * share)} %`;
+
+function drawPart(part: Part): HTMLElement {
+  const { id, title, disc } = part;
   const row = document.createElement('li');
   const shown = document.createElement('span');
   const progress = copying.get(id);
   const state = stateOf(id, kept);
   row.className = progress ? 'copying' : state;
-  shown.textContent = progress ? `${Math.floor(100 * progress.bytes / progress.of)} % of ${megabytes(progress.of)}` : state === 'there' ? state : `${state}, disc ${disc}`;
+  const here = state === 'away' ? shareHere(part) : 0;
+  shown.textContent = progress ? `${inPercent(progress.bytes / progress.of)} of ${megabytes(progress.of)}`
+    : state === 'there' ? 'in this browser'
+    : state === 'away' ? here > 0.01 ? `${inPercent(here)} in this browser` : 'on this server'
+    : `${state}, disc ${disc}`;
   row.append(title, shown);
   return row;
 }

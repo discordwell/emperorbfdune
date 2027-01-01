@@ -27,8 +27,9 @@ const ONE_BUILDING_LEFT = 'Only one building is left to us. If it falls the batt
 const NOBODY_LEFT = 'Nobody is left who could fight or build.';
 
 export class BattleEnd {
-  /** What the script says about its own goal; it does not end anything. */
+  /** What the script says about its own goal; it does not end anything. What it says before the first step is only where it starts. */
   objectiveMet = false;
+  isObjectiveDecided = false;
   private outcome: Outcome | null = null;
   private retreated = false;
   private since = 0;
@@ -40,6 +41,11 @@ export class BattleEnd {
   private most = 0;
 
   constructor(private battle: CampaignBattle) {}
+
+  tellObjective(met: boolean, tick: number): void {
+    this.objectiveMet = met;
+    if (tick > 0) this.isObjectiveDecided = true;
+  }
 
   get decided(): Outcome | null {
     return this.outcome;
@@ -141,6 +147,6 @@ export function destroyAll(ctx: GameContext, side: number): void {
   for (const eid of [...buildingQuery(world), ...unitQuery(world)]) {
     if (Owner.playerId[eid] !== side || Health.current[eid] <= 0) continue;
     Health.current[eid] = 0;
-    EventBus.emit('unit:died', { entityId: eid, killerEntity: -1 });
+    EventBus.emit('unit:died', { entityId: eid, killerEntity: -1, isEnd: true });
   }
 }

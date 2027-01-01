@@ -86,7 +86,8 @@ const fragmentShader = /* glsl */ `
     if (amount > 0.01) {
       vec2 at = vWorld.xz;
       vec4 thick = texture2D(spicePicture, at * 0.31) + texture2D(spicePicture, at.yx * 0.23 + 0.37) + texture2D(spicePicture, vec2(at.x + at.y, at.x - at.y) * 0.13 + 0.71);
-      float cover = 1.0 - exp(-amount * (0.4 + thick.a * 13.0));
+      // In its pictures about 0.4 of the sand is hidden in the middle of a field, and streaks of sand are left
+      float cover = 1.0 - exp(-amount * (0.12 + thick.a * 4.5));
       vec2 grain = floor(at * 7.0);
       float dice = fract(sin(dot(grain, vec2(12.9898, 78.233))) * 43758.5453);
       float shine = step(0.985, dice) * max(0.0, sin(glint * 2.0 + dice * 900.0));

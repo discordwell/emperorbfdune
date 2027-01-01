@@ -36,7 +36,11 @@ const CRATER = 3.5;
 /** Of the brown of burnt sand */
 const SOOT = [0.4, 0.45, 0.5] as const;
 
+/** The makers let a machine burn so far behind its middle, and so far under that of the model of the fire; and it burns so far over the hull. */
+const BEHIND = 1.04, UNDER = 0.67, OVER = 0.3;
+
 const matrix = new THREE.Matrix4();
+const room = new THREE.Box3();
 const here = new THREE.Vector3();
 
 interface Smoulder { x: number; y: number; z: number; size: number; age: number; life: number }
@@ -141,20 +145,28 @@ export class Wounds {
     for (let i = 0; i < eids.length; i++) {
       const eid = eids[i], health = Health.current[eid] / (Health.max[eid] || 1);
       if (health <= 0) continue;
-      this.keep(this.burning, eid, health < 0.4, () => { const effect = defOf(eid)?.damageEffect; return effect && !/blood/i.test(effect) ? effect : null; });
-      this.keep(this.mad, eid, isMad(eid), () => defOf(eid)?.chaosEffect || null);
+      this.keep(this.burning, eid, health < 0.4, () => { const effect = defOf(eid)?.damageEffect; return effect && !/blood/i.test(effect) ? effect : null; }, () => this.hearth(eid));
+      this.keep(this.mad, eid, isMad(eid), () => defOf(eid)?.chaosEffect || null, () => here.set(0, Math.max(0.7, this.units.roomOf(eid, room) ? room.max.y : 0), 0));
     }
   }
 
-  private keep(list: Map<number, Playing>, eid: number, isWanted: boolean, effectOf: () => string | null): void {
+  private keep(list: Map<number, Playing>, eid: number, isWanted: boolean, effectOf: () => string | null, spotOf: () => THREE.Vector3): void {
     if (isWanted === list.has(eid)) return;
     if (!isWanted) { this.stop(list, eid); return; }
     const effect = this.units.isShown(eid) ? effectOf() : null;
-    if (effect) list.set(eid, this.follow(effect, eid));
+    if (effect) list.set(eid, this.follow(effect, eid, spotOf()));
   }
 
-  private follow(effect: string, eid: number): Playing {
-    const place = (out: THREE.Matrix4): void => { out.makeRotationY(Rotation.y[eid]).setPosition(Position.x[eid], Position.y[eid] + 0.7, Position.z[eid]); };
+  /** The fire stands on the hull, as far behind the middle as the makers chose, or as far as there is a hull. */
+  private hearth(eid: number): THREE.Vector3 {
+    const roof = (back: number): number => this.units.roofOf(eid, 0, -back), least = roof(0) / 2;
+    const back = BEHIND * ([1, 0.6, 0.3].find(share => roof(BEHIND * share) > least) ?? 0);
+    return here.set(0, roof(back) + UNDER + OVER, BEHIND - back);
+  }
+
+  /** At this spot of its own room, wherever it goes. */
+  private follow(effect: string, eid: number, { x, y, z }: THREE.Vector3): Playing {
+    const place = (out: THREE.Matrix4): void => { out.makeRotationY(Rotation.y[eid]).multiply(matrix.makeTranslation(x, y, z)); out.elements[12] += Position.x[eid]; out.elements[13] += Position.y[eid]; out.elements[14] += Position.z[eid]; };
     const playing = this.effects.playArt(effect, Position.x[eid], Position.y[eid], Position.z[eid], {
       loop: true, move: spot => { if (!(Health.current[eid] > 0) || !this.units.isShown(eid)) { this.burning.delete(eid); this.mad.delete(eid); return false; } place(spot); return true; },
     });

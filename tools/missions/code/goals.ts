@@ -20,14 +20,14 @@ while (!over && ctx.game.getTickCount() < Number(option('minutes') ?? 40) * 1500
   step();
   const at = (ctx.game.getTickCount() / 1500).toFixed(1).padStart(5), isListed = new Set(goals.lines.map(({ id }) => id));
   for (const id of shown.keys()) if (!isListed.has(id)) { shown.delete(id); say(at, `gone: ${id}`); }
-  for (const { id, text, count, extra, done } of goals.lines) {
+  for (const { id, text, count, worth, state } of goals.lines) {
     // A clock and a health go down all the time
-    const now = `${done ? 'DONE: ' : ''}${extra ? '(helps) ' : ''}${text}${count && !/left/.test(count) ? `  [${count}]` : ''}`;
+    const now = `${state === 'open' ? '' : `${state.toUpperCase()}: `}${worth === 'main' ? '' : `(${worth}) `}${text}${count && !/left/.test(count) ? `  [${count}]` : ''}`;
     if (shown.get(id) === now) continue;
     shown.set(id, now);
     const places = goals.marks.filter(mark => mark.goal === id).map(({ target, label, rough }) => `${label} ${rough ? 'about ' : ''}${Object.values(spotOf(target)).map(Math.round)}`);
     say(at, now, count ?? '', places.length > 4 ? `${places.slice(0, 4).join('; ')} and ${places.length - 4} more` : places.join('; '));
   }
 }
-say(`${name}: ${over || 'open'}${goals.lines.length ? `, at the end: ${goals.lines.map(({ text, count, done }) => `${done ? 'done: ' : ''}${text}${count ? ` [${count}]` : ''}`).join(' / ')}` : ''}`);
+say(`${name}: ${over || 'open'}${goals.lines.length ? `, at the end: ${goals.lines.map(({ text, count, state }) => `${state === 'open' ? '' : `${state}: `}${text}${count ? ` [${count}]` : ''}`).join(' / ')}` : ''}`);
 process.exit(0);

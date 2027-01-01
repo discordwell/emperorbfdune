@@ -18,7 +18,7 @@ import path from 'node:path';
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 
 const wine = new WineBackend();
-const captureDir = '/Users/discordwell/Projects/emperorbfdune/artifacts/visual-oracle/captures/wine-nav-v2';
+const captureDir = new URL('../../artifacts/visual-oracle/captures/wine-nav-v2', import.meta.url).pathname;
 
 function cap(name: string): SessionOp {
   return { type: 'capture', path: path.join(captureDir, `${name}.png`) };

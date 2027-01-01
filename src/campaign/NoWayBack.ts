@@ -42,6 +42,9 @@ function lackOf(ctx: GameContext, house: string): { text: string; canPay: boolea
   const refinery = has('Refinery'), factory = has('Factory');
   const yard = has('ConYard') || units.some(eid => typeRegistry.unitTypeNames[UnitType.id[eid]] === 'MCV');
   if (refinery && units.some(eid => hasComponent(world, Harvester, eid))) return null;
+  // It is paid already, and waits for its place or is being built
+  const coming = [...ctx.finishedBuildings[PLAYER] ?? [], ...production.getQueue(PLAYER, true).filter(item => !item.waitsForMoney).map(item => item.typeName)];
+  if (coming.some(name => name.endsWith('Refinery'))) return null;
 
   // A new refinery brings its harvester with it. Harvesters and MCVs come from a factory, and that from the yard
   if (!factory && !yard) return { text: `We have no income any more, and nobody who could build a ${refinery ? 'harvester' : 'refinery'}.`, canPay: false };

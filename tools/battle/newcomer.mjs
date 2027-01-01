@@ -42,6 +42,6 @@ for (const map of options.maps.split(',')) for (const seed of options.seed.split
   }
   const kinds = {};
   for (const { eid, owner } of person.alive()) if (owner === 0 && ctx.commands.unitDef(eid)) kinds[ctx.commands.unitDef(eid).name] = (kinds[ctx.commands.unitDef(eid).name] ?? 0) + 1;
-  print(`${map} ${options.house} against ${options.against}, seed ${seed}: ${won === null ? 'OPEN' : won ? 'WON ' : 'LOST'} at ${clock()}; marches ${attacks.join(' ') || 'none'}; money in thousands each minute ${money.join(' ')}; at the end ${state()}; ${Object.entries(kinds).map(([name, n]) => `${n} ${name}`).join(', ')}`);
+  print(`${map} ${options.house} against ${options.against}, seed ${seed}: ${won === null ? 'OPEN' : won ? 'WON ' : 'LOST'} at ${clock()}; marches ${attacks.join(' ') || 'none'}; money in thousands each minute ${money.join(' ')}; at the end ${state()}; lost ${ctx.gameStats.unitsLost[0]} units, ${ctx.gameStats.buildingsLost[0]} buildings; ${Object.entries(kinds).map(([name, n]) => `${n} ${name}`).join(', ')}`);
 }
 process.exit(0);

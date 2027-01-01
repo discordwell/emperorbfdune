@@ -19,6 +19,11 @@ const TURN_FROM = 0.25, TURN_ZOOMING = 0.7;
 /** After a push the map goes on for the way that the finger made in so many seconds */
 const SWING = 0.085;
 
+/** No mouse events after a touch here, and no fling of the browser's own, which would swallow a tap on a button just after a swipe */
+export function keepTouches(element: HTMLElement): void {
+  for (const type of ['touchmove', 'touchend'] as const) element.addEventListener(type, e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+}
+
 /**
  * One finger: tap chooses or orders, drag moves the map, hold and drag boxes units in.
  * Two fingers: zoom, turn and move the map.
@@ -48,8 +53,7 @@ export class TouchControls {
     canvas.addEventListener('pointermove', this.onMove);
     canvas.addEventListener('pointerup', this.onUp);
     canvas.addEventListener('pointercancel', this.onUp);
-    // No mouse events after a touch
-    canvas.addEventListener('touchend', e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+    keepTouches(canvas);
   }
 
   /** The map swings on a little after a push. */
@@ -159,11 +163,22 @@ export class TouchControls {
 
   private boxed(x: number, y: number): void {
     if (Math.hypot(x - this.start.x, y - this.start.y) > STEADY) {
-      this.selection.select(this.picker.inside(this.box.rect(this.start.x, this.start.y, x, y), this.command.player));
+      this.selection.selectBox(this.picker.inside(this.box.rect(this.start.x, this.start.y, x, y), this.command.player));
       return;
     }
     const under = this.picker.at(x, y, SLACK);
     if (this.selection.canSelect(under)) this.selection.toggle([under]);
+  }
+
+  /**
+   * An enemy whom the chosen ones can shoot at goes before one's own man who stands there: a tap on a windtrap let an army of
+   * forty-three go and took the one man before it, and the next order went to him alone.
+   */
+  private under(x: number, y: number): number | null {
+    const under = this.picker.at(x, y, SLACK), { commands, player } = this.command;
+    if (!this.selection.canSelect(under)) return under;
+    const foe = this.picker.at(x, y, 0, eid => commands.relationOf(player, eid) === 'enemy');
+    return foe !== null && this.selection.getSelectedEntities().some(eid => commands.unitDef(eid) && commands.canAttack(eid, foe)) ? foe : under;
   }
 
   private tap(x: number, y: number, time: number): void {
@@ -172,7 +187,7 @@ export class TouchControls {
       return;
     }
     if (this.command.pointOver(x, y)) return;
-    const under = this.picker.at(x, y, SLACK);
+    const under = this.under(x, y);
     const intent = this.command.intentAt(x, y, {}, under);
     if (this.command.getMode()) {
       this.command.carryOut(intent);

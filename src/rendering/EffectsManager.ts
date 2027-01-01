@@ -159,7 +159,7 @@ export class EffectsManager {
   scorch(x: number, z: number, width: number, depth: number): void { this.wounds.burn(x, z, Math.max(width, depth) * 1.35, 0.9); }
 
   /** A new building does not stand on the burnt ground of the one before it. */
-  clearGround(eid: number): void { const [width, depth] = this.extentOf(eid); this.marks.wipe(Position.x[eid], Position.z[eid], width * 1.5 + 3, depth * 1.5 + 3); }
+  clearGround(eid: number): void { const [width, depth] = this.extentOf(eid); this.marks.wipe(Position.x[eid], Position.z[eid], width + 1, depth + 1, 4); }
 
   /** A light that swells in a unit: its reactor, or a bomb that is about to go off. */
   glow(eid: number, color: string, reach: number): void {

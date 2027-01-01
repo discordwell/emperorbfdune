@@ -35,7 +35,7 @@ console.warn = () => {};
 const started = performance.now();
 const report: Report = { mission: scriptId, outcome: 'error', minutes: 0, objectiveMet: false, said: [], forces: '', seconds: 0 };
 try {
-  const battle = await startBattle(setupOf(option('battle') ? JSON.parse(readFileSync(option('battle')!, 'utf8')) : battleOf(scriptId), option('difficulty') as Difficulty | undefined, Number(option('seed') ?? 1)));
+  const battle = await startBattle(setupOf(option('battle') ? JSON.parse(readFileSync(option('battle')!, 'utf8')) : battleOf(scriptId, flag('dealt')), option('difficulty') as Difficulty | undefined, Number(option('seed') ?? 1)));
   const { ctx } = battle;
   const now = () => ctx.game.getTickCount() / 1500;
   const forces = () => {

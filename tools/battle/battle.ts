@@ -84,7 +84,7 @@ function tryCorrections(rules: GameRules): void {
   Object.assign(CORRECTIONS, units);
   const unknown = [
     ...Object.keys(rest), ...Object.keys(ranks).filter(key => !(key in RANKS)),
-    ...Object.keys(CORRECTIONS).filter(name => !(rules.units.get(name) ?? rules.buildings.get(name))?.turretAttach),
+    ...Object.keys(CORRECTIONS).filter(name => !rules.turrets.has(name) && !(rules.units.get(name) ?? rules.buildings.get(name))?.turretAttach),
     ...Object.values(CORRECTIONS).flatMap(entry => Object.keys(entry).filter(key => !(key in PARTS))),
   ];
   if (unknown.length > 0) throw new Error(`Corrections: nothing armed and no number is called ${unknown.join(', ')}`);

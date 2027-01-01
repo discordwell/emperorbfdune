@@ -7,17 +7,23 @@ import { poolRadius } from '../simulation/Hazards';
 import { HAZE } from '../simulation/Sandstorm';
 import { worldToTile } from '../utils/MathUtils';
 import type { Message } from './MessageFeed';
+import { hintedButton } from './FirstSteps';
+import { byFinger } from './hand';
 import { placesOf } from './Places';
 import { sideName } from './Sides';
 
 const PLAYER = 0;
 /** World units round the flying sand in which one should get out of its way */
 const STORM_COMES = HAZE + 16;
-/** World units that an army walks in about ten seconds */
-const MARCH = 80;
 /** Steps after which a harvester without work is a matter for the player */
 const IDLE = 150;
 const SECOND = 25;
+/** Steps after which one who stands in poison does not leave it by himself */
+const STAYS = 2 * SECOND;
+/** Steps after which a finished building, or money, has been forgotten */
+const FORGOTTEN = 30 * SECOND;
+/** So much money is more than one needs, but not in the first minutes */
+const SPARE = 4000, EARLY = 180 * SECOND;
 
 /** Spice that the player has seen; what still lies in the dark must not be given away. */
 export function isSpiceKnown(terrain: Pick<GameContext['terrain'], 'getMapWidth' | 'getMapHeight' | 'getSpice'>, fog: Pick<GameContext['fogOfWar'], 'isTileExplored'>): boolean {
@@ -36,7 +42,7 @@ export function inPoison(ctx: GameContext, units: number[]): number[] {
 
 /** How the player stands: lines that stay as long as something is wrong, each with what helps. A press on one leads there. */
 export function showStanding(ctx: GameContext): void {
-  const { game, terrain, fogOfWar, scene, harvestSystem, productionSystem, selectionManager, gameRules, commands, sidebar, minimapRenderer, repairingBuildings, house } = ctx;
+  const { game, terrain, fogOfWar, scene, harvestSystem, productionSystem, selectionManager, gameRules, commands, sidebar, minimapRenderer, repairingBuildings, house, combatSystem } = ctx;
   const { feed } = ctx.selectionPanel, { lookAt } = placesOf(ctx);
   const own = (suffix: string): string => house.prefix + suffix;
   const nameOf = (eid: number): string => getShortName(commands.unitDef(eid)?.name ?? '');
@@ -50,25 +56,34 @@ export function showStanding(ctx: GameContext): void {
     scene.panTo(Position.x[alive[0]], Position.z[alive[0]]);
   };
 
-  /** Does its way lead through the storm within the next seconds? An army that only heard of it when it was there lost four men of five. */
-  const marchesInto = (eid: number, at: { x: number; z: number }): boolean => {
-    if (MoveTarget.active[eid] !== 1) return false;
-    const x = Position.x[eid], z = Position.z[eid], dx = MoveTarget.x[eid] - x, dz = MoveTarget.z[eid] - z, way = Math.hypot(dx, dz), far = Math.min(way, MARCH);
-    if (way < 1) return false;
-    const along = Math.max(0, Math.min(far, ((at.x - x) * dx + (at.z - z) * dz) / way));
-    return Math.hypot(x + dx / way * along - at.x, z + dz / way * along - at.z) < HAZE;
+  /** Each of them to the nearest place that is good. Who was chosen stays chosen: the line took the army out of the hand in the middle of a fight. */
+  const sendTo = (units: number[], isGood: (x: number, z: number) => boolean, farthest: number): void => {
+    for (const eid of units.filter(mine)) {
+      const x = Position.x[eid], z = Position.z[eid];
+      for (let far = 4, found = false; far <= farthest && !found; far += 3) for (let turn = 0; turn < 12 && !found; turn++) {
+        const at = { x: x + Math.cos(turn * Math.PI / 6) * far, z: z + Math.sin(turn * Math.PI / 6) * far };
+        found = isGood(at.x, at.z) && !ctx.movement.isBlocked(at.x, at.z, ctx.movement.moverOf(eid)) && commands.canReach([eid], at);
+        if (found) ctx.orders.give({ type: 'move', eids: [eid], ...at });
+      }
+    }
+  };
+  const leavePoison = (units: number[]): void => sendTo(units, (x, z) => ctx.groundSplats.every(pool => Math.hypot(pool.x - x, pool.z - z) > poolRadius(ctx, pool.type) + 2), 40);
+  /** On rock or out of its reach */
+  const leaveStorm = (units: number[]): void => {
+    const { at } = ctx.sandstorm;
+    if (at) sendTo(units, (x, z) => { const { tx, tz } = worldToTile(x, z); return !terrain.isSand(tx, tz) || Math.hypot(at.x - x, at.z - z) > STORM_COMES + 8; }, 70);
   };
 
-  /** Harvesters get out of its way by themselves. */
+  /** Most go out of its way by themselves. Guns that are set up do not, nor whoever was told to stay. */
   const storm = (units: number[]): Message | null => {
     const { at } = ctx.sandstorm;
     if (!at) return null;
     const inDanger = units.filter(eid => {
       const { tx, tz } = worldToTile(Position.x[eid], Position.z[eid]);
-      if (marchesInto(eid, at)) return !hasComponent(game.getWorld(), Harvester, eid) && !commands.unitDef(eid)?.canFly;
-      return !hasComponent(game.getWorld(), Harvester, eid) && !commands.unitDef(eid)?.canFly && terrain.isSand(tx, tz) && Math.hypot(at.x - Position.x[eid], at.z - Position.z[eid]) < STORM_COMES;
+      return MoveTarget.active[eid] === 0 && !combatSystem.mayStepAside(eid) && !hasComponent(game.getWorld(), Harvester, eid) && !commands.unitDef(eid)?.canFly
+        && terrain.isSand(tx, tz) && Math.hypot(at.x - Position.x[eid], at.z - Position.z[eid]) < STORM_COMES;
     });
-    return inDanger.length ? { text: `Sandstorm: ${namesOf(inDanger)} in its way, get off the sand`, weight: 'warning', color: 'var(--bad)', go: take(inDanger) } : null;
+    return inDanger.length ? { text: `Sandstorm: ${namesOf(inDanger)} in its way. Press here: out of it`, weight: 'warning', color: 'var(--bad)', go: () => leaveStorm(inDanger) } : null;
   };
 
   /** Since when each harvester stands idle */
@@ -121,23 +136,40 @@ export function showStanding(ctx: GameContext): void {
     return { text: 'Money is gone: wait for the Harvester', weight: 'warning', go: take([harvesters[0]]) };
   };
 
-  /** Each goes the shortest way out. Who was chosen stays chosen: the line took the army out of the hand in the middle of a fight. */
-  const leavePoison = (units: number[]): void => {
-    for (const eid of units.filter(mine)) {
-      const x = Position.x[eid], z = Position.z[eid], isClean = (at: { x: number; z: number }): boolean => ctx.groundSplats.every(pool => Math.hypot(pool.x - at.x, pool.z - at.z) > poolRadius(ctx, pool.type) + 2);
-      for (let far = 4, found = false; far <= 40 && !found; far += 3) for (let turn = 0; turn < 12 && !found; turn++) {
-        const at = { x: x + Math.cos(turn * Math.PI / 6) * far, z: z + Math.sin(turn * Math.PI / 6) * far };
-        found = isClean(at) && !ctx.movement.isBlocked(at.x, at.z, ctx.movement.moverOf(eid)) && commands.canReach([eid], at);
-        if (found) ctx.orders.give({ type: 'move', eids: [eid], ...at });
-      }
-    }
-  };
-
-  /** They do not leave by themselves, and one saw them die with no enemy near. */
-  const poison = (units: number[]): Message | null => {
-    const hurt = inPoison(ctx, units);
+  /** Since when each of them stands in it */
+  const poisonedSince = new Map<number, number>();
+  /** Most step out of it by themselves. Who was told to stay does not, nor who finds no way, and one saw them die with no enemy near. */
+  const poison = (units: number[], tick: number): Message | null => {
+    const inIt = inPoison(ctx, units);
+    for (const eid of [...poisonedSince.keys()]) if (!inIt.includes(eid)) poisonedSince.delete(eid);
+    for (const eid of inIt) if (!poisonedSince.has(eid)) poisonedSince.set(eid, tick);
+    const hurt = inIt.filter(eid => tick - poisonedSince.get(eid)! >= STAYS && MoveTarget.active[eid] === 0);
     if (hurt.length === 0) return null;
     return { text: `${hurt.length} ${hurt.length > 1 ? 'units stand' : 'unit stands'} in poison. Press here: out of it`, weight: 'warning', color: 'var(--bad)', go: () => leavePoison(hurt) };
+  };
+
+  let waiting = 0, waitsSince = 0;
+  /** A finished building is forgotten in a fight. The time begins anew whenever one of them is placed. */
+  const place = (tick: number): Message | null => {
+    const finished = ctx.buildingPlacement.waiting();
+    if (finished.length === 0 || finished.length < waiting || waiting === 0) waitsSince = tick;
+    waiting = finished.length;
+    // The line for beginners may say so already
+    if (finished.length === 0 || tick - waitsSince < FORGOTTEN || finished.includes(hintedButton() ?? '')) return null;
+    const what = finished.length === 1 ? `The ${getShortName(finished[0])} still waits` : `${finished.length} buildings still wait`;
+    return { text: `${what} for a place. Press here${byFinger() ? '' : ' or B'}`, weight: 'news', go: () => ctx.buildingPlacement.takeNext() };
+  };
+
+  let richSince = 0, hasToldOfMoney = false;
+  /** Once in a battle: much money lies there while a barracks or factory has more orders than it gets done. */
+  const tellOfSpareMoney = (tick: number): void => {
+    if (hasToldOfMoney) return;
+    const busy = (['infantry', 'vehicle'] as const).find(line => productionSystem.getQueue(PLAYER, false, line).length > 1 && productionSystem.speedOf(PLAYER, line) > 0 && productionSystem.speedOf(PLAYER, line) < 3);
+    if (!busy || tick < EARLY || harvestSystem.getSolaris(PLAYER) < SPARE || !productionSystem.ownsAnyBuildingSuffix(PLAYER, 'ConYard')) { richSince = tick; return; }
+    if (tick - richSince < FORGOTTEN) return;
+    hasToldOfMoney = true;
+    const maker = own(busy === 'infantry' ? 'Barracks' : 'Factory');
+    feed.tell({ text: `Money lies unused: a ${productionSystem.speedOf(PLAYER, busy) === 1 ? 'second' : 'third'} ${getShortName(maker)} works at full speed, too`, go: () => sidebar.point(maker) });
   };
 
   /** Nobody should march round the whole map for the last building: a press goes from one to the next. */
@@ -162,7 +194,9 @@ export function showStanding(ctx: GameContext): void {
     feed.hold('idle', idle(harvesters, tick));
     feed.hold('no harvester', noHarvester(harvesters));
     feed.hold('money', money(harvesters));
-    feed.hold('poison', poison(units));
+    feed.hold('poison', poison(units, tick));
+    feed.hold('place', place(tick));
+    tellOfSpareMoney(tick);
     feed.hold('left', end());
   });
 }

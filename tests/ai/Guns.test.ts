@@ -14,7 +14,8 @@ async function looksFiring(at: { base: number; front: number; scouts: number[] }
   ctx.spawnBuilding(world, 'ORSmWindtrap', ORDOS, sand.x + at.base * T, sand.z);
   const kobras = [-3, 0, 3].map(dz => stage.spawn('ORKobra', ORDOS, 0, dz));
   for (const dx of at.scouts) stage.spawn('ORScout', ORDOS, dx, 6);
-  enemies.forEach(([type, dx], i) => stage.spawn(type, 1, dx, (i - enemies.length / 2) * 2));
+  // They hold their position: shelled men would step out of reach
+  enemies.forEach(([type, dx], i) => ctx.combatSystem.setStance(stage.spawn(type, 1, dx, (i - enemies.length / 2) * 2), 2));
   const ai = ctx.aiPlayers[ORDOS - 1] as any;
   let firing = 0, looks = 0;
   for (let i = 0; i < 400; i++) {

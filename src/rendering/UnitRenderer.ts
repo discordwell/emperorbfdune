@@ -28,7 +28,7 @@ import { gunsOf } from './battle/Shapes';
 
 /** Worms are drawn by battle/Worms.ts, which lends its figure. */
 export type Kind = 'infantry' | 'vehicle' | 'aircraft' | 'building' | 'worm';
-type Pose = 'idle' | 'left' | 'right' | 'move' | 'lie' | 'crawl' | 'eat' | 'unload' | 'deployed' | 'mending' | 'buried' | 'asleep' | 'fly' | 'hover' | 'landed';
+type Pose = 'idle' | 'left' | 'right' | 'move' | 'lie' | 'crawl' | 'eat' | 'unload' | 'deployed' | 'mending' | 'buried' | 'asleep' | 'fly' | 'hover' | 'landed' | 'works' | 'grips' | 'cheers';
 
 /** A way in, what goes on, a way out, and how one shoots so, by the makers' names. */
 const POSES: Record<Pose, { enter?: string[]; hold: string[]; leave?: string[]; fire?: string[] }> = {
@@ -47,6 +47,9 @@ const POSES: Record<Pose, { enter?: string[]; hold: string[]; leave?: string[]; 
   fly: { enter: ['HoverToFly'], hold: ['Fly', 'Move', 'Stationary'] },
   hover: { enter: ['FlyToHover'], hold: ['Hover', 'Stationary'] },
   landed: { enter: ['Land'], hold: ['Stationary', 'Hover'], leave: ['Takeoff'] },
+  grips: { enter: ['StartPickup'], hold: ['Pickup', 'Hover', 'Stationary'], leave: ['EndPickup'] },
+  cheers: { hold: ['Win', 'Stationary'] },
+  works: { enter: ['Move Start'], hold: ['Move', 'Stationary'], leave: ['Move Stop'] },
 };
 /** In these the whole body moves, and a shot is only seen at the barrel. */
 const ON_THE_WAY: ReadonlySet<Pose> = new Set(['move', 'fly', 'crawl']);
@@ -85,6 +88,8 @@ const HALO_TURNS = -0.005;
 const AT_POST = 2;
 
 /** World units in one tick that no unit can drive or fly. */
+/** So much of a building stands at once when it is placed in a pause: nothing at all would look like a lost order */
+const SCAFFOLD = 0.3;
 const LEAP = 3;
 /** A circle of range leaves out what rises so much from one of its points to the next. */
 const STEEP = 3;
@@ -124,6 +129,8 @@ const tmp = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vecto
 /** Of a vehicle that fights for somebody else */
 const MIND_GLOW = new THREE.Color(0.13, 0, 0.2);
 const NO_GLOW = new THREE.Color(0, 0, 0);
+/** It blinks so in the last seconds before the vehicle is its old master's again */
+const TURN_GLOW = new THREE.Color(0.45, 0.05, 0), TURNS_SOON = 125;
 
 export class UnitRenderer {
   private readonly actors = new Map<number, Actor>();
@@ -170,13 +177,7 @@ export class UnitRenderer {
     return def?.worm ? 'worm' : def?.canFly ? 'aircraft' : def?.infantry ? 'infantry' : 'vehicle';
   }
 
-  private fileOf(eid: number): string {
-    const name = this.nameOf(eid), file = this.files.get(name)?.xaf ?? '';
-    if (name !== 'Carryall') return file;
-    // The houses painted their own; the rules know only one
-    const { house, opponents } = this.ctx, prefix = [house, ...opponents][Owner.playerId[eid]]?.prefix ?? '';
-    return ['AT', 'HK', 'OR'].includes(prefix) ? `${prefix}_Carryall` : file;
-  }
+  private fileOf(eid: number): string { return this.files.get(this.nameOf(eid))?.xaf ?? ''; }
 
   setRangeCircleEnabled(isShown: boolean): void { this.isRangeShown = isShown; }
 
@@ -310,7 +311,8 @@ export class UnitRenderer {
         }
         figure.house.copy(sidePaint(Owner.playerId[eid]));
         if (actor.kind !== 'building') figure.edge = this.isOnRock(actor.now) ? actor.kind === 'infantry' ? EDGE_OF_MEN : EDGE : 0;
-        figure.glow.copy(this.ctx.specials.deviated.has(eid) ? MIND_GLOW : NO_GLOW);
+        const gas = this.ctx.specials.deviated.get(eid), left = gas ? gas.until - this.ctx.game.getTickCount() : 0;
+        figure.glow.copy(!gas ? NO_GLOW : left < TURNS_SOON && left % 12 < 5 ? TURN_GLOW : MIND_GLOW);
       }
       figure.visible = this.isSeen(actor) && actor.opacity > 0;
       // Its smoke leaves it where it is now, also when a slow picture has several steps to show
@@ -333,13 +335,26 @@ export class UnitRenderer {
     this.drawRanges(world);
   }
 
+  /** While the game stands still nobody moves a limb. What the player orders shows all the same: a building begins to rise, somebody is chosen. */
+  updateStill(world: World): void {
+    for (const eid of renderExit(world)) this.exit(eid);
+    for (const eid of renderEnter(world)) this.enter(eid);
+    for (const actor of this.actors.values()) {
+      if (!actor.figure || actor.dead >= 0) continue;
+      if (this.ctx.rising.has(actor.eid)) this.keepBuilding(actor, SCAFFOLD);
+      actor.figure.house.copy(sidePaint(Owner.playerId[actor.eid]));
+      actor.figure.visible = this.isSeen(actor) && actor.opacity > 0;
+    }
+    this.drawRanges(world);
+  }
+
   private isOnRock({ x, z }: Pose3): boolean { return !this.ctx.terrain.isSand(Math.floor(x / TILE_SIZE), Math.floor(z / TILE_SIZE)); }
 
   private poseOf(eid: number, kind: Kind, out: Pose3): Pose3 {
     const x = Position.x[eid], z = Position.z[eid];
     out.x = x; out.y = Math.max(Position.y[eid], this.ground(x, z)); out.z = z;
     // Models look ahead, and the rules have the door of a building behind it
-    out.turn = Rotation.y[eid] + (kind === 'building' ? Math.PI : 0);
+    out.turn = Rotation.y[eid];
     const { fighters: f } = this.ctx.combatSystem;
     if (f.loadout[eid] < 0) return out; // the dead keep their guns where they were
     const [first, second] = f.of(eid).guns;
@@ -447,11 +462,13 @@ export class UnitRenderer {
     actor.up.lerp(tmp.a.cross(tmp.b).normalize(), 0.25).normalize();
   }
 
-  private poseFor({ eid, kind, now, before, figure }: Actor, world: World): Pose {
+  private poseFor(actor: Actor, world: World): Pose {
+    const { eid, kind, now, before, figure } = actor;
     const { combatSystem: { fighters: f }, specials, popupTurrets, game } = this.ctx;
-    if (kind === 'building') return popupTurrets.get(eid) ? 'deployed' : 'idle';
+    if (kind === 'building') return popupTurrets.get(eid) ? 'deployed' : this.isAtWork(eid) ? 'works' : 'idle';
     const isMoving = Math.hypot(now.x - before.x, now.z - before.z) > 0.004 && hasComponent(world, MoveTarget, eid);
     if (kind === 'aircraft') {
+      if (this.ctx.harvestSystem.carryalls.grips(eid)) return 'grips';
       if (isMoving) return 'fly';
       const floor = padHeightAt(this.ctx as GameContext, now.x, now.z) || this.ground(now.x, now.z);
       return now.y < floor + 0.7 ? 'landed' : 'hover';
@@ -461,12 +478,32 @@ export class UnitRenderer {
     if ((specials.settingUp.get(eid)?.to ?? f.deployed[eid]) === 1) return 'deployed';
     if (f.crawlsFor[eid] > 0 && kind === 'infantry') return isMoving ? 'crawl' : 'lie';
     if (isMoving) return 'move';
+    if (this.cheers(actor)) return 'cheers';
     if (f.hidden[eid] && figure!.model.clip('Sink')) return 'buried';
     if (hasComponent(world, Harvester, eid)) {
       const state = Harvester.state[eid];
       return state === HarvesterState.Harvesting ? 'eat' : state === HarvesterState.Unloading ? 'unload' : 'idle';
     }
     return game.getTickCount() - (this.mended.get(eid) ?? -Infinity) < ARMS_OUT ? 'mending' : 'idle';
+  }
+
+  /** The battle is decided: the men of whoever has won throw up their arms, not all in the same moment. */
+  private cheers({ eid, kind, pose }: Actor): boolean {
+    const { mission, victorySystem } = this.ctx, outcome = mission ? mission.end.decided : victorySystem.getOutcome();
+    if (kind !== 'infantry' || outcome === null || outcome === 'playing') return false;
+    const isWinner = outcome === 'won' || outcome === 'victory' ? Owner.playerId[eid] === 0 : this.ctx.diplomacy.isEnemy(0, Owner.playerId[eid]);
+    return isWinner && (pose === 'cheers' || Math.random() < 0.08);
+  }
+
+  /** The lamps of a barracks or a factory burn while its units are made, and a palace opens when its weapon is ready. */
+  private isAtWork(eid: number): boolean {
+    const { productionSystem, superweaponSystem, gameRules } = this.ctx, owner = Owner.playerId[eid], name = this.nameOf(eid), def = gameRules.buildings.get(name);
+    if (!def || this.ctx.rising.has(eid)) return false;
+    if (name.endsWith('Palace')) return superweaponSystem.isReady(owner);
+    return (['infantry', 'vehicle'] as const).some(line => {
+      const now = productionSystem.getQueueProgress(owner, false, line), unit = now && !now.waitsForMoney ? gameRules.units.get(now.typeName) : undefined;
+      return unit !== undefined && (unit.primaryBuilding === name || !!unit.primaryBuildingAlts?.includes(name));
+    });
   }
 
   private choose(actor: Actor, world: World): void {
@@ -569,12 +606,12 @@ export class UnitRenderer {
 
   // --- Buildings -------------------------------------------------------------
 
-  private keepBuilding(actor: Actor): void {
+  private keepBuilding(actor: Actor, least = 0): void {
     const { eid, figure } = actor, end = this.ctx.rising.get(eid);
     if (end !== undefined) {
       const ticks = riseTicks(this.ctx.gameRules.buildings.get(this.nameOf(eid))!);
       actor.work ??= { kind: 'build', progress: 0, step: 0 };
-      actor.work.progress = THREE.MathUtils.clamp(1 - (end - this.ctx.game.getTickCount()) / ticks, 0, 1);
+      actor.work.progress = THREE.MathUtils.clamp(1 - (end - this.ctx.game.getTickCount()) / ticks, least, 1);
       this.change(actor, 'hc');
       this.build(actor);
     } else if (actor.work?.kind === 'build') {
@@ -785,6 +822,9 @@ export class UnitRenderer {
     room.max.set(max.x, max.y, -min.z).multiplyScalar(MODEL_SCALE);
     return figure.place;
   }
+
+  /** How high its model is over a spot beside its middle, both in its own room. */
+  roofOf(eid: number, x: number, z: number): number { return (this.actors.get(eid)?.figure?.model.roofAt(x / MODEL_SCALE, -z / MODEL_SCALE) ?? 0) * MODEL_SCALE; }
 
   /** Where a part of a unit's model is, by a mark in its name: '>>0' is the first muzzle. */
   nodeAt(eid: number, mark: string, out: THREE.Matrix4): boolean {

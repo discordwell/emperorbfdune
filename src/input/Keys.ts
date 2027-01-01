@@ -6,6 +6,9 @@ import type { EventList } from './EventList';
 import { ATTACK_ON_THE_WAY } from './Intent';
 import { pressedAt } from './SelectionManager';
 
+/** ms after the last thing was let go or lost in which Esc opens no menu: it was meant for that thing. */
+const LET_GO = 1500;
+
 type Group = 'Orders' | 'Choosing units' | 'Building' | 'View' | 'Game';
 
 /** What the keys work on */
@@ -30,6 +33,7 @@ interface Key {
 
 const SPEEDS = [0.5, 1, 2];
 let lastKind = 0;
+let lastInHand = -Infinity;
 
 /** All keys of the battle in one table. The help shows the same table, so it cannot say anything that does not work. */
 const KEYS: Key[] = [
@@ -55,7 +59,7 @@ const KEYS: Key[] = [
     },
   },
   { group: 'Choosing units', on: 'tab', help: ['Tab', 'Kind by kind through the chosen'], run: ({ ctx }) => ctx.selectionManager.nextKind() },
-  { group: 'Choosing units', on: 'f1', help: ['F1', 'Next idle harvester'], run: ({ ctx }) => { if (!ctx.selectionManager.nextIdle('harvester')) ctx.selectionPanel.addMessage('All harvesters are at work'); } },
+  { group: 'Choosing units', on: ',', help: [',', 'Next idle harvester'], run: ({ ctx }) => { if (!ctx.selectionManager.nextIdle('harvester')) ctx.selectionPanel.addMessage('All harvesters are at work'); } },
   { group: 'Choosing units', on: '.', help: ['.', 'Next idle fighter'], run: ({ ctx }) => { ctx.selectionManager.nextIdle('fighter'); } },
   { group: 'Choosing units', on: digits('ctrl+'), help: ['Ctrl 1-9', 'Make a group'], run: ({ ctx }, key) => ctx.selectionManager.setGroup(+key) },
   { group: 'Choosing units', on: digits(''), help: ['1-9', 'Take the group; twice: go there'], run: ({ ctx }, key) => ctx.selectionManager.recallGroup(+key) },
@@ -75,7 +79,7 @@ const KEYS: Key[] = [
   { group: 'Game', on: 'f9 pause', help: ['F9', 'Pause; orders can still be given'], run: ({ ctx }) => ctx.game.pause() },
   { group: 'Game', on: 'f5', help: ['F5 F8', 'Save, load'], run: ({ quickSave }) => quickSave() },
   { group: 'Game', on: 'f8', run: ({ quickLoad }) => quickLoad() },
-  { group: 'Game', on: '? /', help: ['?', 'This help'], run: ({ toggleHelp }) => toggleHelp() },
+  { group: 'Game', on: 'f1 ? /', help: ['F1', 'This help'], run: ({ toggleHelp }) => toggleHelp() },
   {
     group: 'Game', on: 'escape', help: ['Esc', 'Never mind, let go, then the menu'],
     run: ({ ctx: { commandManager, buildingPlacement, selectionManager }, openMenu, toggleHelp, isHelpOpen }) => {
@@ -83,7 +87,7 @@ const KEYS: Key[] = [
       else if (commandManager.getMode()) commandManager.setMode(null);
       else if (buildingPlacement.isActive()) buildingPlacement.back();
       else if (selectionManager.getSelectedEntities().length > 0) selectionManager.clear();
-      else openMenu();
+      else if (pressedAt() - lastInHand > LET_GO) openMenu();
     },
   },
 ];
@@ -92,7 +96,10 @@ const BY_NAME = new Map(KEYS.flatMap(key => key.on.split(/ (?=.)/).map(name => [
 
 /** While a menu is open it takes all keys, see ui/menuScreen.ts. */
 export function listenToKeys(hands: Hands): void {
-  const { ctx } = hands;
+  const { ctx } = hands, { commandManager, buildingPlacement, selectionManager } = ctx;
+  ctx.game.addRenderSystem({
+    render: () => { if (commandManager.getMode() || buildingPlacement.isActive() || selectionManager.getSelectedEntities().length > 0) lastInHand = performance.now(); },
+  });
   window.addEventListener('keydown', e => {
     const at = e.target as HTMLElement;
     if (at.tagName === 'INPUT' || at.tagName === 'TEXTAREA' || e.altKey || document.body.classList.contains('menu-open')) return;
@@ -133,7 +140,7 @@ const TOUCH_ROWS: Row[] = [
   ['Orders', 'Hold a button', 'What it does'],
   ['Choosing units', 'Tap', 'Choose a unit'],
   ['Choosing units', 'Tap twice', 'All of its kind on the screen'],
-  ['Choosing units', 'Hold, then drag', 'All in the box'],
+  ['Choosing units', 'Hold, then drag', 'All fighters in the box'],
   ['Choosing units', 'Hold on a unit', 'Add it or take it out'],
   ['Choosing units', 'The three men', 'The whole army; twice: go there'],
   ['Choosing units', '+ Group', 'Gives the chosen a number; tap it: choose them, twice: go there'],
@@ -157,7 +164,7 @@ const mouseRows = (order: string): Row[] => [
   ['Orders', `Alt + ${order.toLowerCase()}`, 'Drive there, whatever is there'],
   // The radar needs its left button for looking round, whichever gives the orders on the ground
   ['Orders', 'Radar: right click', 'Send them there'],
-  ['Choosing units', 'Click, drag', 'One, or all in the box'],
+  ['Choosing units', 'Click, drag', 'One, or the fighters in the box'],
   ['Choosing units', 'Shift + click', 'Add or take out'],
   ['Choosing units', 'Double click', 'All of its kind on the screen'],
   ['View', 'Radar: click', 'Look there'],

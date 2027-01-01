@@ -61,7 +61,7 @@ export function check(name, ok, seen) { results.push(ok); console.log(`${ok ? 'o
 export async function shot(p, name) {
   if (!process.env.SHOTS) return;
   await p.evaluate(() => { ctx.game.paused = true; T.quick(false); return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); });
-  await p.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
+  await p.screenshot({ path: `${process.env.SHOTS}/${name}.png`, style: '#pause-sign, #ui-overlay::before { display: none !important }' });
   await p.evaluate(() => { T.quick(true); ctx.game.paused = false; ctx.game.lastTime = performance.now(); });
 }
 export async function finish(browser) { await browser.close(); process.exit(results.every(Boolean) ? 0 : 1); }

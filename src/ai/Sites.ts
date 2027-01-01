@@ -1,6 +1,6 @@
 import type { GameContext } from '../core/GameContext';
 import type { BuildingDef } from '../config/BuildingDefs';
-import { APRON, SOLID, footprintOf, originOf, positionOf } from '../simulation/BuildingGrid';
+import { APRON, SOLID, footprintOf, originOf, positionOf, type Plot } from '../simulation/BuildingGrid';
 import { GameConstants } from '../utils/Constants';
 import { TILE_SIZE } from '../utils/MathUtils';
 import type { Point } from './Ground';
@@ -68,7 +68,7 @@ class Counts {
 }
 
 /** The free site nearest to a wish, with room for vehicles between the buildings where that is possible. */
-export function siteFor(ctx: GameContext, def: BuildingDef, wish: Point, home: Point, player: number): Point | null {
+export function siteFor(ctx: GameContext, def: BuildingDef, wish: Point, home: Point, player: number, isGood: (site: Point) => boolean = () => true): Point | null {
   const { buildingGrid: grid } = ctx, fp = footprintOf(def), near = GameConstants.MAX_BUILDING_PLACEMENT_TILE_DIST;
   // Nothing can stand far from the base, so do not search out there
   const far = Math.hypot(wish.x - home.x, wish.z - home.z) / TILE_SIZE, part = Math.min(1, 30 / Math.max(1, far));
@@ -79,17 +79,18 @@ export function siteFor(ctx: GameContext, def: BuildingDef, wish: Point, home: P
   const blocked = count((x, z) => !grid.tileFits(def, APRON, x, z));
   const solid = count((x, z) => grid.isSolid(x, z));
   const own = count((x, z) => grid.ownerAt(x, z) === player);
-  const at = originOf(fp, wish.x, wish.z), body = fp.h - fp.apron;
+  const at = originOf(fp, wish.x, wish.z), { body, apron } = fp;
+  const on = (counts: Counts, tx: number, tz: number, plot: Plot): number => counts.in(tx + plot.x, tz + plot.z, plot.w, plot.h);
 
   let best = -1, bestDist = Infinity;
   for (let z = 1; z < side - fp.h; z++) {
     for (let x = 1; x < side - fp.w; x++) {
       const tx = x0 + x, tz = z0 + z;
       let dist = Math.hypot(tx - at.tx, tz - at.tz);
-      if (dist >= bestDist || unfit.in(tx, tz + fp.apron, fp.w, body) > 0 || blocked.in(tx, tz, fp.w, fp.apron) > 0) continue;
+      if (dist >= bestDist || on(unfit, tx, tz, body) > 0 || on(blocked, tx, tz, apron) > 0) continue;
       if (own.in(tx - near, tz - near, fp.w + 2 * near, fp.h + 2 * near) === 0) continue;
       if (solid.in(tx - 3, tz - 3, fp.w + 6, fp.h + 6) > 0) dist += NO_LANE;
-      if (dist < bestDist) { best = z * side + x; bestDist = dist; }
+      if (dist < bestDist && isGood(positionOf(fp, tx, tz))) { best = z * side + x; bestDist = dist; }
     }
   }
   return best < 0 ? null : positionOf(fp, x0 + best % side, z0 + Math.floor(best / side));

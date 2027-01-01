@@ -22,7 +22,7 @@ async function main() {
     await wine.boot();
     await wine.waitForDesktop();
 
-    const captureDir = '/Users/discordwell/Projects/emperorbfdune/artifacts/visual-oracle/captures';
+    const captureDir = new URL('../../artifacts/visual-oracle/captures', import.meta.url).pathname;
 
     // ALL operations in ONE focus steal: title capture → single click → post-click captures
     const ops: SessionOp[] = [

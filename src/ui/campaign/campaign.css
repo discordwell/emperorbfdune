@@ -122,11 +122,11 @@
 .cg .talk .verdict { font-size: 44px; text-transform: uppercase; letter-spacing: .04em; }
 .cg .talk .verdict.won { color: #ffdf7a; text-shadow: 0 0 26px rgba(255, 170, 40, .7); }
 .cg .talk .verdict.lost { color: #ff7a5c; text-shadow: 0 0 26px rgba(255, 60, 30, .6); }
-.cg .talk .goal { display: inline-flex; align-items: center; gap: 9px; font-size: 17px; }
-.cg .talk .goal::before { content: ''; width: 11px; height: 11px; transform: rotate(45deg); border: 1.5px solid currentColor; }
-.cg .talk .goal.met { color: #a8f08c; }
-.cg .talk .goal.met::before { background: currentColor; }
-.cg .talk .goal.missed { color: #ff9a7a; }
+.cg .talk .bonus { display: inline-flex; align-items: center; gap: 9px; font-size: 17px; }
+.cg .talk .bonus::before { content: ''; width: 11px; height: 11px; transform: rotate(45deg); border: 1.5px solid currentColor; }
+.cg .talk .bonus.met { color: #a8f08c; }
+.cg .talk .bonus.met::before { background: currentColor; }
+.cg .talk .bonus.missed { color: #ff9a7a; }
 .cg .talk .why { color: #ffb59a; font-size: 20px; }
 .cg .talk ul { list-style: none; display: grid; gap: 7px; font-size: 17px; }
 .cg .talk li { display: flex; gap: 10px; align-items: center; }

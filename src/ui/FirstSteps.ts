@@ -5,16 +5,23 @@ import { bookOf, type Combatant } from '../ai/Book';
 import { getShortName } from '../config/DisplayNames';
 import { opens, purposeOfBuilding } from '../config/Purpose';
 import type { UnitDef } from '../config/UnitDefs';
+import { isLesson } from '../campaign/Lesson';
+import { hasBase } from '../input/BaseControls';
+import { sellPrice } from '../simulation/Deaths';
 import { ARMY, inQueue, isGathered, middleOf, readiness, toPlace } from './Advice';
 import { button, el, setText } from './dom';
 import { glyph } from './glyphs';
 import { byFinger } from './hand';
+import { sideName } from './Sides';
 import { isSpiceKnown } from './Standing';
+import { TILE_SIZE, worldToTile } from '../utils/MathUtils';
 
 const PLAYER = 0;
 const KEY = 'ebfd_hints';
+/** They ended by themselves, and the next battle says so */
+const WON = 'won';
 /** Whether the line for beginners is shown; the options have a switch for it. */
-export const hasHints = (): boolean => localStorage.getItem(KEY) !== 'off';
+export const hasHints = (): boolean => localStorage.getItem(KEY) === null;
 export function setHints(on: boolean): void { if (on) localStorage.removeItem(KEY); else localStorage.setItem(KEY, 'off'); }
 
 /** Units that one press on the line orders at most */
@@ -39,6 +46,14 @@ const RESERVE = 5;
 const AT_ENEMY = 36;
 /** So near to a gun stand those who cover it */
 const BESIDE = 28;
+/** World units from a building in which an enemy stands in the base, and what such a visit costs at least to be worth a word. */
+const AT_HOME = 26, RAID = 300;
+/** So many fighters, so many times stronger than the enemy, have won: they need no more tanks, and need not wait for each other. */
+const PLENTY = 25, MORE_THAN_ENOUGH = 4;
+/** Men who are so much worse for their money than vehicles are not advised (Book.matchUp): Buzzsaws and Minotaurus had them for breakfast. */
+const LAME = 0.7;
+/** After so many lost scouts the army looks for the enemy itself. */
+const SCOUTS = 2;
 
 export interface Hint {
   text: string;
@@ -56,40 +71,63 @@ interface Fighter { eid: number; x: number; z: number }
 const aOrAn = (name: string): string => `${/^[AEIOU]/.test(name) ? 'an' : 'a'} ${name}`;
 const isNear = (a: { x: number; z: number }, b: { x: number; z: number }): boolean => Math.hypot(a.x - b.x, a.z - b.z) < AT_ENEMY;
 
+let hinted: string | null = null;
+/** The button of the side bar that the line for beginners points at now */
+export const hintedButton = (): string | null => hinted;
+
 /**
  * One quiet line for somebody who plays for the first time: what to do next. A press on it does what it says.
- * It ends with one press on its cross, or with a victory over an enemy who is not easy. Missions have lines of their own.
+ * Its cross closes what it says now, and then a line offers to end them all. They end by themselves with a victory over an
+ * enemy who is not easy. In a mission it speaks of the base only: whom to attack says the list of its goals.
  */
 export function guideFirstBattle(ctx: GameContext): () => void {
-  if (ctx.house.gameMode !== 'skirmish') return () => {};
-  const { game, sidebar } = ctx, advise = firstSteps(ctx);
+  const isMission = ctx.mission !== null;
+  if (ctx.house.gameMode === 'observer' || (ctx.mission && isLesson(ctx.mission.battle))) return () => {};
+  const { game, sidebar, selectionPanel: { feed } } = ctx;
+  /** What was closed is not said again in this battle, whatever its numbers are by then. */
+  const closed = new Set<string>(), kindOf = ({ text, button }: Hint): string => text.startsWith('Next') && button || text.replace(/\d+/g, '');
+  const advise = firstSteps(ctx, hint => closed.has(kindOf(hint)), isMission);
 
   let go: (() => void) | undefined;
   // Once for each line: the second press of a double click would order everything twice
   const press = (): void => { const run = go; go = undefined; run?.(); };
   const label = el('span');
   const line = el('div', 'msg live step', [
+    button('end', glyph('close', 16), () => close()),
     button('', [label], press),
-    button('end', glyph('close', 16), () => { setHints(false); show(null); }),
   ]);
-  line.lastElementChild!.setAttribute('aria-label', 'No more hints');
+  line.firstElementChild!.setAttribute('aria-label', 'Close this hint');
   document.getElementById('alerts')?.after(line);
+  let shown: Hint | null = null;
   const show = (hint: Hint | null): void => {
+    shown = hint;
+    hinted = hint?.button ?? null;
     line.hidden = hint === null;
     sidebar.suggest(hint?.button ?? null);
     go = hint?.go;
     if (hint) setText(label, hint.text);
   };
   show(null);
+  const say = (text: string, run?: () => void): void => feed.tell({ text, weight: 'news', color: 'var(--sand)', key: 'hints', isSame: true, go: run });
+  const close = (): void => {
+    if (shown) closed.add(kindOf(shown));
+    show(advise());
+    say('Hint closed. Press here to end all hints', () => { setHints(false); show(null); say('No more hints. Options bring them back'); });
+  };
 
   let looks = 0, isOver = false;
   EventBus.on('game:decided', ({ won }) => {
     isOver = true;
-    if (won && ctx.opponents.some(({ difficulty }) => difficulty !== 'easy')) setHints(false);
+    if (won && !isMission && hasHints() && ctx.opponents.some(({ difficulty }) => difficulty !== 'easy')) localStorage.setItem(KEY, WON);
   });
   return () => {
     if (game.getTickCount() < 30 || ++looks % 3 !== 0) return;
-    if (isOver || !hasHints()) { if (!line.hidden) show(null); return; }
+    if (localStorage.getItem(KEY) === WON) {
+      setHints(false);
+      say('You have won: the hints are off now. Press here to have them back', () => setHints(true));
+    }
+    if (!hasHints()) closed.clear(); // Whoever calls them back wants them all
+    if (isOver || !hasHints() || (isMission && !hasBase(ctx))) { if (!line.hidden) show(null); return; }
     show(advise());
   };
 }
@@ -98,7 +136,7 @@ export function guideFirstBattle(ctx: GameContext): () => void {
  * What a beginner should do now, or null when there is nothing to say. It looks at the battle and not at what was
  * pressed, so whoever does things in another order is never told to do them again.
  */
-export function firstSteps(ctx: GameContext): () => Hint | null {
+export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean = () => false, isMission = false): () => Hint | null {
   const { game, productionSystem, buildingPlacement, sidebar, gameRules, selectionManager, commandManager, commands, scene, house } = ctx;
   const own = (suffix: string): string => house.prefix + suffix, book = bookOf(ctx);
 
@@ -106,6 +144,8 @@ export function firstSteps(ctx: GameContext): () => Hint | null {
   const nameOf = (eid: number): string => (commands.unitDef(eid) ?? commands.buildingDef(eid))?.name ?? '';
   const buildings = (owner = PLAYER): number[] => buildingQuery(game.getWorld()).filter(eid => Owner.playerId[eid] === owner && Health.current[eid] > 0);
   const units = (owner = PLAYER): number[] => unitQuery(game.getWorld()).filter(eid => Owner.playerId[eid] === owner && Health.current[eid] > 0 && Position.x[eid] >= 0);
+  /** In a mission they have many sides */
+  const hostile = (query: typeof unitQuery): number[] => query(game.getWorld()).filter(eid => Health.current[eid] > 0 && Position.x[eid] >= 0 && commands.relationOf(PLAYER, eid) === 'enemy');
   /** Those who march and shoot on the ground: no scouts, engineers, harvesters or aircraft. */
   const fighters = (): Fighter[] => units().filter(eid => commands.isArmed(eid) && !commands.unitDef(eid)?.canFly).map(eid => ({ eid, x: Position.x[eid], z: Position.z[eid] }));
   const isSelected = (army: Fighter[]): boolean => {
@@ -149,15 +189,26 @@ export function firstSteps(ctx: GameContext): () => Hint | null {
     .filter(def => def.name.startsWith(house.prefix) && def.infantry === isInfantry && !def.canFly && def.offered && def.turretAttach && def.cost > 0);
   const infantry = armedKinds(true).sort((a, b) => a.techLevel - b.techLevel || a.cost - b.cost)[0]?.name;
   const combatants = (eids: number[]): Combatant[] => eids.filter(eid => commands.isArmed(eid)).map(eid => ({ kind: book.of(eid), health: Health.current[eid] }));
-  /** Who can shoot for each enemy. It is more than the player may see: the advice shall be right, and it gives away no more than how ready he is. */
-  const foes = (): Combatant[][] => ctx.opponents.map((_, i) => combatants([...units(i + 1), ...buildings(i + 1)]));
-  /** How a fight against the strongest of them would go: 1 is even. */
-  const odds = (army: Combatant[], against = foes()): number => Math.min(...against.map(foe => book.odds(army, foe)));
-  /** The kind that helps the army most against this enemy for the same money, of those that can be paid now. */
-  const best = (isInfantry: boolean): string | undefined => {
-    const open = armedKinds(isInfantry).filter(({ name }) => !productionSystem.getBuildBlockReason(PLAYER, name, false));
+  /** Who still stands of them. Who can shoot is more than the player may see: the advice shall be right, and it gives away no more than how ready he is. */
+  const foes = (): { side: number; men: Combatant[] }[] => isMission ? [{ side: 0, men: combatants([...hostile(unitQuery), ...hostile(buildingQuery)]) }]
+    : ctx.opponents.map((_, i) => ({ side: i + 1, eids: [...units(i + 1), ...buildings(i + 1)] })).filter(({ eids }) => eids.length > 0).map(({ side, eids }) => ({ side, men: combatants(eids) }));
+  /** The one to begin with: the weakest of those whose base is known, seen from this army. */
+  const rival = (army: Combatant[]): { side: number; men: Combatant[] } | undefined => {
+    const all = foes(), found = all.filter(({ side }) => ctx.remembered.all().some(({ owner }) => owner === side));
+    return (found.length > 0 ? found : all).sort((a, b) => book.odds(army, b.men) - book.odds(army, a.men))[0];
+  };
+  /** How a fight against him would go: 1 is even. */
+  const odds = (army: Combatant[], against = rival(army)?.men ?? []): number => book.odds(army, against);
+  /** His name, where there are several */
+  const rivalName = (): string | null => {
+    const { side } = foes().length > 1 && rival(combatants(fighters().map(({ eid }) => eid))) || { side: 0 };
+    return side > 0 ? sideName(ctx, side) : null;
+  };
+  /** The kind that helps the army most against the enemy for the same money, of those that can be paid now. */
+  const best = (kinds: UnitDef[], against = rival(combatants(fighters().map(({ eid }) => eid)))?.men ?? []): string | undefined => {
+    const open = kinds.filter(({ name }) => !productionSystem.getBuildBlockReason(PLAYER, name, false));
     const payable = open.filter(({ name }) => productionSystem.getAdjustedCost(PLAYER, name, false) <= money());
-    const army = combatants(fighters().map(({ eid }) => eid)), against = foes();
+    const army = combatants(fighters().map(({ eid }) => eid));
     const worth = army.reduce((sum, { kind }) => sum + kind.cost, 1);
     const gain = ({ name, cost }: UnitDef): number => {
       const kind = book.named(name), share = army.filter(one => one.kind === kind).length * cost / worth;
@@ -165,6 +216,59 @@ export function firstSteps(ctx: GameContext): () => Hint | null {
       return odds([...army, ...sample], against) / (1 + MIXED * share);
     };
     return (payable.length ? payable : open).sort((a, b) => gain(b) - gain(a))[0]?.name;
+  };
+
+  /** Without a Construction Yard nothing else can be built. */
+  const yard: Step = () => {
+    if (buildings().some(eid => commands.isYard(eid))) return null;
+    const mcv = units().find(eid => commands.unitDef(eid)?.mcv);
+    if (mcv === undefined) return order('MCV', 'buy an MCV. It sets up a new Construction Yard');
+    if (MoveTarget.active[mcv] === 1) return { text: 'The MCV is on its way' };
+    return { text: 'Next: set up the MCV. Press here', go: () => { take([{ eid: mcv, x: Position.x[mcv], z: Position.z[mcv] }]); ctx.orders.give({ type: 'action', eids: [mcv] }); } };
+  };
+
+  /** Armed enemies in the base whom the player can see */
+  const intruders = (): Fighter[] => {
+    const base = buildings(), { sight } = ctx.combatSystem;
+    const inside = hostile(unitQuery).filter(eid => commands.isArmed(eid)).map(eid => ({ eid, x: Position.x[eid], z: Position.z[eid] }))
+      .filter(({ x, z }) => sight.sees(PLAYER, x, z) && base.some(eid => Math.hypot(Position.x[eid] - x, Position.z[eid] - z) < AT_HOME));
+    return inside.reduce((sum, { eid }) => sum + (commands.unitDef(eid)?.cost ?? 0), 0) < RAID ? [] : inside;
+  };
+  /** While the yard burned the line went on as in peace. */
+  const defend: Step = () => {
+    const foes = intruders(), at = foes.length > 0 ? middleOf(foes)! : null;
+    if (!at) return null;
+    const army = fighters(), against = combatants(foes.map(({ eid }) => eid)), strength = (some: Fighter[]): number => odds(combatants(some.map(({ eid }) => eid)), against);
+    const atHome = army.filter(isHome), sent = strength(atHome) >= 1 ? atHome : army;
+    const isOnIt = ({ eid }: Fighter): boolean => foes.some(foe => ctx.combatSystem.targetOf(eid) === foe.eid || MoveTarget.active[eid] === 1 && Math.hypot(MoveTarget.x[eid] - foe.x, MoveTarget.z[eid] - foe.z) < AT_HOME);
+    if (sent.filter(isOnIt).length < sent.length / 2) {
+      const who = sent.length < army.length ? `${sent.length} fighters` : 'everybody';
+      return { text: `Enemies in your base! Press here: ${who} against them`, go: () => ctx.orders.give({ type: 'attackMove', eids: sent.map(({ eid }) => eid), x: at.x, z: at.z }) };
+    }
+    const type = strength(army) < 1 ? best([true, false].flatMap(armedKinds), against) : undefined, more = type ? order(type, `build ${getShortName(type)} against the enemies in your base`, TROOP) : null;
+    return more || army.length === 0 ? more : { text: 'Your fighters defend the base. Press here to look', go: () => scene.panTo(at.x, at.z), isNews: true };
+  };
+
+  /** Without one there is no income. Somebody was told to train men, for the money that it waited for. */
+  const refinery: Step = () => {
+    const type = own('Refinery'), def = gameRules.buildings.get(type);
+    if (!def || buildings().some(eid => commands.buildingDef(eid)?.refinery) || !isSpiceKnown(ctx.terrain, ctx.fogOfWar)) return null;
+    const isOrdered = productionSystem.getQueue(PLAYER, true).some(({ typeName }) => typeName === type), isPoor = isOrdered ? productionSystem.getQueueProgress(PLAYER, true)?.waitsForMoney : money() < productionSystem.getAdjustedCost(PLAYER, type, true);
+    if (!isPoor || !isOrdered && productionSystem.getBuildBlockReason(PLAYER, type, true)) return order(type, `build a Refinery. ${purposeOfBuilding(gameRules, def)}`);
+    // What brings the most, but not what the Refinery itself needs, and the last place where men or tanks are made only when there is nothing else
+    const isLast = (eid: number): number => Number(/Barracks|Factory/.test(nameOf(eid)) && buildings().filter(other => nameOf(other) === nameOf(eid)).length < 2);
+    const spare = buildings().filter(eid => !commands.isYard(eid) && !commands.buildingDef(eid)!.wall && !def.secondaryBuildings.includes(nameOf(eid)))
+      .sort((a, b) => isLast(a) - isLast(b) || sellPrice(ctx, b) - sellPrice(ctx, a));
+    const isHopeless = !isOrdered && money() + spare.reduce((sum, eid) => sum + sellPrice(ctx, eid), 0) < productionSystem.getAdjustedCost(PLAYER, type, true);
+    if (isHopeless || spare.length === 0) {
+      const army = fighters(), middle = middleOf(army), [to] = middle ? [...ctx.remembered.all()].sort((a, b) => Math.hypot(a.x - middle.x, a.z - middle.z) - Math.hypot(b.x - middle.x, b.z - middle.z)) : [];
+      if (!to) return order(type, '');
+      return areBusy(army, 2) ? { ...onItsWay(army), isNews: false } : { text: 'No Refinery, and too little money for one. Press here: all attack', go: () => { take(army); ctx.orders.give({ type: 'attackMove', eids: army.map(({ eid }) => eid), x: to.x, z: to.z }); } };
+    }
+    return {
+      text: `No Refinery, no income. Press here: sell the ${getShortName(nameOf(spare[0]))} for one`,
+      go: () => { scene.panTo(Position.x[spare[0]], Position.z[spare[0]]); ctx.orders.give({ type: 'sell', eids: [spare[0]] }); },
+    };
   };
 
   const economy: Step[] = [
@@ -185,9 +289,13 @@ export function firstSteps(ctx: GameContext): () => Hint | null {
       };
     },
     // Without spice it would only cost money
-    () => units().filter(eid => hasComponent(game.getWorld(), Harvester, eid)).length < HARVESTERS && isSpiceKnown(ctx.terrain, ctx.fogOfWar) ? order('Harvester', 'buy another Harvester. More spice, more money') : null,
+    () => {
+      const have = units().filter(eid => hasComponent(game.getWorld(), Harvester, eid)).length;
+      return have < HARVESTERS && isSpiceKnown(ctx.terrain, ctx.fogOfWar) ? order('Harvester', `buy Harvester ${have + 1} of ${HARVESTERS}. More spice, more money`) : null;
+    },
   ];
 
+  const hasWon = (army: Fighter[]): boolean => army.length >= PLENTY && odds(combatants(army.map(({ eid }) => eid))) > MORE_THAN_ENOUGH;
   const armyReadiness = (army: Fighter[]): number => productionSystem.roomForUnits(PLAYER) <= 0 ? 1 : readiness(army.length, odds(combatants(army.map(({ eid }) => eid))));
 
   const upgradeStep = (suffix: string): Step => () => {
@@ -197,12 +305,18 @@ export function firstSteps(ctx: GameContext): () => Hint | null {
     if (opened.length === 0 || !productionSystem.canUpgrade(PLAYER, type) || money() < productionSystem.getUpgradeCost(type)) return null;
     return { text: `Next: upgrade the ${getShortName(type)}. Opens ${opened.slice(0, 2).join(', ')}`, button: `up:${type}`, go: () => sidebar.upgrade(type) };
   };
+  /** Men against an enemy whom vehicles fight far better, when he can have vehicles */
+  const areLame = (men: string): boolean => {
+    const against = rival(combatants(fighters().map(({ eid }) => eid)))?.men ?? [], machines = armedKinds(false).filter(({ name }) => !productionSystem.getBuildBlockReason(PLAYER, name, false));
+    return machines.length > 0 && Math.max(...machines.map(({ name }) => book.matchUp(book.named(name), against))) - book.matchUp(book.named(men), against) > LAME;
+  };
   /** The lines are never empty while there is money, also during an attack. */
   const arm = (isInfantry: boolean): Step => () => {
     const line = productionSystem.getQueue(PLAYER, false, isInfantry ? 'infantry' : 'vehicle'), ready = Math.floor(armyReadiness(fighters()) * 100);
-    const state = ready < 100 ? `. Army ${ready}% ready to attack` : '';
-    const type = line[0]?.typeName ?? best(isInfantry);
-    if (!type || productionSystem.roomForUnits(PLAYER) <= 0) return null;
+    if (hasWon(fighters())) return null;
+    const type = line[0]?.typeName ?? best(armedKinds(isInfantry));
+    const name = rivalName(), state = ready < 100 ? `. Army ${ready}% ready to attack${name ? ` the ${name}` : ''}` : line.length > 0 ? '' : `. The ${getShortName(own(isInfantry ? 'Barracks' : 'Factory'))} stands idle`;
+    if (!type || productionSystem.roomForUnits(PLAYER) <= 0 || (isInfantry && line.length === 0 && areLame(type))) return null;
     // Who is rich need not press once for each
     const many = Math.max(1, Math.min(MOST_AT_ONCE, Math.floor(money() / productionSystem.getAdjustedCost(PLAYER, type, false) / 2)));
     const hint = order(type, `build ${many > 1 ? `${many} × ${getShortName(type)}` : aOrAn(getShortName(type))}`, many);
@@ -212,8 +326,11 @@ export function firstSteps(ctx: GameContext): () => Hint | null {
     buildingStep('Factory'),
     upgradeStep('Factory'),
     () => {
-      const type = own('Factory'), now = count('Factory');
-      return now >= FACTORIES || money() < RICH || productionSystem.roomForUnits(PLAYER) <= 0 ? null : order(type, `build another Factory. Tanks come ${now === 1 ? 'twice' : 'three times'} as fast`);
+      // Who cannot keep two of them busy needs no third
+      const type = own('Factory'), now = count('Factory'), isIdle = now > 1 && productionSystem.getQueue(PLAYER, false, 'vehicle').length === 0;
+      // In the first missions it makes no tanks
+      if (now > 0 && armedKinds(false).every(({ name }) => productionSystem.getBuildBlockReason(PLAYER, name, false))) return null;
+      return now >= FACTORIES || isIdle || money() < RICH || hasWon(fighters()) || productionSystem.roomForUnits(PLAYER) <= 0 ? null : order(type, `build another Factory. Tanks come ${now === 1 ? 'twice' : 'three times'} as fast`);
     },
     arm(false),
     arm(true),
@@ -222,9 +339,12 @@ export function firstSteps(ctx: GameContext): () => Hint | null {
   const isHome = (at: Fighter): boolean => buildings().some(eid => isNear(at, { x: Position.x[eid], z: Position.z[eid] }));
   const isBusy = ({ eid }: Fighter): boolean => MoveTarget.active[eid] === 1 || ctx.combatSystem.targetOf(eid) >= 0;
   const areBusy = (army: Fighter[], share: number): boolean => army.filter(isBusy).length >= army.length / share;
-  const onItsWay = (army: Fighter[]): Hint => ({ text: 'Your army is on its way', go: () => take(army), isNews: true });
+  const onItsWay = (army: Fighter[]): Hint => ({ text: army.filter(({ eid }) => ctx.combatSystem.targetOf(eid) >= 0).length * 3 > army.length ? 'Your army fights' : 'Your army is on its way', go: () => take(army), isNews: true });
   const attack = (where: string): string => `${byFinger() ? 'Tap Attack' : 'Press A'}, then ${where}`;
-  const isThere = (army: Fighter[]): boolean => { const middle = middleOf(army); return middle !== undefined && ctx.remembered.all().some(seen => isNear(seen, middle)); };
+  /** The last ones of an enemy, whom the radar shows wherever they are; see EnemyLosses.ts */
+  const last = (): Fighter[] => [...ctx.minimapRenderer.alwaysShown].filter(eid => Health.current[eid] > 0).map(eid => ({ eid, x: Position.x[eid], z: Position.z[eid] }));
+  const known = (): { x: number; z: number }[] => [...ctx.remembered.all(), ...last()];
+  const isThere = (army: Fighter[]): boolean => { const middle = middleOf(army); return middle !== undefined && known().some(seen => isNear(seen, middle)); };
   /** Those who are at the enemy, or on their way. A few who stand about somewhere are no attack. */
   const attackers = (): Fighter[] => {
     const army = fighters().filter(one => !isHome(one));
@@ -233,23 +353,44 @@ export function firstSteps(ctx: GameContext): () => Hint | null {
   /** The enemy building that lies nearest to where most of them are, or that place. */
   const nextGoal = (army: Fighter[]): { x: number; z: number } | undefined => {
     const middle = middleOf(army), far = (at: { x: number; z: number }): number => Math.hypot(at.x - middle!.x, at.z - middle!.z);
-    return middle && (ctx.remembered.all().filter(at => isNear(at, middle)).sort((a, b) => far(a) - far(b))[0] ?? middle);
+    return middle && (known().filter(at => isNear(at, middle)).sort((a, b) => far(a) - far(b))[0] ?? middle);
   };
-  /** The dearest enemy who shoots at the army while hardly anybody shoots back: on the attack they keep to what is near, be it only a house. */
+  const gapTo = (foe: number, army: Fighter[]): number => Math.min(...army.map(({ eid }) => Math.hypot(Position.x[eid] - Position.x[foe], Position.z[eid] - Position.z[foe])));
+  /** The nearest enemy who shoots at the army while hardly anybody shoots back: on the attack they keep to what is near, be it only a house. */
   const unanswered = (army: Fighter[]): number | undefined => {
     const { combatSystem } = ctx, own = new Set(army.map(({ eid }) => eid)), aims = army.map(({ eid }) => combatSystem.targetOf(eid));
     return ctx.opponents.flatMap((_, i) => units(i + 1))
       .filter(eid => commands.isArmed(eid) && !commands.unitDef(eid)?.canFly && own.has(combatSystem.targetOf(eid)) && combatSystem.sight.sees(PLAYER, Position.x[eid], Position.z[eid])
         && aims.filter(aim => aim === eid).length < Math.min(army.length, MANY) / 4)
-      .sort((a, b) => (commands.unitDef(b)?.cost ?? 0) - (commands.unitDef(a)?.cost ?? 0))[0];
+      .sort((a, b) => gapTo(a, army) - gapTo(b, army))[0];
   };
-  /** One among many: who runs at the gun behind them is shot down on the way. */
+  /** Others stand by it: who runs past them at this one is shot down on the way. Forty-one men lost twelve in six seconds like that. */
   const isCovered = (foe: number, army: Fighter[]): boolean => {
-    const at = { x: Position.x[foe], z: Position.z[foe] }, { sight } = ctx.combatSystem;
-    return units(Owner.playerId[foe]).filter(eid => eid !== foe && commands.isArmed(eid) && sight.sees(PLAYER, Position.x[eid], Position.z[eid])
-      && Math.hypot(Position.x[eid] - at.x, Position.z[eid] - at.z) < BESIDE).length > army.length / 4;
+    const at = { x: Position.x[foe], z: Position.z[foe] }, { sight } = ctx.combatSystem, worth = (eids: number[]): number => eids.reduce((sum, eid) => sum + (commands.unitDef(eid)?.cost ?? 0), 0);
+    const others = units(Owner.playerId[foe]).filter(eid => eid !== foe && commands.isArmed(eid) && sight.sees(PLAYER, Position.x[eid], Position.z[eid]) && Math.hypot(Position.x[eid] - at.x, Position.z[eid] - at.z) < BESIDE);
+    return worth(others) > worth(army.map(({ eid }) => eid)) / 3;
   };
-  const gather = (army: Fighter[]): void => { const { x, z } = middleOf(army)!; take(army); ctx.orders.give({ type: 'move', eids: army.map(({ eid }) => eid), x, z }); };
+  /** The nearest rock: who waits for the others on sand is eaten by a worm. */
+  const safePlace = (at: Fighter): { x: number; z: number } => {
+    const isSafe = (x: number, z: number): boolean => { const { tx, tz } = worldToTile(x, z); return !ctx.terrain.isSand(tx, tz) && commands.canReach([at.eid], { x, z }); };
+    for (let far = 0; far <= 60; far += 5) for (let turn = 0; turn < 12; turn++) {
+      const x = at.x + Math.cos(turn * Math.PI / 6) * far, z = at.z + Math.sin(turn * Math.PI / 6) * far;
+      if (isSafe(x, z)) return { x, z };
+    }
+    return at;
+  };
+  /** The end of a battle was a search: nobody has to look for what the radar shows. */
+  const finish: Step = () => {
+    const left = last(), army = fighters(), middle = middleOf(army);
+    if (left.length === 0 || !middle) return null;
+    if (areBusy(army, 2)) return { text: 'Your army is on its way to the last enemies', go: () => take(army), isNews: true };
+    const [next] = left.sort((a, b) => Math.hypot(a.x - middle.x, a.z - middle.z) - Math.hypot(b.x - middle.x, b.z - middle.z));
+    return { text: 'Next: attack what is left of the enemy. Press here: all your fighters', go: () => { take(army); ctx.orders.give({ type: 'attackMove', eids: army.map(({ eid }) => eid), x: next.x, z: next.z }); } };
+  };
+  /** Who was sent to the last gathering. Forty-five never stood as near to each other as `isGathered` wants, and heard of nothing else for ten minutes */
+  let called = new Set<number>();
+  const haveMet = (army: Fighter[]): boolean => isGathered(army) || (!areBusy(army, 5) && army.filter(({ eid }) => called.has(eid)).length >= army.length * 0.8);
+  const gather = (army: Fighter[]): void => { const { x, z } = safePlace(middleOf(army)!); take(army); called = new Set(army.map(({ eid }) => eid)); ctx.orders.give({ type: 'move', eids: army.map(({ eid }) => eid), x, z }); };
   /** Once the army has left it is not told to go home, whatever it loses. Who is made meanwhile goes after it. */
   const attacking = (army: Fighter[]): Step[] => [
     () => {
@@ -266,15 +407,35 @@ export function firstSteps(ctx: GameContext): () => Hint | null {
     () => {
       if (!isThere(army)) return onItsWay(army);
       if (areBusy(army, 2)) return { text: 'Your army fights', go: () => take(army), isNews: true };
-      return isSelected(army) ? { text: attack('an enemy building') } : { text: 'Your army is there. Press here to choose it', go: () => take(army) };
+      const isYardKnown = ctx.remembered.all().some(({ type }) => type.endsWith('ConYard'));
+      return isSelected(army) ? { text: attack(`an enemy building${isYardKnown ? ', best the Con. Yard: without it he builds no more' : ''}`) } : { text: 'Your army is there. Press here to choose it', go: () => take(army) };
     },
   ];
+  /** Where the map lets a battle begin and nobody has looked yet, the nearest first: the enemy is at one of them. */
+  const darkStarts = (from: { x: number; z: number }): { x: number; z: number }[] => (ctx.mapMetadata?.spawnPoints ?? [])
+    .filter(({ x, z }) => !ctx.fogOfWar.isTileExplored(x, z)).map(({ x, z }) => ({ x: x * TILE_SIZE, z: z * TILE_SIZE }))
+    .sort((a, b) => Math.hypot(a.x - from.x, a.z - from.z) - Math.hypot(b.x - from.x, b.z - from.z));
+  let scouts = 0;
   const war: Step[] = [
     () => {
-      if (ctx.remembered.count > 0) return null;
+      if (known().length > 0) return null;
+      const army = fighters(), middle = middleOf(army);
+      if (scouts < SCOUTS || !middle || army.length < ARMY) return null;
+      const [to] = darkStarts(middle);
+      if (!to) return null;
+      if (areBusy(army, 2)) return { text: 'Your army looks for the enemy', go: () => take(army), isNews: true };
+      return { text: 'Next: find the enemy with your army. Press here', go: () => { take(army); ctx.orders.give({ type: 'attackMove', eids: army.map(({ eid }) => eid), ...to }); } };
+    },
+    () => {
+      if (known().length > 0) return null;
       const [scout] = units().filter(eid => commands.isArmed(eid) || commands.unitDef(eid)?.stealth).sort((a, b) => Speed.max[b] - Speed.max[a]);
       // While he is on his way there is more to do at home
       if (scout === undefined || MoveTarget.active[scout] === 1) return null;
+      const places = darkStarts({ x: Position.x[scout], z: Position.z[scout] }).filter(at => commands.canReach([scout], at));
+      if (places.length > 0) return {
+        text: `Next: find the enemy. Press here: ${aOrAn(getShortName(nameOf(scout)))} looks for him`,
+        go: () => { scouts++; places.forEach((at, i) => ctx.orders.give({ type: 'move', eids: [scout], ...at, queue: i > 0 })); },
+      };
       // The radar listens to the right button, whichever gives the orders on the ground
       if (selectionManager.getSelectedEntities().includes(scout)) return { text: byFinger() ? 'Tap the ground at the edge of the dark' : 'Right click a dark part of the radar' };
       return {
@@ -285,26 +446,28 @@ export function firstSteps(ctx: GameContext): () => Hint | null {
     ...spend,
     () => {
       const army = fighters(), middle = middleOf(army);
-      if (!middle || ctx.remembered.count === 0 || armyReadiness(army) < 1) return null;
-      if (!isGathered(army)) {
+      if (!middle || known().length === 0 || armyReadiness(army) < 1) return null;
+      if (!haveMet(army) && !hasWon(army)) {
         if (areBusy(army, 5)) return { text: 'Your army gathers', isNews: true };
         return { text: 'Next: gather your army. Press here', go: () => gather(army) };
       }
       if (areBusy(army, 2)) return onItsWay(army);
-      if (isSelected(army)) return { text: attack('the enemy on the radar') };
-      return { text: 'Next: attack. Press here for all your fighters', go: () => take(army) };
+      const name = rivalName();
+      if (isSelected(army)) return { text: attack(`the ${name ?? 'enemy'} on the radar`) };
+      // To wait here for a better army turned won battles into endless ones: of 54 the newcomer won 11 and not 25
+      const isFull = productionSystem.roomForUnits(PLAYER) <= 0 && readiness(army.length, odds(combatants(army.map(({ eid }) => eid)))) < 1;
+      return { text: isFull ? 'No more units are allowed: attack with these. Press here for all' : `Next: attack${name ? ` the ${name}` : ''}. Press here for all your fighters`, go: () => take(army) };
     },
   ];
-  const steps = (): Step[] => { const army = attackers(); return army.length > 0 ? attacking(army) : [...economy, ...war]; };
-  /** Only units are left of the enemy: another line says so. */
-  const isBeaten = (): boolean => !ctx.opponents.some((_, i) => buildings(i + 1).some(eid => !commands.buildingDef(eid)?.excludeFromSkirmishLose));
+  const steps = (): Step[] => { if (isMission) return [defend, yard, refinery, ...economy, ...spend]; const army = attackers(); return [defend, finish, yard, refinery, ...army.length > 0 ? attacking(army) : [...economy, ...war]]; };
 
   return () => {
-    const first = placing();
-    if (first || isBeaten()) return first;
+    const first = defend() ? null : placing();
+    if (first) return isClosed(first) ? null : first;
     let news: Hint | null = null;
     for (const step of steps()) {
       const hint = step();
+      if (hint && isClosed(hint)) continue;
       if (hint && !hint.isNews) return hint;
       news ??= hint;
     }

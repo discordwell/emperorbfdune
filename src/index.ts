@@ -98,6 +98,8 @@ async function main(): Promise<void> {
   window.addEventListener('pagehide', event => { if (event.persisted) ctx.scene.renderer.forceContextLoss(); });
   window.addEventListener('pageshow', event => { if (event.persisted) window.location.reload(); });
   ctx.game.start();
+  // Whoever loads a battle first looks where he stands. A scene of a mission goes on: nobody could end a pause in it
+  if (savedGame && !document.body.classList.contains('mission-film')) ctx.game.pause();
   // The first picture of the battle stands behind the loading screen before that goes
   const showBattle = (): void => {
     if (ctx.game.getTickCount() < 1 && !ctx.game.isPaused()) { requestAnimationFrame(showBattle); return; }

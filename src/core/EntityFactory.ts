@@ -140,9 +140,9 @@ export function createEntityFactory(deps: EntityFactoryDeps) {
     }
     addComponent(world, ViewRange, eid);
     addComponent(world, Body, eid);
-    const fp = footprintOf(def), halfWidth = fp.w * TILE_SIZE / 2, halfDepth = (fp.h - fp.apron) * TILE_SIZE / 2;
-    Body.halfX[eid] = turns & 1 ? halfDepth : halfWidth;
-    Body.halfZ[eid] = turns & 1 ? halfWidth : halfDepth;
+    const { body } = footprintOf(def, turns);
+    Body.halfX[eid] = body.w * TILE_SIZE / 2;
+    Body.halfZ[eid] = body.h * TILE_SIZE / 2;
     Body.radius[eid] = Math.min(Body.halfX[eid], Body.halfZ[eid]);
 
     Position.x[eid] = x;

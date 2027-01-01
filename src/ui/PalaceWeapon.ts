@@ -1,16 +1,18 @@
 import type { GameContext } from '../core/GameContext';
 import type { GameRules } from '../config/RulesParser';
 import { EventBus } from '../core/EventBus';
+import { Owner } from '../core/ECS';
+import { count, list } from '../config/Words';
 import { superweaponOf, type Superweapon } from '../simulation/SuperweaponSystem';
 import { button, el, setText } from './dom';
 import { explain, keyLine } from './Tooltip';
 
 export const SUPERWEAPONS: Record<Superweapon, { name: string; does: string }> = {
-  DeathHand: { name: 'Death Hand Missile', does: 'destroys all in the circle, your own too' },
+  DeathHand: { name: 'Death Hand Missile', does: 'destroys units and most buildings in the circle, your own too' },
   HawkStrike: { name: 'Hawk Strike', does: 'enemy units in the circle run away' },
   ChaosLightning: { name: 'Chaos Lightning', does: 'enemy units in the circle shoot at each other' },
 };
-/** What a palace is for: 'Death Hand Missile: destroys all in the circle, your own too'. Empty for all other buildings. */
+/** What a palace is for: 'Hawk Strike: enemy units in the circle run away'. Empty for all other buildings. */
 export function weaponOfPalace(rules: GameRules, building: string): string {
   const weapon = [...rules.units.values()].filter(unit => unit.primaryBuilding === building).map(superweaponOf).find(one => one !== null);
   return weapon ? `${SUPERWEAPONS[weapon].name}: ${SUPERWEAPONS[weapon].does}` : '';
@@ -19,16 +21,26 @@ const PLAYER = 0;
 const clock = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
 /** The next click on the ground or the radar fires. Nothing happens while the weapon still loads. */
-export function aimPalaceWeapon({ superweaponSystem, commandManager, orders, selectionPanel }: GameContext): void {
+export function aimPalaceWeapon(ctx: GameContext): void {
+  const { superweaponSystem, commandManager, orders, selectionPanel } = ctx;
   const palace = superweaponSystem.palaceOf(PLAYER);
   EventBus.emit('ui:sound', { cue: palace?.ready ? 'click' : 'denied' });
   if (!palace) return;
   const { name, does } = SUPERWEAPONS[palace.type];
   if (!palace.ready) { selectionPanel.addMessage(`${name} ready in ${clock(palace.seconds)}`, 'var(--warn)'); return; }
   commandManager.aim({
-    label: `${name}: ${does}`, cursor: 'aim', radius: palace.radius,
+    label: `${name}: ${does}`, cursor: 'aim', radius: palace.radius, says: at => `${name}: ${inCircle(ctx, palace.type, at)}`,
     act: ({ x, z }) => orders.give({ type: 'palace', x, z }),
   });
+}
+
+/** Whom it would meet there, as far as the player can see */
+function inCircle({ superweaponSystem, unitRenderer, commands }: GameContext, weapon: Superweapon, { x, z }: { x: number; z: number }): string {
+  const met = superweaponSystem.within(weapon, PLAYER, x, z).filter(eid => unitRenderer.isShown(eid)), own = met.filter(eid => Owner.playerId[eid] === PLAYER).length;
+  const buildings = met.filter(eid => Owner.playerId[eid] !== PLAYER && commands.buildingDef(eid)).length, units = met.length - own - buildings;
+  const names = [...buildings > 0 ? [count(buildings, 'enemy building')] : [], ...units > 0 ? [count(units, 'enemy unit')] : [], ...own > 0 ? [`${own} of your own`] : []];
+  if (names.length > 0) return `${list(names)} in the circle`;
+  return weapon === 'DeathHand' ? 'nobody in sight there' : 'no enemy units in sight there';
 }
 
 /** The button for the weapon of the palace, under the side bar whichever tab is open: how far it is loaded, and the way to aim it. */
@@ -54,6 +66,6 @@ export function palaceButton(ctx: GameContext): () => void {
     node.classList.toggle('ready', palace.ready);
     loaded.style.transform = `scaleX(${share.toFixed(3)})`;
     setText(name, SUPERWEAPONS[palace.type].name);
-    setText(state, palace.ready ? 'AIM' : clock(palace.seconds));
+    setText(state, palace.ready ? 'AIM' : `${palace.slow ? 'Low power ' : ''}${clock(palace.seconds)}`);
   };
 }

@@ -49,7 +49,7 @@ for (const [house, foe, touch] of [['HK', 'AT'], ['AT', 'OR'], ['OR', 'HK', true
     await p.touchscreen.tap(at.x, at.y); await wait(100);
     check(`${house}: a tap only moves the circle there`, Math.hypot((await circle()).x - goal.x, (await circle()).z - goal.z) < 2 && await T(() => ctx.superweaponSystem.isReady(0)), await circle());
     await shot(p, `palace-${house}-aim`);
-    await p.locator('#place-bar button', { hasText: 'Back' }).tap(); await wait(50);
+    await p.locator('#place-bar button', { hasText: /^Back$/ }).tap(); await wait(50);
     check(`${house}: Cancel keeps it loaded`, await T(() => ctx.superweaponSystem.isReady(0) && !ctx.commandManager.getMode()));
     await button.tap(); await wait(50); await p.touchscreen.tap(at.x, at.y); await wait(50);
     await p.locator('#place-bar button', { hasText: 'Fire' }).tap();

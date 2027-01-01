@@ -27,8 +27,8 @@ export function showResults(stage: CampaignStage, view: CampaignView, result: De
     };
 
     const verdict = el('h1', `verdict ${result.won ? 'won' : 'lost'}`, [result.won ? 'Victory' : retreated ? 'Retreat' : 'Defeat']);
-    const goal = result.texts.length && result.territory !== null && result.result.hasObjective !== false
-      ? el('span', `goal ${result.objectiveMet ? 'met' : 'missed'}`, [result.objectiveMet ? 'Objective met' : 'Objective missed']) : null;
+    const { task } = result.result;
+    const goal = task && result.territory !== null ? el('span', `bonus ${result.objectiveMet ? 'met' : 'missed'}`, [`${result.objectiveMet ? 'Bonus done' : 'Bonus missed'}: ${task}`]) : null;
 
     const changes = el('ul');
     const change = (text: string, ...signs: Node[]) => changes.append(el('li', '', [...signs, el('span', '', [text])]));

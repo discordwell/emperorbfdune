@@ -87,7 +87,12 @@ const does: Record<string, () => void> = {
   ten: () => train('ATInfantry', 10),
   frame: () => act('ATInfantry'),
   post: () => march(units('ATInfantry'), { x: 12, z: 162 }, false),
-  defend: () => {},
+  defend: () => {
+    const { press, mark } = teacher.now ?? {};
+    if (press && 'build' in press) train(press.build, 5);
+    else if (mark && teacher.now?.text.startsWith('Now take')) act('ATInfantry');
+    else if (mark?.light) march(units('ATInfantry'), mark, false);
+  },
   scout: () => train('ATScout', 1),
   spy: () => { train('ATScout', 1); march(units('ATScout'), scriptPoint(ctx, 5), false); },
   attack: () => { act('ATInfantry'); if (units('ATInfantry').length < 6) train('ATInfantry', 10); else attack(units('ATInfantry'), scriptPoint(ctx, 6)); },
@@ -95,13 +100,22 @@ const does: Record<string, () => void> = {
   base: () => attack(units('ATTrike', 'ATInfantry'), scriptPoint(ctx, 8)),
 };
 
-const patience = option('slow', 4) * 25;
+const clumsy = process.argv.includes('--clumsy'), patience = option('slow', clumsy ? 15 : 4) * 25;
+/** His soldiers when the raiders come, how many of them fell, and the clumsy one's misfortune */
+let defenders = 0, fallen = 0, unlucky = false;
+EventBus.on('unit:died', ({ entityId }) => { if (last === 'defend' && Owner.playerId[entityId] === 0 && unitTypeNames[UnitType.id[entityId]] === 'ATInfantry') fallen++; });
 while (!result && now() < option('minutes', 30)) {
   const tick = ctx.game.getTickCount();
   if (teacher.id !== last) {
     last = teacher.id;
     lastAt = tick;
+    if (last === 'defend') defenders = units('ATInfantry').length;
     say(`${now().toFixed(2)}  ${last}`);
+  }
+  if (clumsy && !unlucky && last === 'defend' && teacher.asks && tick - lastAt > 250) {
+    unlucky = true;
+    say(`${now().toFixed(2)}      all his soldiers fall`);
+    for (const eid of units('ATInfantry')) { Health.current[eid] = 0; EventBus.emit('unit:died', { entityId: eid, killerEntity: -1 }); }
   }
   if (teacher.asks && tick % 25 === 0 && tick - lastAt > patience) does[last]?.();
   if (tick % 25 === 0) placeFinished();
@@ -114,5 +128,5 @@ if (!result && process.argv.includes('--where')) {
   say(list(unitQuery(world), eid => unitTypeNames[UnitType.id[eid]]).join(' '));
   say(list(buildingQuery(world), eid => buildingTypeNames[BuildingType.id[eid]]).filter(n => !n.startsWith('ATWall')).join(' '));
 }
-say(result ? `${result.won ? 'won' : 'lost'} after ${result.minutes.toFixed(1)} min` : `open after ${now().toFixed(1)} min; at the step ${last}`);
+say(result ? `${result.won ? 'won' : 'lost'} after ${result.minutes.toFixed(1)} min; in the defence ${fallen} of ${defenders} soldiers fell` : `open after ${now().toFixed(1)} min; at the step ${last}`);
 process.exit(0);

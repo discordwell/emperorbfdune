@@ -87,15 +87,18 @@ The words in the briefing ("weak", "strong", "attacker", "defender") change firs
 
 [StoryGoals.ts](../src/campaign/goals/StoryGoals.ts) says for every mission of the story how it is won and lost, what is to be done, from when on, with whom or what, and when it is done. [MissionGoals.ts](../src/campaign/goals/MissionGoals.ts) looks at it once a second. The list under the clock, the marks in the picture and on the radar, the briefing and the page "Mission" all come from there. On a phone the list is one line that a tap opens.
 
+Half of the battles for a territory have a second task, which does not decide them. [SecondTasks.ts](../src/campaign/goals/SecondTasks.ts) has its words and who is meant; the list calls it "Bonus", and the result page uses the same words. Whether it was done, the script alone says with `MissionOutcome`: `TRUE` ticks the line off, `FALSE` strikes it out, and what it says before the first step is only where it starts. Where a script keeps to itself that nobody can do it any more, the table says so (`lost`).
+
 - The numbers of variables are those of the scripts in `decompiled_missions/`.
 - A target that the original leaves to the search is shown as an area until the player has been there.
 - In a battle for a territory the last three buildings, or the base of an enemy who has not been seen for a minute, are marked.
 - Idle men spare what has to be taken.
+- A loaded battle starts paused. In a pause one looks about, selects, gives orders and places buildings: the next step has begun then, and the rest of it waits (`Game.begin`).
 - What a clock counts down to, and who is meant where a script of a territory does not say it, stands in [MissionHelp.ts](../src/campaign/MissionHelp.ts).
 
 ## The training
 
-It is our own course and not the original's script: 18 steps, each of which stays until it is done. [LessonSteps.ts](../src/campaign/LessonSteps.ts) has the steps, [Teacher.ts](../src/campaign/Teacher.ts) leads through them. No storms and no worms come there.
+It is our own course and not the original's script: 18 steps, each of which stays until it is done. [LessonSteps.ts](../src/campaign/LessonSteps.ts) has the steps, [Teacher.ts](../src/campaign/Teacher.ts) leads through them. No storms and no worms come there. Whoever loses his soldiers in the defence finds the raiders gone back until five new ones stand at the ramp.
 
 ## Where it leaves the original
 
@@ -107,7 +110,8 @@ It is our own course and not the original's script: 18 steps, each of which stay
 - In battle the rules are those of every skirmish: a hit takes less than in the original, so fights last longer. Only Contaminators fall as fast as they did, since one touch of theirs kills, and the base that ends the lesson.
 - The computer leads its army better than the original's, so it gets a smaller one: the original's table by tech level, times what [Skill.ts](../src/ai/Skill.ts) says for easy, normal and hard.
 - In the first mission of a house nobody attacks at the beginning, and the enemy's guard grows while the player builds.
-- Fewer nameless men come in the raids of the mission scripts on easy and normal, and the last chapter is weaker there.
+- Fewer nameless men come in the raids of the mission scripts on easy and normal.
+- The last chapters (capitals, home worlds, civil war, final battle) are milder on easy and normal: what their scripts send has less health, the computer gets less of their money and the player more, and their clocks run half as long again on normal and twice as long on easy. The numbers stand in `lastChapter` in Skill.ts; hard has the original's.
 - A mission of the story that can no longer be won ends after a minute, and every lost battle says what lost it.
 
 ## Trying it without a picture
@@ -116,7 +120,8 @@ It is our own course and not the original's script: 18 steps, each of which stay
 npx tsx tools/missions/play.ts ATP1M6FR --verbose    one mission, played by a robot
 npx tsx tools/missions/table.ts ATP1 --jobs=4        many
 npx tsx tools/missions/goals.ts HKStart              what the player is told to do, and when
-npx tsx tools/missions/pupil.ts --seeds=3            the training, played by a robot pupil
+npx tsx tools/missions/tasks.ts [--fail]             does what each second task asks for, and tells whether the script agrees
+npx tsx tools/missions/pupil.ts --seeds=3            the training, played by a robot pupil; --clumsy: he loses his soldiers once
 npx tsx tools/missions/campaigns.ts --seeds 60       whole campaigns, battles decided by dice
 node tools/battle/same.mjs --saved 16 ATP1M6FR       saved and loaded, compared step by step; --missions: all
 ```

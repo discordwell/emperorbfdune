@@ -167,7 +167,7 @@ withFiles('the computer', () => {
     for (let i = 0; i < 400; i++) { step(1); farthest = Math.max(farthest, far(at(man), from)); }
     expect(farthest).toBeGreaterThan(8);
     worms.sendAway(ctx);
-    step(400); // later somebody drives over him
+    step(250); // later the troops of the player drive over him
     expect(ecs.Health.current[man]).toBeGreaterThan(0);
     expect(far(at(man), from)).toBeLessThan(8);
   }, 60_000);
@@ -373,6 +373,28 @@ withFiles('the lesson', () => {
     expect(named(battle, 0, 'ATConYard')).toHaveLength(1);
   }, 60_000);
 
+  // Whoever lost all his soldiers at the ramp lost barracks and yard after them, and the lesson asked for soldiers for ever
+  it('lets the raiders wait until somebody who has lost his soldiers has new ones', async () => {
+    const { ctx, step } = await start('ATTutorial'), { ecs } = code;
+    step(5);
+    const room = new code.Classroom(ctx), defend = code.LESSON_STEPS.find(({ id }) => id === 'defend')!, ramp = { x: 12, z: 162 };
+    const fall = (eids: number[]) => { for (const eid of eids) { ecs.Health.current[eid] = 0; code.EventBus.emit('unit:died', { entityId: eid, killerEntity: -1 }); } };
+    const men = () => room.units(0, 'ATInfantry'), pass = (seconds: number) => { for (let i = 0; i < seconds * 5; i++) { step(5); defend.now(room); } };
+    const recruit = () => { for (let i = 0; i < 10; i++) code.place(ctx, 0, 'ATInfantry', ramp); };
+    code.place(ctx, 0, 'ATBarracks', { x: 24, z: 196 });
+    recruit();
+    defend.begin!(room);
+    pass(5);
+    fall(men());
+    pass(60);
+    expect(room.units(room.raiders)).toHaveLength(5);
+    expect(Math.max(...room.units(room.raiders).map(eid => ecs.Position.z[eid]))).toBeLessThan(140);
+    expect(defend.now(room).press).toEqual({ build: 'ATInfantry' });
+    recruit();
+    pass(120);
+    expect(defend.done(room)).toBe(true);
+  }, 60_000);
+
   // The original's lines went by the clock: "drag to select" was gone before the pupil had done it
   it('asks for a thing until it is done, and only then for the next', async () => {
     const { ctx, step } = await start('ATTutorial'), { ecs } = code, teacher = ctx.mission!.teacher!;
@@ -426,6 +448,41 @@ withFiles('the lesson', () => {
     expect(sight.hasExplored(0, beacon.x, beacon.z)).toBe(true);
   }, 60_000);
 
+  // A new bike on its way to the gathering point brought "Now press A" back while the others shot at the yard, men who fought
+  // were told to wait for orders, and of ten things to destroy there were nineteen in the end
+  it('sees in its last task who is at work, and has never more to destroy than before', async () => {
+    const battle = await start('ATTutorial'), { ctx, step } = battle, { ecs } = code, teacher = ctx.mission!.teacher!, goal = code.scriptPoint(ctx, 8);
+    let task = null as { text: string; count: [number, number, string?] | null; done: boolean } | null;
+    ctx.report.setTask = now => { task = now && { ...now }; };
+    step(3);
+    Object.assign(teacher, { step: code.LESSON_STEPS.findIndex(({ id }) => id === 'base') - 1, phase: 'praise', until: 0 });
+    for (let i = 0; i < 1500 && !(teacher.id === 'base' && teacher.asks); i++) step(1);
+    expect(task!.text).toMatch(/^Your last task/);
+    for (let i = 0; i < 12; i++) code.place(ctx, 0, 'ATTrike', { x: goal.x + 30, z: goal.z + 30 });
+    const bikes = named(battle, 0, 'ATTrike'), barracks = code.place(ctx, 0, 'ATBarracks', { x: 18, z: 205 });
+    ctx.orders.give({ type: 'rally', eids: [barracks], x: 30, z: 190 });
+    step(5);
+    ctx.orders.give({ type: 'attackMove', eids: bikes, ...goal });
+    step(5);
+    const whileAtWork = new Set<string>(), left: number[] = [];
+    for (let i = 0; i < 6000 && task && !(task as { done: boolean }).done; i++) {
+      // One walks out of the barracks, and one is sent somewhere else
+      if (i === 60) ctx.commands.sendToRally(code.place(ctx, 0, 'ATInfantry', { x: 20, z: 200 }), barracks);
+      if (i === 120) ctx.orders.give({ type: 'move', eids: [code.place(ctx, 0, 'ATInfantry', { x: 20, z: 200 })], x: 30, z: 196 });
+      step(1);
+      if (ctx.game.getTickCount() % 5 !== 1 || !task || (task as { done: boolean }).done) continue;
+      const { text, count } = task as { text: string; count: [number, number] | null };
+      const alive = bikes.filter(eid => ecs.Health.current[eid] > 0);
+      if (alive.filter(eid => ctx.combatSystem.targetOf(eid) >= 0).length > alive.length * 0.6) whileAtWork.add(text);
+      left.push(count ? 1000 * (count[1] - count[0]) : Number(/(\d+) m[ae]n/.exec(text)![1]));
+    }
+    expect([...whileAtWork].filter(text => /wait for orders|press A/.test(text))).toEqual([]);
+    expect(whileAtWork.size).toBeGreaterThan(0);
+    expect(left[0]).toBe(4000);
+    expect(left.at(-1)).toBeLessThan(1000);
+    expect(left.filter((n, i) => i > 0 && n > left[i - 1])).toEqual([]);
+  }, 60_000);
+
   // The wall across the pass belongs to a side of the script, and only the player could sell
   it('opens the wall that a script sells', async () => {
     const battle = await start('ATStart'), { ctx, step } = battle, { ecs } = code;
@@ -445,6 +502,25 @@ withFiles('the lesson', () => {
     expect(arsenal.loadouts[arsenal.indexOf('HKRefinery')].pace).toBe(1);
     const other = await start('ATStart');
     expect(other.ctx.combatSystem.arsenal.loadouts[arsenal.indexOf('HKRefinery')].pace).toBeLessThan(0.1);
+  }, 60_000);
+});
+
+withFiles('a turret', () => {
+  // Eleven men burned before one Flame-Turret, and the player read what reaches farther when most of them were dead
+  it('is told of when the first men come near it, once, and only if the player has an answer that they are not', async () => {
+    const near = async (men: string, others: string[]) => {
+      const { ctx, step } = await start('ATTutorial'), said: string[] = [];
+      step(3);
+      const foe = ctx.diplomacy.createSide(), man = code.place(ctx, 0, men, { x: 20, z: 200 }), turret = { type: 'HKFlameTurret', owner: foe, x: at(man).x + 24, z: at(man).z };
+      ctx.diplomacy.set(0, foe, 'enemy');
+      for (const name of others) code.place(ctx, 0, name, { x: 20, z: 210 });
+      const report = new code.LossReport({ ...ctx, remembered: { all: () => [turret] }, selectionPanel: { feed: { tell: ({ text }: { text: string }) => said.push(text) } } } as never);
+      for (let i = 0; i < 3; i++) report.watchTurrets();
+      return said;
+    };
+    expect(await near('ATInfantry', ['ATMongoose'])).toEqual(['Flame-Turret ahead: Mongooses reach farther']);
+    expect(await near('ATMongoose', [])).toEqual([]);
+    expect(await near('ATInfantry', [])).toEqual([]);
   }, 60_000);
 });
 

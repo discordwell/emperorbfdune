@@ -108,7 +108,7 @@ export interface Rules {
   popupTurrets: Map<number, boolean>;
 
   spawnUnit: (world: World, typeName: string, owner: number, x: number, z: number) => number;
-  /** `turns`: quarter turns against the clock, as some battlefields of the campaign have them */
+  /** `turns`: quarter turns against the clock. At 0 the front looks towards +z, to whoever plays in the usual view */
   spawnBuilding: (world: World, typeName: string, owner: number, x: number, z: number, turns?: number) => number;
   sellBuilding: (eid: number) => void;
   deferAction: (delayTicks: number, work: DeferredWork) => void;

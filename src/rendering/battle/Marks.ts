@@ -9,6 +9,8 @@ import { SURROUNDINGS_GLSL, surroundings } from '../Surroundings';
  */
 export const enum Stain { Crater1, Crater2, Crater3, Crater4, Burnt, Tracks, Inkvine, Fallout, Dust }
 const LAYERS = 9;
+/** Share of a picture in which it fades out towards its edge, with round corners: some reach it, and ended there in a straight line */
+const RIM = 0.24;
 const SIZE = 128;
 const SIDE = 3;
 const VERTICES = SIDE * SIDE;
@@ -16,6 +18,8 @@ const INDICES = (SIDE - 1) ** 2 * 6;
 /** A big mark is made of several patches, so that none spans more than this. */
 const LARGEST = 4;
 const LIFT = 0.07;
+/** World units that a mark lies nearer to the eye than it is: the drawn ground stands above its heights by up to so much, and stuck through as a splinter. */
+const NEARER = 0.3;
 
 const vertexShader = /* glsl */ `
   attribute vec3 picture;
@@ -30,7 +34,10 @@ const vertexShader = /* glsl */ `
     vPicture = picture;
     float left = (span.y - now) / max(0.001, span.y - span.x);
     vTint = vec4(tint.rgb, tint.a * smoothstep(0.0, span.z, left) * smoothstep(0.0, 0.12, now - span.x));
-    gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
+    vec4 eye = viewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * eye;
+    vec4 nearer = projectionMatrix * (eye + vec4(0.0, 0.0, ${NEARER}, 0.0));
+    gl_Position.z = nearer.z / nearer.w * gl_Position.w;
   }
 `;
 const fragmentShader = /* glsl */ `
@@ -100,10 +107,14 @@ async function paint(texture: THREE.DataArrayTexture): Promise<void> {
   });
   const copy = (layer: number, picture: { width: number; height: number; pixels: Uint8Array } | null, [x0, y0, w, h] = [0, 0, 1, 1]): void => {
     if (!picture) return;
+    const left = Math.round(x0 * picture.width), top = Math.round(y0 * picture.height), wide = Math.round(w * picture.width), high = Math.round(h * picture.height);
+    const point = (x: number, y: number, k: number): number => picture.pixels[((top + Math.max(0, Math.min(high - 1, y))) * picture.width + left + Math.max(0, Math.min(wide - 1, x))) * 4 + k];
     put(layer, (u, v) => {
-      const px = Math.min(picture.width - 1, Math.floor((x0 + u * w) * picture.width)), py = Math.min(picture.height - 1, Math.floor((y0 + v * h) * picture.height));
-      const at = (py * picture.width + px) * 4;
-      return [picture.pixels[at], picture.pixels[at + 1], picture.pixels[at + 2], picture.pixels[at + 3]];
+      // Between its points, or the squares of a small picture are seen from near
+      const x = u * wide - 0.5, y = v * high - 0.5, px = Math.floor(x), py = Math.floor(y), fx = x - px, fy = y - py;
+      const mixed = (k: number): number => (point(px, py, k) * (1 - fx) + point(px + 1, py, k) * fx) * (1 - fy) + (point(px, py + 1, k) * (1 - fx) + point(px + 1, py + 1, k) * fx) * fy;
+      const rim = Math.min(1, Math.max(0, 1 - Math.hypot((u * 2 - 1) ** 2, (v * 2 - 1) ** 2) ** 0.5) / RIM);
+      return [mixed(0), mixed(1), mixed(2), mixed(3) * rim];
     });
   };
   const [craters, inkvine, fallout] = await Promise.all(['@craters_64', '@inkvine', 'deathhandhit2'].map(openPicture));
@@ -190,16 +201,24 @@ export class Marks {
     };
   }
 
-  /** Somebody builds here: what lay on the ground is gone. */
-  wipe(x: number, z: number, width: number, depth: number): void {
-    const { position, span } = this.arrays, MIDDLE = VERTICES >> 1;
+  /** Somebody builds here: what lay on the ground is gone, and fades in towards it over `soft` world units. */
+  wipe(x: number, z: number, width: number, depth: number, soft: number): void {
+    const { position, span, tint } = this.arrays;
     for (let patch = 0; patch < this.used; patch++) {
-      const at = (patch * VERTICES + MIDDLE) * 3;
-      if (span[at + 1] <= this.now || Math.abs(position[at] - x) > width / 2 || Math.abs(position[at + 2] - z) > depth / 2) continue;
-      for (let i = 0; i < VERTICES; i++) span[(patch * VERTICES + i) * 3 + 1] = this.now;
+      if (span[patch * VERTICES * 3 + 1] <= this.now) continue;
+      let isCut = false, isGone = true;
+      for (let i = patch * VERTICES; i < (patch + 1) * VERTICES; i++) {
+        const away = Math.hypot(Math.max(0, Math.abs(position[i * 3] - x) - width / 2), Math.max(0, Math.abs(position[i * 3 + 2] - z) - depth / 2));
+        if (away < soft) { tint[i * 4 + 3] *= away / soft; isCut = true; }
+        if (tint[i * 4 + 3] > 0) isGone = false;
+      }
+      if (!isCut) continue;
+      if (isGone) {
+        for (let i = patch * VERTICES; i < (patch + 1) * VERTICES; i++) span[i * 3 + 1] = this.now;
+        this.owners[patch]?.();
+        this.owners[patch] = null;
+      }
       this.touch(patch);
-      this.owners[patch]?.();
-      this.owners[patch] = null;
     }
   }
 

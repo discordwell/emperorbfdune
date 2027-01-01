@@ -3,6 +3,7 @@ import { HOUSE_NAMES } from '../campaign/Arrakis';
 import type { CampaignBattle } from '../campaign/Battle';
 import { battleTitle } from '../campaign/battleTitle';
 import { storyOf } from '../campaign/goals/MissionGoals';
+import { secondTaskOf } from '../campaign/goals/SecondTasks';
 import { isLesson } from '../campaign/Lesson';
 import { battleBriefing } from '../campaign/Planning';
 import type { GameContext } from '../core/GameContext';
@@ -40,7 +41,14 @@ function taskOf(ctx: GameContext, battle: CampaignBattle): string[] {
   return [
     `${special ? '' : playerAttacks ? 'Attack. ' : 'Defend: this land is yours. '}To win, destroy all structures and the MCV of House ${HOUSE_NAMES[enemy.house]}.`,
     'You lose when you have neither a structure nor an MCV.',
+    ...bonusOf(ctx, battle),
   ];
+}
+
+function bonusOf({ mission }: GameContext, { script }: CampaignBattle): string[] {
+  const task = secondTaskOf(script), { end, goals } = mission!;
+  if (!task) return [];
+  return [goals.hasMissed ? `Bonus missed: ${task.text}.` : end.isObjectiveDecided ? `Bonus done: ${task.text}.` : `Bonus: ${task.text}. You can win without it.`];
 }
 
 function colours(ctx: GameContext): HTMLElement {

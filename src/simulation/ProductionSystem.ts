@@ -78,6 +78,8 @@ export class ProductionSystem {
   private maxUnits = 50;
   // Upgraded buildings: playerId -> Set of building type names that have been upgraded
   private upgradedBuildings = new Map<number, Set<string>>();
+  /** With which rank a kind of soldier leaves the barracks, where instructors have raised it: player -> kind -> rank. */
+  private firstRanks = new Map<number, Record<string, number>>();
   private upgradeQueues = new Map<number, Upgrade[]>();
   // Repeat mode: auto-requeue completed unit types
   private repeatUnits = new Map<number, Set<string>>(); // playerId -> Set of type names
@@ -227,11 +229,16 @@ export class ProductionSystem {
     return total;
   }
 
-  /** How many times as fast as one factory, barracks or yard; 0 without any. */
-  private speedOf(playerId: number, line: Line): number {
-    const makers = this.countBuildingSuffix(playerId, MAKERS[line]);
+  /** How many times as fast as one factory, barracks or yard; 0 without any. The sides of the missions have neither: flesh vats and research centres make their people. */
+  speedOf(playerId: number, line: Line): number {
+    const makers = this.countBuildingSuffix(playerId, MAKERS[line]) || this.countOwnMakers(playerId, this.queues[line].get(playerId)?.[0]);
     if (line !== 'building' || makers < 2) return Math.min(makers, MOST_MAKERS);
     return 1.5 + (makers - 2) * 0.25;
+  }
+
+  private countOwnMakers(playerId: number, item: QueueItem | undefined): number {
+    const def = item && this.rules.units.get(item.typeName), owned = this.playerBuildings.get(playerId);
+    return def ? [def.primaryBuilding, ...def.primaryBuildingAlts].reduce((sum, name) => sum + (owned?.get(name) ?? 0), 0) : 0;
   }
 
   addPlayerBuilding(playerId: number, buildingType: string): void {
@@ -518,16 +525,17 @@ export class ProductionSystem {
   // --- The starport ---
 
   /** What a player with a starport can buy there, at his prices. */
-  getStarportOffers(factionPrefix: string, playerId: number): { name: string; price: number; stock: number }[] {
+  getStarportOffers(playerId: number): { name: string; price: number; stock: number }[] {
     if (!this.ownsAnyBuildingSuffix(playerId, 'Starport')) return [];
     const mult = this.getCostMultiplier(playerId);
-    return this.starport.offers().filter(offer => offer.name.startsWith(factionPrefix)).map(offer => ({ ...offer, price: Math.round(offer.price * mult) }));
+    return this.starport.offers().filter(({ name }) => !(this.barren && this.rules.units.get(name)?.disableIfNoSpiceOnMap))
+      .map(offer => ({ ...offer, price: Math.round(offer.price * mult) }));
   }
 
   /** Why the starport does not sell this now, or null. */
   getStarportRefusal(playerId: number, unitName: string): string | null {
     if (!this.ownsAnyBuildingSuffix(playerId, 'Starport')) return 'No starport';
-    const offer = this.getStarportOffers('', playerId).find(({ name }) => name === unitName);
+    const offer = this.getStarportOffers(playerId).find(({ name }) => name === unitName);
     if (!offer) return 'The Guild does not sell this';
     if (offer.stock <= 0) return 'Sold out: the Guild brings new ones in a while';
     if (this.hasTooManyUnits(playerId)) return `Max ${this.maxUnits} units`;
@@ -537,7 +545,7 @@ export class ProductionSystem {
 
   /** Paid at once; the unit comes with the next ship. */
   buyFromStarport(playerId: number, unitName: string): boolean {
-    const offer = this.getStarportOffers('', playerId).find(({ name }) => name === unitName);
+    const offer = this.getStarportOffers(playerId).find(({ name }) => name === unitName);
     if (!offer || this.getStarportRefusal(playerId, unitName)) return false;
     this.harvestSystem.spendSolaris(playerId, offer.price);
     this.starport.load(playerId, unitName, offer.price);
@@ -546,7 +554,18 @@ export class ProductionSystem {
   }
 
   /** The ships on their way to a player, the next one first. */
+  firstRank(playerId: number, unitType: string): number {
+    return this.firstRanks.get(playerId)?.[unitType] ?? 0;
+  }
+
+  raiseFirstRank(playerId: number, unitType: string): void {
+    this.firstRanks.set(playerId, { ...this.firstRanks.get(playerId), [unitType]: this.firstRank(playerId, unitType) + 1 });
+  }
+
   getShips(playerId: number): readonly Ship[] { return this.starport.underway(playerId); }
+
+  /** Steps until a unit that is bought at the Starport now arrives */
+  getDeliveryTime(playerId: number): number { return this.starport.timeToDeliver(playerId); }
 
   // --- Save/Load ---
 

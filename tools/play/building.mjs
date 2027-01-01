@@ -31,16 +31,16 @@ await p.mouse.move(500, 300); await wait(150); await p.mouse.click(500, 300); aw
 check('too far away it says so and stays in the hand', /too far from your base/i.test(await T(() => document.getElementById('tooltip').textContent)) && await inHand() === 'ATBarracks' && await count('ATBarracks') === had, await T(() => document.getElementById('tooltip').textContent));
 await T(() => ctx.scene.snapTo(ctx.scene.cameraTarget.x + 70, ctx.scene.cameraTarget.z)); await wait(80);
 
-// Where it cannot stand a click is for the unit
+// Where it cannot stand a click leaves it in the hand, also on an own unit
 const home = await T(() => ({ x: ctx.scene.cameraTarget.x, z: ctx.scene.cameraTarget.z }));
 await T(() => { const c = ctx.scene.cameraTarget; window.MAN = spawnUnit('ATMongoose', 0, c.x - 70, c.z); ctx.scene.snapTo(c.x - 70, c.z - 4); T.run(3); });
 // A model may still be on its way
 await p.waitForFunction(() => T.at(MAN)); await wait(300); const man = await T(() => T.at(MAN));
 await p.mouse.move(man.x, man.y); await wait(150); await shot(p, 'place-over-unit');
 await p.mouse.click(man.x, man.y); await wait(80);
-check('a click on an own unit takes the unit and lays the building aside', (await T(() => T.sel())).join() === 'ATMongoose' && await inHand() === '' && await count('ATBarracks') === had, await T(() => T.sel()));
-await p.keyboard.press('b'); await wait(50); await p.keyboard.press('a'); await wait(150);
-check('so does another order', await inHand() === '' && await T(() => ctx.commandManager.getMode()?.kind === 'attackMove'), await label());
+check('a click on an own unit where it cannot stand leaves it in the hand and says why', await inHand() === 'ATBarracks' && /too far from your base/i.test(await T(() => document.getElementById('tooltip').textContent)) && await count('ATBarracks') === had, [await inHand(), await T(() => T.sel())]);
+await T(() => ctx.selectionManager.select([MAN])); await p.keyboard.press('a'); await wait(150);
+check('another order lays it aside', await inHand() === '' && await T(() => ctx.commandManager.getMode()?.kind === 'attackMove'), await label());
 await p.mouse.move(man.x + 130, man.y + 60); await p.mouse.click(man.x + 130, man.y + 60); await wait(80);
 check('and the click that follows gives the order', await T(() => T.go(MAN).a === 1 || ctx.combatSystem.isAttackMove(MAN)) && await count('ATBarracks') === had);
 // Where it can stand he makes room
@@ -91,5 +91,20 @@ await p.mouse.move(w1.x, w1.y); await p.mouse.down(); await p.mouse.move(w2.x, w
 check('press and drag lays a line of walls', await count('ATWall') >= 6, await count('ATWall'));
 await p.mouse.click(w1.x, w1.y, { button: 'right' }); await wait(60);
 check('right click puts the wall away', await T(() => !ctx.buildingPlacement.isActive()) && !(await shelf()).some(t => /Wall/.test(t)));
+// Whoever takes a building in the hand during a fight far away is taken home, and back again
+const looksAt = () => T(() => { const { x, z } = ctx.scene.cameraTarget; return [Math.round(x), Math.round(z)]; }), off = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+await T(({ x, z }) => {
+  const at = { x: x + (x > ctx.terrain.getMapWidth() ? -110 : 110), z }, tank = spawnUnit('ATMongoose', 0, at.x, at.z), foe = spawnUnit('HKAssault', 1, at.x + 12, at.z);
+  for (const e of [tank, foe]) _ecsRefs.Health.max[e] = _ecsRefs.Health.current[e] = 90000;
+  ctx.scene.snapTo(at.x, at.z); T.finish('ATSmWindtrap'); T.run(30);
+}, home); await wait(200);
+const fight = await looksAt(), windtraps = await count('ATSmWindtrap');
+await p.keyboard.press('b'); await wait(900); const taken = await looksAt();
+await p.mouse.move(640, 380); await wait(200);
+const spot = await T(() => { const { at } = ctx.buildingPlacement, { x, z } = ctx.buildingPlacement.middleOf(at); return T.ground(x, z); });
+await p.mouse.move(spot.x, spot.y); await wait(300); await p.mouse.click(spot.x, spot.y); await wait(1200);
+check('a building taken in the hand during a fight far away: the view goes home, and back to the fight when it is placed',
+  off(fight, taken) > 40 && await count('ATSmWindtrap') === windtraps + 1 && off(fight, await looksAt()) < 6, [fight, taken, await looksAt(), windtraps, await count('ATSmWindtrap')]);
+
 check('no errors on the page', errs.length === 0, errs.slice(0, 5));
 await finish(b);

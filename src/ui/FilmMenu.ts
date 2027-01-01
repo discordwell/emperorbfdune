@@ -2,7 +2,7 @@
 import { FILM_BARON, FILM_SHELVES } from '../campaign/Films';
 import { button, el, HOUSE_TINT } from './dom';
 import { hasOwnCopy, onArrived } from '../import/ownCopy';
-import { PARTS, stateOf } from '../import/recognise';
+import { isReadable, PARTS } from '../import/recognise';
 import { Stills } from '../import/stills';
 import { look } from '../import/storage';
 import { loadFilms, playFilm, type Film } from './FilmPlayer';
@@ -56,7 +56,7 @@ export function showFilmMenu(): Promise<void> {
       /** The films of a house are on its own disc. */
       const more = (house?: string): string => {
         const part = PARTS.find(({ id }) => id === house);
-        return hasOwnCopy() && part && stateOf(part.id, kept) !== 'there' ? `More on disc ${part.disc}` : '';
+        return hasOwnCopy() && part && !isReadable(part.id, kept) ? `More on disc ${part.disc}` : '';
       };
       shelves.replaceChildren(...FILM_SHELVES.map((shelf) => {
         // The house's own introduction comes first: I00_... stands before it in the story, not in the alphabet

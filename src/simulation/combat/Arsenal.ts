@@ -1,4 +1,4 @@
-import { type GameRules, primaryTurretName } from '../../config/RulesParser';
+import type { GameRules } from '../../config/RulesParser';
 import type { UnitDef } from '../../config/UnitDefs';
 import type { BuildingDef } from '../../config/BuildingDefs';
 import { classifyImpactType, type BulletDef, type ImpactType, type TurretDef } from '../../config/WeaponDefs';
@@ -124,7 +124,7 @@ const share = (number: number, part: number) => Math.round(number * part * 100) 
 function weapon(rules: GameRules, owner: string, turretName: string, steps = 0): Weapon | null {
   const turret = rules.turrets.get(turretName), bullet = turret && rules.bullets.get(turret.bullet);
   if (!turret || !bullet) return null;
-  const correction = CORRECTIONS[owner];
+  const correction = CORRECTIONS[turretName] ?? CORRECTIONS[owner];
   if (!correction) return { turret, bullet };
   const { damage = 1, blast = 1, reach = 1, pause = 1 } = correction;
   return {
@@ -133,9 +133,17 @@ function weapon(rules: GameRules, owner: string, turretName: string, steps = 0):
   };
 }
 
-/** The first weapon of a unit or building as it fights, for all that a player reads about it. */
-export const mainWeapon = (rules: GameRules, { name, turretAttach }: UnitDef | BuildingDef): Weapon | null =>
-  weapon(rules, name, primaryTurretName(turretAttach), FIRING[name]?.[0][1]);
+/** What a player reads about a weapon. `setUp`: it fires only when the unit has set it up. */
+export interface MainWeapon extends Weapon { shots: number; steps: number; setUp: boolean }
+
+/** The weapon that a unit or building is built for as it fights: the big gun of those who set one up, else the first. */
+export function mainWeapon(rules: GameRules, { name, turretAttach }: UnitDef | BuildingDef): MainWeapon | null {
+  const turrets = turretAttach.split(',').map(turret => turret.trim());
+  const big = turrets.findIndex(turret => rules.turrets.get(turret)?.turretDisableIfUnitUndeployed);
+  const main = Math.max(0, big), [shots, steps] = FIRING[name]?.[main] ?? [1, 0];
+  const armed = weapon(rules, name, turrets[main], steps);
+  return armed && { ...armed, shots, steps: Math.max(1, armed.turret.reloadCount, steps), setUp: big >= 0 };
+}
 
 export class Arsenal {
   readonly guns: Gun[] = [];
@@ -199,7 +207,8 @@ export class Arsenal {
     this.byName.set(name, this.loadouts.length);
     this.loadouts.push({
       name, unit, building, guns, turns: guns.some(gun => gun.turns), ranks: ranksOf(unit), power,
-      pace: unit?.engineer || unit?.saboteur ? PACE.intruders : !building || building.wall ? PACE.units : guns.length > 0 ? PACE.turrets : PACE.buildings,
+      pace: unit?.engineer || unit?.saboteur ? PACE.intruders : !building || building.wall ? PACE.units : guns.length > 0 ? PACE.turrets
+        : building.name.endsWith('ConYard') ? PACE.yards : PACE.buildings,
       reach: [reach(Stand.Deployed), reach(Stand.Undeployed)], bestPower: [best(0), best(1)],
     });
   }

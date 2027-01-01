@@ -77,7 +77,7 @@ export function restlessPerson(ctx: GameContext, seed: number): () => void {
         return list[index] && dice.chance(0.3) ? { type: 'cancel', line, index, name: list[index].typeName } : null;
       }
       case 16: {
-        const offers = production.getStarportOffers('', PLAYER);
+        const offers = production.getStarportOffers(PLAYER);
         return offers.length ? { type: 'starport', name: dice.pick(offers).name } : null;
       }
       case 17: return { type: 'use', eids, ...place(), target: units.length && dice.chance(0.5) ? dice.pick(units) : undefined };

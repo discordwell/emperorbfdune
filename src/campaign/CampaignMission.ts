@@ -9,8 +9,8 @@ import { Teacher } from './Teacher';
 import { FirstMission } from './FirstMission';
 import { isLesson } from './Lesson';
 import { MissionGoals } from './goals/MissionGoals';
+import { secondTaskOf } from './goals/SecondTasks';
 import { NoWayBack } from './NoWayBack';
-import { FUNC } from './scripting/tok/TokTypes';
 import { termsOf } from '../ai/Skill';
 import { ENEMY, PLAYER } from '../simulation/Diplomacy';
 import { standingBuildings } from '../core/CampaignSpawn';
@@ -61,7 +61,7 @@ export class CampaignMission {
     const show = this.end.update(ctx);
     if (this.end.decided && !this.result) {
       this.result = this.take(ctx);
-      if (this.result.won) this.goals.finish();
+      this.goals.finish(this.result.won, this.result.objectiveMet);
       ctx.report.setClock(null);
     }
     return show ? this.result : null;
@@ -89,7 +89,7 @@ export class CampaignMission {
     return {
       won,
       objectiveMet: end.objectiveMet,
-      hasObjective: ctx.missionScriptRunner?.mentions(FUNC.MissionOutcome) ?? false,
+      task: secondTaskOf(battle.script)?.text,
       retreated: end.playerRetreated,
       why: end.why ?? undefined,
       buildings: battle.territory === null ? []

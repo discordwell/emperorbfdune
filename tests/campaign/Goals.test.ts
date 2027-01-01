@@ -13,7 +13,7 @@ async function start(mission: string) {
   const nameOf = (eid: number) => ctx.typeRegistry.buildingTypeNames[ecs.BuildingType.id[eid]];
   const buildings = (pick: (eid: number) => boolean) => [...ecs.buildingQuery(ctx.game.getWorld())].filter(eid => ecs.Health.current[eid] > 0 && pick(eid));
   const fall = (eid: number) => { ecs.Health.current[eid] = 0; code.EventBus.emit('unit:died', { entityId: eid, killerEntity: -1 }); };
-  return { ctx, step, ecs, goals, nameOf, buildings, fall, lines: () => goals.lines.map(({ id, count, done }) => [id, count, done]) };
+  return { ctx, step, ecs, goals, nameOf, buildings, fall, lines: () => goals.lines.filter(({ worth }) => worth !== 'second').map(({ id, count, state }) => [id, count, state === 'done']) };
 }
 
 describe.skipIf(!existsSync(resolve(root, 'extracted/MISSIONS0001')))('the goals of a mission', () => {
@@ -74,5 +74,57 @@ describe.skipIf(!existsSync(resolve(root, 'extracted/MISSIONS0001')))('the goals
     step(50);
     expect(lines()).toEqual([['enemy', '1 left', false]]);
     expect(goals.marks).toMatchObject([{ target: last, rough: false }]);
+  }, 60_000);
+
+  // Three alarms in the first three minutes said that it was lost, and then the script made it whole. Later it fell while a clock promised fifteen minutes more
+  it('the Great Hall is no alarm before anybody can be there, and then the list says that it is being destroyed', async () => {
+    const { ctx, step, ecs, goals, nameOf, buildings } = await start('Ordos Homeworld Defense'), said: string[] = [];
+    step(30);
+    const [hall] = buildings(eid => nameOf(eid) === 'ORINhall'), say = ctx.report.say.bind(ctx.report);
+    ctx.report.say = line => { said.push(line.text); say(line); };
+    ctx.orders.give({ type: 'attackMove', eids: [...ecs.unitQuery(ctx.game.getWorld())].filter(eid => ecs.Owner.playerId[eid] === 0), x: 59, z: 91 });
+    step(4900);
+    expect(said.filter(text => text.includes('That loss would be our defeat'))).toEqual([]);
+    expect(ecs.Health.current[hall]).toBeGreaterThan(400);
+    step(200);
+    expect(ecs.Health.current[hall]).toBeGreaterThan(2000);
+    expect(goals.lines.find(({ id }) => id === 'hall')?.text).toContain('drive them away');
+    // One of them blew up beside his men, and took nine tenths of the yard that he had come for
+    let warned = false;
+    for (let i = 0; i < 30 && !warned; i++) { step(25); warned = goals.lines.some(({ id }) => id === 'bombs'); }
+    expect(warned).toBe(true);
+  }, 60_000);
+
+  // Seen in a battle of 25 minutes: an army was on its way to the second base when the first one's last refinery fell
+  it('say that the last building ends the battle while the second task is open', async () => {
+    const { ctx, step, ecs, goals, nameOf, buildings, fall } = await start('HKP3M8SA'), said = () => goals.lines.some(({ text }) => text.startsWith('Bonus first'));
+    step(30);
+    ctx.fogOfWar.revealAll();
+    step(50);
+    expect(said()).toBe(false);
+    const theirs = buildings(eid => ecs.Owner.playerId[eid] === 1), last = theirs.find(eid => nameOf(eid).endsWith('Refinery')) ?? theirs[0];
+    for (const eid of theirs) if (eid !== last) fall(eid);
+    for (const eid of [...ecs.unitQuery(ctx.game.getWorld())]) if (ecs.Owner.playerId[eid] === 1 && ctx.typeRegistry.unitTypeNames[ecs.UnitType.id[eid]] === 'MCV') fall(eid);
+    step(50);
+    expect(said()).toBe(true);
+  }, 60_000);
+
+  // It lay 180 units away from him, at the other end of the ship, and the battle is lost with it
+  it('show the frigate of the general, which lies at his dock', async () => {
+    const { ctx, step, ecs, goals } = await start('Atreides Heighliner Mission');
+    step(560);
+    const frigate = ctx.missionScriptRunner!.objectIn(ctx, 33), general = code.scriptPoint(ctx, 9);
+    expect(goals.marks.find(({ goal }) => goal === 'frigate')?.target).toBe(frigate);
+    expect(Math.hypot(ecs.Position.x[frigate] - general.x, ecs.Position.z[frigate] - general.z)).toBeLessThan(30);
+  }, 60_000);
+
+  // "Your last unit has fallen", and two men stood there who had come out of a frigate that the end blew up
+  it('leave nobody over when a side is destroyed at the end', async () => {
+    const { ctx, step, ecs } = await start('HHK Heighliner Mission'), ours = () => [...ecs.unitQuery(ctx.game.getWorld())].filter(eid => ecs.Owner.playerId[eid] === 0 && ecs.Health.current[eid] > 0);
+    step(30);
+    code.place(ctx, 0, 'HKBarracks', { x: ecs.Position.x[ours()[0]], z: ecs.Position.z[ours()[0]] });
+    ctx.mission!.end.lose(ctx, 'Your last unit has fallen.');
+    step(5);
+    expect(ours()).toEqual([]);
   }, 60_000);
 });

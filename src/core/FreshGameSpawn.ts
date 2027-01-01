@@ -72,9 +72,9 @@ function placeStartBase(ctx: GameContext, prefix: string, owner: number, start: 
   const otherX = 2 * yard.x - refineryX;
   const factory = build('Factory', otherX, yard.z);
   build('Barracks', otherX + Math.sign(otherX - yard.x) * 14, yard.z);
-  const behind = yard.z + 13;
-  build('SmWindtrap', yard.x - 3, behind);
-  if (owner !== 0) build('SmWindtrap', yard.x + 3, behind);
+  const behind = yard.z - 13;
+  build('SmWindtrap', yard.x + 3, behind); // in the usual view beside the yard and not hidden by it
+  if (owner !== 0) build('SmWindtrap', yard.x - 3, behind);
 
   const starters = [...gameRules.units.values()].filter(def =>
     def.name.startsWith(prefix) && isForSale(def) && !def.canFly && def.techLevel <= 2);
@@ -82,11 +82,11 @@ function placeStartBase(ctx: GameContext, prefix: string, owner: number, start: 
     const at = freeSpot(ctx, x, z, def.infantry, def.size * TILE_SIZE);
     ctx.spawnUnit(world, def.name, owner, at.x, at.z);
   };
-  const front = factory.z - 22;
+  const front = factory.z + 22;
   starters.filter(def => def.infantry).slice(0, 3).forEach((def, i) => spawn(def, yard.x - 4 + i * 4, front));
-  starters.filter(def => !def.infantry).slice(0, 4).forEach((def, i) => spawn(def, yard.x - 8 + i * 5, front - 5));
+  starters.filter(def => !def.infantry).slice(0, 4).forEach((def, i) => spawn(def, yard.x - 8 + i * 5, front + 5));
   if (!refinery) return;
-  spawn(gameRules.units.get('Harvester')!, refinery.x, refinery.z - 20);
+  spawn(gameRules.units.get('Harvester')!, refinery.x, refinery.z + 20);
   spawnCarryall(ctx, owner, refinery);
 }
 

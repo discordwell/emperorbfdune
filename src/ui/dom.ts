@@ -27,6 +27,9 @@ export function setText(node: HTMLElement, text: string): void {
   if (node.textContent !== text) node.textContent = text;
 }
 
+/** It shakes its head: that does not go. */
+export function shake(node: HTMLElement): void { node.animate([{ translate: 0 }, { translate: '-4px' }, { translate: '4px' }, { translate: 0 }], 250); }
+
 export const HOUSE_TINT: Record<string, string> = { AT: '#4aa3ff', HK: '#f0563e', OR: '#5fdca8' };
 
 export function setHouseTint(prefix: string): void {

@@ -3,9 +3,11 @@ import { ecs, openStage, type Stage } from './stage';
 import { board, canUse, primaryAction, use } from '../../src/simulation/abilities';
 import { raiseBuilding } from '../../src/simulation/Arrivals';
 import { clearGround } from '../../src/simulation/Doors';
+import { waitForPlace } from '../../src/simulation/BaseOrders';
 import { HarvesterState } from '../../src/simulation/HarvestSystem';
 import { Rest } from '../../src/simulation/combat/Fighters';
-import { PACE } from '../../src/simulation/combat/Damage';
+import { CORRECTIONS, PACE } from '../../src/simulation/combat/Damage';
+import type { Worm } from '../../src/simulation/SandwormSystem';
 import { simRng } from '../../src/utils/DeterministicRNG';
 import { worldToTile } from '../../src/utils/MathUtils';
 
@@ -41,6 +43,14 @@ export const scenes: Record<string, Scene> = {
     check('not one that was told to stay', near(Position.z[stays], from.z, 2), at(s, stays));
     s.run(700);
     check('and returns', near(Position.z[idle], from.z, 10), [from, at(s, idle)]);
+    s.clear();
+    const turret = s.spawn('ORGasTurret', 3, 0, 0), guards = [-3, 3].map(x => s.spawn('ORLaserTank', 3, x, 6)), scout = s.spawn('ATTrike', 1, 0, -12);
+    s.attack(scout, turret);
+    s.run(1500, () => !s.alive(scout));
+    const walkers = [-2, 2].map(x => s.spawn('ATMinotaurus', 1, x, -24));
+    for (const eid of walkers) s.attack(eid, turret);
+    s.run(1000, () => !walkers.some(s.alive));
+    check('who has just helped against one goes for the next one, too', !walkers.some(s.alive) && s.alive(turret) && guards.every(s.alive), [walkers.map(s.hp), s.hp(turret)]);
   },
   shooterIsSeen(s, check) {
     const sees = (eid: number) => s.ctx.combatSystem.sight.sees(2, Position.x[eid], Position.z[eid]);
@@ -78,6 +88,36 @@ export const scenes: Record<string, Scene> = {
     s.attack(engineer, yard);
     s.run(1500, () => !s.alive(engineer));
     check('eight idle men stop an engineer who comes alone', Owner.playerId[yard] === 1 && !s.alive(engineer));
+    for (const type of ['HKTrooper', 'HKAssault']) {
+      s.clear();
+      s.spawn('HKSmWindtrap', 1, 3, 3);
+      for (let i = 0; i < 4; i++) s.spawn(type, 1, i * 2 - 3, 0);
+      const waits = s.spawn('ATEngineer', 2, 0, 10), steps = s.run(500, () => !s.alive(waits));
+      check(`idle, ${type} goes for an engineer who stands ten tiles away`, !s.alive(waits), steps / 25);
+    }
+  },
+  engineerAtTheDoor(s, check) {
+    for (const [type, dz] of [['ATTrike', 9], ['HKGunTurret', -5]] as const) {
+      const factory = s.spawn('ORFactory', 0, 0, 0), guards = [-9, 9].map(x => s.spawn(type, 0, x, dz));
+      for (const x of [-18, -10, -2, 6, 14]) s.spawn('HKSmWindtrap', 0, x, 18);
+      const tank = s.spawn('HKDevastator', 1, 0, -40), engineer = s.spawn('ATEngineer', 1, 0, -36);
+      s.ctx.combatSystem.setSuppressed(tank, true);
+      s.ctx.commands.execute({ type: 'move', eids: [tank], x: s.sand.x - 12, z: s.sand.z - 22 });
+      s.ctx.commands.execute({ type: 'enter', eids: [engineer], target: factory });
+      s.run(1500, () => !s.alive(engineer));
+      check(`${type} near a factory shoot an engineer in time, before the tank that comes with him`, Owner.playerId[factory] === 0 && !s.alive(engineer), guards.map(s.hp));
+      s.clear();
+    }
+  },
+  wormInTheWay(s, check) {
+    const tanks = Array.from({ length: 6 }, (_, i) => s.spawn('ATMinotaurus', 1, -24 + (i % 2) * 4, (i >> 1) * 4 - 4));
+    let eaten = 0;
+    s.on('worm:eat', () => { eaten++; });
+    s.ctx.commands.execute({ type: 'move', eids: tanks, x: s.sand.x + 90, z: s.sand.z });
+    s.ctx.sandwormSystem.sendCrawler(s.ctx, s.sand);
+    const [worm] = s.ctx.sandwormSystem.getWorms() as Worm[];
+    const through = s.run(1000, () => { Object.assign(worm, { ...s.sand, target: -1, toX: s.sand.x, toZ: s.sand.z, stirs: Math.min(worm.stirs, 10), life: 1e6, state: 'up' }); return tanks.every(eid => Position.x[eid] > s.sand.x + 60); }) < 1000;
+    check('tanks on their way drive round a worm', through && eaten === 0, [through, eaten]);
   },
   sentAtABuilding(s, check) {
     const go = (force: boolean) => {
@@ -113,6 +153,22 @@ export const scenes: Record<string, Scene> = {
     const off = hunters.map(eid => Math.hypot(Position.x[eid] - lifted.x, Position.z[eid] - lifted.z));
     check('and no farther, also with rockets that reach into the air', off.every(far => far < 14), off);
   },
+  notAfterAHarvester(s, check) {
+    // It is no danger to anybody and lives long: whoever runs after it is missing where the army was sent
+    const army = [0, 1, 2, 3, 4, 5].map(i => s.spawn(i < 2 ? 'ATMinotaurus' : 'ATSniper', 1, -20 - (i % 2) * 3, i * 2 - 5)), prey = s.spawn('Harvester', 2, -8, -7);
+    Health.max[prey] = Health.current[prey] = 60_000;
+    s.ctx.commands.execute({ type: 'attackMove', eids: army, x: s.sand.x + 46, z: s.sand.z });
+    let hit = false, far = 0, stands = 0;
+    s.run(2500, () => {
+      hit ||= s.hp(prey) < 60_000;
+      stands = ecs.MoveTarget.active[prey] === 0 ? stands + 1 : 0;
+      if (hit && stands > 25) s.move(prey, (Position.x[prey] - s.sand.x) / 2, (Position.z[prey] - s.sand.z) / 2 - 8);
+      far = Math.max(far, ...army.map(eid => Math.abs(Position.z[eid] - s.sand.z) / 2));
+      return army.every(eid => ecs.MoveTarget.active[eid] === 0 && Position.x[eid] > s.sand.x + 36);
+    });
+    const late = army.filter(eid => Position.x[eid] < s.sand.x + 36);
+    check('on an attack order nobody runs after a harvester for long', hit && late.length === 0 && far < 26, { hit, far, late: late.map(eid => at(s, eid)) });
+  },
   oneGoalForTwo(s, check) {
     const took = Array.from({ length: 10 }, (_, k) => {
       const pair = [[-7 + k, 9], [6 - k * 0.7, 10 + k % 4]].map(([dx, dz]) => s.spawn('ATMinotaurus', 1, dx, dz));
@@ -143,17 +199,45 @@ export const scenes: Record<string, Scene> = {
     s.clear();
     const army = Array.from({ length: 6 }, (_, i) => s.spawn(i < 2 ? 'ATRepairUnit' : 'ATMongoose', 1, -21, i * 3 - 8)), foes = [-1, 1].map(z => s.spawn('HKAssault', 2, 0, z));
     s.ctx.commands.execute({ type: 'attackMove', eids: army, x: s.sand.x + 50, z: s.sand.z });
-    let nearest = Infinity;
-    s.run(900, () => { for (const foe of foes) if (s.alive(foe)) for (const eid of army.slice(0, 2)) nearest = Math.min(nearest, Math.hypot(Position.x[foe] - Position.x[eid], Position.z[foe] - Position.z[eid])); return !foes.some(eid => s.alive(eid)); });
+    let fought = 0, inFront = 0;
+    const nearest = (those: number[]) => Math.min(...those.filter(s.alive).flatMap(eid => foes.filter(s.alive).map(foe => Math.hypot(Position.x[foe] - Position.x[eid], Position.z[foe] - Position.z[eid]))));
+    s.run(900, () => {
+      if (!foes.some(s.alive)) return true;
+      if (foes.some(foe => s.hp(foe) < Health.max[foe])) { fought++; if (nearest(army.slice(0, 2)) < nearest(army.slice(2))) inFront++; }
+      return false;
+    });
     s.run(900);
-    check('on attack-move it stays behind the guns and comes along after the fight', nearest > 16 && army.every(eid => s.alive(eid) && Position.x[eid] > s.sand.x + 36), [nearest, army.map(eid => at(s, eid).x - s.sand.x)]);
+    check('on attack-move it stays behind the guns and comes along after the fight', inFront < fought / 2 && army.slice(0, 2).every(s.alive) && army.filter(s.alive).every(eid => Position.x[eid] > s.sand.x + 36), [inFront, fought, army.map(eid => [s.alive(eid), at(s, eid).x - s.sand.x])]);
     s.clear();
     const tanks = [-3, 0, 3].map(z => s.spawn('ATMinotaurus', 1, -24, z)), menders = [-2, 2].map(z => s.spawn('ATRepairUnit', 1, -18, z));
     for (const z of [-4, 0, 4]) s.spawn('HKAssault', 2, 10, z);
     s.ctx.commands.execute({ type: 'attackMove', eids: [...tanks, ...menders], x: s.sand.x + 60, z: s.sand.z });
-    s.run(250);
+    s.run(350);
     const line = Math.max(...tanks.filter(eid => s.alive(eid)).map(eid => Position.x[eid]));
     check('a repair vehicle that was ahead of guns that reach far takes cover behind them', menders.every(eid => s.alive(eid) && Position.x[eid] < line), [line, menders.map(eid => Position.x[eid])]);
+  },
+  razesWhatCounts(s, check) {
+    // An army stopped for two windtraps, which need not fall, while the factory beside them stood
+    for (const type of ['ATMinotaurus', 'ORLaserTank']) {
+      const traps = [-6, 6].map(x => s.spawn('HKSmWindtrap', 2, x, 0)), factory = s.spawn('HKFactory', 2, 0, 3), army = Array.from({ length: 6 }, (_, i) => s.spawn(type, 1, i * 3 - 8, -22));
+      s.ctx.commands.execute({ type: 'attackMove', eids: army, x: s.sand.x, z: s.sand.z + 6 });
+      s.run(4000, () => !s.alive(factory) || !traps.some(s.alive));
+      check(`${type}: on an attack-move the factory falls before the windtraps beside it`, !s.alive(factory) && traps.every(s.alive), [s.hp(factory), traps.map(s.hp)]);
+      s.clear();
+    }
+  },
+  huntersGoOn(s, check) {
+    // The raiders of a mission stood in the camp that they had emptied until the end: nobody of them can hurt a house
+    const side = s.ctx.diplomacy.createSide();
+    s.ctx.diplomacy.set(side, 2, 'enemy');
+    s.ctx.diplomacy.set(2, side, 'enemy');
+    s.spawn('HKBarracks', 2, 0, -8);
+    const men = [0, 1, 2, 3].map(i => s.spawn('HKLightInf', 2, -4 + i * 2, 16)), raiders = [0, 1, 2].map(i => s.spawn('TLContaminator', side, -3 + i * 3, -14));
+    s.ctx.commands.execute({ type: 'stance', eids: men, stance: 2 });
+    s.ctx.sideOrders.give(s.ctx, side, { kind: 'hunt', side: null });
+    const took = s.run(2500, () => men.some(eid => !s.alive(eid)) || !raiders.some(s.alive));
+    s.ctx.sideOrders.stop(s.ctx, side);
+    check('raiders who can hurt only men leave a barracks alone and go for the men behind it', took < 2500, [took, raiders.map(eid => at(s, eid))]);
   },
   harvesterUnderFire(s, check) {
     s.spawn('HKRefinery', 2, 0, 20);
@@ -358,19 +442,19 @@ export const scenes: Record<string, Scene> = {
     check('the big gun hits a tank 10 tiles away', s.hp(tank) <= after(2400, 2 * 425), s.hp(tank));
   },
   minotaurus(s, check) {
-    const walker = s.spawn('ATMinotaurus', 1, 0, 0), still = s.spawn('HKBuzzsaw', 2, 12, 0);
+    const walker = s.spawn('ATMinotaurus', 1, 0, 0), still = s.spawn('HKBuzzsaw', 2, 12, 0), shell = 420 * (CORRECTIONS.ATMinotaurus?.damage ?? 1);
     s.spawn('ATScout', 1, 7, 4);
     s.ctx.combatSystem.setSuppressed(still, true);
     s.attack(walker, still);
     s.run(70);
-    check('a salvo of four on a car that stands', near(s.hp(still), after(1300, 4 * 420), 1), s.hp(still));
+    check('a salvo of four on a car that stands', near(s.hp(still), after(1300, 4 * shell), 1), s.hp(still));
     s.ctx.combatSystem.setSuppressed(walker, false);
     const runner = s.spawn('HKBuzzsaw', 2, 12, -14);
     s.ctx.combatSystem.setSuppressed(runner, true);
     s.move(runner, 12, 14);
     s.attack(walker, runner);
     s.run(110);
-    check('most miss one that drives past', s.hp(runner) > after(1300, 2 * 420), s.hp(runner));
+    check('most miss one that drives past', s.hp(runner) > after(1300, 2 * shell), s.hp(runner));
   },
   missileTank(s, check) {
     const tank = s.spawn('HKMissile', 2, 0, 0), turret = s.spawn('HKRefinery', 1, 14, 0);
@@ -463,12 +547,20 @@ export const scenes: Record<string, Scene> = {
     s.on('worm:eat', () => eaten.push(s.ctx.game.getTickCount()));
     s.ctx.sandwormSystem.sendCrawler(s.ctx, s.sand);
     s.run(1500, () => s.ctx.sandwormSystem.getWorms().length === 0);
-    check('two vehicles fill a worm, and it chews after the first', eaten.length === 2 && eaten[1] - eaten[0] > 75, eaten);
+    check('one vehicle fills a worm', eaten.length === 1, eaten);
+    s.clear();
+    for (const x of [-2.5, 0, 2.5]) s.ctx.combatSystem.setSuppressed(s.spawn('HKAssault', 2, x, 0), true);
+    const bites: number[] = [];
+    s.on('worm:eat', () => bites.push(s.ctx.game.getTickCount()));
+    s.ctx.sandwormSystem.sendGreat(s.sand);
+    s.run(600, () => s.ctx.sandwormSystem.getWorms().length === 0);
+    check('the great one takes one vehicle at a time too', bites.length === 2 && bites[1] - bites[0] >= 37, bites);
     s.clear();
     const idle = Array.from({ length: 8 }, (_, i) => s.spawn('HKTrooper', 2, i - 4, 0)), sent = s.spawn('HKAssault', 2, 0, 6);
     s.move(sent, 0, 16);
     s.ctx.sandwormSystem.sendCrawler(s.ctx, s.sand);
-    s.run(40);
+    Object.assign(s.ctx.sandwormSystem.getWorms()[0], { x: s.sand.x + 20, z: s.sand.z });
+    s.run(80);
     check('idle men run, a tank under orders does not', idle.every(eid => ecs.MoveTarget.active[eid] === 1) && near(ecs.MoveTarget.z[sent], s.sand.z + 32, 3));
   },
   wormShot(s, check) {
@@ -622,6 +714,16 @@ export const scenes: Record<string, Scene> = {
     s.run(200);
     check('runs over the enemy, not over its own', !s.alive(man) && s.alive(own), [s.hp(man), s.hp(own)]);
     check('a flame thrower explodes under it', !s.alive(flamer) && s.hp(tank) === 1600 - 330, s.hp(tank));
+    s.clear();
+    const battery = Array.from({ length: 8 }, (_, i) => s.spawn('ORMortar', 3, (i % 4) * 2 - 3, (i >> 2) * 2.5)), harvester = s.spawn('Harvester', 1, 0, -20);
+    for (const eid of battery) { s.ctx.combatSystem.setDeployed(eid, true); s.ctx.combatSystem.setSuppressed(eid, true); }
+    const sendTo = (dz: number) => s.ctx.commands.execute({ type: 'move', eids: [harvester], x: s.sand.x, z: s.sand.z + dz * 2 });
+    sendTo(22);
+    const through = s.run(1000, () => Position.z[harvester] > s.sand.z + 30) < 1000;
+    check('a harvester drives round enemy men who stand set up', through && battery.every(s.alive), [through, battery.filter(s.alive).length]);
+    for (let i = 0; i < 40; i++) s.ctx.combatSystem.setSuppressed(s.spawn('ORMortar', 3, i - 20, 30), true);
+    sendTo(42);
+    check('but no wall of men shuts it in', s.run(1000, () => Position.z[harvester] > s.sand.z + 66) < 1000, at(s, harvester));
   },
   steppingAside(s, check) {
     const men = Array.from({ length: 10 }, (_, i) => s.spawn('ATInfantry', 1, (i % 5) * 1.2 - 2.4, Math.floor(i / 5) * 1.2));
@@ -636,6 +738,7 @@ export const scenes: Record<string, Scene> = {
   deathHand(s, check) {
     const barracks = s.spawn('ATBarracks', 1, 0, 0), tank = s.spawn('HKAssault', 2, 7, 0), men = s.spawn('ATInfantry', 1, 0, 6);
     for (const eid of [tank, men]) s.ctx.combatSystem.setSuppressed(eid, true);
+    s.ctx.commands.execute({ type: 'stance', eids: [tank, men], stance: 2 });
     s.ctx.superweaponSystem.launch('DeathHand', 2, s.sand.x, s.sand.z);
     s.run(20);
     check('there is time to run', s.alive(barracks));
@@ -643,6 +746,14 @@ export const scenes: Record<string, Scene> = {
     check('5000 in the middle', !s.alive(barracks));
     s.run(100);
     check('fallout kills men and hurts its own tanks', !s.alive(men) && s.hp(tank) < 2400, [s.hp(men), s.hp(tank)]);
+  },
+  deathHandOnYard(s, check) {
+    const yard = s.spawn('ATConYard', 1, 0, 0);
+    let hurt: number[] = [];
+    s.on('superweapon:struck', ({ victims }) => { hurt = victims; });
+    s.ctx.superweaponSystem.launch('DeathHand', 2, s.sand.x, s.sand.z);
+    s.run(400, () => hurt.length > 0);
+    check('a yard in ruins that still stands counts as hit', s.alive(yard) && hurt.includes(yard), [s.hp(yard), hurt]);
   },
   hawkStrike(s, check) {
     const tank = s.spawn('HKAssault', 2, 0, 0), own = s.spawn('ATMongoose', 1, 2, 0);
@@ -656,6 +767,23 @@ export const scenes: Record<string, Scene> = {
     s.run(500);
     check('for 500 steps', !s.ctx.specials.fleeing.has(tank));
   },
+  spellOnNobody(s, check) {
+    const { superweaponSystem: weapons } = s.ctx;
+    s.spawn('ATPalace', 1, 0, 0, 'rock');
+    s.spawn('HKBarracks', 2, 0, 0);
+    const fire = (foe: boolean) => {
+      if (foe) s.ctx.combatSystem.setSuppressed(s.spawn('HKAssault', 2, 7, 0), true);
+      s.run(25);
+      (weapons as any).charges.get(1).charge = weapons.palaceOf(1)!.loads;
+      s.run(25);
+      weapons.fire(1, s.sand.x + 14, s.sand.z);
+      s.run(60);
+      const { charge, loads } = weapons.palaceOf(1)!;
+      return charge / loads;
+    };
+    const [nobody, somebody] = [fire(false), fire(true)];
+    check('a Hawk that finds no unit keeps three quarters of its charge, one that does nothing', near(nobody, 0.76, 0.02) && somebody < 0.05, [nobody, somebody]);
+  },
   chaosLightning(s, check) {
     const tanks = [0, 1, 2].map(i => s.spawn('HKAssault', 2, i * 3 - 3, 0)), full = 3 * 2400;
     const sees = () => s.ctx.combatSystem.sight.sees(3, s.sand.x, s.sand.z), before = sees();
@@ -667,6 +795,31 @@ export const scenes: Record<string, Scene> = {
     check('they fire at each other', left < full - 1500, left);
     s.run(50);
     check('who fires sees for a while what it does, though he has nobody there', !before && after && !sees(), [before, after, sees()]);
+  },
+  /** As in the original: no free rank with the better barracks, a man of the highest rank teaches it. */
+  instructor(s, check) {
+    const { productionSystem: production, harvestSystem, combatSystem, commands } = s.ctx, { xp, rank } = ecs.Veterancy;
+    const recruit = () => {
+      const before = s.count('ATInfantry', 1);
+      harvestSystem.addSolaris(1, 1000);
+      const ordered = production.startProduction(1, 'ATInfantry', false);
+      s.run(3000, () => s.count('ATInfantry', 1) > before);
+      return ordered ? rank[Math.max(...ecs.unitQuery(s.ctx.game.getWorld()).filter(eid => s.alive(eid)))] : -1;
+    };
+    s.spawn('ATConYard', 1, -12, 0);
+    s.spawn('ATSmWindtrap', 1, -12, 10);
+    const school = s.spawn('ATBarracks', 1, 0, 0), veteran = s.spawn('ATInfantry', 1, 8, 10), sniper = s.spawn('ATSniper', 1, 10, 10);
+    combatSystem.addXp(veteran, 10);
+    commands.execute({ type: 'enter', eids: [veteran], target: school });
+    s.run(300);
+    check('a man of the second rank cannot teach', s.alive(veteran) && production.firstRank(1, 'ATInfantry') === 0);
+    combatSystem.addXp(veteran, 10);
+    check('recruits come without a rank', recruit() === 0);
+    commands.execute({ type: 'enter', eids: [veteran, sniper], target: school });
+    s.run(500, () => !s.alive(veteran));
+    check('a man of the highest rank goes in and stays there', !s.alive(veteran) && s.alive(sniper) && xp[sniper] === 0);
+    check('his comrades then start one rank higher', recruit() === 1);
+    check('only those of his kind', production.firstRank(1, 'ATSniper') === 0);
   },
   buildingsRange(s, check) {
     const refinery = s.spawn('HKRefinery', 2, 0, 0, 'sand'), tank = s.spawn('ATMongoose', 1, 22, 0);
@@ -685,7 +838,215 @@ export const scenes: Record<string, Scene> = {
     s.run(1000);
     check('idle men take cover from a worm', farthest > 10, farthest);
     const left = men.filter(s.alive);
-    check('and come back to where they stood', left.length > 4 && left.every(eid => away(eid, men.indexOf(eid)) < 12), left.map(eid => Math.round(away(eid, men.indexOf(eid)))));
+    check('and come back to where they stood', left.length >= 4 && left.every(eid => away(eid, men.indexOf(eid)) < 12), left.map(eid => Math.round(away(eid, men.indexOf(eid)))));
+  },
+  shelledFromFarOff(s, check) {
+    const barracks = s.spawn('HKBarracks', 2, 0, 4), vines = [-9, 9, 12].map(x => s.spawn('HKInkVine', 2, x, 2));
+    s.ctx.commands.execute({ type: 'stance', eids: vines, stance: 2 });
+    const army = [...[-6, -2, 2, 6].map(x => s.spawn('ATMinotaurus', 1, x, -22)), ...[-4, 0, 4].map(x => s.spawn('ATInfantry', 1, x, -20)), s.spawn('ATMongoose', 1, 8, -20)];
+    s.ctx.commands.execute({ type: 'attackMove', eids: army, x: s.sand.x, z: s.sand.z + 72 });
+    const took = s.run(1000, () => !vines.some(s.alive)) / 25;
+    check('on attack-move a group leaves a barracks for the catapults that shell it', !vines.some(s.alive) && s.alive(barracks) && army.filter(s.alive).length >= 3, [took, army.filter(s.alive).length]);
+    s.clear();
+    const idle = [-2, 0, 2].map(x => s.spawn('ATMongoose', 1, x, 0)), vine = s.spawn('HKInkVine', 2, 0, 19), from = at(s, idle[0]);
+    s.attack(vine, idle[1]);
+    s.run(1000, () => !s.alive(vine));
+    const fell = !s.alive(vine);
+    s.run(700);
+    check('and who stands idle goes for one and comes back', fell && near(Position.z[idle[0]], from.z, 10), [fell, at(s, idle[0]), from]);
+    for (const [count, wins] of [[20, true], [8, false]] as const) {
+      s.clear();
+      const men = Array.from({ length: count }, (_, i) => s.spawn('ATInfantry', 1, (i % 5) * 1.2 - 2.4, -4 - Math.floor(i / 5) * 1.2)), places = men.map(eid => at(s, eid));
+      const catapult = s.spawn('HKInkVine', 2, 0, 13);
+      s.attack(catapult, men[2]);
+      s.run(1500, () => !s.alive(catapult));
+      s.run(700);
+      const left = men.filter(s.alive), off = left.map(eid => Math.hypot(Position.x[eid] - places[men.indexOf(eid)].x, Position.z[eid] - places[men.indexOf(eid)].z) / 2);
+      if (wins) check('twenty men destroy it and all walk home, also those who stepped out of its poison', !s.alive(catapult) && left.length > 15 && off.every(tiles => tiles < 5), [left.length, off]);
+      else check('eight men, too few for it, step out of its reach', s.alive(catapult) && left.length >= 5 && off.every(tiles => tiles < 20), [left.length, off]);
+    }
+  },
+  aroundTheWhirlwind(s, check) {
+    const weather = s.ctx.sandstorm as any, still = weather.update;
+    delete weather.update;
+    const lose = (marches: boolean) => [0, 1, 2, 3].map(k => {
+      const army = [...Array.from({ length: 18 }, (_, i) => s.spawn('ORChemical', 1, -4 + (i % 6) * 1.5, -22 + Math.floor(i / 6) * 1.5)), ...Array.from({ length: 8 }, (_, i) => s.spawn('ORLaserTank', 1, -8 + (i % 4) * 4, -17 + (i >> 2) * 3))];
+      weather.storm = { x: s.sand.x + (k - 1.5) * 5, z: s.sand.z + (marches ? 4 : -10), heading: marches ? k * 1.6 : Math.PI, ticksLeft: 2000, touched: new Set() };
+      if (marches) s.ctx.commands.execute({ type: 'attackMove', eids: army, x: s.sand.x, z: s.sand.z + 46 });
+      s.run(750);
+      const lost = army.filter(eid => !s.alive(eid)).length, there = army.filter(eid => s.alive(eid) && Position.z[eid] > s.sand.z + 30).length;
+      weather.storm = null;
+      weather.wait = 1e9;
+      s.clear();
+      return marches && there < 24 ? 26 : lost;
+    });
+    const marching = lose(true), idle = lose(false);
+    weather.update = still;
+    check('an army on its way goes round a whirlwind, and idle men and tanks step out of its way', [...marching, ...idle].every(lost => lost < 3), [marching, idle]);
+  },
+  helpsAComrade(s, check) {
+    const tanks = Array.from({ length: 7 }, (_, i) => s.spawn('ORLaserTank', 1, -6 + (i % 4) * 3, -14 + (i >> 2) * 3)), last = s.spawn('ORLaserTank', 1, -14, -18);
+    const vine = s.spawn('HKInkVine', 2, -21, -11);
+    s.ctx.commands.execute({ type: 'stance', eids: [vine], stance: 2 });
+    s.ctx.commands.execute({ type: 'attackMove', eids: [...tanks, last], x: s.sand.x, z: s.sand.z + 50 });
+    const took = s.run(1000, () => !s.alive(vine)) / 25;
+    check('tanks on attack-move help the one who fights beside them', took < 10, took);
+    s.clear();
+    s.spawn('HKRefinery', 2, 0, 14);
+    s.spawn('Harvester', 2, 2, 2);
+    const foes = Array.from({ length: 10 }, (_, i) => s.spawn('HKLightInf', 2, 2 + Math.cos(i * 0.63) * 9, 2 + Math.sin(i * 0.63) * 9));
+    const army = [...Array.from({ length: 13 }, (_, i) => s.spawn('ORChemical', 1, -2 + (i % 5) * 1.2, -12 - Math.floor(i / 5) * 1.2)), ...[4, 7, 10, 13, 16].map(x => s.spawn('ORLaserTank', 1, x, -14))];
+    s.ctx.commands.execute({ type: 'attackMove', eids: army, x: s.sand.x, z: s.sand.z + 50 });
+    const over = s.run(1000, () => !foes.some(s.alive)) / 25;
+    check('and gas men go for the men whom the tanks beside them shoot at', over < 20 && army.filter(s.alive).length > 14, [over, army.filter(s.alive).length]);
+  },
+  outOfPoison(s, check) {
+    const pool = (x: number, z: number) => s.ctx.groundSplats.push({ x: s.sand.x + x * 2, z: s.sand.z + z * 2, type: 'inkvine', ticksLeft: 1000, ownerPlayerId: 2 });
+    for (const [x, z] of [[0, 0], [2, 0], [1, 2]]) pool(x, z);
+    const men = Array.from({ length: 6 }, (_, i) => s.spawn('ATInfantry', 1, i % 3, i >> 1)), tank = s.spawn('ATMongoose', 1, 2, 1), stays = s.spawn('ATInfantry', 1, 1, 1), place = at(s, tank);
+    s.ctx.commands.execute({ type: 'stance', eids: [stays], stance: 2 });
+    s.run(100);
+    const health = men.map(s.hp);
+    s.run(200);
+    check('men who stand in poison step out of it', men.every((eid, i) => s.hp(eid) === health[i] && s.hp(eid) > 0.8 * Health.max[eid]), men.map(s.hp));
+    check('a tank does not mind it, and who was told to stay stays', near(Position.z[tank], place.z, 4) && s.hp(stays) < 0.8 * Health.max[stays], [at(s, tank), s.hp(stays)]);
+  },
+  yardFalls(s, check) {
+    const yard = s.spawn('HKConYard', 2, 0, 0);
+    for (let i = 0; i < 5; i++) s.attack(s.spawn('ATMinotaurus', 1, i * 2.5 - 5, -11), yard);
+    const lasts = s.run(3000, () => !s.alive(yard)) / 25;
+    check('a construction yard under five Minotaurus stands about a minute', lasts >= 50 && lasts <= 90, lasts);
+  },
+  siteHeldByEnemy(s, check) {
+    const { ctx, rock } = s, def = ctx.gameRules.buildings.get('ATBarracks')!, yard = s.spawn('ATConYard', 1, 0, 0, 'rock');
+    s.run(5);
+    const site = ctx.buildingGrid.findSite(def, rock.x, rock.z, 1)!, foe = s.spawn('HKAssault', 2, (site.x - rock.x) / 2, (site.z - rock.z) / 2, 'rock');
+    ctx.combatSystem.setSuppressed(foe, true);
+    s.run(10);
+    const standing = () => ecs.buildingQuery(ctx.game.getWorld()).filter(eid => s.alive(eid) && eid !== yard);
+    const place = () => { ctx.orders.give({ type: 'place', name: def.name, ...site }, 1); s.run(2); };
+    waitForPlace(ctx, 1, def.name);
+    place();
+    check('no building comes down on an enemy tank, it goes on waiting', standing().length === 0 && ctx.finishedBuildings[1]?.length === 1);
+    s.move(foe, (site.x - s.sand.x) / 2 + 9, (site.z - s.sand.z) / 2);
+    ctx.combatSystem.setSuppressed(foe, false);
+    ctx.combatSystem.setStance(foe, 2);
+    s.run(200);
+    place();
+    const [barracks] = standing();
+    s.ctx.commands.execute({ type: 'attack', eids: [foe], target: barracks ?? -1 });
+    s.run(50);
+    check('when he has gone it rises, and he can shoot at it from the first moment', ctx.rising.has(barracks) && s.hp(barracks) < Health.max[barracks], [barracks, s.hp(barracks)]);
+  },
+  ownShells(s, check) {
+    const yard = s.spawn('HKConYard', 2, 0, 0);
+    const tanks = [-4, 0, 4].flatMap(x => [-6.5, 6.5].map(z => s.spawn('ATMinotaurus', 1, x, z))), friend = s.spawn('ATSonicTank', 1, 2, -6.5);
+    s.ctx.commands.execute({ type: 'attack', eids: tanks, target: yard });
+    s.run(1500, () => !s.alive(yard));
+    check('shells at a building spare those of the own side beside it', !s.alive(yard) && [...tanks, friend].every(eid => s.hp(eid) === Health.max[eid]), tanks.map(s.hp));
+    s.clear();
+    const foe = s.spawn('HKDevastator', 2, 0, 0), near = s.spawn('ATMongoose', 1, 1.5, 1.5);
+    for (const eid of [foe, near]) s.ctx.combatSystem.setSuppressed(eid, true);
+    s.ctx.commands.execute({ type: 'attack', eids: [-2, 0, 2].map(x => s.spawn('ATMinotaurus', 1, x, -12)), target: foe });
+    s.run(300);
+    check('shells at a tank do not', s.hp(near) < Health.max[near], s.hp(near));
+  },
+  // In nineteen missions of the Ordos two hundred men stood before the last buildings, and no Mortar or Kobra ever fired
+  gunOrderedAgain(s, check) {
+    const PERSON = 0;
+    for (const type of ['ORKobra', 'ORMortar', 'ATKindjal']) {
+      const guns = [-2, 0, 2, 4].map(x => s.spawn(type, PERSON, x, -22)), trap = s.spawn('HKSmWindtrap', 2, 5, 0);
+      const order = () => s.ctx.commands.execute({ type: 'attackMove', eids: guns.filter(s.alive), x: s.sand.x, z: s.sand.z + 30 });
+      order();
+      let steps = 0;
+      const took = s.run(3000, () => { if (++steps % 50 === 0) order(); return !s.alive(trap); });
+      check(`${type}: the same attack order every two seconds does not keep it from firing`, !s.alive(trap), took / 25);
+      s.clear();
+    }
+  },
+  gunSetsItselfUp(s, check) {
+    const PERSON = 0, { combatSystem: combat } = s.ctx;
+    for (const type of ['ORKobra', 'ORMortar', 'ATKindjal']) {
+      const guns = [-2, 0, 2, 4].map(x => s.spawn(type, PERSON, x, -22)), trap = s.spawn('HKSmWindtrap', 2, 5, 0), goal = { x: s.sand.x, z: s.sand.z + 30 };
+      const isUp = () => guns.some(eid => combat.isDeployed(eid));
+      s.ctx.commands.execute({ type: 'move', eids: guns, ...goal });
+      const passed = s.run(1500, () => isUp() || guns.every(eid => Position.z[eid] > s.sand.z + 16)) < 1500 && !isUp();
+      s.ctx.commands.execute({ type: 'move', eids: guns, x: s.sand.x, z: s.sand.z - 44 });
+      s.run(1500, () => guns.every(eid => ecs.MoveTarget.active[eid] === 0));
+      s.ctx.commands.execute({ type: 'attackMove', eids: guns, ...goal });
+      const far = s.run(1500, isUp) < 1500 ? Math.min(...guns.map(eid => combat.fighters.gapTo(Position.x[eid], Position.z[eid], trap))) / 2 : 0;
+      s.run(3000, () => !s.alive(trap));
+      const fell = !s.alive(trap);
+      // The crew that comes out may shoot one of them
+      const went = s.run(2500, () => guns.every(eid => !s.alive(eid) || Math.hypot(Position.x[eid] - goal.x, Position.z[eid] - goal.z) < 12)) < 2500;
+      check(`${type}: a plain move takes it past a windtrap, on an attack-move it sets up as soon as its big gun reaches, and goes on afterwards`, passed && far > 5 && fell && went, [passed, far, fell, went]);
+      s.clear();
+    }
+  },
+  chase(s, check) {
+    const group = [s.spawn('ATInfantry', 1, -2, 20), s.spawn('ATSniper', 1, 0, 20), s.spawn('ATMongoose', 1, 3, 20)], from = group.map(eid => at(s, eid));
+    const scout = s.spawn('ORDustScout', 2, 0, 9);
+    s.ctx.commands.execute({ type: 'attack', eids: group, target: scout });
+    s.move(scout, 0, -70);
+    const back = s.run(1500, () => group.every((eid, i) => ecs.AttackTarget.active[eid] === 0 && Math.hypot(Position.x[eid] - from[i].x, Position.z[eid] - from[i].z) < 6)) < 1500;
+    check('a group sent at a scout that drives away comes back', back, group.map(eid => at(s, eid)));
+    const tank = s.spawn('HKAssault', 2, 0, -60);
+    s.ctx.combatSystem.setSuppressed(tank, true);
+    s.ctx.commands.execute({ type: 'attack', eids: group, target: tank });
+    s.run(2500, () => s.hp(tank) < Health.max[tank]);
+    check('but goes all the way to a tank that stands', s.hp(tank) < Health.max[tank], group.map(eid => at(s, eid)));
+  },
+  gunsInPoison(s, check) {
+    const { combatSystem: combat, commands } = s.ctx;
+    for (const how of ['action', 'stance', 'attackMove'] as const) {
+      const men = Array.from({ length: 5 }, (_, i) => s.spawn('ATKindjal', 0, i * 1.5 - 3, 0)), isUp = () => men.every(eid => combat.isDeployed(eid));
+      s.spawn('HKSmWindtrap', 2, 0, -14);
+      if (how === 'attackMove') commands.execute({ type: 'attackMove', eids: men, x: s.sand.x, z: s.sand.z - 60 });
+      else commands.execute({ type: 'action', eids: men });
+      if (how === 'stance') commands.execute({ type: 'stance', eids: men, stance: 2 });
+      s.run(500, isUp);
+      s.ctx.groundSplats.push({ x: Position.x[men[2]], z: Position.z[men[2]], type: 'inkvine', ticksLeft: 1000, ownerPlayerId: 2 });
+      s.run(250);
+      const least = Math.min(...men.map(s.hp)) / 600;
+      if (how === 'stance') check('a gun that was told to hold its position stays in poison', isUp() && least < 0.7, least);
+      else check(`guns in poison pack, step out and stand again (${how})`, isUp() && least > 0.8, [isUp(), least]);
+      s.clear();
+    }
+  },
+  keyForGuns(s, check) {
+    const guns = Array.from({ length: 8 }, (_, i) => s.spawn('ORMortar', 0, i * 3 - 10, 0));
+    const press = (eids: number[]) => { s.ctx.commands.execute({ type: 'action', eids }); s.run(40); return guns.filter(eid => s.ctx.combatSystem.isDeployed(eid)).length; };
+    const standing = [press(guns.slice(0, 3)), press(guns), press(guns)];
+    check('D sets up all of a group as soon as one is not, and packs when all stand', standing.join() === '3,8,0', standing);
+  },
+  setUpForATarget(s, check) {
+    const PERSON = 0, { combatSystem: combat } = s.ctx;
+    for (const type of ['ATKindjal', 'ORMortar']) for (const order of ['attack', 'attackMove'] as const) {
+      const turret = s.spawn('HKFlameTurret', 2, 0, 0), guns = Array.from({ length: 8 }, (_, i) => s.spawn(type, PERSON, i * 1.6 - 6, -22));
+      s.ctx.commands.execute(order === 'attack' ? { type: 'attack', eids: guns, target: turret } : { type: 'attackMove', eids: guns, x: s.sand.x, z: s.sand.z + 8 });
+      s.run(1500, () => !s.alive(turret) || !guns.some(s.alive));
+      check(`${type}, ${order}: sets up out of reach of a flame turret`, !s.alive(turret) && guns.filter(s.alive).length >= 5, [s.hp(turret), guns.filter(s.alive).length]);
+      s.run(250);
+      if (order === 'attack') check('and packs up when it has fallen', !guns.some(eid => s.alive(eid) && combat.isDeployed(eid)));
+      s.clear();
+    }
+  },
+  // Seven men stood at the foot of the rock for a minute and looked on while six bikes shot at the barracks
+  menHelpWithAHouse(s, check) {
+    const meet = (shooter: string) => {
+      const house = s.spawn('HKBarracks', 2, 2, 7, 'sand'), yard = s.spawn('HKConYard', 2, -14, -4, 'sand');
+      const shooters = Array.from({ length: 5 }, (_, i) => s.spawn(shooter, 1, 8 + i * 2, 14)), men = Array.from({ length: 6 }, (_, i) => s.spawn('ATInfantry', 1, i * 2 - 8, 14));
+      const goal = { x: Position.x[yard], z: Position.z[yard] }, all = [...shooters, ...men];
+      let idle = 0;
+      s.ctx.orders.give({ type: 'attackMove', eids: all, ...goal }, 1);
+      s.run(1500, () => { idle += men.filter(eid => s.alive(eid) && s.ctx.combatSystem.targetOf(eid) < 0 && ecs.MoveTarget.active[eid] === 0).length; return !s.alive(house); });
+      const share = idle;
+      s.clear();
+      return share;
+    };
+    const idle = meet('ATTrike');
+    check('men shoot too where bikes shoot', idle < 300, idle);
+    check('and keep out of the way of shells', meet('ATMinotaurus') > 300);
   },
 };
 

@@ -19,7 +19,7 @@ export type DeathType = 'normal' | 'explode' | 'dissolve' | 'electrify' | 'crush
 
 /** What special units did, for the picture, the sound and the message list. */
 export type SpecialEvent =
-  | 'overload' | 'reactor' | 'saboteur' | 'infiltrator' | 'captured' | 'mended' | 'larvaOn' | 'larvaOff' | 'leechBorn' | 'contaminated'
+  | 'overload' | 'reactor' | 'saboteur' | 'infiltrator' | 'captured' | 'mended' | 'taught' | 'larvaOn' | 'larvaOff' | 'leechBorn' | 'contaminated'
   | 'deviated' | 'deviationOver' | 'setUp' | 'packUp' | 'foldFrom' | 'foldTo' | 'projected' | 'replicaGone' | 'boarded' | 'unloaded'
   | 'hidden' | 'shown' | 'thumper' | 'thumping' | 'bombs' | 'mineBurst' | 'fled' | 'noRoom' | 'settling';
 
@@ -32,6 +32,8 @@ interface EventMap {
   'unit:attack': { attackerIds: number[]; targetId: number };
   /** The computer sends men against the base of its enemy */
   'computer:attack': { side: number; men: number[] };
+  /** It gives up following somebody who is too fast, and goes back. */
+  'unit:gaveUp': { eid: number; target: number };
   'unit:attacked': { attackerEid: number; targetEid: number };
   /** A campaign battle has ended and its last fires have burnt down */
   'campaign:battle-over': import('../campaign/Battle').BattleResult;
@@ -40,7 +42,8 @@ interface EventMap {
   'unit:spawned': { entityId: number; unitType: string; owner: number };
   // `silent`: entity is being consumed/converted, not killed (e.g. AI MCV ->
   // ConYard). Cleanup + removal still run, but no death stats, VFX, or pings.
-  'unit:died': { entityId: number; killerEntity: number; deathType?: DeathType; silent?: boolean; consumed?: boolean };
+  // `isEnd`: a whole side falls at once, and nobody comes out of its buildings.
+  'unit:died': { entityId: number; killerEntity: number; deathType?: DeathType; silent?: boolean; consumed?: boolean; isEnd?: boolean };
   'unit:promoted': { entityId: number; rank: number };
   'building:placed': { entityId: number; buildingType: string; owner: number; ticks: number };
   'building:repair': { entityId: number; owner: number; what: 'started' | 'stopped' | 'done' | 'poor' };
@@ -114,7 +117,7 @@ interface EventMap {
   'combat:blast': { x: number; z: number; radius: number };
   'superweapon:ready': { owner: number; type: string };
   'superweapon:fired': { owner: number; type: string; x: number; z: number; fromX: number; fromZ: number; ticks: number };
-  /** `victims`: who died of it, runs away or has gone mad */
+  /** `victims`: whom it hurt, drove off or made mad */
   'superweapon:struck': { owner: number; type: string; x: number; z: number; radius: number; victims: number[] };
   'building:survivors': { x: number; z: number; count: number; owner: number };
   'shield:hit': { eid: number; absorbed: number };
@@ -122,6 +125,7 @@ interface EventMap {
   'thumper:rhythm': { x: number; z: number };
   // Presses in the interface that want a sound
   'sound:muted': { isMuted: boolean };
+  'music:changed': Record<string, never>;
   'ui:sound': { cue: 'click' | 'menuClick' | 'hover' | 'slider' | 'tab' | 'denied' | 'place' | 'cannotPlace' | 'buildingReady' };
 }
 

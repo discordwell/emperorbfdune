@@ -69,6 +69,8 @@ export class Quality {
   }
 
   get now(): number { return this.level; }
+  /** There is time for what only makes edges soft. */
+  get isFine(): boolean { return this.level < FAST; }
 
   set(mode: Graphics): void {
     this.mode = mode;

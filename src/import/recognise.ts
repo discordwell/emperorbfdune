@@ -59,18 +59,23 @@ export const PARTS: Part[] = [
   house('OR', 'Ordos: films, music, speech', 4),
 ];
 
-export type PartState = 'there' | 'incomplete' | 'missing';
+/** `away`: on the server, and read from there. */
+export type PartState = 'there' | 'away' | 'incomplete' | 'missing';
 
 /** A part is there when all of it is that the player's disc had. */
-export function stateOf(id: PartId, { files, lacking }: Kept): PartState {
+export function stateOf(id: PartId, { files, lacking, away }: Kept): PartState {
   const { isMadeOf, owns } = PARTS.find(part => part.id === id)!;
   const isLacking = [...lacking].some(owns);
   if (!isLacking && isMadeOf(files)) return 'there';
+  if (![...lacking].some(name => owns(name) && !away.has(name)) && isMadeOf(new Set([...files.keys(), ...away.keys()]))) return 'away';
   return isLacking || [...files.keys()].some(owns) ? 'incomplete' : 'missing';
 }
 
+/** All of the part can be read, here or from the server. */
+export const isReadable = (id: PartId, kept: Kept): boolean => ['there', 'away'].includes(stateOf(id, kept));
+
 /** Less than this is no game: some of it would be found and the rest not. */
-export const canPlay = (kept: Kept): boolean => stateOf('game', kept) === 'there';
+export const canPlay = (kept: Kept): boolean => isReadable('game', kept);
 
 /** What a game that runs should have and has not: a part whose copying was broken off, or the sound. Films and the discs of the houses are up to the player. */
 export function whatIsMissing(kept: Kept): string | null {

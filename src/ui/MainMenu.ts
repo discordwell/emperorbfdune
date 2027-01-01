@@ -20,7 +20,7 @@ import { MenuStage } from './MenuStage';
 import { setUpSkirmish } from './SkirmishSetup';
 import { showOptions } from './Options';
 import { showSaves } from './SavePage';
-import { el, setHouseTint } from './dom';
+import { el, setHouseTint, setText } from './dom';
 import { wordmark } from './emblem';
 import { isOnTop, menuButton, openPage } from './menuScreen';
 
@@ -121,15 +121,23 @@ export class MainMenu {
       ];
       const entry = ({ label, note, run }: Entry, className = 'fe-btn'): HTMLElement =>
         menuButton(className, [el('span', '', label), note ? el('small', '', note) : null], run);
-      const left = el('div', 'corner-left corner-stack');
-      const drawLeft = (): void => {
-        const { hasFilms, hasNewIntro, missing } = files;
+      const left = el('div', 'corner-left corner-stack'), filesNote = el('small');
+      // Hundreds of times while two gigabytes come in: the buttons stay, and only this text changes
+      const tellCopying = (): void => {
         const percent = copying();
+        setText(filesNote, percent === null ? files.missing ?? '' : `Copying, ${percent} %`);
+      };
+      let drawn = '';
+      const drawLeft = (): void => {
+        tellCopying();
+        const { hasFilms, hasNewIntro } = files, now = JSON.stringify([hasFilms, hasNewIntro, hasOwnCopy()]);
+        if (now === drawn) return;
+        drawn = now;
         left.replaceChildren(...[
           hasFilms ? entry({ label: 'Films', note: hasNewIntro ? 'Opening film ready' : undefined, run: () => void showFilmMenu().then(() => lookAgain()) }) : null,
           // It is made for a mouse and a large screen
           matchMedia('(pointer: coarse) and ((max-width: 700px) or (max-height: 500px))').matches ? null : entry({ label: 'Map editor', run: () => { window.location.href = '/?mode=editor'; } }),
-          hasOwnCopy() ? entry({ label: 'Game files', note: percent === null ? missing ?? undefined : `Copying, ${percent} %`, run: showFiles }) : null,
+          hasOwnCopy() ? menuButton('fe-btn', [el('span', '', 'Game files'), filesNote], showFiles) : null,
         ].filter(one => one !== null));
       };
       // One after the other: an older look must not come after a newer one
@@ -143,7 +151,7 @@ export class MainMenu {
       };
       drawLeft();
       // The sound and the films may still be on their way from the player's disc
-      onCopying(drawLeft, closed.signal);
+      onCopying(tellCopying, closed.signal);
       onArrived(() => lookAgain(async () => {
         // It belongs to the beginning, but he was faster. Once he is busy with something the button only says that it is ready
         if (!files.hasNewIntro || !isOnTop(page) || document.hidden) return;

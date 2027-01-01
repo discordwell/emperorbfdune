@@ -23,6 +23,7 @@ export class CommandManager implements Field {
   private enabled = true;
   /** As in Emperor of 2001: the left button orders as well, the right one lets go. */
   leftOrders = false;
+  private hasOrdered = false;
   private mode: Mode | null = null;
   /** What the pointer or a finger points at while one aims */
   private target: Point | null = null;
@@ -62,7 +63,8 @@ export class CommandManager implements Field {
 
   /** Where the effect would come down. False when nothing that has a circle is being aimed. */
   pointAt(at: Point | null): boolean {
-    if (!this.hasCircle()) return false;
+    const { mode } = this;
+    if (mode?.kind !== 'aim' || mode.radius === undefined) return false;
     this.target = at && { x: at.x, z: at.z };
     return true;
   }
@@ -87,6 +89,13 @@ export class CommandManager implements Field {
     mode.act(target);
   }
 
+  /** A left click on the ground let go of his men. Once, to whoever has not given an order yet. */
+  tellWhichButton(): void {
+    if (this.hasOrdered || !this.selection.getSelectedEntities().some(eid => this.commands.unitDef(eid))) return;
+    this.hasOrdered = true;
+    this.ctx.selectionPanel.addMessage('Right click sends them there. Left click: see Options', 'var(--warn)');
+  }
+
   /** The unit under or next to a place. */
   unitNear(at: Point): number | undefined {
     const units = unitQuery(this.world).filter(eid => Health.current[eid] > 0 && distance(eid, at) < Body.radius[eid] + 1.5);
@@ -96,7 +105,7 @@ export class CommandManager implements Field {
   /** What a click here would do. */
   intentAt(x: number, y: number, held: Held = {}, under = this.picker.at(x, y)): Intent {
     const { unitRenderer, scene } = this.ctx, memory = under === null ? unitRenderer.memoryAt(x, y) : null;
-    return this.intentOver({ under, ground: scene.screenToWorld(x, y), remembered: memory !== null && this.ctx.diplomacy.isEnemy(this.player, memory.seen.owner) }, held);
+    return this.intentOver({ under, ground: (under === null && this.picker.crateAt(x, y)) || scene.screenToWorld(x, y), remembered: memory !== null && this.ctx.diplomacy.isEnemy(this.player, memory.seen.owner) }, held);
   }
 
   /** What a click on this point of the minimap would do. */
@@ -140,6 +149,7 @@ export class CommandManager implements Field {
 
   /** The one way by which the player's orders reach the units. */
   issue(order: UnitOrder): void {
+    this.hasOrdered = true;
     if (order.eids.length === 0) return;
     // Before it is carried out: then a gun that is folded up is not set up any more
     this.answer(order);

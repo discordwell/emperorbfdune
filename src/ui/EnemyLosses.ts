@@ -2,6 +2,7 @@ import { countsForBattle } from '../campaign/BattleEnd';
 import { isLesson } from '../campaign/Lesson';
 import type { GameContext } from '../core/GameContext';
 import { getShortName } from '../config/DisplayNames';
+import { count } from '../config/Words';
 import { BuildingType, Health, Owner, Position, buildingQuery, hasComponent } from '../core/ECS';
 import { EventBus } from '../core/EventBus';
 import { sideName } from './Sides';
@@ -54,7 +55,7 @@ export function setupEnemyLosses(ctx: GameContext): void {
       if (ctx.mission || buildings.length > 0 || units.length >= last) continue;
       if (units.length > LAST_UNITS && last < Infinity) continue;
       told.set(side, units.length);
-      if (!isFirst) say(units.length === 0 ? `${sideName(ctx, side)} is beaten` : `${sideName(ctx, side)}: ${count(units.length, 'unit')} left to destroy`);
+      if (!isFirst) say(units.length === 0 ? `${sideName(ctx, side)} is beaten` : `${sideName(ctx, side)}: ${count(units.length, 'unit')} left to destroy${last === Infinity ? ', windtraps do not count' : ''}`);
     }
     minimapRenderer.alwaysShown = shown;
   };
@@ -88,5 +89,3 @@ export function setupEnemyLosses(ctx: GameContext): void {
     scene.panTo(lastFall.x, lastFall.z);
   });
 }
-
-const count = (number: number, what: string): string => `${number} ${what}${number === 1 ? '' : 's'}`;

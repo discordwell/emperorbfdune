@@ -2,6 +2,7 @@
 //
 // The Python tools write the same files for the developer's way. What a name means here has to be what it means there.
 
+import type { Source } from './formats/gamefile';
 import { bagListLength, decodeSound, isMp3, readBagList, type BagEntry } from './formats/bag';
 import { writePng } from './formats/png';
 import { readRfh, unpackEntry, type ArchiveEntry } from './formats/rfh';
@@ -9,19 +10,19 @@ import { convertHeights, convertTerrain } from './formats/terrain';
 import { readTga } from './formats/tga';
 import { readXbf } from './formats/xbf';
 
-/** The files that the browser keeps, by the names that import.worker.ts gives them. */
-export type Kept = ReadonlyMap<string, Blob>;
+/** The files that the browser keeps or can read from a server, by the names that recognise.ts gives them. */
+export type Kept = ReadonlyMap<string, Source>;
 
-export interface Answer { type: string; body: Uint8Array | Blob }
+export interface Answer { type: string; body: Uint8Array | Source }
 
 interface Archive {
-  data: Blob;
+  data: Source;
   /** By the name in small letters. */
   entries: Map<string, ArchiveEntry>;
 }
 
 interface Bag {
-  data: Blob;
+  data: Source;
   /** By the name that addresses have for it. */
   entries: Map<string, BagEntry>;
 }
@@ -32,7 +33,7 @@ const FILMS = 'MOVIES';
 const HOUSES = ['AT', 'HK', 'OR'];
 const BAGS: Record<string, string> = { sfx: 'AUDIO', dialog: 'DIALOG', music: 'MUSIC' };
 
-const read = async (blob: Blob, start = 0, end = blob.size): Promise<Uint8Array> => new Uint8Array(await blob.slice(start, end).arrayBuffer());
+const read = async (blob: Source, start = 0, end = blob.size): Promise<Uint8Array> => new Uint8Array(await blob.slice(start, end).arrayBuffer());
 const text = (value: string, type: string): Answer => ({ type, body: new TextEncoder().encode(value) });
 const json = (value: unknown): Answer => text(JSON.stringify(value), 'application/json');
 const png = (body: Uint8Array): Answer => ({ type: 'image/png', body });
@@ -163,7 +164,7 @@ export class OwnAssets {
   }
 }
 
-async function openBag(data: Blob | undefined): Promise<Bag | null> {
+async function openBag(data: Source | undefined): Promise<Bag | null> {
   if (!data) return null;
   const length = bagListLength(await read(data, 0, 16));
   const entries = length === null ? [] : readBagList(await read(data, 0, length));

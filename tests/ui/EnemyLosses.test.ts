@@ -54,7 +54,7 @@ describe('the end of an enemy', () => {
     b.put('Harvester', 2);
     b.look();
     const said = b.fall(yard);
-    expect(said).toContain('Harkonnen 2: 1 unit left to destroy');
+    expect(said).toContain('Harkonnen 2: 1 unit left to destroy, windtraps do not count');
     expect(said.join()).not.toContain('beaten');
     expect(b.shown()).toEqual([tank]);
     expect(b.fall(tank)).toEqual(['Harkonnen 2 is beaten']);

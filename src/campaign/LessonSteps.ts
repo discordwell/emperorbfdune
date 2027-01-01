@@ -8,9 +8,7 @@
  * A step asks the picture too, whom the pupil has selected and where he looks: the only rules that do.
  */
 import type { GameContext } from '../core/GameContext';
-import {
-  AttackTarget, BuildingType, Health, MoveTarget, Owner, Position, UnitType, buildingQuery, unitQuery,
-} from '../core/ECS';
+import { BuildingType, Health, MoveTarget, Owner, Position, UnitType, buildingQuery, unitQuery } from '../core/ECS';
 import { place } from '../core/CampaignSpawn';
 import { siteFor } from '../ai/Sites';
 import { PLAYER } from '../simulation/Diplomacy';
@@ -58,18 +56,26 @@ const FIVE = 5, TEN = 10;
 const ENOUGH = 6;
 /** The original's squad without its flamer, who burns ten soldiers in two seconds */
 const RAIDERS = ['HKLightInf', 'HKLightInf', 'HKLightInf', 'HKTrooper', 'HKTrooper'];
+/** So few men are no defence any more */
+const TOO_FEW = 3;
 /** Share of the fighters that is as good as everybody: one may be on his way */
 const ALL = 0.8;
 /** In tiles; so far as the last one fighters who have arrived look for enemies by themselves */
-const AT_THE_BEACON = 7, ROOM_FOR_THE_YARD = 14, IN_SIGHT = 12;
+const AT_THE_BEACON = 7, AT_THE_RAMP = 10, ROOM_FOR_THE_YARD = 14, IN_SIGHT = 12;
 /** Bikes that come for the last attack, and again when all are lost */
 const BIKES = 6;
+/** The base that they destroy, and the men before it */
+const BASE = ['HKRefinery', 'HKSmWindtrap', YARD.replace('AT', 'HK'), 'HKBarracks'], GUARDS: [x: number, z: number][] = [[7, 10], [6, 11], [5, 12], [8, 10], [9, 10], [10, 9]];
+/** Ticks after which they wait for orders: from one house to the next they need a moment */
+const PAUSE = 75;
 
 /** The battlefield as the steps ask for it, and what the lesson remembers. */
 export class Classroom {
   harvester = -1;
   windtrap = -1;
   raiders = -1;
+  /** The pupil's men fell: the raiders wait in the north until he has new ones at the ramp */
+  respite = false;
   guards = -1;
   base = -1;
   /** Where the view lay when the step began */
@@ -78,9 +84,8 @@ export class Classroom {
   refineries = 0;
   /** The pupil's last order to go somewhere in this step */
   order: { eids: number[]; x: number; z: number; /** It was an attack-move */ fights?: true } | null = null;
-
-  /** Everybody who ever belonged to the enemy's base: men come out of a building that falls */
-  met = new Set<number>();
+  /** Tick at which most of the fighters were last at work in the last attack */
+  atWork = -PAUSE;
 
   constructor(readonly ctx: GameContext) {}
 
@@ -147,8 +152,12 @@ const HARKONNEN_RED = 1;
 const tile = (x: number, z: number): Spot => tileToWorld(x, z);
 const offset = (from: Spot, x: number, z: number): Spot => ({ x: from.x + x * TILE_SIZE, z: from.z + z * TILE_SIZE });
 const apart = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.z - b.z);
-const middle = (eids: number[]): Spot | undefined => (eids.length === 0 ? undefined
-  : { x: eids.reduce((sum, eid) => sum + Position.x[eid], 0) / eids.length, z: eids.reduce((sum, eid) => sum + Position.z[eid], 0) / eids.length });
+/** Where the one stands who is nearest to the middle of them: between two heaps of men there is only sand. */
+const middle = (eids: number[]): Spot | undefined => {
+  if (eids.length === 0) return undefined;
+  const at = { x: eids.reduce((sum, eid) => sum + Position.x[eid], 0) / eids.length, z: eids.reduce((sum, eid) => sum + Position.z[eid], 0) / eids.length };
+  return eids.map(placeOf).sort((a, b) => apart(a, at) - apart(b, at))[0];
+};
 
 const nearest = (eids: number[], to: number) => Math.min(...eids.map(eid => apart(placeOf(eid), placeOf(to))));
 
@@ -163,6 +172,8 @@ const wayTo = (room: Classroom, to: Spot): string => {
 const beacon = (room: Classroom, number: number) => ({ ...room.point(number), light: true });
 /** On the ramp to the new base: the only way in, and nobody can build there */
 const ramp = () => ({ ...tile(6, 81), light: true });
+/** Where the raiders come from, beyond the ramp */
+const RAIDERS_CAMP = tile(5, 56);
 /** The great field beside the old base */
 const SPICE = tile(48, 78);
 
@@ -173,7 +184,7 @@ function build(room: Classroom, name: string, label: string, why: string): Now {
     if (buildingPlacement.describe()?.typeName !== name) return { text: `The ${label} is ready. ${Click} its picture again and place it.`, press: { build: name } };
     const site = room.siteFor(name);
     if (!site) return { text: `There is no room left for the ${label}. Let go of it, sell a building that stands in the way, and try again.` };
-    return { text: `The ${label} is ready. ${click === 'tap' ? 'Tap the ground under the arrow, then Place' : 'Click under the arrow to place it there'}. Any other green ground will do.`, mark: site, lead: true };
+    return { text: `The ${label} is ready. ${click === 'tap' ? 'Tap the ground under the arrow, then Place' : 'Click under the arrow to place it there'}. Any other green ground will do.${name === REFINERY ? ' Yellow is its way out.' : ''}`, mark: site, lead: true };
   }
   const ordered = productionSystem.getQueue(PLAYER, true).find(item => item.typeName === name);
   if (ordered) return { text: `${why} It is being built. When it is ready you place it.`, count: [Math.round(ordered.progress * 100), 100] };
@@ -303,24 +314,38 @@ export const LESSON_STEPS: Step[] = [
     film: () => [{ at: ramp() }],
     view: room => middle(soldiers(room)),
     now: room => ({
-      text: `Whoever wants to get at your base comes over the ramp in the ${wayTo(room, ramp())}. ${wordsOfHand().Order} beside the beacon to send your soldiers there.`,
-      count: [room.near(soldiers(room), ramp(), AT_THE_BEACON).length, Math.min(ENOUGH, soldiers(room).length)],
+      text: `Whoever wants to get at your base comes up the ramp at the beacon. ${wordsOfHand().Order} beside it to send your soldiers there.`,
+      count: [room.near(soldiers(room), ramp(), AT_THE_RAMP).length, Math.min(ENOUGH, soldiers(room).length)],
       mark: ramp(),
     }),
-    done: room => room.near(soldiers(room), ramp(), AT_THE_BEACON).length >= Math.min(ENOUGH, soldiers(room).length),
+    done: room => room.near(soldiers(room), ramp(), AT_THE_RAMP).length >= Math.min(ENOUGH, soldiers(room).length),
   },
   {
     id: 'defend',
     begin: room => {
       room.raiders = room.enemies();
-      room.put(room.raiders, tile(5, 56), ...RAIDERS);
+      room.put(room.raiders, RAIDERS_CAMP, ...RAIDERS);
       room.ctx.sideOrders.give(room.ctx, room.raiders, { kind: 'hunt', side: PLAYER });
     },
     film: () => [{ at: tile(6, 62), say: 'ATtutorial31' }],
     view: () => ramp(),
     now: room => {
-      const left = room.units(room.raiders);
-      if (soldiers(room).length < 3) return train(room, SOLDIER, FIVE, 'You have lost too many. Train new soldiers and send them to the ramp.');
+      const left = room.units(room.raiders), men = soldiers(room), ready = room.near(men, ramp(), AT_THE_RAMP).length;
+      if (!room.respite && men.length < TOO_FEW) {
+        room.respite = true;
+        room.ctx.sideOrders.give(room.ctx, room.raiders, { kind: 'move', to: RAIDERS_CAMP });
+      } else if (room.respite && ready >= FIVE) {
+        room.respite = false;
+        room.ctx.sideOrders.give(room.ctx, room.raiders, { kind: 'hunt', side: PLAYER });
+      }
+      if (room.respite) {
+        if (men.length < FIVE) return train(room, SOLDIER, FIVE, `You have lost too many, and the enemies have gone back. Take your time: ${wordsOfHand().click} Infantry until you have five.`);
+        const hasAll = room.selected(men).length >= FIVE;
+        return {
+          text: hasAll ? `${wordsOfHand().Order} beside the beacon to send them to the ramp. Then the enemies come again.` : `Now take your new soldiers: ${wordsOfHand().frame}.`,
+          count: [ready, FIVE], mark: hasAll ? ramp() : middle(men),
+        };
+      }
       return {
         text: 'Defence: let them come to you. Your soldiers hold their place and shoot by themselves at whoever comes near.',
         count: [RAIDERS.length - left.length, RAIDERS.length], ...left.length ? { mark: placeOf(left[0]) } : {},
@@ -396,23 +421,25 @@ export const LESSON_STEPS: Step[] = [
     view: room => middle(room.units(PLAYER, BIKE)),
     now: room => {
       if (room.units(PLAYER, BIKE, SOLDIER).length === 0) bikes(room);
-      const fighters = room.units(PLAYER, BIKE, SOLDIER);
-      const left = [...room.buildings(room.base), ...room.units(room.base)];
-      for (const eid of left) room.met.add(eid);
-      const count: [number, number, string] = [room.met.size - left.length, room.met.size, 'destroyed'], hasBegun = count[0] > 0;
-      const [next] = left.sort((a, b) => nearest(fighters, a) - nearest(fighters, b));
+      const fighters = room.units(PLAYER, BIKE, SOLDIER), { combatSystem, game } = room.ctx, tick = game.getTickCount();
+      const houses = room.buildings(room.base), men = room.units(room.base), hasBegun = houses.length < BASE.length || men.length < GUARDS.length;
+      // Men come out of every building that falls: counted with the buildings there were more to destroy the more one destroyed
+      const count: [number, number, string] | undefined = houses.length ? [BASE.length - houses.length, BASE.length, 'buildings destroyed'] : undefined;
+      const rest = `The buildings are gone. ${men.length === 1 ? '1 man is' : `${men.length} men are`} left. `;
+      const [next] = [...houses, ...men].sort((a, b) => nearest(fighters, a) - nearest(fighters, b));
       const there = next === undefined ? room.point(8) : placeOf(next);
-      const busy = fighters.some(eid => AttackTarget.active[eid] === 1)
-        || (room.order?.fights && (fighters.some(eid => MoveTarget.active[eid] === 1) || room.near(fighters, there, IN_SIGHT).length > 0));
-      if (busy) return { text: 'They go by themselves and fight whoever they meet. Leave no building and no man standing: the arrow shows what comes next.', count, mark: there };
+      // Also who shoots without an order, and the others while one alone is sent somewhere; but not when three shoot and eighteen look on
+      const atWork = fighters.filter(eid => combatSystem.targetOf(eid) >= 0 || (room.order && combatSystem.isAttackMove(eid))).length;
+      if (atWork >= fighters.length / 2 || (room.order?.fights && room.near(fighters, there, IN_SIGHT).length > 0)) room.atWork = tick;
+      if (tick - room.atWork < PAUSE) return { text: count ? 'They go by themselves and fight whoever they meet. Every building and every man has to fall: the arrow shows what comes next.' : `${rest}The arrow shows where.`, count, mark: there };
       // Six bikes went alone, or five old soldiers did, and all of them fell
       const selected = room.selected(fighters).length;
       if (selected < fighters.length * ALL) {
         const how = `Select everybody: ${wordsOfHand().all}.`;
-        return hasBegun ? { text: `${how} Then ${wordsOfHand().attack}, and ${wordsOfHand().click} under the arrow: that is what is left.`, count, mark: middle(fighters)! }
-          : { text: `Your last task: destroy the enemy base in the ${wayTo(room, room.point(8))}. Six sand bikes have come to help. ${how}`, count: [selected, fighters.length], mark: middle(room.units(PLAYER, BIKE)) ?? middle(fighters)! };
+        return hasBegun ? { text: `${count ? '' : rest}${how} Then ${wordsOfHand().attack}, and ${wordsOfHand().click} under the arrow${count ? ': that is what is left' : ''}.`, count, mark: middle(fighters)! }
+          : { text: `Your last task: destroy the enemy base in the ${wayTo(room, room.point(8))}. Six Trikes have come to help. ${how}`, count: [selected, fighters.length], mark: middle(room.units(PLAYER, BIKE)) ?? middle(fighters)! };
       }
-      return { text: hasBegun ? `They wait for orders. Again ${wordsOfHand().attack}, then ${wordsOfHand().click} under the arrow.` : `Now ${wordsOfHand().attack}, then ${wordsOfHand().click} under the arrow: that is the enemy base. Its mark on the radar will do as well.`, count, mark: there };
+      return { text: hasBegun ? `${count ? '' : rest}${atWork ? 'Most of them' : 'They'} wait for orders. Again ${wordsOfHand().attack}, then ${wordsOfHand().click} under the arrow.` : `Now ${wordsOfHand().attack}, then ${wordsOfHand().click} under the arrow: that is the enemy base. Its mark on the radar will do as well.`, count, mark: there };
     },
     done: room => room.buildings(room.base).length === 0 && room.units(room.base).length === 0,
     praise: 'ATtutorial58',
@@ -436,10 +463,9 @@ export function furnish(room: Classroom): void {
 
   room.base = room.enemies();
   const enemy = room.point(8);
-  room.put(room.base, enemy, 'HKRefinery', 'HKSmWindtrap', YARD.replace('AT', 'HK'), 'HKBarracks');
+  room.put(room.base, enemy, ...BASE);
   const barrels: [number, number][] = [[-10, 5], [5, -5], [2, 1], [3, 10], [2, -2], [9, 5], [-7, -5], [7, 4], [-8, 5], [9, -6]];
   barrels.forEach(([x, z], i) => room.put(room.base, offset(enemy, x, z), i % 2 ? 'INBarrel2' : 'INBarrel1'));
-  const men: [number, number][] = [[7, 10], [6, 11], [5, 12], [8, 10], [9, 10], [10, 9]];
-  for (const [x, z] of men) for (const eid of room.put(room.base, offset(enemy, x, z), 'HKLightInf')) Health.current[eid] = 300;
+  for (const [x, z] of GUARDS) for (const eid of room.put(room.base, offset(enemy, x, z), 'HKLightInf')) Health.current[eid] = 300;
   ctx.scene.snapTo(Position.x[room.harvester], Position.z[room.harvester]);
 }

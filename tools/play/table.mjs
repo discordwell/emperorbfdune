@@ -174,7 +174,7 @@ function standStill() {
   window.requestAnimationFrame = callback => awake ? draw(callback) : asleep.push(callback);
   const wake = () => { awake = true; document.documentElement.classList.remove('table-sleeps'); for (const callback of asleep.splice(0)) draw(callback); };
   const sleep = () => { if (inBattle() && !document.querySelector('.screen')) { awake = false; document.documentElement.classList.add('table-sleeps'); } };
-  document.addEventListener('DOMContentLoaded', () => document.head.insertAdjacentHTML('beforeend', '<style>.table-sleeps * { animation-play-state: paused !important; transition: none !important }</style>'));
+  document.addEventListener('DOMContentLoaded', () => document.head.insertAdjacentHTML('beforeend', '<style>.table-sleeps * { animation-play-state: paused !important; transition: none !important } .table-holds #pause-sign, .table-holds #ui-overlay::before { display: none !important }</style>'));
   const said = [];
   const clock = tick => `${Math.floor(tick / 1500)}:${String(Math.floor(tick / 25) % 60).padStart(2, '0')}`;
   const refs = () => window._ecsRefs, world = () => window.game.getWorld();
@@ -203,7 +203,7 @@ function standStill() {
       return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))));
     },
     /** The battle stands still from its first step on. */
-    hold() { if (inBattle() && !window.game.held) { window.game.held = true; window.game.paused = true; window.table.draw(false); } },
+    hold() { if (inBattle() && !window.game.held) { window.game.held = true; document.body.classList.add('table-holds'); window.game.paused = true; window.table.draw(false); } },
     async settle() {
       window.table.hold();
       if (inBattle() && !document.querySelector('.screen')) window.game.tick();

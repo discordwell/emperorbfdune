@@ -4,6 +4,8 @@
 
 import { OwnAssets, type Answer } from './assets';
 import { OWN_COPY, SIGN } from './ownCopy';
+import { OWN_SERVER } from './ownServer';
+import type { Source } from './formats/gamefile';
 import { cut, PACK, packHead } from './pack';
 import { canPlay } from './recognise';
 import { look } from './storage';
@@ -24,7 +26,7 @@ let own: Promise<OwnAssets | null> | undefined;
 const openOwn = async (): Promise<OwnAssets | null> => {
   const kept = await look();
   if (!canPlay(kept) || await serverHasTheGame()) return null;
-  return new OwnAssets(kept.files);
+  return new OwnAssets(new Map<string, Source>([...kept.files, ...kept.away]));
 };
 
 async function serverHasTheGame(): Promise<boolean> {
@@ -54,7 +56,8 @@ self.addEventListener('fetch', event => {
   const { origin, pathname } = new URL(request.url);
   if (origin !== self.location.origin) return;
   if (request.method === 'POST' && pathname === PACK) event.respondWith(packFromOwn(request));
-  if (request.method !== 'GET') return;
+  // The owner's files: the page is not to keep them, and a piece of music is asked for in parts
+  if (request.method !== 'GET' || pathname.startsWith(OWN_SERVER)) return;
   event.respondWith(IS_OF_THE_GAME.test(pathname) ? fromOwn(request, decodeURIComponent(pathname)) : fromServer(event));
 });
 
@@ -65,7 +68,7 @@ async function fromOwn(request: Request, path: string): Promise<Response> {
   if (!assets) return fetch(request);
   try {
     const answer = await assets.answer(path);
-    return answer ? respond(answer, request.headers.get('Range')) : new Response(null, { status: 404, headers: OWN });
+    return answer ? await respond(answer, request.headers.get('Range')) : new Response(null, { status: 404, headers: OWN });
   } catch (error) {
     console.error(`${path} cannot be converted:`, error);
     return new Response(String(error), { status: 500 });
@@ -84,7 +87,7 @@ async function packFromOwn(request: Request): Promise<Response> {
           const place = next++;
           const [address, parts] = addresses[place].split('?');
           const answer = await assets.answer(address).catch(error => { console.error(`${address} cannot be converted:`, error); return null; });
-          const whole = answer && (answer.body instanceof Blob ? new Uint8Array(await answer.body.arrayBuffer()) : answer.body);
+          const whole = answer && (answer.body instanceof Uint8Array ? answer.body : new Uint8Array(await answer.body.arrayBuffer()));
           const file = whole && parts ? cut(whole, parts) : whole;
           stream.enqueue(packHead(place, file ? file.length : null));
           if (file?.length) stream.enqueue(file);
@@ -98,15 +101,16 @@ async function packFromOwn(request: Request): Promise<Response> {
   return new Response(body, { headers: OWN });
 }
 
-function respond({ type, body }: Answer, range: string | null): Response {
-  const blob = body instanceof Blob ? body : new Blob([body as Uint8Array<ArrayBuffer>]);
+async function respond({ type, body }: Answer, range: string | null): Promise<Response> {
+  const whole = body instanceof Uint8Array ? new Blob([body as Uint8Array<ArrayBuffer>]) : body;
+  const content = (part: Source): Blob | Promise<ArrayBuffer> => part instanceof Blob ? part : part.arrayBuffer();
   const [, first, last] = /^bytes=(\d+)-(\d*)$/.exec(range ?? '') ?? [];
-  if (first === undefined) return new Response(blob, { headers: { ...OWN, 'Content-Type': type, 'Accept-Ranges': 'bytes' } });
+  if (first === undefined) return new Response(await content(whole), { headers: { ...OWN, 'Content-Type': type, 'Accept-Ranges': 'bytes' } });
   const start = Number(first);
-  const end = Math.min(last ? Number(last) + 1 : blob.size, blob.size);
-  return new Response(blob.slice(start, end), {
+  const end = Math.min(last ? Number(last) + 1 : whole.size, whole.size);
+  return new Response(await content(whole.slice(start, end)), {
     status: 206,
-    headers: { ...OWN, 'Content-Type': type, 'Content-Range': `bytes ${start}-${end - 1}/${blob.size}`, 'Content-Length': String(end - start) },
+    headers: { ...OWN, 'Content-Type': type, 'Content-Range': `bytes ${start}-${end - 1}/${whole.size}`, 'Content-Length': String(end - start) },
   });
 }
 

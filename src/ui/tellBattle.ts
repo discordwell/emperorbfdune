@@ -3,8 +3,10 @@ import type { GameContext } from '../core/GameContext';
 import { BuildingType, Harvester, Health, MoveTarget, Owner, Position, buildingQuery, hasComponent, unitQuery } from '../core/ECS';
 import { EventBus, type SpecialEvent } from '../core/EventBus';
 import { getShortName } from '../config/DisplayNames';
+import { count, list } from '../config/Words';
 import { hasBase } from '../input/BaseControls';
 import { HarvesterState } from '../simulation/HarvestSystem';
+import { canTeach } from '../simulation/abilities';
 import type { Superweapon } from '../simulation/SuperweaponSystem';
 import { DESERT } from '../simulation/Diplomacy';
 import { worldToTile } from '../utils/MathUtils';
@@ -14,10 +16,12 @@ import { watchIntruders } from './Intruders';
 import { LossReport } from './LossReport';
 import type { Message } from './MessageFeed';
 import { SUPERWEAPONS } from './PalaceWeapon';
+import { reportOfStrike } from './StrikeReport';
 import { placesOf, type Place } from './Places';
 import { showResult } from './ResultPage';
 import { sideName } from './Sides';
 import { showStanding } from './Standing';
+import { watchTaken } from './TakenWatch';
 import { watchWorms } from './WormWatch';
 
 const PLAYER = 0;
@@ -34,11 +38,13 @@ const SPECIALS: Partial<Record<SpecialEvent, { mine?: string; against?: string }
   overload: { mine: 'It blows up in a moment' },
   captured: { mine: 'You took the {name}', against: 'The enemy took your {name}' },
   mended: { mine: 'Building repaired' },
+  taught: { mine: '{name} trains the others now: new ones start a rank higher' },
   larvaOn: { mine: 'Leech attached', against: 'A Leech on a vehicle: repair it' },
   larvaOff: { mine: 'Leech removed' },
   leechBorn: { mine: 'A new Leech' },
   contaminated: { mine: 'A new Contaminator', against: 'One of your men is a Contaminator now' },
   deviated: { mine: 'Vehicle taken over', against: 'A vehicle fights for the enemy' },
+  deviationOver: { mine: 'Your {name} is yours again', against: 'The {name} is an enemy again' },
   projected: { mine: 'Image ready' },
   thumper: { mine: 'Thumper set, a worm will come' },
   noRoom: { mine: 'Needs free, flat rock' },
@@ -57,19 +63,38 @@ function tellWinner(ctx: GameContext): void {
   });
 }
 
+/** `advice` comes after the place */
+export type SayWhere = (what: string, at: Place, message: Omit<Message, 'text'> & { advice?: string }) => void;
+
 export function tellBattle(ctx: GameContext): void {
   if (ctx.house.gameMode === 'observer') return tellWinner(ctx);
   const { gameRules, game, minimapRenderer, selectionPanel, productionSystem, commands, audioManager } = ctx;
   const say = (text: string, color?: string): void => selectionPanel.addMessage(text, color);
   const { where, lookAt } = placesOf(ctx);
   /** Says where it is, too, and a press on the line goes there. Things of one kind share a line with the newest words. */
-  const sayWhere = (what: string, at: Place, message: Omit<Message, 'text'>): void => selectionPanel.feed.tell({ text: `${what}, ${where(at)}`, isSame: true, go: lookAt(at), ...message });
+  const sayWhere: SayWhere = (what, at, { advice, ...message }) => selectionPanel.feed.tell({ text: `${what}, ${where(at)}${advice ? `. ${advice}` : ''}`, isSame: true, go: lookAt(at), ...message });
   const nameOf = (eid: number): string => getShortName((commands.unitDef(eid) ?? commands.buildingDef(eid))?.name ?? '');
   const isMine = (eid: number): boolean => Owner.playerId[eid] === PLAYER;
   const isSeen = (x: number, z: number): boolean => {
     const { tx, tz } = worldToTile(x, z);
     return !ctx.fogOfWar.isEnabled() || ctx.fogOfWar.isTileVisible(tx, tz);
   };
+
+  const nameIn = (eid: number): string => (commands.unitDef(eid) ?? commands.buildingDef(eid))?.name ?? '';
+  /** What one can have for having taken this building */
+  const madeIn = (building: string): string => {
+    const tech = productionSystem.getPlayerTechLevel(PLAYER), names = [...gameRules.units.values(), ...gameRules.buildings.values()]
+      .filter(def => def.primaryBuilding === building && def.offered && def.cost > 0 && def.techLevel <= tech && !building.startsWith(ctx.house.prefix)).map(def => getShortName(def.name));
+    return names.length > 0 ? `. It makes ${list(names.length > 3 ? [...names.slice(0, 3), 'more'] : names)}` : '';
+  };
+  /** Who got away last, and when: a group gives up one after the other */
+  let escaped = { target: -1, tick: -Infinity };
+  EventBus.on('unit:gaveUp', ({ eid, target }) => {
+    if (!isMine(eid)) return;
+    const tick = game.getTickCount(), isNew = target !== escaped.target || tick - escaped.tick > 10 * SECOND;
+    escaped = { target, tick };
+    if (isNew) say(`The ${nameOf(target)} is too fast: your units come back`);
+  });
 
   // --- Losses and alarms ---
 
@@ -102,6 +127,7 @@ export function tellBattle(ctx: GameContext): void {
   });
 
   watchIntruders(ctx);
+  watchTaken(ctx, sayWhere);
   showStanding(ctx);
 
   // --- The base ---
@@ -152,10 +178,15 @@ export function tellBattle(ctx: GameContext): void {
 
   // --- Units ---
 
-  EventBus.on('unit:promoted', ({ entityId, rank }) => { if (isMine(entityId)) say(`${nameOf(entityId)} is ${RANKS[rank]} now`, GOOD); });
+  EventBus.on('unit:promoted', ({ entityId, rank }) => {
+    if (!isMine(entityId)) return;
+    const teaches = buildingQuery(game.getWorld()).some(eid => canTeach(ctx, entityId, eid));
+    selectionPanel.feed.tell({ text: `${nameOf(entityId)} is ${RANKS[rank]} now${teaches ? ': send him into the barracks to train the others' : ''}`, color: GOOD, key: teaches ? 'teacher' : 'rank', isSame: true });
+  });
   EventBus.on('special', ({ what, eid, owner, victim, x, z }) => {
     const text = owner === PLAYER ? SPECIALS[what]?.mine : victim === PLAYER ? SPECIALS[what]?.against : undefined;
-    if (text) say(text.replace('{name}', () => nameOf(eid)), owner === PLAYER ? 'var(--line)' : BAD);
+    const gain = what === 'captured' && owner === PLAYER ? madeIn(nameIn(eid)) : '';
+    if (text) say(text.replace('{name}', () => nameOf(eid)) + gain, owner === PLAYER ? GOOD : BAD);
     if (what !== 'captured' || owner === PLAYER || victim !== PLAYER) return;
     ctx.pushGameEvent(x, z, 'taken');
     minimapRenderer.flashPing(x, z, '#ff2222');
@@ -203,9 +234,8 @@ export function tellBattle(ctx: GameContext): void {
     const { name } = SUPERWEAPONS[type as Superweapon], mine = victims.filter(isMine).length, others = victims.filter(eid => !isMine(eid));
     const fate = type === 'HawkStrike' ? 'on the run' : 'out of control';
     if (owner === PLAYER) {
-      const buildings = others.filter(eid => hasComponent(game.getWorld(), BuildingType, eid)).length, units = others.length - buildings;
-      const hit = [buildings > 0 ? count(buildings, 'building') : '', units > 0 ? count(units, 'enemy unit') : ''].filter(Boolean).join(' and ');
-      say(hit ? `${name}: ${hit} ${type === 'DeathHand' ? 'destroyed' : fate}` : `${name}: no enemies there`, WARN);
+      const met = others.map(eid => ({ name: nameOf(eid), isBuilding: hasComponent(game.getWorld(), BuildingType, eid), left: Math.max(0, Health.current[eid] / Health.max[eid]) }));
+      say(`${name}: ${reportOfStrike(type as Superweapon, met)}`, WARN);
     }
     if (mine > 0 && type !== 'DeathHand') say(`${name}: ${count(mine, 'unit')} of yours ${fate}`, BAD);
   });
@@ -244,6 +274,7 @@ export function tellBattle(ctx: GameContext): void {
       if (!unitQuery(game.getWorld()).some(eid => isMine(eid) && Health.current[eid] > 0 && commands.unitDef(eid)?.mcv)) say('Without a yard you build nothing: an MCV sets one up', WARN);
     }
     const every = (ticks: number): boolean => Math.floor(tick / ticks) > Math.floor((tick - steps) / ticks);
+    if (every(SECOND / 5)) losses.watchTurrets();
     if (every(SECOND)) {
       for (const line of LINES) {
         const front = productionSystem.getQueueProgress(PLAYER, line === 'building', line === 'building' ? undefined : line);
@@ -259,7 +290,6 @@ export function tellBattle(ctx: GameContext): void {
   });
 }
 
-const count = (number: number, what: string): string => `${number} ${what}${number === 1 ? '' : 's'}`;
 
 /** The result of a campaign battle comes on a page of its own. */
 function tellEnd({ audioManager }: GameContext, won: boolean): void {

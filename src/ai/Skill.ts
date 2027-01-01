@@ -7,6 +7,11 @@ export const MINUTE = 1500;
 
 /** How well a computer player plays. The rules are the same for all: nobody sees or gets more than a person would. */
 export interface Skill {
+  /**
+   * Orders it can give in a minute. Below Infinity it has one pair of eyes and hands: it does one thing after the other, the most
+   * pressing first, and what it does not look at goes on by itself. See `Mind.oneByOne`
+   */
+  orders: number;
   /** Steps between two thoughts about buying, and about the army */
   economyEvery: number;
   armyEvery: number;
@@ -28,6 +33,8 @@ export interface Skill {
   mostUnits: number;
   /** Minutes of quiet after a beaten wave */
   rest: number;
+  /** After so many minutes without a wave it goes with what it has */
+  patience: number;
   /** Every other wave takes a side way to the edge of the base */
   aside: boolean;
   /** How far the opening shifts the time of the first attack and the size of the waves: 0 not at all, 1 fully */
@@ -38,6 +45,8 @@ export interface Skill {
   fronts: number;
   /** Odds it wants before it attacks, and odds under which it breaks a fight off; 0 fights to the last man */
   dare: number;
+  /** Turns back before the base when it finds too many there, or when another group of the wave is beaten */
+  turnsBack: boolean;
   giveUp: number;
   /** Everybody on one target; hurt units go home to be repaired */
   focusFire: boolean;
@@ -68,18 +77,29 @@ export interface Skill {
   bases: number;
   /** MCVs that it buys in one battle at most, for a second base or for a yard that it has lost */
   mcvs: number;
+  /** So often it puts up the same kind of building; twice as many turrets, and windtraps without end. One computer raised its barracks nine times between the tanks that pulled it down */
+  rises: number;
   /** Buildings mended at the same time */
   repairs: number;
   turrets: number;
   /** Engineers, saboteurs, troop carriers, projectors and what else its house has */
   tricks: boolean;
-  /** Money that it leaves lying */
+  /** Money that it leaves lying, how much of it comes together in a minute, and how much of it it gets round to spending each minute after that */
   purse: number;
+  purseGrowth: number;
+  purseSpent: number;
   /** Units waiting in each queue */
   queue: number;
   maxUnits: number;
+  /** What they are worth together at most, so that it does not grow by ever dearer ones */
+  maxWorth: number;
   /** Steps between two new units; 0: as fast as its barracks and factories can */
   trainEvery: number;
+  /**
+   * What new units are worth in a minute at most. With a full bank it had six new dear tanks a minute after it had lost its army,
+   * and whoever beat it again and again never got on: he has to earn his own first
+   */
+  trainWorth: number;
   /** At most so many buildings besides windtraps, walls and refinery pads */
   maxBuildings: number;
   /** What else is different in a battle of the campaign */
@@ -91,6 +111,8 @@ export interface Skill {
  * Easy gives the player time and tells what comes. The map side of the same choice is campaign/CampaignDifficulty.ts.
  */
 export interface Terms {
+  /** How its computer is led where that differs from a skirmish: there it plays against a person who has as much as it has, here against whoever the map gives less or more */
+  led: Partial<Omit<Skill, 'campaign'>>;
   /** How fast it trains its men and how many at most, against the original, whose computer led them badly */
   haste: number;
   army: number;
@@ -113,11 +135,11 @@ export interface Terms {
   /** A natural ally lends the computer its units from the second chapter on */
   sideHouse: boolean;
   /**
-   * What the scripts of the last chapter bring (capitals, home worlds, final battle), over the
-   * original: health of the men and vehicles they send against the player, money they give to the
-   * computer (a hundred thousand in the Ordos final), and money they give to the player.
+   * What the scripts of the last chapters bring (capitals, home worlds, civil war, final battle), over
+   * the original: health of the men and vehicles they send against the player, money they give to the
+   * computer (a hundred thousand in the Ordos final) and to the player, and the time their clocks leave him.
    */
-  lastChapter: { health: number; enemyMoney: number; playerMoney: number };
+  lastChapter: { health: number; enemyMoney: number; playerMoney: number; clock: number };
   /** Share of the nameless men in the raids that mission scripts send against the player */
   raids: number;
   /** Value of the first troops that the player gets on top in a battle for a territory */
@@ -140,59 +162,58 @@ export interface Terms {
   storyHealing: number;
 }
 
+/** So much money lies in its bank unspent. */
+export function leftLying({ purse, purseGrowth, purseSpent }: Skill, minute: number): number {
+  const full = purse / purseGrowth;
+  return minute < full ? purseGrowth * minute : Math.max(0, purse - purseSpent * (minute - full));
+}
+
 export type Strength = 'easy' | 'normal' | 'hard';
 
 export const SKILLS: Record<Strength, Skill> = {
   easy: {
-    economyEvery: 250, armyEvery: 75, reaction: 200,
-    firstAttack: 3.2, quiet: 2.3, overlap: true, wave: 300, waveGrowth: 130, waveMost: 2500, waveUnits: 4, moreUnits: 1.2, mostUnits: 16, rest: 0, aside: true, surprise: 0, waveLimit: 1.2, fronts: 1, dare: 0, giveUp: 0.5,
+    orders: Infinity, economyEvery: 250, armyEvery: 75, reaction: 200,
+    firstAttack: 3.3, quiet: 2.8, overlap: true, wave: 700, waveGrowth: 60, waveMost: 1000, waveUnits: 8, moreUnits: 0.1, mostUnits: 8, rest: 0, patience: 6, aside: true, surprise: 0, waveLimit: 1.2, fronts: 1, dare: 0, turnsBack: false, giveUp: 0.5,
     focusFire: false, pullBack: false, allHands: false, mansGuns: false, finishFrom: Infinity, raids: false, counters: true, shrewd: false, scouts: 1, spotters: false,
-    refineries: 2, pads: 1, boom: 1, growth: 0.4, bases: 1, mcvs: Infinity, repairs: 1, turrets: 2, tricks: false, purse: 800, queue: 1, maxUnits: 24, trainEvery: 0, maxBuildings: Infinity,
+    refineries: 1, pads: 1, boom: 1, growth: 0.3, bases: 1, mcvs: Infinity, rises: 3, repairs: 1, turrets: 2, tricks: false, purse: 800, purseGrowth: Infinity, purseSpent: 0, queue: 1, maxUnits: 14, maxWorth: 3000, trainEvery: 0, trainWorth: Infinity, maxBuildings: Infinity,
     campaign: {
+      led: { firstAttack: 3.2, quiet: 2.3, wave: 300, waveGrowth: 130, waveMost: 2500, waveUnits: 4, moreUnits: 1.2, mostUnits: 16, turnsBack: true, refineries: 2, growth: 0.4, maxUnits: 24, maxWorth: Infinity },
       haste: 0.4, army: 0.4, buildings: 8, wave: { from: 8, quiet: 4, units: 6, perMinute: 0.75 }, firstTroops: { attacker: 0, defender: 10, perArmy: 10, perChapter: 0 }, turrets: 1,
       mcvs: 0, landings: { times: 1, beforeMinute: 6 }, firstMission: { quietSeconds: 150, squads: 5, everySeconds: 40, worth: 4 }, rebuildsYard: false, sideHouse: false,
-      lastChapter: { health: 0.5, enemyMoney: 0.25, playerMoney: 2 }, raids: 0.34, playerTroops: 10, reinforcements: { player: 200, computer: 50 }, thirdChapter: { tech: 6, troops: 2, reinforcements: { player: 200, computer: 50 } }, harderFromMinute: Infinity,
+      lastChapter: { health: 0.5, enemyMoney: 0.25, playerMoney: 2, clock: 2 }, raids: 0.34, playerTroops: 10, reinforcements: { player: 200, computer: 50 }, thirdChapter: { tech: 6, troops: 2, reinforcements: { player: 200, computer: 50 } }, harderFromMinute: Infinity,
       warnings: 'where and who', selfRepair: 0.1, storyHealing: 1,
     },
   },
   normal: {
-    economyEvery: 60, armyEvery: 25, reaction: 60,
-    firstAttack: 6.5, quiet: 1.5, overlap: false, wave: 1500, waveGrowth: 250, waveMost: 4000, waveUnits: 16, moreUnits: 1.2, mostUnits: 30, rest: 3, aside: false, surprise: 1, waveLimit: 1.5, fronts: 2, dare: 1.1, giveUp: 0.75,
-    focusFire: true, pullBack: false, allHands: true, mansGuns: true, finishFrom: 20, raids: true, counters: true, shrewd: true, scouts: 1, spotters: true,
-    refineries: 2, pads: 4, boom: 2, growth: 0.4, bases: 2, mcvs: Infinity, repairs: 3, turrets: 4, tricks: true, purse: 0, queue: 1, maxUnits: 60, trainEvery: 0, maxBuildings: Infinity,
+    orders: 45, economyEvery: 60, armyEvery: 25, reaction: 125,
+    firstAttack: 3.8, quiet: 1.5, overlap: false, wave: 900, waveGrowth: 60, waveMost: 1500, waveUnits: 10, moreUnits: 0, mostUnits: 10, rest: 2.5, patience: 2.5, aside: false, surprise: 0.3, waveLimit: 1.5, fronts: 2, dare: 1.1, turnsBack: false, giveUp: 0.75,
+    focusFire: false, pullBack: false, allHands: false, mansGuns: false, finishFrom: 20, raids: true, counters: true, shrewd: false, scouts: 1, spotters: true,
+    refineries: 2, pads: 4, boom: 2, growth: 0.4, bases: 2, mcvs: Infinity, rises: 4, repairs: 3, turrets: 4, tricks: true, purse: 6000, purseGrowth: 800, purseSpent: 0, queue: 1, maxUnits: 50, maxWorth: 4000, trainEvery: 250, trainWorth: 2000, maxBuildings: Infinity,
     campaign: {
+      led: { orders: Infinity, reaction: 60, firstAttack: 6.5, wave: 1500, waveGrowth: 250, waveMost: 4000, waveUnits: 16, moreUnits: 1.2, mostUnits: 30, rest: 3, patience: 6, surprise: 1, turnsBack: true, purse: 0, purseGrowth: Infinity, maxUnits: 60, maxWorth: Infinity, allHands: true, focusFire: true, shrewd: true, mansGuns: true, trainEvery: 0, trainWorth: Infinity },
       haste: 0.5, army: 0.5, buildings: 9, wave: { from: 6, quiet: 1.5, units: 10, perMinute: 1.5 }, firstTroops: { attacker: 5, defender: 20, perArmy: 15, perChapter: 12 }, turrets: 3,
       mcvs: 1, landings: { times: 1, beforeMinute: 10 }, firstMission: { quietSeconds: 100, squads: 12, everySeconds: 18, worth: 6 }, rebuildsYard: false, sideHouse: false,
-      lastChapter: { health: 0.75, enemyMoney: 0.25, playerMoney: 1.5 }, raids: 0.6, playerTroops: 0, reinforcements: { player: 100, computer: 100 }, thirdChapter: { tech: 6, troops: 2, reinforcements: { player: 200, computer: 50 } }, harderFromMinute: 30,
+      lastChapter: { health: 0.75, enemyMoney: 0.25, playerMoney: 1.5, clock: 1.5 }, raids: 0.6, playerTroops: 0, reinforcements: { player: 100, computer: 100 }, thirdChapter: { tech: 6, troops: 2, reinforcements: { player: 200, computer: 50 } }, harderFromMinute: 30,
       warnings: 'where', selfRepair: 0, storyHealing: 0,
     },
   },
   hard: {
-    economyEvery: 20, armyEvery: 12, reaction: 15,
-    firstAttack: 4, quiet: 0.7, overlap: false, wave: 2500, waveGrowth: 450, waveMost: Infinity, waveUnits: Infinity, moreUnits: 0, mostUnits: Infinity, rest: 0.7, aside: false, surprise: 1, waveLimit: 9, fronts: 3, dare: 1.2, giveUp: 0.85,
+    orders: Infinity, economyEvery: 20, armyEvery: 12, reaction: 15,
+    firstAttack: 4, quiet: 0.7, overlap: false, wave: 2500, waveGrowth: 450, waveMost: Infinity, waveUnits: Infinity, moreUnits: 0, mostUnits: Infinity, rest: 2, patience: 6, aside: false, surprise: 1, waveLimit: 9, fronts: 3, dare: 1.2, turnsBack: true, giveUp: 0.85,
     focusFire: true, pullBack: true, allHands: true, mansGuns: true, finishFrom: 20, raids: true, counters: true, shrewd: true, scouts: 2, spotters: true,
-    refineries: 5, pads: 9, boom: 6, growth: 0.55, bases: 3, mcvs: Infinity, repairs: 6, turrets: 5, tricks: true, purse: 0, queue: 2, maxUnits: 150, trainEvery: 0, maxBuildings: Infinity,
+    refineries: 5, pads: 9, boom: 6, growth: 0.55, bases: 3, mcvs: Infinity, rises: Infinity, repairs: 6, turrets: 5, tricks: true, purse: 0, purseGrowth: Infinity, purseSpent: 0, queue: 2, maxUnits: 150, maxWorth: Infinity, trainEvery: 0, trainWorth: Infinity, maxBuildings: Infinity,
     campaign: {
+      led: { rest: 0.7 },
       haste: 1.5, army: 1, buildings: 18, wave: { from: 4, quiet: 0.7, units: 20, perMinute: 2.5 }, firstTroops: { attacker: 20, defender: 30, perArmy: 20, perChapter: 25 }, turrets: 5,
       mcvs: Infinity, landings: { times: 2, beforeMinute: 15 }, firstMission: { quietSeconds: 50, squads: 16, everySeconds: 15, worth: 7 }, rebuildsYard: true, sideHouse: true,
-      lastChapter: { health: 1, enemyMoney: 1, playerMoney: 1 }, raids: 1, playerTroops: 0, reinforcements: { player: 100, computer: 100 }, thirdChapter: { tech: 8, troops: Infinity, reinforcements: { player: 100, computer: 100 } }, harderFromMinute: 20,
+      lastChapter: { health: 1, enemyMoney: 1, playerMoney: 1, clock: 1 }, raids: 1, playerTroops: 0, reinforcements: { player: 100, computer: 100 }, thirdChapter: { tech: 8, troops: Infinity, reinforcements: { player: 100, computer: 100 } }, harderFromMinute: 20,
       warnings: 'nothing', selfRepair: 0, storyHealing: 0,
     },
   },
 };
 
-/**
- * Normal in a skirmish. The Normal above leads the armies of the campaign, which its terms keep small; let loose, with sixty units and waves of thirty, it
- * beat everybody: tools/battle/newcomer.mjs, which does what the line for beginners says, lost 36 of 36 battles, and so did three of three people who know such
- * games. Against this one the newcomer holds out for half an hour and does not lose every second one; against Easy he wins nine of ten.
- */
-export const SKIRMISH_NORMAL: Skill = {
-  ...SKILLS.normal,
-  economyEvery: 120, armyEvery: 40, reaction: 90,
-  firstAttack: 5.5, quiet: 2.2, wave: 700, waveGrowth: 170, waveMost: 3000, waveUnits: 6, moreUnits: 0.9, mostUnits: 18, rest: 3.5, surprise: 0.5, waveLimit: 1.3, fronts: 1, dare: 0.9, giveUp: 0.7,
-  focusFire: false, allHands: false, mansGuns: false, finishFrom: 30, shrewd: false, spotters: false,
-  refineries: 2, pads: 2, boom: 1, bases: 1, repairs: 2, turrets: 3, purse: 300, maxUnits: 26, trainEvery: 250,
-};
+/** How a computer player plays in a battle of the campaign before its map has a word in it */
+export function campaignSkill(strength: Strength): Skill { return { ...SKILLS[strength], ...SKILLS[strength].campaign.led }; }
 
 export const termsOf = (ctx: GameContext): Terms => SKILLS[ctx.house.difficulty].campaign;
 

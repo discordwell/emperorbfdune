@@ -11,13 +11,14 @@ import type { GameContext } from '../../../core/GameContext';
 import { EventBus } from '../../../core/EventBus';
 import { getObjectTip } from '../../CampaignData';
 import { parseTokFile } from './TokParser';
+import { repaired } from './Repairs';
 import { ScriptObjects, NO_OBJECT } from './ScriptObjects';
 import { ScriptEvents } from './ScriptEvents';
-import { SCRIPT_FUNCTIONS, clock, type ScriptValue } from './ScriptFunctions';
+import { SCRIPT_FUNCTIONS, clock, clockShare, type ScriptValue } from './ScriptFunctions';
 import { ScriptState } from './ScriptState';
 import { thinRaids } from '../Raids';
-import { clockMeaning } from '../../MissionHelp';
-import { causesOf, failuresOf, fatalCounters, vitalObjects, type Failure } from './Outlook';
+import { clockMeaning, isKept } from '../../MissionHelp';
+import { causesOf, failuresOf, fatalCounters, shownCounters, vitalObjects, type Failure } from './Outlook';
 import { TOK_TYPE_NAMES } from './TokNames';
 import { NO_BASE_LEFT } from '../../BattleEnd';
 import { getDisplayName } from '../../../config/DisplayNames';
@@ -32,7 +33,7 @@ const SOON = 30;
 const ALARMS = [0.5, 0.25, 0.1];
 
 export class TokInterpreter {
-  static readonly transient = ['program', 'types', 'listeners', 'nameless', 'failures', 'fatal', 'vital', 'reasons'];
+  static readonly transient = ['program', 'types', 'listeners', 'nameless', 'failures', 'fatal', 'clocks', 'vital', 'reasons'];
 
   private program: TokProgram = [];
   private scriptId = '';
@@ -44,6 +45,8 @@ export class TokInterpreter {
   /** What the script will call a failure, and the variables that count down to a defeat */
   private failures: Failure[] = [];
   private fatal = new Set<number>();
+  /** The variables that it shows as a clock */
+  private clocks = new Set<number>();
   /** Variables with an object with whose fall the battle is lost */
   private vital = new Set<number>();
   /** Conditions of the lines that are being read, the outermost first */
@@ -67,12 +70,13 @@ export class TokInterpreter {
 
   init(ctx: GameContext, file: ArrayBuffer, scriptId: string): void {
     this.dispose();
-    const { program, varDecls } = parseTokFile(file);
+    const { program: original, varDecls } = parseTokFile(file), program = repaired(original);
     this.program = program;
     this.scriptId = scriptId;
     this.types = varDecls;
     this.failures = failuresOf(program);
     this.fatal = fatalCounters(program);
+    this.clocks = shownCounters(program);
     this.vital = vitalObjects(program);
     for (const [slot, type] of varDecls) {
       this.vars[slot] = type === VarType.Pos ? { x: 0, z: 0 } : type === VarType.Obj ? NO_OBJECT : 0;
@@ -83,9 +87,6 @@ export class TokInterpreter {
   isActive(): boolean {
     return this.scriptId !== '';
   }
-
-  /** Is this function called anywhere in the script? */
-  mentions(funcId: number): boolean { return JSON.stringify(this.program).includes(`"funcId":${funcId}`); }
 
   getScriptId(): string | null {
     return this.scriptId || null;
@@ -135,12 +136,12 @@ export class TokInterpreter {
     else if (this.ownClock) ctx.report.setClock(null);
     this.ownClock = times.length > 0;
 
-    for (const slot of this.vital) this.watchOver(ctx, Number(this.vars[slot]), tick);
+    for (const slot of this.vital) this.watchOver(ctx, Number(this.vars[slot]), tick, isKept(this.scriptId, slot, tick));
     for (const failure of near) if (failure.kind === 'flight' && !truthy(this.value(failure.who, ctx, tick))) this.pointAtFugitive(ctx, failure.who, tick);
   }
 
   /** Says while there is still time that what everything depends on is being destroyed: the Great Hall of the Ordos fell to a single leech that nobody saw. */
-  private watchOver(ctx: GameContext, handle: number, tick: number): void {
+  private watchOver(ctx: GameContext, handle: number, tick: number, kept: boolean): void {
     const eid = this.objects.entity(ctx.game.getWorld(), handle);
     if (eid < 0 || Health.current[eid] <= 0) return;
     // The plant that the engineers have to take: idle men shot it to pieces
@@ -149,6 +150,7 @@ export class TokInterpreter {
     const known = this.watched.get(handle) ?? { most: 0, told: 1 };
     this.watched.set(handle, known);
     known.most = Math.max(known.most, Health.current[eid]);
+    if (kept) { Health.current[eid] = Math.max(Health.current[eid], known.most / 2); return; }
     const share = Health.current[eid] / known.most, next = ALARMS.find(alarm => alarm < known.told && share <= alarm);
     if (share > known.told + 0.2) known.told = 1;
     if (next === undefined) return;
@@ -224,7 +226,13 @@ export class TokInterpreter {
   private statement(statement: TokStatement, ctx: GameContext, tick: number): void {
     switch (statement.kind) {
       case 'block': this.block(statement, ctx, tick); break;
-      case 'assign': this.assign(statement.varSlot, this.value(statement.value, ctx, tick)); break;
+      case 'assign': {
+        const value = this.value(statement.value, ctx, tick);
+        // `v68 = 900` sets a clock, `v68 = v68 - 1` lets it run
+        const sets = statement.value.kind === 'literal' && this.clocks.has(statement.varSlot);
+        this.assign(statement.varSlot, sets ? Math.round(Number(value) * clockShare(ctx)) : value);
+        break;
+      }
       case 'call': {
         if (statement.funcId === FUNC.TimerMessage) { this.showClock(statement.args[0], ctx, tick); break; }
         if (statement.funcId === FUNC.TimerMessageRemove) this.endClock(ctx);
@@ -331,7 +339,7 @@ export class TokInterpreter {
         if (this.vars.includes(this.objects.handleOf(entityId))) this.fallen.set(this.objects.handleOf(entityId), this.kindOf(ctx, entityId));
       }
       this.state.forget(this.objects.handleOf(entityId));
-      this.objects.release(entityId);
+      this.objects.release(entityId, silent === true);
     });
     on('building:completed', ({ entityId, playerId, typeName }) => {
       this.events.post({ kind: 'constructed', side: playerId, typeName: typeName ?? '', object: this.objects.handleOf(entityId) });

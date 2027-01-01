@@ -1,4 +1,4 @@
-/** Camera, groups and events with real mouse and keys: PORT=8080 node tools/play/camera.mjs */
+/** Camera, groups and events with real mouse and keys: PORT=8080 node tools/play/camera.mjs. PART=paused, running or rest does a third of it. */
 import { open, check, finish } from './play.mjs';
 
 const { b, p, errs } = await open();
@@ -20,7 +20,7 @@ check('so does the right one when it is held', now.x > home.x + 3, now.x - home.
 await back(); await p.mouse.down(); await p.mouse.down({ button: 'right' }); await p.mouse.move(760, 360, { steps: 4 }); await p.mouse.up({ button: 'right' }); await p.mouse.up(); now = await view();
 check('both buttons turn it', Math.abs(now.turn) > 0.3, now.turn);
 await p.keyboard.press('Home'); await wait(50); now = await view();
-check('Home sets it straight', Math.abs(now.turn - Math.PI * 1.25) < 0.01 && now.zoom > 80 && now.zoom < 81);
+check('Home sets it straight', Math.abs(now.turn - Math.PI * 0.25) < 0.01 && now.zoom > 80 && now.zoom < 81);
 
 /** The view is where it was sent, however slow the machine draws. */
 const arrived = async () => { await wait(300); await p.waitForFunction(() => !ctx.scene.isPanning()); };
@@ -37,9 +37,11 @@ const watch = (x, y, e) => T(([x, y, e]) => {
   frame();
 }, [x, y, e]);
 const comesToRest = async () => { await T(() => { seen.resting = true; }); await p.waitForTimeout(1600); return T(() => ({ rest: seen.now(), most: +seen.off.toFixed(1) })); };
+const { PART } = process.env;
 for (const isPaused of [true, false]) {
+  if (PART && PART !== (isPaused ? 'paused' : 'running')) continue;
   await T(on => { ctx.game.paused = on; ctx.game.lastTime = performance.now(); }, isPaused);
-  for (const [where, x, z, at] of [['the yard', 12, 3, null], ['flat ground', 0, 0, [820, 460]], ['a plateau, from below', -45, 15, [300, 200]], ['the ground below, from a plateau', 5, 40, [300, 200]]]) {
+  for (const [where, x, z, at] of [['the yard', 12, 3, null], ['flat ground', -40, 0, [820, 460]], ['a plateau, from below', -45, 15, [300, 200]], ['the ground below, from a plateau', 5, 40, [300, 200]]]) {
     for (const [notches, turn] of [[1, 0], [3, 0], [-3, 0], [3, 0.8]]) {
       await look(x, z, turn);
       const [px, py] = at ?? await T(e => { const q = T.at(e); return [Math.round(q.x), Math.round(q.y)]; }, yard), each = [];
@@ -50,8 +52,9 @@ for (const isPaused of [true, false]) {
     }
   }
 }
-for (const turn of [0, 0.8]) for (const [way, dx, dy] of [['right', 120, 0], ['left', -120, 0], ['down', 0, 120], ['up', 0, -120]]) {
-  await look(-20, 0, turn); await p.mouse.move(640, 360); await watch(640, 360, null);
+await T(() => { ctx.game.paused = false; ctx.game.lastTime = performance.now(); });
+if (!PART || PART === 'rest') for (const turn of [0, 0.8]) for (const [way, dx, dy] of [['right', 120, 0], ['left', -120, 0], ['down', 0, 120], ['up', 0, -120]]) {
+  await look(-60, 0, turn); await p.mouse.move(640, 360); await watch(640, 360, null);
   await p.mouse.down({ button: 'middle' }); await p.mouse.move(640 + dx, 360 + dy, { steps: 6 }); await p.mouse.up({ button: 'middle' });
   await T(([x, y]) => { seen.to = { x, y }; }, [640 + dx, 360 + dy]);
   const pixels = await comesToRest();
@@ -74,7 +77,7 @@ await p.keyboard.press(' '); await arrived(); now = await view();
 check('Space goes to the last event', Math.abs(now.x - home.x - 40) < 8, now.x - home.x);
 await p.keyboard.press('Escape'); await p.waitForTimeout(200);
 check('Esc first lets go of the units', (await T(() => T.sel())).length === 0 && !await T(() => ctx.game.isPaused()));
-await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+await p.waitForTimeout(1600); await p.keyboard.press('Escape'); await p.waitForTimeout(200);
 check('Esc opens the menu and holds the battle', await T(() => ctx.game.isPaused()));
 await p.keyboard.press('Escape'); await p.waitForTimeout(200);
 check('and closes it', await T(() => !ctx.game.isPaused()));

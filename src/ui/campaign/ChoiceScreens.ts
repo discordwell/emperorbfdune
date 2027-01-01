@@ -2,6 +2,7 @@
 import { HOUSE_NAMES } from '../../campaign/Arrakis';
 import type { CampaignBattle, BattleResult } from '../../campaign/Battle';
 import type { BattlePlan, CampaignView, DefeatReason } from '../../campaign/CampaignGame';
+import { secondTaskOf } from '../../campaign/goals/SecondTasks';
 import { lens } from './BriefingScreen';
 import type { CampaignStage } from './CampaignStage';
 import { brother } from './Portraits';
@@ -64,7 +65,7 @@ export function showEnd(stage: CampaignStage, view: CampaignView, lost: DefeatRe
 export function askFakeBattle(stage: CampaignStage, battle: CampaignBattle): Promise<BattleResult> {
   return new Promise(resolve => {
     const over = (won: boolean, objectiveMet: boolean, retreated = false) => () => resolve({
-      won, objectiveMet, retreated, minutes: 14,
+      won, objectiveMet, retreated, minutes: 14, task: secondTaskOf(battle.script)?.text,
       buildings: won ? ['ConYard', 'SmWindtrap', 'Barracks', 'Refinery', 'Factory'].map((type, i) => ({ type: `${battle.player.house}${type}`, x: 20 + i * 5, z: 20, turns: 0 })) : [],
       score: { unitsKilled: won ? 48 : 21, unitsLost: won ? 34 : 40, buildingsKilled: won ? 9 : 2, buildingsLost: won ? 2 : 6, spiceHarvested: 7400, built: 52 },
     });

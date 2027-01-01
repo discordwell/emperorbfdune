@@ -8,6 +8,8 @@ import { setupEnemyLosses } from '../ui/EnemyLosses';
 import { TILE_SIZE } from '../utils/MathUtils';
 import type { DeathKind } from './UnitRenderer';
 
+/** ms between two looks at a battle that stands still */
+const STILL_EVERY = 80;
 /** Farther from the middle of the picture than this nobody feels it. */
 const FELT_WITHIN = 60;
 const FALLS_SHAKE: Record<RuinSize, number> = { small: 0.12, medium: 0.35, large: 0.7 };
@@ -38,6 +40,16 @@ export function showBattle(ctx: GameContext): void {
     if (game.getTickCount() % 25 === 0) terrain.flushSpiceVisuals();
   });
   EventBus.on('game:tick', () => minimapRenderer.update(game.getWorld()));
+  // In a pause there are no steps, and the player looks about and gives orders all the same
+  let lookedAt = 0;
+  game.addRenderSystem({
+    render: () => {
+      if (!game.isPaused() || performance.now() - lookedAt < STILL_EVERY) return;
+      lookedAt = performance.now();
+      unitRenderer.updateStill(game.getWorld());
+      minimapRenderer.update(game.getWorld());
+    },
+  });
   game.addRenderSystem(scene);
   EventBus.on('game:started', () => {
     scene.fitFreePicture();
@@ -87,7 +99,7 @@ function showDeaths(ctx: GameContext, shake: (x: number, z: number, strength: nu
       const name = unitRenderer.nameOf(eid), y = Position.y[eid], width = Body.halfX[eid] * 2, depth = Body.halfZ[eid] * 2, owner = Owner.playerId[eid];
       const falls = unitRenderer.collapse(eid);
       // What the whole campaign has led to: it dies in a scene of its own, and everybody looks there, wherever his army stands
-      if (name === EMPEROR_WORM) { scene.panTo(x, z); shake(x, z, 1); effectsManager.scorch(x, z, width, depth); }
+      if (name === EMPEROR_WORM) { scene.glideTo(x, z); shake(x, z, 1); effectsManager.scorch(x, z, width, depth); }
       // As in the original all at once: one blast, and the walls fly apart
       else void falls.finally(() => {
         effectsManager.buildingFalls(name, x, y, z, width, depth, owner);

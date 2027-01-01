@@ -15,7 +15,7 @@ export interface Goal {
   /** One line, without a full stop */
   text: string | ((look: Look) => string);
   /** The word at the mark; without it the name of what stands there */
-  mark?: string;
+  mark?: string | ((target: Target) => string);
   /** Who or what is still meant */
   targets?(look: Look): Target[];
   /** Which of them have a mark, if not all */
@@ -24,12 +24,14 @@ export interface Goal {
   when?(look: Look): boolean;
   /** Without this it is done when none of its targets is left */
   done?(look: Look): boolean;
-  /** How it is counted: those that are done, those that are left, or the health of the one target */
-  count?: 'done' | 'left' | 'health';
+  /** How it is counted: those that are done, those that are left, the health of the one target, or in words of its own */
+  count?: 'done' | 'left' | 'health' | ((look: Look) => string);
   /** The tick until which one has to hold out */
-  until?(look: Look): number;
+  until?(look: Look): number | undefined;
   /** It helps and is not needed */
   extra?: true;
+  /** Something bad happens otherwise */
+  danger?: true;
   /** Where the targets are is not told before the player has been there: only about where */
   search?: true;
 }
@@ -42,6 +44,8 @@ export interface Story {
   goals: Goal[];
 }
 
+/** One of them took nine tenths of a yard and a factory that had just been retaken, and the player thought that his own men had shot them */
+const BOMB_CAR = 'INTLTransport';
 const NO_BASE = 'You lose when you have neither a structure nor an MCV.';
 
 const heighliners: Record<string, Story> = {
@@ -71,6 +75,7 @@ const heighliners: Record<string, Story> = {
         targets: look => ([[20, 1], [21, 2], [22, 3], [23, 4], [25, 6]] as const).filter(([freed]) => !look.flag(freed)).map(([, at]) => look.place(at)),
       },
       { id: 'general', deed: 'reach', text: 'Free the general: kill his guards, then go to his frigate', mark: 'General', when: look => look.flag(25), targets: look => [look.place(8)], done: look => look.flag(26) },
+      { id: 'frigate', deed: 'protect', text: 'Keep the general\'s frigate whole', mark: 'General\'s frigate', count: 'health', when: look => look.tick >= 550, targets: look => look.objects(33), done: () => false },
       { id: 'tanks', deed: 'reach', text: 'Go to the three captured tanks: they join you', mark: 'Tanks', extra: true, when: look => look.flag(25), targets: look => look.unitsOf(18).filter(look.notOurs).slice(0, 1), done: look => look.flag(27) },
     ],
   },
@@ -104,7 +109,15 @@ const homeworlds: Record<string, Story> = {
     lose: 'You lose when the Great Hall falls or your last unit does. When the clock has run out, transports full of explosives drive at the hall.',
     goals: [
       { id: 'yard', deed: 'take', text: 'First retake our Construction Yard and Factory with engineers', count: 'done', targets: look => look.objects(111, 112).filter(look.notOurs) },
-      { id: 'hall', deed: 'protect', text: 'Keep the Great Hall standing', mark: 'Great Hall', targets: look => look.objects(106), done: () => false },
+      {
+        id: 'hall', deed: 'protect', mark: 'Great Hall', count: 'health', targets: look => look.objects(106), done: () => false,
+        // The clock counts to the last attack only. Who built up in peace until then lost the hall to a few leeches at half time
+        text: look => look.tick > 5000 && look.isAttacked(...look.objects(106)) ? 'The Tleilaxu destroy the Great Hall now: drive them away' : 'Keep the Great Hall standing',
+      },
+      {
+        id: 'bombs', deed: 'destroy', danger: true, text: 'Transports full of explosives: shoot them from far away', mark: 'Explosives',
+        when: look => look.enemies(BOMB_CAR).some(look.isNearMen), targets: look => look.enemies(BOMB_CAR).filter(look.isNearMen), done: look => look.enemies(BOMB_CAR).length === 0,
+      },
       { id: 'outposts', deed: 'take', text: 'Take both outposts with engineers: their turrets join you', mark: 'Outpost', count: 'done', extra: true, targets: look => look.objects(107, 108).filter(look.notOurs) },
       {
         id: 'nests', deed: 'destroy', text: 'Destroy the buildings of the Tleilaxu', mark: 'Tleilaxu building', count: 'left',
@@ -160,9 +173,9 @@ const civilWar: Record<string, Story> = {
 /** The Worm sleeps among eight refineries, and with each that falls the script weakens it. */
 const lastBattle = (worm: number, cannon: number, told: number, clock: number): Story => ({
   win: 'To win, kill the Emperor Worm. Each refinery around it that falls makes it weaker.',
-  lose: 'You lose when the Worm wakes, 15 minutes after your first shot there, or when you have neither a structure nor an MCV.',
+  lose: 'You lose when the Worm wakes: your first shot there starts the clock. You lose as well when you have neither a structure nor an MCV.',
   goals: [
-    { id: 'worm', deed: 'destroy', text: look => `Kill the Emperor Worm${look.flag(clock) ? '' : '. It wakes 15 minutes after your first shot'}`, mark: 'Emperor Worm', count: 'health', targets: look => look.objects(worm) },
+    { id: 'worm', deed: 'destroy', text: look => `Kill the Emperor Worm${look.flag(clock) ? '' : '. Your first shot there starts the clock'}`, mark: 'Emperor Worm', count: 'health', targets: look => look.objects(worm) },
     {
       id: 'refineries', deed: 'destroy', text: 'Destroy the refineries around it: each makes it weaker', mark: 'Refinery', count: 'done', extra: true,
       targets: look => look.buildingsOf(5).filter(eid => look.nameOf(eid) === 'GURefinery'),

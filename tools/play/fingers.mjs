@@ -104,6 +104,21 @@ q = await spot(army.foe);
 await tap(q.x, q.y); await shot(p, `${name}-attack`);
 check('a tap on an enemy attacks', await T(f => ctx.selectionManager.getSelectedEntities().filter(e => T.go(e).t === f).length >= 4, army.foe),
   await T(f => ({ foe: [f, T.name(f), _ecsRefs.Health.current[f]], units: ctx.selectionManager.getSelectedEntities().map(e => T.go(e)) }), army.foe));
+// A man of one's own stands before the enemy's wall, a few pixels from where the finger comes down on it
+await press('Stop');
+const man = await T(f => {
+  const r = _ecsRefs, x = r.Position.x[f];
+  ctx.selectionManager.getSelectedEntities().forEach((e, i) => { r.Position.x[e] = x - 16 + i * 4; r.Position.z[e] = r.Position.z[f] + 24; });
+  let z = r.Position.z[f]; while (ctx.movement.isBlocked(x, z)) z += 0.5;
+  return spawnUnit('ATInfantry', 0, x, z);
+}, army.foe); await wait(400);
+const wall = await T(([e, f]) => { const at = T.at(e); while (at.y > 0 && ctx.picker.at(at.x, at.y, 0, other => other === f) !== f) at.y -= 1; return at; }, [man, army.foe]);
+await tap(wall.x, wall.y);
+const sent = await T(([e, f]) => { const all = ctx.selectionManager.getSelectedEntities(); return [all.includes(e), all.length, all.filter(one => T.go(one).t === f).length]; }, [man, army.foe]);
+check("also when a man of one's own stands beside the finger: the army stays chosen and attacks", !sent[0] && sent[1] >= 4 && sent[2] >= 4, sent);
+await press('Let go'); await tap(wall.x, wall.y);
+check('with nobody chosen the same tap takes the man', (await T(() => ctx.selectionManager.getSelectedEntities())).join() === String(man));
+await T(() => { ctx.selectionManager.selectArmy(); }); await wait(100);
 await press('Attack'); await tap(mid[0] - 60, mid[1] + 20);
 check('Attack and a tap: attack on the way', await T(() => ctx.selectionManager.getSelectedEntities().filter(e => ctx.combatSystem.isAttackMove(e) || T.go(e).t >= 0).length >= 4));
 await wait(400); // the panel takes no press just after the bar with Back has closed
@@ -168,17 +183,47 @@ const outside = await T(() => [...document.querySelectorAll('#ui-overlay button'
   .filter(b => { const r = (b.id === 'compass' ? b.firstElementChild : b).getBoundingClientRect(); return r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight; }).map(b => b.getAttribute('aria-label') ?? b.textContent));
 check('nothing lies outside the screen', outside.length === 0, outside);
 await shot(p, `${name}-list`);
+// In a fight the lines and signs come and go: the weapon of the palace lies under none of them
+await T(() => { window.PALACE = spawnBuilding('ATPalace', 0, HOME.x - 40, HOME.z - 40); for (const type of ['attack', 'death', 'worm', 'storm', 'strike']) ctx.pushGameEvent(0, 0, type); for (const text of ['8 units lost to a worm, Devastators and others, west', 'Mongoose under attack, west']) ctx.selectionPanel.feed.tell({ text, weight: 'loss', go: () => {} }); });
+await until(() => T(() => !document.getElementById('palace-weapon').hidden)); await wait(200);
+const covered = await T(() => { const r = document.getElementById('palace-weapon').getBoundingClientRect(), over = new Set(); for (let x = 3; x < r.width; x += 8) for (let y = 3; y < r.height; y += 8) over.add(document.elementFromPoint(r.x + x, r.y + y)?.closest('button')?.id ?? 'no button'); return [...over]; });
+check('the weapon of the palace is free in a fight', covered.join() === 'palace-weapon', covered);
+await shot(p, `${name}-palace`);
+await T(() => { _ecsRefs.Health.current[PALACE] = 0; const { feed } = ctx.selectionPanel; for (const line of [...feed.lines]) feed.drop(line); });
 await press('Let go'); await T(() => { for (let i = ctx.productionSystem.getQueue(0, true).length; i-- > 0;) ctx.orders.give({ type: 'cancel', line: 'building', index: i, name: 'ATBarracks' }); });
 
 await T(() => { T.finish('ATSmWindtrap'); ctx.scene.snapTo(HOME.x, HOME.z); }); await wait(100);
 await wait(300); await p.locator('#sidebar .tile.ready').tap(); await wait(200); await shot(p, `${name}-place`);
+await tab('Units').tap(); await wait(200);
+const opened = [await isOpen(), await T(() => ctx.buildingPlacement.isActive()), await T(() => ctx.buildingPlacement.waiting().join())];
+check('a tab puts away what is being placed, and opens its list', opened.join() === 'true,false,ATSmWindtrap', opened);
+await tab('Buildings').tap(); await wait(800); await p.locator('#sidebar .tile.ready').tap(); await wait(200);
 const site = await T(() => { const d = rules.buildings.get('ATSmWindtrap'); const s = ctx.buildingGrid.findSite(d, HOME.x, HOME.z + 4, 0); ctx.scene.snapTo(s.x, s.z); return s; }); await wait(150);
 q = await T(s => T.ground(s.x, s.z), site);
 await tap(q.x, q.y);
 const before = await T(() => ctx.game.getTickCount());
-if (await T(() => ctx.buildingPlacement.isActive())) await press('Place'); // the first tap was on it already, or not
+// The first tap was on it already, or not. Where a line of the fight lies over the place the first press only brings it into view
+for (let i = 0; i < 2 && await T(() => ctx.buildingPlacement.isActive()); i++) { await press('Place'); await wait(700); }
 await wait(200);
 check('the building is placed', await until(() => T(s => [..._ecsRefs.buildingQuery(ctx.game.getWorld())].some(e => T.name(e) === 'ATSmWindtrap' && Math.hypot(_ecsRefs.Position.x[e] - s.x, _ecsRefs.Position.z[e] - s.z) < 6), site)), before);
+// What is placed is always in sight, and a hurried second tap orders nothing
+const inHand = () => T(() => { const { x, z } = ctx.buildingPlacement.middleOf(ctx.buildingPlacement.at), q = T.ground(x, z); return [Math.round(q.x), Math.round(q.y)]; });
+await T(() => { T.finish('ATBarracks'); ctx.selectionManager.selectArmy(); ctx.selectionManager.select(ctx.selectionManager.getSelectedEntities().filter(e => !ctx.combatSystem.fighters.flies[e])); const r = _ecsRefs, yard = [...r.buildingQuery(ctx.game.getWorld())].find(e => r.Owner.playerId[e] === 0 && /ConYard/.test(T.name(e))); ctx.scene.snapTo(r.Position.x[yard], r.Position.z[yard]); }); await wait(500);
+if (!await isOpen()) await tab('Buildings').tap(); await wait(300);
+await p.locator('#sidebar .tile.ready').tap(); await wait(600);
+const began = await inHand();
+// To the end of the building ground that lies farthest from it
+await T(() => { const hand = ctx.buildingPlacement, from = hand.middleOf(hand.at), far = s => { const { x, z } = hand.middleOf(s); return Math.hypot(x - from.x, z - from.z); }, to = hand.middleOf(hand.hand.sites.all.filter(s => hand.isKnownSite(s)).sort((a, b) => far(b) - far(a))[0]); ctx.scene.setZoom(40); ctx.scene.snapTo(to.x, to.z); });
+await wait(900);
+const came = await inHand();
+check('a building in the hand comes along when the map is moved', came[0] > 0 && came[0] < width && came[1] > 0 && came[1] < height && await T(() => ctx.buildingPlacement.describe()?.problem === ''), [began, came]);
+await T(() => { ctx.game.paused = true; }); await T(() => { window.gave = []; const give = ctx.orders.give.bind(ctx.orders); ctx.orders.give = (order, player) => { gave.push(order.type); return give(order, player); }; });
+const go = await middle(p.locator('#place-bar .go'));
+for (let i = 0; i < 2; i++) { await p.touchscreen.tap(...go); await p.waitForTimeout(150); }
+await p.waitForTimeout(600);
+const orders = await T(() => window.gave);
+check('two taps on Place place it and order nothing else', orders.join() === 'place', orders);
+await T(() => { ctx.game.paused = false; }); await wait(300);
 // The side bar: a tap is one more wherever it hits, a rest explains and can take back
 await T(() => { ctx.game.paused = true; ctx.harvestSystem.addSolaris(0, 9000); ctx.sidebar.openTab('Units'); }); await wait(300);
 const trike = p.locator('#sidebar .tile[data-type="ATTrike"]'), line = () => T(() => ctx.productionSystem.getQueue(0, false, 'vehicle').length);

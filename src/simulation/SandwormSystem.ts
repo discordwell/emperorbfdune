@@ -8,6 +8,7 @@ import { simRng } from '../utils/DeterministicRNG';
 import { TILE_SIZE, stepAngle, worldToTile } from '../utils/MathUtils';
 import { NOBODY } from './combat/Damage';
 import { DESERT } from './Diplomacy';
+import type { Peril } from './MovementSystem';
 
 /** Steps in which the sand stirs before a crawling worm, and before the great one that comes up from below. */
 const CRAWLER_SIGN = 175, GREAT_SIGN = 150;
@@ -16,11 +17,13 @@ const RISES = 25, STAYS_UP = 60, SINKS = 30;
 const SPEED = 5 * 0.04;
 /** From the middle of a worm, in world units: what it swallows. */
 const MOUTH = 2.5, GREAT_MOUTH = 6, SENT_MOUTH = 12;
+/** Whoever drives by keeps so far from it. */
+const ROOM = 8;
 const THUMPER_CALLS = 40;
 /** A vehicle counts two, a man one: after so much a worm has had enough. */
-const FULL = 4;
-/** Steps for which a crawler chews and neither moves nor bites. */
-const CHEWS_VEHICLE = 75, CHEWS_MAN = 15;
+const FULL = 2, GREAT_FULL = 4;
+/** Steps for which a worm chews and neither moves nor bites; the great one is quicker with a vehicle. */
+const CHEWS_VEHICLE = 75, CHEWS_MAN = 15, GREAT_CHEWS_VEHICLE = 38;
 /** From how near a worm frightens those who stand idle on the sand, in world units. */
 const FRIGHT = 40, GREAT_FRIGHT = 14;
 /** How far they look for rock, in tiles, and how far they run where there is none. */
@@ -59,6 +62,8 @@ export const hunts = (worm: Worm): boolean => worm.kind !== 'ridden' && worm.sta
 
 interface Thumper { x: number; z: number; ticksLeft: number }
 
+function isFull({ kind, eaten }: Worm): boolean { return kind !== 'ridden' && eaten >= (kind === 'great' ? GREAT_FULL : FULL); }
+
 /** Sandworms: signs in the sand, then a worm that eats whatever moves on it. Rock is safe. */
 export class SandwormSystem {
   /** Worms come by themselves. */
@@ -70,6 +75,11 @@ export class SandwormSystem {
   private spared = new Set<number>();
 
   getWorms(): readonly Worm[] { return this.worms; }
+
+  /** The crawlers. The great worm comes up too fast for a column to go round it. */
+  perils(): Peril[] {
+    return this.worms.filter(worm => worm.kind === 'crawler' && worm.state !== 'sinking').map(({ x, z }) => ({ x, z, room: ROOM, isWorm: true }));
+  }
 
   /** Thumps for a while and draws worms to it. */
   deployThumper(x: number, z: number): void {
@@ -211,8 +221,10 @@ export class SandwormSystem {
   /** The great worm picks somebody and comes up where he is now. Whoever drives on in time gets away. */
   private sendGreatWorm(ctx: GameContext): void {
     const at = this.thumpers[0] ?? this.juiciest(ctx, null);
-    if (!at) return;
-    const { x, z } = at;
+    if (at) this.sendGreat(at);
+  }
+
+  sendGreat({ x, z }: { x: number; z: number }): void {
     this.worms.push({ kind: 'great', state: 'sign', eid: -1, x, z, life: GREAT_SIGN + RISES + STAYS_UP + SINKS, target: -1, toX: x, toZ: z, stirs: 0, eaten: 0, chews: 0, rider: -1 });
     EventBus.emit('worm:sign', { x, z, great: true });
   }
@@ -246,7 +258,7 @@ export class SandwormSystem {
     worm.life--;
     if (worm.state === 'sinking') { this.sink(ctx, worm); return; }
     const beaten = worm.eid >= 0 && Health.current[worm.eid] < Health.max[worm.eid] * GameConstants.SURFACE_WORM_DISAPPEAR_HEALTH / 100;
-    if (worm.state === 'up' && (beaten || worm.life <= 0 || worm.eaten >= FULL)) { this.dive(ctx, worm); return; }
+    if (worm.state === 'up' && (beaten || worm.life <= 0 || isFull(worm))) { this.dive(ctx, worm); return; }
     if (worm.chews > 0) { worm.chews--; return; }
     if ((this.steps & 7) === 0 || worm.target < 0) this.lookAround(ctx, worm);
     this.glide(ctx, worm);
@@ -310,7 +322,8 @@ export class SandwormSystem {
       EventBus.emit('worm:emerge', { x: worm.x, z: worm.z });
     }
     if (worm.state !== 'up') return;
-    if (worm.life > STAYS_UP + SINKS) this.swallow(ctx, worm, worm.sent ? SENT_MOUTH : GREAT_MOUTH, DESERT);
+    if (worm.chews > 0) worm.chews--;
+    else if (worm.sent ? worm.life > STAYS_UP + SINKS : worm.life > SINKS) this.swallow(ctx, worm, worm.sent ? SENT_MOUTH : GREAT_MOUTH, DESERT);
     // Comes out of the sand, stands, and goes back
     const out = Math.min(1, (upAt - worm.life) / RISES, worm.life / SINKS);
     Position.y[worm.eid] = ctx.terrain.getHeightAt(worm.x, worm.z) - (1 - out) * 14;
@@ -402,7 +415,7 @@ export class SandwormSystem {
     return eid;
   }
 
-  /** A wild crawler takes one and chews, the great worm a mouthful; the one a Fedaykin rides is never full. */
+  /** A wild worm takes one and chews; the one that a Fedaykin rides and the one that a mission sends are never full. */
   private swallow(ctx: GameContext, worm: Worm, reach: number, rider: number): void {
     const { nearby, fighters: f, damage } = ctx.combatSystem;
     const count = nearby.units(worm.x, worm.z, reach + 2, found), prey: { eid: number; far: number }[] = [];
@@ -415,12 +428,14 @@ export class SandwormSystem {
     }
     prey.sort((a, b) => a.far - b.far || a.eid - b.eid);
     for (const { eid } of prey) {
-      if (worm.kind !== 'ridden' && !worm.sent && worm.eaten >= FULL) return;
+      if (!worm.sent && isFull(worm)) return;
       const isMan = f.infantry[eid] === 1;
       EventBus.emit('worm:eat', { entityId: eid, x: worm.x, z: worm.z, ownerId: Owner.playerId[eid] });
       damage.take(eid, Infinity, worm.kind === 'ridden' ? { eid: -1, owner: Owner.playerId[worm.eid] } : NOBODY, 'swallowed');
       worm.eaten += isMan ? 1 : 2;
-      if (worm.kind === 'crawler') { worm.chews = isMan ? CHEWS_MAN : CHEWS_VEHICLE; return; }
+      if (worm.kind === 'ridden' || worm.sent) continue;
+      worm.chews = isMan ? CHEWS_MAN : worm.kind === 'great' ? GREAT_CHEWS_VEHICLE : CHEWS_VEHICLE;
+      return;
     }
   }
 

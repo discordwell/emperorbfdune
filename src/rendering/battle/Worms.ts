@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Rules } from '../../core/GameContext';
-import { Owner, Position, Rotation } from '../../core/ECS';
+import { Body as Size, Owner, Position, Rotation } from '../../core/ECS';
+import { PLAYER } from '../../simulation/Diplomacy';
 import { hunts, type Worm } from '../../simulation/SandwormSystem';
 import type { Effects, Playing } from '../Effects';
 import type { FogOfWar } from '../FogOfWar';
@@ -32,8 +33,8 @@ const SPRAY: Emitter = own({ mode: 'cone', cone: 35, count: 3, life: 20, lifeMor
 const MOUTH_OUT = 50, MOUTH_COMES = 0.9, MOUTH_SPEED = 2.3;
 /** Steps in which a crawler and the great worm swallow somebody */
 const GULP = 22, GREAT_GULP = 55;
-/** The ring round a worm that hunts: its colour, and how far from the worm it runs */
-const RING = 0xff8a1e, RING_AT = 6, GREAT_RING_AT = 8;
+/** The ring round a worm that hunts: its colour, and how far from its middle it runs, outside the whole body */
+const RING = 0xff8a1e, PREY = 0xff3020, RING_AT = 12, GREAT_RING_AT = 14;
 const matrix = new THREE.Matrix4(), foot = new THREE.Matrix4(), upright = new THREE.Matrix4(), tumble = new THREE.Euler();
 
 export class Worms {
@@ -84,11 +85,18 @@ export class Worms {
 
   /** Also under the shroud: whoever has units on the sand must see where it is. */
   private encircle(hunting: readonly Worm[]): void {
-    hunting.forEach(({ x, z, kind }, i) => {
-      this.rings[i] ??= new GroundRing(this.scene.scene, this.ground, RING);
-      this.rings[i].show(x, z, (kind === 'great' ? GREAT_RING_AT : RING_AT) + Math.sin(this.now * 0.2), 1.5);
-    });
-    for (const ring of this.rings.slice(hunting.length)) ring.hide();
+    const beat = Math.sin(this.now * 0.2);
+    let used = 0;
+    const mark = (x: number, z: number, radius: number, color: number, width: number): void => {
+      const ring = this.rings[used++] ??= new GroundRing(this.scene.scene, this.ground, RING, true);
+      ring.paint(color);
+      ring.show(x, z, radius, width);
+    };
+    for (const { x, z, kind, target } of hunting) {
+      mark(x, z, (kind === 'great' ? GREAT_RING_AT : RING_AT) + beat, RING, 1.5);
+      if (target >= 0 && Owner.playerId[target] === PLAYER && Position.x[target] >= 0) mark(Position.x[target], Position.z[target], Size.radius[target] + 1.2 + 0.4 * beat, PREY, 0.6);
+    }
+    for (const ring of this.rings.slice(used)) ring.hide();
   }
 
   /** Comes out of the sand. */

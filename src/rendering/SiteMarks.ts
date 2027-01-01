@@ -5,19 +5,23 @@ import type { SceneManager } from './SceneManager';
 
 export interface Tile { tx: number; tz: number }
 interface Point { x: number; z: number }
+/** From one corner to the other, in tiles */
+type Patch = [ax: number, az: number, bx: number, bz: number];
 
 /** Half the width of the line to a place aside */
 const LEAD = 0.15;
-/** The green of the original's pyramids, as light */
-const LAND = 0x5ff0b4;
+/** Green that stays green on red rock: the paler one of the pyramids became a brownish grey there */
+const LAND = 0x1fe874, EDGE = 0x8dffb4;
+/** The edge in parts of a tile: a line of one point is lost on a phone */
+const BROAD = 0.16;
 
-/** Arrows that run over the tiles before the door, the way that units walk out: towards -z. */
+/** Arrows that run over the tiles before the door, the way that units walk out: towards +z. */
 const wayOut = (): THREE.ShaderMaterial => new THREE.ShaderMaterial({
   uniforms: { seconds: { value: 0 } }, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
   vertexShader: `varying vec2 at; void main() { at = position.xz / ${TILE_SIZE.toFixed(1)}; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `uniform float seconds; varying vec2 at;
     void main() {
-      float arrow = fract(-at.y * 2.0 + abs(fract(at.x) - 0.5) * 1.6 - seconds * 0.7);
+      float arrow = fract(at.y * 2.0 + abs(fract(at.x) - 0.5) * 1.6 - seconds * 0.7);
       gl_FragColor = vec4(1.0, 0.85, 0.4, 0.05 + 0.4 * smoothstep(0.0, 0.08, arrow) * (1.0 - smoothstep(0.34, 0.42, arrow)));
     }`,
 });
@@ -25,7 +29,7 @@ const wayOut = (): THREE.ShaderMaterial => new THREE.ShaderMaterial({
 /** What the ground says while a building is in the hand: where it can stand, where rocks are in the way, and its own tiles with the original's pyramids on them. */
 export class SiteMarks {
   private readonly land: THREE.Mesh;
-  private readonly rim: THREE.LineSegments;
+  private readonly rim: THREE.Mesh;
   private readonly rocks: THREE.Mesh;
   private readonly apron: THREE.Mesh;
   private readonly pyramids: PlacingMarks;
@@ -34,33 +38,28 @@ export class SiteMarks {
 
   constructor(private scene: SceneManager, private groundAt: (x: number, z: number) => number) {
     // The ground lies under what stands on it; the building in the hand is seen everywhere
-    this.land = this.layer(LAND, 0.15, 1, true);
+    this.land = this.layer(LAND, 0.3, 1, true);
     this.rocks = this.layer(0x8c2414, 0.35, 1, true);
     this.pyramids = new PlacingMarks(scene.scene, groundAt);
     this.apron = this.layer(0xffffff, 1, 14);
     this.apron.material = this.way;
     this.scene.onFrame((_, seconds) => { if (this.apron.visible) this.way.uniforms.seconds.value += seconds; });
     this.lead = this.layer(0xffb84d, 0.9, 16);
-    this.rim = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: LAND, transparent: true, opacity: 0.8 }));
-    this.rim.frustumCulled = false;
-    this.rim.renderOrder = 1.2;
-    this.scene.scene.add(this.rim);
+    this.rim = this.layer(EDGE, 0.9, 1.2, true);
     this.hide();
   }
 
   showLand(land: Tile[], rocks: Tile[]): void {
     this.fill(this.land, land, 0);
     this.fill(this.rocks, rocks, 0.12);
-    const inside = new Set(land.map(({ tx, tz }) => tz * 4096 + tx)), points: number[] = [];
-    const line = (ax: number, az: number, bx: number, bz: number) => { this.corner(points, ax, az); this.corner(points, bx, bz); };
+    const inside = new Set(land.map(({ tx, tz }) => tz * 4096 + tx)), edges: Patch[] = [];
     for (const { tx, tz } of land) {
-      if (!inside.has((tz - 1) * 4096 + tx)) line(tx, tz, tx + 1, tz);
-      if (!inside.has((tz + 1) * 4096 + tx)) line(tx, tz + 1, tx + 1, tz + 1);
-      if (!inside.has(tz * 4096 + tx - 1)) line(tx, tz, tx, tz + 1);
-      if (!inside.has(tz * 4096 + tx + 1)) line(tx + 1, tz, tx + 1, tz + 1);
+      if (!inside.has((tz - 1) * 4096 + tx)) edges.push([tx, tz, tx + 1, tz + BROAD]);
+      if (!inside.has((tz + 1) * 4096 + tx)) edges.push([tx, tz + 1 - BROAD, tx + 1, tz + 1]);
+      if (!inside.has(tz * 4096 + tx - 1)) edges.push([tx, tz, tx + BROAD, tz + 1]);
+      if (!inside.has(tz * 4096 + tx + 1)) edges.push([tx + 1 - BROAD, tz, tx + 1, tz + 1]);
     }
-    this.rim.geometry.dispose();
-    this.rim.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+    this.cover(this.rim, edges);
     for (const mesh of [this.land, this.rocks, this.rim]) mesh.visible = true;
   }
 
@@ -110,11 +109,13 @@ export class SiteMarks {
     points.push(x, this.groundAt(x, z) + 0.15, z);
   }
 
-  private fill(mesh: THREE.Mesh, tiles: Tile[], gap: number): void {
+  private fill(mesh: THREE.Mesh, tiles: Tile[], gap: number): void { this.cover(mesh, tiles.map(({ tx, tz }) => [tx + gap, tz + gap, tx + 1 - gap, tz + 1 - gap])); }
+
+  private cover(mesh: THREE.Mesh, patches: Patch[]): void {
     const points: number[] = [], index: number[] = [];
-    for (const { tx, tz } of tiles) {
+    for (const [ax, az, bx, bz] of patches) {
       const first = points.length / 3;
-      for (const [x, z] of [[gap, gap], [1 - gap, gap], [gap, 1 - gap], [1 - gap, 1 - gap]]) this.corner(points, tx + x, tz + z);
+      for (const [x, z] of [[ax, az], [bx, az], [ax, bz], [bx, bz]]) this.corner(points, x, z);
       index.push(first, first + 2, first + 1, first + 1, first + 2, first + 3);
     }
     this.shape(mesh, points, index);

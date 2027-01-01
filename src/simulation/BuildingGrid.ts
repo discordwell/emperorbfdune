@@ -2,10 +2,10 @@ import type { GameRules } from '../config/RulesParser';
 import type { BuildingDef } from '../config/BuildingDefs';
 import { TerrainType, type TerrainRenderer } from '../rendering/TerrainRenderer';
 import { BuildingType, Health, Owner, Position, Rotation, buildingQuery, type World } from '../core/ECS';
-import { TILE_SIZE } from '../utils/MathUtils';
+import { TILE_SIZE, worldToTile } from '../utils/MathUtils';
 import { GameConstants } from '../utils/Constants';
 
-/** What a tile of a building is to others. Rows of `Occupy` in rules.txt, the front (its door) first, towards -z. */
+/** What a tile of a building is to others, the letters of `Occupy` in rules.txt. */
 export const FREE = 0;
 /** 's': the ground before the door. Nobody builds there, everybody drives there. */
 export const APRON = 1;
@@ -16,25 +16,30 @@ export const SOLID = 3;
 
 const CELL: Record<string, number> = { s: APRON, d: DECK, p: DECK, b: SOLID };
 
+/** In tiles, counted from the first tile of a building */
+export interface Plot { x: number; z: number; w: number; h: number }
+
 export interface Footprint {
   w: number;
   h: number;
-  /** Rows of apron before the body; 0 when the building is turned. */
-  apron: number;
-  /** From the first tile to the middle of the body, in tiles. There is a building's Position, as in its model. */
-  middle: { x: number; z: number };
+  /** Walls, decks and pads. Its middle is the building's Position, as in its model. */
+  body: Plot;
+  /** The ground before the front, as wide as the body; nothing where a building has none */
+  apron: Plot;
   cells: Uint8Array;
 }
 
 /** One footprint for each quarter turn */
 const footprints = new WeakMap<BuildingDef, Footprint[]>();
+/** `Occupy` names the front row first, as if the front looked towards -z: that is this many quarters from a front towards +z. */
+const IN_RULES = 2;
 
-/** The tiles of a building that is turned by so many quarters, as Rotation turns it. */
+/** The tiles of a building that is turned by so many quarters, as Rotation turns it. At 0 its front looks towards +z, as units and all models do. */
 export function footprintOf(def: BuildingDef, turns = 0): Footprint {
   let all = footprints.get(def);
   if (!all) {
-    all = [asInRules(def)];
-    for (let i = 1; i < 4; i++) all.push(turned(all[i - 1]));
+    all = [];
+    for (let i = 0, fp = asInRules(def); i < 4; i++, fp = turned(fp)) all[IN_RULES + i & 3] = fp;
     footprints.set(def, all);
   }
   return all[turns & 3];
@@ -47,13 +52,13 @@ function asInRules(def: BuildingDef): Footprint {
   rows.forEach((row, z) => row.forEach((cell, x) => { cells[z * w + x] = CELL[cell] ?? FREE; }));
   let apron = 0;
   while (apron < h - 1 && rows[apron].every(cell => cell === 's')) apron++;
-  return { w, h, apron, middle: { x: w / 2, z: (h + apron) / 2 }, cells };
+  return { w, h, body: { x: 0, z: apron, w, h: h - apron }, apron: { x: 0, z: 0, w: apron && w, h: apron }, cells };
 }
 
-function turned({ w, h, middle, cells }: Footprint): Footprint {
-  const other = new Uint8Array(cells.length);
+function turned({ w, h, body, apron, cells }: Footprint): Footprint {
+  const other = new Uint8Array(cells.length), turn = (plot: Plot): Plot => ({ x: plot.z, z: w - plot.x - plot.w, w: plot.h, h: plot.w });
   for (let z = 0; z < h; z++) for (let x = 0; x < w; x++) other[(w - 1 - x) * h + z] = cells[z * w + x];
-  return { w: h, h: w, apron: 0, middle: { x: middle.z, z: w - middle.x }, cells: other };
+  return { w: h, h: w, body: turn(body), apron: turn(apron), cells: other };
 }
 
 /** By how many quarters a building is turned. A turret turns to aim, and its base stays where it is. */
@@ -61,21 +66,29 @@ export function turnsOf(eid: number, def: BuildingDef): number {
   return def.turretAttach ? 0 : Math.round(Rotation.y[eid] / (Math.PI / 2)) & 3;
 }
 
-/** First tile (door side, left) of a building that stands at a world position. */
+/** The way out of a building, straight ahead from its door */
+export const wayOutOf = (eid: number): { x: number; z: number } => ({ x: Math.round(Math.sin(Rotation.y[eid])), z: Math.round(Math.cos(Rotation.y[eid])) });
+
+/** From the first tile to the middle of the body, in tiles */
+export const middleOf = ({ body }: Footprint): { x: number; z: number } => ({ x: body.x + body.w / 2, z: body.z + body.h / 2 });
+
+/** First tile (lowest on both axes) of a building that stands at a world position. */
 export function originOf(fp: Footprint, x: number, z: number): { tx: number; tz: number } {
-  return { tx: Math.round(x / TILE_SIZE - fp.middle.x), tz: Math.round(z / TILE_SIZE - fp.middle.z) };
+  const middle = middleOf(fp);
+  return { tx: Math.round(x / TILE_SIZE - middle.x), tz: Math.round(z / TILE_SIZE - middle.z) };
 }
 
 /** World position of a building whose first tile is given. */
 export function positionOf(fp: Footprint, tx: number, tz: number): { x: number; z: number } {
-  return { x: (tx + fp.middle.x) * TILE_SIZE, z: (tz + fp.middle.z) * TILE_SIZE };
+  const middle = middleOf(fp);
+  return { x: (tx + middle.x) * TILE_SIZE, z: (tz + middle.z) * TILE_SIZE };
 }
 
 /** Middle of one tile of a footprint, e.g. a door or a dock, by its column and row in rules.txt. */
 export function cellPosition(def: BuildingDef, x: number, z: number, cellX: number, cellZ: number, turns = 0): { x: number; z: number } {
   const o = originOf(footprintOf(def, turns), x, z);
-  let { w, h } = footprintOf(def);
-  for (let i = turns & 3; i > 0; i--) {
+  let { w, h } = footprintOf(def, IN_RULES);
+  for (let i = turns - IN_RULES & 3; i > 0; i--) {
     [cellX, cellZ] = [cellZ, w - 1 - cellX];
     [w, h] = [h, w];
   }
@@ -138,9 +151,10 @@ export class BuildingGrid {
       const turns = turnsOf(eid, def), fp = footprintOf(def, turns);
       const o = originOf(fp, Position.x[eid], Position.z[eid]);
       if (def.dockable) pads.push(o);
-      if (def.refinery && turns === 0) {
+      if (def.refinery) {
         for (const tile of def.deployTiles.slice(1)) {
-          this.padPlaces.push({ tx: o.tx + tile.x - 1, tz: o.tz + tile.y - 1, owner: Owner.playerId[eid] });
+          const middle = cellPosition(def, Position.x[eid], Position.z[eid], tile.x, tile.y, turns), { tx, tz } = worldToTile(middle.x, middle.z);
+          this.padPlaces.push({ tx: tx - 1, tz: tz - 1, owner: Owner.playerId[eid] });
         }
       }
       for (let z = 0; z < fp.h; z++) {
@@ -183,6 +197,16 @@ export class BuildingGrid {
       if (dist < bestDist) { best = { tx: place.tx, tz: place.tz }; bestDist = dist; }
     }
     return best;
+  }
+
+  /** The building before whose front this tile lies, -1 for none */
+  doorAt(tx: number, tz: number): number {
+    return this.standing.map(is => is >> 8).find(eid => {
+      const def = this.rules.buildings.get(this.buildingTypeNames[BuildingType.id[eid]] ?? '');
+      if (!def) return false;
+      const fp = footprintOf(def, turnsOf(eid, def)), { apron } = fp, o = originOf(fp, Position.x[eid], Position.z[eid]), x = tx - o.tx - apron.x, z = tz - o.tz - apron.z;
+      return x >= 0 && x < apron.w && z >= 0 && z < apron.h;
+    }) ?? -1;
   }
 
   cellAt(tx: number, tz: number): number {
@@ -241,7 +265,7 @@ export class BuildingGrid {
   }
 
   /** The place nearest to (x, z) where the building fits, near the owner's other buildings unless it is the first. */
-  findSite(def: BuildingDef, x: number, z: number, owner: number | null, maxTiles = 40): { x: number; z: number } | null {
+  findSite(def: BuildingDef, x: number, z: number, owner: number | null, maxTiles = 40, isGood = (_at: { x: number; z: number }) => true): { x: number; z: number } | null {
     const fp = footprintOf(def), o = originOf(fp, x, z);
     if (def.dockable) {
       const place = owner === null ? null : this.padPlace(owner, x, z);
@@ -254,6 +278,7 @@ export class BuildingGrid {
           const dist = dx * dx + dz * dz;
           if (dist >= bestDist || !this.fits(def, o.tx + dx, o.tz + dz)) continue;
           if (owner !== null && !this.isNearOwn(def, o.tx + dx, o.tz + dz, owner)) continue;
+          if (!isGood(positionOf(fp, o.tx + dx, o.tz + dz))) continue;
           best = { tx: o.tx + dx, tz: o.tz + dz };
           bestDist = dist;
         }

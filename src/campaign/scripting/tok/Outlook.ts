@@ -39,6 +39,17 @@ export function failuresOf(program: TokProgram): Failure[] {
   return failures;
 }
 
+/** Variables that the script shows as a clock */
+export function shownCounters(program: TokProgram): Set<number> {
+  const slots = new Set<number>();
+  const look = (block: TokBlock): void => {
+    for (const s of block.body) if (s.kind === 'call' && s.funcId === FUNC.TimerMessage && s.args[0]?.kind === 'var') slots.add(s.args[0].slot);
+    nested(block.body).forEach(look);
+  };
+  program.forEach(look);
+  return slots;
+}
+
 /** Variables that hold an object with whose fall the battle is lost: `if (ObjectDestroyed(v106) == TRUE || ...) ... EndGameLose()` */
 export function vitalObjects(program: TokProgram): Set<number> {
   const slots = new Set<number>();

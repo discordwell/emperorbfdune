@@ -37,6 +37,16 @@ It needs a browser from 2023 or later, in a normal window, not a private one. Ch
 
 `npm run build` writes `dist/`. The server hands out `index.html`, `start.css`, `sw.js`, `manifest.json`, `icons/`, `dist/` and `assets/maps/`, at the top of an address with https. Nothing runs on the server.
 
+### Files for yourself on your server
+
+Who has a server of his own can keep the game there for himself, behind a password. The start page then shows a small field for it, and with the right word the game can be played at once on any computer: what a battle needs is read from the server, and all of it comes into the browser meanwhile.
+
+```sh
+npx tsx tools/own-folder.ts ~/own EMPEROR1.iso EMPEROR2.iso EMPEROR3.iso EMPEROR4.iso
+```
+
+This makes `~/own/game/`, 2 GB. The program that answers at `/own/` and asks for the password is not in this repository; `src/import/ownServer.ts` says what the page expects of it. Music alone works too, in `music/` with a `list.json`. The files are the game's: never put them where everybody can have them.
+
 ## Work on it
 
 ```sh

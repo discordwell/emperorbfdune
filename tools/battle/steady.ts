@@ -6,6 +6,7 @@ import { siteFor, spiceNear } from '../../src/ai/Sites';
 
 export { createBattle, step } from './battle';
 export { EventBus } from '../../src/core/EventBus';
+export * as ecs from '../../src/core/ECS';
 
 const STEPS_PER_MINUTE = 1500;
 const TURRET: Record<string, string> = { AT: 'ATPillbox', HK: 'HKFlameTurret', OR: 'ORGasTurret' };

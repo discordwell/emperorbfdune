@@ -31,7 +31,7 @@ vi.mock('../../src/core/save/SaveStore', () => ({
 vi.mock('../../src/core/save/SaveFile', () => {
   const pack = (saved: unknown) => new TextEncoder().encode(JSON.stringify(saved));
   return {
-    captureBattle: (ctx: GameContext) => ({ info: { name: '', time: Date.now(), house: 'Atreides', place: 'Koth Crater', tick: ctx.game.getTickCount() } }),
+    captureBattle: (ctx: GameContext) => ({ orders: [...ctx.orders.record], info: { name: '', time: Date.now(), house: 'Atreides', place: 'Koth Crater', tick: ctx.game.getTickCount() } }),
     packBattle: async (saved: unknown) => pack(saved), packAtOnce: pack,
     unpackBattle: async (file: Uint8Array) => JSON.parse(new TextDecoder().decode(file)), restoreCampaign: () => {}, undoesCampaign: () => false,
   };
@@ -58,7 +58,7 @@ async function freshPage() {
 function battleAt(tick: number) {
   const now = { tick, outcome: 'playing', draw: () => {} };
   const ctx = {
-    game: { getTickCount: () => now.tick, addRenderSystem: ({ render }: { render: () => void }) => { now.draw = render; } }, victorySystem: { getOutcome: () => now.outcome }, mission: null,
+    game: { getTickCount: () => now.tick, addRenderSystem: ({ render }: { render: () => void }) => { now.draw = render; } }, victorySystem: { getOutcome: () => now.outcome }, mission: null, orders: { record: [] },
     scene: { render: () => {} }, setup: { mapId: 'M1' }, selectionPanel: { addMessage: () => {} },
   } as unknown as GameContext;
   return { ctx, now };
@@ -80,6 +80,16 @@ describe('a battle when its page goes', () => {
     await playTo(5000);
     leave();
     expect(await goesOn()).toBe(5000);
+  });
+
+  // In a pause the clock stands still, and the page was left with the orders that were given after the last look at it
+  it('keeps what was ordered in a pause after it was kept', async () => {
+    const { ctx } = await playTo(5000);
+    leave();
+    (ctx.orders.record as unknown[]).push({ tick: 5000 });
+    leave();
+    const [{ file }] = saves.values();
+    expect(JSON.parse(new TextDecoder().decode(file)).orders).toHaveLength(1);
   });
 
   it('is offered by the main menu, which itself is no battle', async () => {

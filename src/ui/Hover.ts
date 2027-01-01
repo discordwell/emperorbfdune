@@ -6,6 +6,7 @@ import type { Intent } from '../input/Intent';
 import type { Cursor } from '../input/Cursors';
 import { TerrainType } from '../rendering/TerrainRenderer';
 import type { SeenBuilding } from '../rendering/Remembered';
+import { sideColor } from '../rendering/SideColors';
 import { sellPrice } from '../simulation/Deaths';
 import { NEUTRAL, PLAYER } from '../simulation/Diplomacy';
 import { poolRadius } from '../simulation/Hazards';
@@ -39,6 +40,8 @@ const RANKS = ['', 'Veteran', 'Elite', 'Heroic'];
 export class Hover {
   private what: number | string | null = null;
   private since = 0;
+  /** So many clicks with a building in the hand have been in vain */
+  private refused = 0;
 
   constructor(private ctx: GameContext) {}
 
@@ -59,11 +62,13 @@ export class Hover {
   }
 
   /** What is to be said of the building in the hand, where one looks: why it does not stand under the pointer. */
-  ofHand({ problem, note, line }: InHand, x: number, y: number): void {
+  ofHand({ problem, note, line, refused }: InHand, x: number, y: number): void {
     const text = line === null ? problem || note : '';
     if (!text) { this.hide(); return; }
     this.what = 'hand';
     tooltip.get().show(`<div class="${problem ? 'no' : 'maybe'}">${text[0].toUpperCase()}${text.slice(1)}</div>`, x, y);
+    if (refused !== this.refused) tooltip.get().shake();
+    this.refused = refused;
   }
 
   hide(): void {
@@ -112,7 +117,8 @@ export class Hover {
     const relation = relationOf(this.ctx, owner);
     if (owner === NEUTRAL && relation === 'neutral') return '';
     const name = this.ctx.opponents[owner - 1] ? sideName(this.ctx, owner) : sideLabel(this.ctx, owner);
-    return `<span class="${relation === 'enemy' ? 'no' : relation === 'friend' ? 'yes' : ''}">${name}</span>`;
+    // As on the field and on the radar, only lighter: dark red is hard to read
+    return `<span style="color: color-mix(in srgb, ${sideColor(owner)} 70%, white)">${name}</span>`;
   }
 
   /** Missions can hang a text of their own on a unit. */

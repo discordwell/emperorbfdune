@@ -4,11 +4,12 @@ import { EventBus } from '../core/EventBus';
 import { getShortName } from '../config/DisplayNames';
 import { Health } from '../core/ECS';
 import { ATTACK_ON_THE_WAY, ROUTE, type Mode, type Tool } from '../input/Intent';
-import { button, el, setHouseTint, setText } from './dom';
+import { button, el, setHouseTint, setText, shake } from './dom';
 import { guideFirstBattle } from './FirstSteps';
 import { glyph } from './glyphs';
 import { byFinger } from './hand';
 import { palaceButton } from './PalaceWeapon';
+import { pauseSign } from './Pause';
 import { fillScreen } from './phone';
 import { guardPresses } from './PressedPlace';
 import { explain, keyLine } from './Tooltip';
@@ -22,14 +23,10 @@ export function setupGameUI(ctx: GameContext, openMenu: () => void): void {
   document.body.classList.toggle('observing', ctx.house.gameMode === 'observer');
   fillScreen();
 
-  const updates = [commandRow(ctx, openMenu), purse(ctx), powerRing(ctx), groups(ctx), modeLine(ctx), placeBar(ctx), palaceButton(ctx), guideFirstBattle(ctx)];
+  const updates = [commandRow(ctx, openMenu), purse(ctx), powerRing(ctx), groups(ctx), modeLine(ctx), placeBar(ctx), palaceButton(ctx), guideFirstBattle(ctx), pauseSign(ctx)];
   // In one go with the groups: the same units have the same number on both
   updates.push(() => ctx.selectionPanel.refresh());
   guardPresses(byId('ui-overlay'));
-  const speed = byId('game-speed');
-  updates.push(() => setText(speed, ctx.game.isPaused() ? 'paused' : ctx.game.getSpeed() === 1 ? '' : `x${ctx.game.getSpeed()}`));
-  // The radar is drawn with each step of the game; while that stands still one may look around all the same
-  updates.push(() => { if (ctx.game.isPaused()) ctx.minimapRenderer.update(ctx.game.getWorld()); });
   setInterval(() => { for (const update of updates) update(); }, 100);
   setInterval(() => ctx.sidebar.refresh(), 200);
 }
@@ -209,36 +206,45 @@ function groups(ctx: GameContext): () => void {
 
 /** What the next click does, at the top of the screen. */
 function modeLine(ctx: GameContext): () => void {
-  const line = byId('command-mode');
+  const line = byId('command-mode'), words = el('span'), more = el('small');
+  line.append(words, more);
+  let refused = 0;
   return () => {
     const hand = ctx.buildingPlacement.describe();
-    const text = !hand ? ctx.commandManager.getMode()?.label ?? ''
-      : hand.line !== null ? `Wall: ${hand.line} pieces, $${hand.line * hand.cost}. Choose the end`
+    const mode = ctx.commandManager.getMode(), target = ctx.commandManager.getTarget();
+    const text = !hand ? (mode?.kind === 'aim' && target && mode.says ? mode.says(target) : mode?.label) ?? ''
+      : hand.line !== null ? `Wall: ${hand.line} pieces, $${hand.line * hand.cost}. ${hand.note || 'Choose the end'}`
       : hand.hasNoRoom ? hand.problem
       // A mouse has it at the pointer
       : byFinger() && (hand.problem || hand.note) ? `${getShortName(hand.typeName)}: ${(hand.problem || hand.note).toLowerCase()}`
       : hand.isWall ? 'Wall: choose the start' : `Place the ${getShortName(hand.typeName)}`;
     line.style.display = text ? 'block' : 'none';
     line.classList.toggle('no', Boolean(hand?.problem) && hand?.line === null && (byFinger() || hand.hasNoRoom));
-    setText(line, text);
+    setText(words, text);
+    // Somebody had ordered a wall by mistake and saw no way to be rid of it
+    setText(more, hand?.isPaid && hand.line === null && !hand.hasNoRoom && !byFinger() ? 'Right click on its picture: money back' : '');
+    if (hand && hand.refused !== refused) { refused = hand.refused; if (byFinger()) shake(line); }
   };
 }
 
-/** With a finger there is no hovering and no right button, so what waits for its place gets two buttons of its own, in the row of the orders. */
+/** With a finger there is no hovering and no right button, so what waits for its place gets buttons of its own, in the row of the orders. */
 function placeBar(ctx: GameContext): () => void {
   const { buildingPlacement, commandManager } = ctx;
   const bar = byId('place-bar');
   const go = button('go', `${glyph('check', 22)}<span></span>`, () => {
     const hand = buildingPlacement.describe();
-    if (!hand) { commandManager.fire(); return; }
-    if (!hand.hasNoRoom) { buildingPlacement.confirm(); return; }
-    click();
-    buildingPlacement.layAside();
-    buildingPlacement.giveBack(hand.typeName);
+    if (hand) buildingPlacement.confirm();
+    else commandManager.fire();
   });
   const back = button('', `${glyph('close', 22)}<span>Back</span>`, () => { click(); if (buildingPlacement.isActive()) buildingPlacement.back(); else commandManager.setMode(null); });
+  const refund = button('', 'Money back', () => {
+    const hand = buildingPlacement.describe();
+    if (!hand) return;
+    click();
+    buildingPlacement.giveBack(hand.typeName);
+  });
   const word = go.querySelector('span')!, backWord = back.querySelector('span')!;
-  bar.append(go, back);
+  bar.append(go, back, refund);
   return () => {
     const hand = buildingPlacement.describe(), mode = commandManager.getMode(), hasCircle = mode?.kind === 'aim' && mode.radius !== undefined;
     document.body.classList.toggle('placing', hand !== null || hasCircle);
@@ -246,10 +252,11 @@ function placeBar(ctx: GameContext): () => void {
     bar.classList.toggle('open', hand !== null || mode !== null);
     // With a mouse, too, there must be a way out for what fits nowhere
     bar.classList.toggle('refund', hand?.hasNoRoom === true);
-    go.style.display = hand || hasCircle ? '' : 'none';
+    go.style.display = hand && !hand.hasNoRoom || hasCircle ? '' : 'none';
+    refund.style.display = hand?.isPaid && hand.line === null ? '' : 'none';
     // Each point of a route is ordered at once: this ends it and throws nothing away
     setText(backWord, mode?.kind === 'route' ? 'Done' : 'Back');
-    setText(word, hand?.hasNoRoom ? 'Money back' : hand ? hand.isWall ? hand.line === null ? 'Start' : 'End' : 'Place' : 'Fire');
-    go.disabled = hand ? hand.problem !== '' && hand.line === null && !hand.hasNoRoom : !commandManager.getTarget();
+    setText(word, hand ? hand.isWall ? hand.line === null ? 'Start' : 'End' : 'Place' : 'Fire');
+    go.disabled = hand ? hand.problem !== '' && hand.line === null : !commandManager.getTarget();
   };
 }

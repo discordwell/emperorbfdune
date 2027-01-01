@@ -31,6 +31,9 @@ export interface Refinery extends Point {
   gate: Point;
 }
 
+/** From side to side, whichever way it is turned */
+const widthOf = (def: BuildingDef): number => footprintOf(def).w;
+
 /** The refineries that stand, and their pads. */
 export class Refineries {
   readonly all: Refinery[] = [];
@@ -88,7 +91,7 @@ export class Refineries {
 
   private describe(eid: number, def: BuildingDef, pads: number[]): Refinery {
     const x = Position.x[eid], z = Position.z[eid], owner = Owner.playerId[eid], turns = turnsOf(eid, def);
-    const width = footprintOf(def).w, middle = Math.floor(width / 2);
+    const middle = Math.floor(widthOf(def) / 2);
     const cell = (cx: number, cz: number) => cellPosition(def, x, z, cx, cz, turns);
     const tiles = def.deployTiles.length > 0 ? def.deployTiles : [{ x: middle, y: 0, angle: 0 }];
     const docks: Dock[] = [];
@@ -102,8 +105,8 @@ export class Refineries {
         : [cell(tile.x + side * 4, 1), cell(tile.x + side * 2, -2), cell(tile.x, -2)];
       const leave = ways.filter(p => this.isFree(p));
       docks.push({
-        // `DeployAngle` counts from -z: nose out, tail with the spice towards the refinery
-        ...at, pad, angle: Math.PI + tile.angle * Math.PI / 180 + turns * Math.PI / 2,
+        // `DeployAngle` counts from the front: nose out, tail with the spice towards the refinery
+        ...at, pad, angle: tile.angle * Math.PI / 180 + turns * Math.PI / 2,
         enter: cell(tile.x, -1),
         leave: leave.length > 0 ? leave : [cell(tile.x, -2)],
       });
@@ -113,7 +116,7 @@ export class Refineries {
 
   /** Places beside the apron where harvesters wait for a pad, nearest first. */
   waitingPlaces(refinery: Refinery): Point[] {
-    const width = footprintOf(refinery.def).w, places: Point[] = [];
+    const width = widthOf(refinery.def), places: Point[] = [];
     for (const row of [-1, -5, -9]) {
       for (let k = 0; k < 4; k++) {
         for (const cx of [-3 - k * 4, width + 2 + k * 4]) {

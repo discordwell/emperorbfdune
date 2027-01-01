@@ -8,23 +8,25 @@ import type { OriginalModel } from './original/OriginalModel';
 import { setShelfRenderer } from './original/Shelf';
 import { Quality } from './Quality';
 import { Stage } from './Stage';
-import { setMapLight, surroundings } from './Surroundings';
+import { setMapLight, solids, surroundings } from './Surroundings';
 
 const TWO_PI = Math.PI * 2;
 const radians = THREE.MathUtils.degToRad;
 /**
  * The original's CAMERA.INI: MinZoom 0.5 to MaxZoom 1.25 (the distance is divided by it), DefaultAngle 45, DefaultTilt 50,
- * MinTilt 30, MaxTilt 70. So one looks across the map, at two walls
- * of each building, and its doors (towards -z) open to the lower left.
+ * MinTilt 30, MaxTilt 70. So one looks across the map, at two walls of each building, and its front (towards +z) opens to
+ * the lower left. From which corner was found by laying our maps beside pictures of 2001: what is low on both axes is far away.
  */
 const MAX_DISTANCE = USUAL_DISTANCE / 0.5;
 /** Closer than the original's nearest the view sinks, for a look at single men */
 const ORIGINAL_NEAREST = USUAL_DISTANCE / 1.25, MIN_DISTANCE = 26;
 /** North is up (utils/Compass.ts). */
-export const USUAL_ROTATION = Math.PI * 1.25;
+export const USUAL_ROTATION = Math.PI * 0.25;
 const USUAL_TILT = radians(50), NEAR_TILT = radians(36), MIN_TILT = radians(30), MAX_TILT = radians(70);
 /** StartZoom, StartZoomSpin and StartZoomTime: a battle begins high over the base */
 const SWOOP_DISTANCE = USUAL_DISTANCE / 0.35, SWOOP_TURN = radians(45), SWOOP_SECONDS = 4;
+/** Of the way that is left the view makes this part in 1/GLIDE seconds: led somewhere it is there after most of a second, and where a player jumps after a sixth, before he clicks there. */
+const GLIDE = 8, JUMP = 40;
 /** World units that the first view keeps from the edge of the map; what stands there is still in the picture */
 const EDGE = 12;
 /** World units over the ground within which things throw their shadow into the picture. */
@@ -67,6 +69,7 @@ export class SceneManager implements RenderSystem {
   /** On its way down to the base at the start of a battle. Who zooms or turns meanwhile takes that part of it over. */
   private swoop: { distance: number | null; rotation: number | null; seconds: number } | null = null;
   private panTarget: THREE.Vector3 | null = null;
+  private panRate = JUMP;
   /** On its way back to north up */
   private isTurningBack = false;
   /** A place in the world that stays under a point of the window until the view has come to rest */
@@ -87,6 +90,7 @@ export class SceneManager implements RenderSystem {
   private readonly shadowCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private shadowTarget: THREE.WebGLRenderTarget | null = null;
   private shadowSize = 0;
+  private readonly solidsTarget = new THREE.WebGLRenderTarget(1, 1, { depthTexture: solids.solids.value });
   /** How fine the picture is; for the options: quality.set('auto' | 'best' | 'fast'). */
   readonly quality: Quality;
 
@@ -217,8 +221,9 @@ export class SceneManager implements RenderSystem {
       this.setRotation(USUAL_ROTATION + (this.isTurningBack ? rest : 0));
     }
     if (this.panTarget) {
-      this.cameraTarget.x += (this.panTarget.x - this.cameraTarget.x) * (1 - Math.exp(-8 * seconds));
-      this.cameraTarget.z += (this.panTarget.z - this.cameraTarget.z) * (1 - Math.exp(-8 * seconds));
+      const part = 1 - Math.exp(-this.panRate * seconds);
+      this.cameraTarget.x += (this.panTarget.x - this.cameraTarget.x) * part;
+      this.cameraTarget.z += (this.panTarget.z - this.cameraTarget.z) * part;
       if (Math.hypot(this.panTarget.x - this.cameraTarget.x, this.panTarget.z - this.cameraTarget.z) < 0.3) this.panTarget = null;
     }
     this.followSwoop(seconds);
@@ -233,9 +238,22 @@ export class SceneManager implements RenderSystem {
     for (const update of this.beforeFrame) update(alpha, seconds);
     this.stage.prepare(this.pip?.visible ? null : this.camera);
     this.drawShadows();
+    this.drawSolids();
     this.renderer.setRenderTarget(null);
     this.renderer.render(this.scene, this.camera);
+    solids.lens.value.set(0, 0);
     this.pip?.render(this.renderer, this.scene);
+  }
+
+  /** How far away the models are in each point of the picture: flames and smoke come softly out of a roof with it. Slow machines do without. */
+  private drawSolids(): void {
+    if (!this.quality.isFine) return;
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.solidsTarget.setSize(size.x, size.y);
+    solids.pixel.value.set(1 / size.x, 1 / size.y);
+    solids.lens.value.set(this.camera.near, this.camera.far);
+    this.renderer.setRenderTarget(this.solidsTarget);
+    this.renderer.render(this.stage.shadows, this.camera);
   }
 
   private drawShadows(): void {
@@ -322,6 +340,13 @@ export class SceneManager implements RenderSystem {
     const [cx, cz] = this.clampToMap(x + dx, z + dz);
     this.held = null;
     this.panTarget = new THREE.Vector3(cx, 0, cz);
+    this.panRate = JUMP;
+  }
+
+  /** The same slowly, where the view is led and nobody clicks a moment later. */
+  glideTo(x: number, z: number): void {
+    this.panTo(x, z);
+    this.panRate = GLIDE;
   }
 
   /** On a phone the panel of what is chosen lies over the middle of the picture: so far away from it a place comes to stand above it. */
@@ -343,6 +368,9 @@ export class SceneManager implements RenderSystem {
     const inside = (at: number, size: number): number => size > 4 * EDGE ? Math.max(EDGE, Math.min(size - EDGE, at)) : at;
     return [inside(x, this.mapWidth), inside(z, this.mapDepth)];
   }
+
+  /** The view stays where it is now. */
+  stopPan(): void { this.panTarget = null; }
 
   snapTo(x: number, z: number): void {
     this.panTarget = this.held = null;
@@ -462,6 +490,7 @@ export class SceneManager implements RenderSystem {
   dispose(): void {
     window.removeEventListener('resize', this.onResize);
     this.shadowTarget?.dispose();
+    this.solidsTarget.dispose();
     this.pip?.dispose();
     this.pip = null;
     if (this.ownsRenderer) this.renderer.dispose();

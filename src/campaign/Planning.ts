@@ -107,7 +107,9 @@ const ATTACK_WITHOUT_MISSION: Record<House, string> = { AT: 'ATDestroyBrief', OR
 const DEFENCE_WITHOUT_MISSION: Record<House, string> = { AT: 'ATGenDebrief4', OR: 'ORGenDebrief2', HK: 'HKGenDebrief1' };
 
 function orders(house: House, script: string | null, attacks: boolean): StoryText {
-  if (script) return storyText('Briefing', missionScript(script).briefing ?? `${house}GenericBrief`);
+  // "You will be briefed on the battlefield" was all that 60 missions said, and then nobody did
+  const own = script ? missionScript(script).briefing : undefined;
+  if (own && !own.endsWith('GenericBrief')) return storyText('Briefing', own);
   return attacks ? storyText('Briefing', ATTACK_WITHOUT_MISSION[house]) : storyText('Debriefing', DEFENCE_WITHOUT_MISSION[house]);
 }
 

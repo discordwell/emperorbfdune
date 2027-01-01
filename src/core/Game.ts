@@ -11,6 +11,14 @@ export interface GameSystem {
   update(world: World, dt: number): void;
 }
 
+/** What runs in every step before the systems and after them. */
+export interface StepRules {
+  /** Does somebody wait for the beginning of a step? */
+  isAsked(): boolean;
+  begin(tick: number): void;
+  end(tick: number): void;
+}
+
 export interface RenderSystem {
   init?(): void;
   /**
@@ -22,11 +30,11 @@ export interface RenderSystem {
 }
 
 export class Game {
-  static readonly state = ['tickCount', 'speedMultiplier'];
+  static readonly state = ['tickCount', 'speedMultiplier', 'hasBegun'];
 
   private world!: World;
   private systems: GameSystem[] = [];
-  private rules: { begin(tick: number): void; end(tick: number): void } = { begin() {}, end() {} };
+  private rules: StepRules = { isAsked: () => false, begin() {}, end() {} };
   private renderSystems: RenderSystem[] = [];
   /** Looks at the world after each step, so that the picture can show everything on the way from one to the next. */
   private onlooker: (world: World) => void = () => {};
@@ -36,6 +44,8 @@ export class Game {
   private running = false;
   private paused = false;
   private tickCount = 0;
+  /** In a pause: the next step has begun, its orders are carried out, and the rest of it waits until the game goes on. */
+  private hasBegun = false;
   private accumulator = 0;
   private lastTime = 0;
   private speedMultiplier = 1.0;
@@ -69,8 +79,7 @@ export class Game {
     this.systems.push(system);
   }
 
-  /** What runs in every step before the systems and after them. */
-  setRules(rules: { begin(tick: number): void; end(tick: number): void }): void {
+  setRules(rules: StepRules): void {
     this.rules = rules;
   }
 
@@ -158,7 +167,7 @@ export class Game {
         if (performance.now() - start > CATCH_UP) this.accumulator = Math.min(this.accumulator, TICK_INTERVAL * 0.99);
       }
       if (steps > 0) EventBus.emit('game:tick', { tick: this.tickCount, steps });
-    }
+    } else if (this.rules.isAsked()) this.begin();
 
     const seconds = elapsed / 1000;
     const gameSeconds = this.paused ? 0 : seconds * this.speedMultiplier;
@@ -192,13 +201,22 @@ export class Game {
     EventBus.emit('game:tick', { tick: this.tickCount, steps: 1 });
   }
 
-  private step(): void {
-    this.tickCount++;
-    this.ticksThisSecond++;
-    // Removed entities leave the queries here and at the end, never at the moment somebody looks:
-    // the order inside the queries must not depend on a save
-    commitRemovals(this.world);
+  /** The orders of a step. In a pause they are carried out as they come, all of them in the one step that waits: a replay goes the same way. */
+  private begin(): void {
+    if (!this.hasBegun) {
+      this.hasBegun = true;
+      this.tickCount++;
+      // Removed entities leave the queries here and at the end, never at the moment somebody looks:
+      // the order inside the queries must not depend on a save
+      commitRemovals(this.world);
+    }
     this.rules.begin(this.tickCount);
+  }
+
+  private step(): void {
+    this.begin();
+    this.hasBegun = false;
+    this.ticksThisSecond++;
     for (const sys of this.systems) sys.update(this.world, TICK_INTERVAL);
     this.rules.end(this.tickCount);
     commitRemovals(this.world);

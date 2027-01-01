@@ -11,4 +11,5 @@ export { intentOf } from '../../../src/input/Intent';
 export { scriptPoint } from '../../../src/campaign/scripting/tok/ScriptPlaces';
 export { messageOf } from '../../../src/campaign/CampaignData';
 export { Classroom, LESSON_STEPS } from '../../../src/campaign/LessonSteps';
+export { LossReport } from '../../../src/ui/LossReport';
 export { Robot } from '../robot';

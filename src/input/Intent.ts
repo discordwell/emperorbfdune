@@ -43,6 +43,8 @@ export interface Aim {
   act: (at: Point) => void;
   /** How far it works around the place, in world units. It is shown while one aims. */
   radius?: number;
+  /** In place of the label while the circle lies here */
+  says?: (at: Point) => string;
 }
 
 /** What a click would do. The pointer shows it before the click, and the click does just that. */
@@ -99,7 +101,12 @@ export function intentOf(field: Field, selected: number[], look: Look, mode: Mod
   }
   if (under !== null && isOwn && !mode) {
     const guests = units.filter(eid => eid !== under && commands.canEnter(eid, under));
-    if (guests.length > 0) return { cursor: commands.unitDef(under)?.apc ? 'enter' : 'repair', orders: [{ type: 'enter', eids: guests, target: under, queue }] };
+    const go = (cursor: Intent['cursor'], eids: number[]): Intent => ({ cursor, orders: [{ type: 'enter', eids, target: under, queue }] });
+    if (commands.unitDef(under)?.apc && guests.length > 0) return go('enter', guests);
+    const engineers = guests.filter(eid => commands.unitDef(eid)?.engineer);
+    if (engineers.length > 0) return go('repair', engineers);
+    // One instructor is enough, and he does not leave an army by mistake
+    if (guests.length > 0 && guests.length === units.length) return go('enter', guests.slice(0, 1));
     const home = unloadAt(field, units, under, queue);
     if (home) return home;
     if (units.length === 1 && units[0] === under) {

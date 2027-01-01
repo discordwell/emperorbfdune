@@ -42,6 +42,9 @@ export const surroundings = {
   soil: { value: new THREE.Vector4(1, 1, 1, 0) },
 };
 
+/** How deep in the picture the models are, drawn by SceneManager. pixel: one as a share of the picture. lens: the nearest and the farthest that the camera sees, or 0 when there are no depths. */
+export const solids = { solids: { value: new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) }, pixel: { value: new THREE.Vector2() }, lens: { value: new THREE.Vector2() } };
+
 export function noShroud(): THREE.Texture { return white; }
 
 const color = (rgb: readonly number[], out: THREE.Color): THREE.Color => out.setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, THREE.LinearSRGBColorSpace);

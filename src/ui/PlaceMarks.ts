@@ -1,6 +1,7 @@
 /**
  * Where the goals of a mission lie, and what its script points at: an arrow over the place with its name, or at the edge of
- * the view towards it. A click on the arrow goes there. The radar shows it too.
+ * the view towards it. A click on the arrow goes there, and at the pointer it says with which words the mission pointed. The
+ * radar shows it too.
  */
 import * as THREE from 'three';
 import { getShortName } from '../config/DisplayNames';
@@ -9,19 +10,28 @@ import { BuildingType, Health, Position, buildingQuery } from '../core/ECS';
 import type { GameContext } from '../core/GameContext';
 import { TILE_SIZE } from '../utils/MathUtils';
 import { button, el, setText } from './dom';
-import { edgeOfFree, isFree, middleOfFree, panelsNow, type Box } from './FreePicture';
+import { boxAt, edgeOfFree, firstWithRoom, isFree, middleOfFree, panelsNow, type Box, type Spot } from './FreePicture';
 import { DEED_COLOURS, nearest, placeOf } from './GoalList';
+import { byFinger } from './hand';
 import { isCompact } from './layout';
+import { splitSpeaker } from './MissionReport';
 import { sideLabel } from './Sides';
+import { explain } from './Tooltip';
 
 /** Pixels from the middle of an arrow to the next panel or the edge of the picture, how high a name is, and how near to each other two arrows lead the same way */
 const ROOM = 26, LINE = 20, ONE_WAY = 90;
+/** Half the width of an arrow, and how far one that has no room goes aside along the edge: in radians, as seen from the middle */
+const TIP = 19, ASIDE = [0, ...Array.from({ length: 12 }, (_, i) => [(i + 1) * 0.07, (i + 1) * -0.07]).flat()];
+/** An arrow that moves so many pixels at once has jumped, and for so many ms its old place still means it */
+const JUMPS = 14, STILL_MEANT = 700;
 /** Arrows for each goal, to the nearest of its targets; with many goals or on a small screen one each, or the edge of the picture is full of them */
 const ARROWS = 2, FEW_GOALS = 2;
 /** What a script points at has this colour */
 const POINTED = '#ffd040';
-/** World units within which both mean the same place, and within which a building is the one that is meant */
-const SAME = 8 * TILE_SIZE, AT_IT = 4 * TILE_SIZE;
+/** World units within which both mean the same place, within which a building is the one that is meant, and how broad the rim of the map is */
+const SAME = 8 * TILE_SIZE, AT_IT = 4 * TILE_SIZE, RIM = 5 * TILE_SIZE;
+/** A line that came within so many steps of the arrow is about it, and more than is said while an arrow stands */
+const TOGETHER = 8 * 25, HEARD = 12;
 const ARROW = '<svg viewBox="-22 -22 44 44" aria-hidden="true"><path d="M17 0L-5 -12L0 0L-5 12Z"/></svg>';
 
 export interface Mark {
@@ -33,8 +43,8 @@ export interface Mark {
   rough: boolean;
   /** An arrow leads there, or stands over it once it is in the picture, or it only shows on the radar */
   arrow: 'leads' | 'stands' | null;
-  /** The script points at it now */
-  calls: boolean;
+  /** What the script points at now; null for a goal that it only wants */
+  calls: Place | null;
 }
 
 function marksOf(ctx: GameContext, places: readonly Place[]): Mark[] {
@@ -47,16 +57,24 @@ function marksOf(ctx: GameContext, places: readonly Place[]): Mark[] {
       rest = rest.filter(mark => mark !== next);
       // Two in the same area are one until they are found
       if (next.rough && marks.some(mark => mark.rough && mark.x === x && mark.z === z)) continue;
-      marks.push({ x, z, name: next.rough ? `${next.label}: near here` : next.label, colour: DEED_COLOURS[next.deed], rough: next.rough, arrow: next.aside ? 'stands' : arrows-- > 0 ? 'leads' : null, calls: false });
+      marks.push({ x, z, name: next.rough ? `${next.label}: near here` : next.label, colour: DEED_COLOURS[next.deed], rough: next.rough, arrow: next.aside ? 'stands' : arrows-- > 0 ? 'leads' : null, calls: null });
     }
   }
-  for (const { x, z, side } of places) {
-    const known = marks.find(mark => !mark.rough && Math.hypot(mark.x - x, mark.z - z) < SAME);
-    if (known) Object.assign(known, { arrow: 'leads', calls: true });
-    else marks.push({ x, z, name: ctx.mission?.teacher ? '' : side === null ? buildingAt(ctx, x, z) : sideLabel(ctx, side), colour: POINTED, rough: false, arrow: 'leads', calls: true });
+  for (const place of places) {
+    const { x, z, side, who } = place, known = marks.find(mark => !mark.rough && Math.hypot(mark.x - x, mark.z - z) < SAME);
+    if (known) Object.assign(known, { arrow: 'leads', calls: place });
+    else {
+      const name = ctx.mission?.teacher ? '' : side === null ? buildingAt(ctx, x, z) || who || (isAtRim(ctx, x, z) ? 'Arrivals' : '') : sideLabel(ctx, side);
+      // Nobody follows an arrow that does not say where it leads: such a place is on the radar, and has its arrow once it is in the picture
+      marks.push({ x, z, name, colour: POINTED, rough: false, arrow: name || ctx.mission?.teacher ? 'leads' : 'stands', calls: place });
+    }
   }
   return marks;
 }
+
+/** Where help and enemies come onto the map: a nameless arrow led there for a minute and a half, and nobody knew why */
+const isAtRim = ({ terrain }: GameContext, x: number, z: number): boolean =>
+  Math.min(x, z, terrain.getMapWidth() * TILE_SIZE - x, terrain.getMapHeight() * TILE_SIZE - z) < RIM;
 
 function buildingAt({ game, gameRules, typeRegistry }: GameContext, x: number, z: number): string {
   let name = '', best = AT_IT;
@@ -70,63 +88,115 @@ function buildingAt({ game, gameRules, typeRegistry }: GameContext, x: number, z
 }
 
 export function watchPlaces(ctx: GameContext): void {
-  const layer = document.getElementById('ui-overlay')!, arrows: { arrow: HTMLButtonElement; name: HTMLElement; to: Mark }[] = [];
+  const layer = document.getElementById('ui-overlay')!, arrows: { arrow: HTMLButtonElement; name: HTMLElement; to: Mark; at?: Spot; was?: Spot & { until: number } }[] = [], words = wordsOf(ctx);
   const add = (to: Mark): void => {
-    const name = el('div', 'place-name'), arrow = button('place-mark', ARROW, () => ctx.scene.panTo(entry.to.x, entry.to.z)), entry = { arrow, name, to };
-    arrow.title = 'Go there';
+    const name = el('div', 'place-name'), arrow = button('place-mark', ARROW, () => ctx.scene.panTo(entry.to.x, entry.to.z)), entry: (typeof arrows)[number] = { arrow, name, to };
+    arrow.setAttribute('aria-label', 'Look there');
+    explain(arrow, () => words.about(entry.to), 'left');
     arrows.push(entry);
     layer.append(arrow, name);
   };
+  // An arrow makes room when a message comes or goes. A finger that was on its way to it meant the arrow, and not an attack on the ground there
+  window.addEventListener('pointerdown', e => {
+    if ((e.target as HTMLElement).id !== 'game-canvas') return;
+    const meant = arrows.find(({ was }) => was && was.until > e.timeStamp && Math.hypot(was.x - e.clientX, was.y - e.clientY) < ROOM);
+    if (!meant) return;
+    e.stopPropagation();
+    ctx.scene.panTo(meant.to.x, meant.to.z);
+  }, true);
   const draw = (): void => {
     requestAnimationFrame(draw);
+    words.listen();
     if (ctx.report.places.length === 0 && !ctx.mission?.goals.marks.length && arrows.length === 0) return;
     const marks = marksOf(ctx, ctx.report.places = placesNow(ctx, ctx.report.places)), pointed = marks.filter(({ arrow }) => arrow !== null);
-    ctx.minimapRenderer.places = marks;
+    ctx.minimapRenderer.places = marks.map(mark => ({ ...mark, calls: mark.calls !== null }));
     while (arrows.length > pointed.length) { const { arrow, name } = arrows.pop()!; arrow.remove(); name.remove(); }
     while (arrows.length < pointed.length) add(pointed[arrows.length]);
-    const panels = panelsNow(), written: { x: number; y: number; half: number }[] = [], ways: { x: number; y: number; colour: string }[] = [];
-    pointed.forEach((mark, i) => {
-      const { x, y, angle, isHere } = onScreen(ctx, mark, panels), { arrow, name } = arrows[i];
+    const panels = panelsNow(), taken: Box[] = [], ways: { x: number; y: number; colour: string }[] = [];
+    const spots = pointed.map(mark => onScreen(ctx, mark, panels));
+    // What points down at a place cannot go aside, so the others make room for it
+    for (const i of [...pointed.keys()].sort((a, b) => Number(spots[b].isHere) - Number(spots[a].isHere))) {
+      const mark = pointed[i], { x, y, angle, isHere, aside } = spots[i], { arrow, name } = arrows[i];
       arrows[i].to = mark;
       const isDouble = !isHere && !mark.calls && ways.some(way => way.colour === mark.colour && Math.hypot(way.x - x, way.y - y) < ONE_WAY), isShown = isHere || (mark.arrow === 'leads' && !isDouble);
       if (isShown && !isHere) ways.push({ x, y, colour: mark.colour });
       arrow.hidden = !isShown;
       arrow.classList.toggle('here', isHere);
-      arrow.classList.toggle('calls', mark.calls);
-      arrow.style.transform = `translate(${x.toFixed(0)}px, ${y.toFixed(0)}px) rotate(${angle.toFixed(2)}rad)`;
+      arrow.classList.toggle('calls', mark.calls !== null);
       arrow.style.color = name.style.color = mark.colour;
       setText(name, mark.name);
       name.hidden = mark.name === '' || !isShown;
-      if (name.hidden) return;
-      // Behind the arrow, and never out of the picture
-      const half = name.offsetWidth / 2, back = isHere ? 24 : 20 + Math.abs(Math.cos(angle)) * half;
-      const at = { x: Math.max(half + 4, Math.min(innerWidth - half - 4, x - Math.cos(angle) * back)), y: y - Math.sin(angle) * (isHere ? back : 26), half };
-      while (written.some(other => Math.abs(other.x - at.x) < other.half + half && Math.abs(other.y - at.y) < LINE)) at.y -= LINE;
-      written.push(at);
-      name.style.transform = `translate(${at.x.toFixed(0)}px, ${at.y.toFixed(0)}px) translate(-50%, -50%)`;
-    });
+      if (!isShown) continue;
+      const half = name.hidden ? 0 : name.offsetWidth / 2, within = (at: number): number => Math.max(half + 4, Math.min(innerWidth - half - 4, at));
+      const put = (arrow: Spot, label: Spot) => ({ arrow, label, boxes: name.hidden ? [boxAt(arrow, TIP, TIP)] : [boxAt(arrow, TIP, TIP), boxAt(label, half, LINE / 2)] });
+      // The name stands behind the arrow, and never out of the picture
+      const choices = isHere ? Array.from({ length: 6 }, (_, line) => put({ x, y }, { x: within(x), y: y - Math.sin(angle) * (24 + line * LINE) }))
+        : ASIDE.flatMap(turn => {
+          const at = aside(turn), back = 20 + Math.abs(Math.cos(angle + turn)) * half, down = -Math.sin(angle + turn);
+          return [0, LINE, 2 * LINE].map(further => put(at, { x: within(at.x - Math.cos(angle + turn) * back), y: at.y + down * 26 + Math.sign(down) * further }));
+        });
+      const best = firstWithRoom(choices, taken, panels);
+      taken.push(...best.boxes);
+      const { at } = arrows[i];
+      if (at && !isHere && Math.hypot(at.x - best.arrow.x, at.y - best.arrow.y) > JUMPS) arrows[i].was = { ...at, until: performance.now() + STILL_MEANT };
+      arrows[i].at = { x: best.arrow.x, y: best.arrow.y };
+      arrow.style.transform = `translate(${best.arrow.x.toFixed(0)}px, ${best.arrow.y.toFixed(0)}px) rotate(${angle.toFixed(2)}rad)`;
+      name.style.transform = `translate(${best.label.x.toFixed(0)}px, ${best.label.y.toFixed(0)}px) translate(-50%, -50%)`;
+    }
   };
   draw();
 }
 
+/** What was said, and when, and since when the script points at each place. A loaded game has forgotten it. */
+function wordsOf(ctx: GameContext): { listen(): void; about(mark: Mark): string } {
+  const heard: { text: string; tick: number }[] = [], since = new Map(ctx.report.places.map(({ until }) => [until, -Infinity]));
+  let last = ctx.report.said.at(-1);
+  return {
+    listen: () => {
+      const line = ctx.report.said.at(-1), tick = ctx.game.getTickCount();
+      for (const { until } of ctx.report.places) if (!since.has(until)) since.set(until, tick);
+      if (!line || line === last) return;
+      last = line;
+      heard.push({ text: splitSpeaker(line.text).text, tick });
+      if (heard.length > HEARD) heard.shift();
+    },
+    // Who is there stands beside the arrow already
+    about: ({ calls }) => {
+      const began = calls && since.get(calls.until) || -Infinity, far = ({ tick }: { tick: number }): number => Math.abs(tick - began);
+      const [said] = calls ? heard.filter(one => far(one) < TOGETHER).sort((a, b) => far(a) - far(b)) : [];
+      return `${said ? `<div class="use">${said.text}</div>` : ''}<div class="row"><span>${byFinger() ? 'Tap' : 'Click'}: look there</span></div>`;
+    },
+  };
+}
+
 const point = new THREE.Vector3();
 
+interface OnScreen extends Spot {
+  angle: number;
+  isHere: boolean;
+  /** Where else at the edge there may be room, so many radians further round */
+  aside(turn: number): Spot;
+}
+
 /** In view: an arrow at the place that points at it. Else one at the edge of the free picture that points to where it lies. */
-function onScreen({ scene, terrain }: GameContext, place: { x: number; z: number }, panels: Box[]): { x: number; y: number; angle: number; isHere: boolean } {
+function onScreen({ scene, terrain }: GameContext, place: { x: number; z: number }, panels: Box[]): OnScreen {
   const picture = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
   const project = (x: number, z: number, above = 0) => {
     point.set(x, terrain.getHeightAt(x, z) + above, z).project(scene.camera);
     return { x: (point.x + 1) / 2 * innerWidth, y: (1 - point.y) / 2 * innerHeight, isAhead: point.z < 1 };
   };
   const at = project(place.x, place.z, 3);
-  if (at.isAhead && isFree(at, picture, panels)) {
-    const above = isFree({ x: at.x, y: at.y - 2 * ROOM }, picture, panels) ? 1 : -1;
-    return { x: at.x, y: at.y - ROOM * above, angle: Math.PI / 2 * above, isHere: true };
+  // Over the place, or under it. In the gap between a panel and the edge there is room for neither
+  const above = at.isAhead && isFree(at, picture, panels) ? [1, -1].find(side => isFree({ x: at.x, y: at.y - 2 * ROOM * side }, picture, panels)) : undefined;
+  if (above !== undefined) {
+    const spot = { x: at.x, y: at.y - ROOM * above };
+    return { ...spot, angle: Math.PI / 2 * above, isHere: true, aside: () => spot };
   }
   const eye = scene.cameraTarget, away = Math.hypot(place.x - eye.x, place.z - eye.z) || 1, from = project(eye.x, eye.z);
-  const middle = middleOfFree(from.x, picture, panels);
+  const middle = middleOfFree(from.x, picture, panels, ROOM);
   // Behind the camera nothing can be projected: a short step that way says where it is. What lies under a panel is pointed at
   const to = at.isAhead && isFree(at, picture, []) ? at : project(eye.x + (place.x - eye.x) / away * 2, eye.z + (place.z - eye.z) / away * 2), start = to === at ? middle : from;
   const angle = Math.atan2(to.y - start.y, to.x - start.x);
-  return { ...edgeOfFree(middle, angle, ROOM, picture, panels), angle, isHere: false };
+  const aside = (turn: number): Spot => edgeOfFree(middle, angle + turn, ROOM, picture, panels);
+  return { ...aside(0), angle, isHere: false, aside };
 }

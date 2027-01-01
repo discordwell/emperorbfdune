@@ -134,7 +134,18 @@ export async function refillShelves(): Promise<void> {
 function paint(name: string, picture: Picture | null, size: number): Uint8Array {
   const out = new Uint8Array(size * size * 4);
   if (!picture) return out.fill(255);
-  resize(name.includes('=') ? splitHouse(picture) : picture.pixels, picture.width, picture.height, out, size, true);
+  resize(name.includes('=') ? splitHouse(picture) : name.includes('@') ? clearBlack(picture) : picture.pixels, picture.width, picture.height, out, size, true);
+  return out;
+}
+
+/** What is see-through and brings no alpha is so where it is dark. */
+function clearBlack({ pixels }: Picture): Uint8Array {
+  for (let i = 3; i < pixels.length; i += 4) if (pixels[i] < 255) return pixels;
+  const out = new Uint8Array(pixels);
+  for (let i = 0; i < out.length; i += 4) {
+    const bright = out[i + 3] = Math.max(out[i], out[i + 1], out[i + 2]);
+    for (let k = 0; k < 3; k++) out[i + k] *= 255 / Math.max(1, bright);
+  }
   return out;
 }
 

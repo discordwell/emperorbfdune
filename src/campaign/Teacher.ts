@@ -50,7 +50,13 @@ export class Teacher {
   private standing: [eid: number, name: string][] = [];
 
   constructor() {
-    EventBus.on('unit:move', ({ entityIds, x, z }) => { if (this.room && Owner.playerId[entityIds[0]] === PLAYER) this.room.order = { eids: entityIds, x, z }; });
+    EventBus.on('unit:move', ({ entityIds, x, z }) => { if (this.room && this.isOrdered(this.room.ctx, entityIds[0])) this.room.order = { eids: entityIds, x, z }; });
+  }
+
+  /** Did the pupil send him just now? A recruit who walks out of his barracks goes by himself. */
+  private isOrdered(ctx: GameContext, eid: number): boolean {
+    const last = ctx.orders.record.at(-1);
+    return last !== undefined && last.player === PLAYER && ctx.game.getTickCount() - last.tick <= 1 && 'eids' in last.order && last.order.eids.includes(eid);
   }
 
   get id(): string {
@@ -77,7 +83,7 @@ export class Teacher {
       if (tick % LOOK === 0) this.look(ctx, room, step, tick);
     } else if (tick >= this.until || this.isSkipped) {
       if (this.phase === 'film') this.film(ctx, room, step, tick);
-      else if (this.phase === 'back') this.ask(ctx, room);
+      else if (this.phase === 'back') { this.ask(ctx, room); const view = step.view?.(room); if (view && this.step > 0) ctx.scene.glideTo(view.x, view.z); }
       else this.next(ctx, room, tick);
     }
     if (tick % 25 === 0) {
@@ -109,7 +115,7 @@ export class Teacher {
         this.film(ctx, room, step, tick);
       } else {
         const view = step.view?.(room);
-        if (view) ctx.scene.panTo(view.x, view.z);
+        if (view) ctx.scene.glideTo(view.x, view.z);
         this.ask(ctx, room, view);
       }
       return;
@@ -147,7 +153,7 @@ export class Teacher {
     if (room.order?.eids.some(eid => ctx.combatSystem.isAttackMove(eid))) room.order.fights = true;
     const done = step.done(room);
     const now = done && this.now ? this.now : step.now(room);
-    if (now.lead && now.mark && now.text !== this.now?.text) ctx.scene.panTo(now.mark.x, now.mark.z);
+    if (now.lead && now.mark && now.text !== this.now?.text) ctx.scene.glideTo(now.mark.x, now.mark.z);
     this.tell(ctx, now, done);
     this.point(ctx, done ? undefined : now.mark, tick + 10 * LOOK);
     if (!done) return;
@@ -164,6 +170,8 @@ export class Teacher {
     if (light?.x === this.flareAt?.x && light?.z === this.flareAt?.z) return;
     if (this.flare >= 0) vanish(this.flare);
     this.flare = light ? place(ctx, NEUTRAL, BEACON, light) : -1;
+    // On a slope it was moved to the next level ground, and who stood beside it did not count
+    if (light && this.flare >= 0) { Position.x[this.flare] = light.x; Position.z[this.flare] = light.z; Position.y[this.flare] = ctx.terrain.getHeightAt(light.x, light.z); }
     this.flareAt = light && { x: light.x, z: light.z };
     if (light) reveal(ctx, light, LIGHT);
   }

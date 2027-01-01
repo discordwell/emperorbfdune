@@ -1,10 +1,13 @@
 import type { GameContext } from '../core/GameContext';
 import { EventBus } from '../core/EventBus';
+import { getShortName } from '../config/DisplayNames';
+import { count, list } from '../config/Words';
 import { quickLoad, toMainMenu } from '../core/KeepBattle';
 import { quickSave } from '../core/save/SaveGames';
 import { GroundRing } from '../rendering/GroundRing';
 import { Hover } from '../ui/Hover';
 import { goBack, topPage } from '../ui/menuScreen';
+import { byFinger } from '../ui/hand';
 import { readSettings } from '../ui/Options';
 import { PauseMenu } from '../ui/PauseMenu';
 import { EventList } from './EventList';
@@ -21,6 +24,15 @@ export function connectInput(ctx: GameContext, withMenu: (openMenu: () => void) 
   const events = new EventList(scene);
   const openMenu = (): void => menu.show();
   withMenu(openMenu);
+
+  // They go into a building and are used up by it, or the battle is lost with them, so they do not run along with an army; but the player counts on them
+  selectionManager.onLeftOut = (eids, isWholeArmy) => {
+    const persons = new Set(eids.flatMap(eid => ctx.missionScriptRunner?.getTooltipForEntity(eid) ?? []));
+    const names = isWholeArmy ? [] : eids.map(eid => ctx.commands.unitDef(eid)).flatMap(def => def?.engineer || def?.saboteur ? [getShortName(def.name)] : []);
+    const kinds = [...persons, ...[...new Set(names)].map(name => count(names.filter(other => other === name).length, name))];
+    if (kinds.length === 0) return;
+    ctx.selectionPanel.addMessage(`Without ${list(kinds)}: ${byFinger() ? 'tap' : 'click'} them to take them`);
+  };
 
   game.addRenderSystem(input);
   // The rings of the chosen show in which group they are

@@ -8,7 +8,7 @@ import { ATTACK_ON_THE_WAY, ROUTE } from '../input/Intent';
 import { sellPrice } from '../simulation/Deaths';
 import { HarvesterState } from '../simulation/HarvestSystem';
 import { MessageFeed, weightOf } from './MessageFeed';
-import { actsOf, isFatal, statusOf } from './acts';
+import { actsOf, gunsOf, isFatal, statusOf } from './acts';
 import { button, el } from './dom';
 import { glyph, type GlyphName } from './glyphs';
 import { byFinger } from './hand';
@@ -91,7 +91,7 @@ export class SelectionPanel {
     }
     actions.sort((a, b) => placeOf(a) - placeOf(b));
     if (!isCompact() && byFinger()) actions.unshift(this.letGo());
-    const lines = alive.length === 1 ? this.lines(alive[0]) : { note: '', detail: isCompact() ? String(alive.length) : `${alive.length} selected` };
+    const lines = alive.length === 1 ? this.lines(alive[0]) : { note: '', detail: [isCompact() ? String(alive.length) : `${alive.length} selected`, isCompact() ? '' : gunsOf(this.ctx, alive)].filter(Boolean).join(', ') };
     // Buttons that are rebuilt under a finger swallow the press, so only what differs is drawn anew
     const inside = alive.length === 1 ? this.inside(alive[0]) : [];
     const signature = [...kinds].map(([type, list]) => `${type}${list.length}`).join() + JSON.stringify(actions.map(({ run: _, ...a }) => a)) + lines.note
@@ -179,7 +179,9 @@ export class SelectionPanel {
     const type = this.typeOf(eid);
     const picture = el('div', 'sel-pic');
     this.ctx.pictures.apply(type, picture);
-    return el('div', 'sel-one', [picture, el('div', '', `<div class="sel-name">${getShortName(type)}${note ? `<em>${note}</em>` : ''}</div><div class="meter"><i></i></div><div class="sel-line"></div>`)]);
+    // Whom a mission calls by a name has it here too: the ecologist was a "Male Civilian"
+    const name = this.ctx.missionScriptRunner?.getTooltipForEntity(eid) ?? getShortName(type);
+    return el('div', 'sel-one', [picture, el('div', '', `<div class="sel-name">${name}${note ? `<em>${note}</em>` : ''}</div><div class="meter"><i></i></div><div class="sel-line"></div>`)]);
   }
 
   private group(kinds: Map<string, number[]>): HTMLElement {

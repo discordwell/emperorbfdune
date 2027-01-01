@@ -7,6 +7,11 @@ import type { UnitRenderer } from '../rendering/UnitRenderer';
 
 export interface ScreenPoint { x: number; y: number }
 export interface ScreenRect { x1: number; y1: number; x2: number; y2: number }
+/** A player's units in a box: those that go with an army, and the others */
+export interface Boxed { army: number[]; others: number[] }
+
+/** World units from the middle of a crate to where a click still means it */
+const CRATE = 1.8;
 
 /** Finds units and buildings on the screen: under the pointer, near it, or in a box. */
 export class Picker {
@@ -16,19 +21,29 @@ export class Picker {
   private readonly box = new THREE.Box3();
   private readonly point = new THREE.Vector3();
 
-  constructor(private scene: SceneManager, private units: UnitRenderer, private goesWithArmy: (eid: number) => boolean, private getWorld: () => World) {}
+  constructor(private scene: SceneManager, private units: UnitRenderer, private goesWithArmy: (eid: number) => boolean, private isHauled: (eid: number) => boolean, private getWorld: () => World, private crates: { lying(): Iterable<{ x: number; z: number }> }) {}
+
+  /** The crate that the pointer is on. */
+  crateAt(x: number, y: number): { x: number; z: number } | null {
+    const ground = this.scene.screenToWorld(x, y), aim = this.scene.aim(x, y);
+    if (ground) for (const crate of this.crates.lying()) {
+      if (aim.distanceToPoint(this.point.set(crate.x, ground.y + 0.8, crate.z)) < CRATE) return { x: crate.x, z: crate.z };
+    }
+    return null;
+  }
 
   /**
    * What a click here means. A unit goes before the building behind it and the smallest unit before the others,
-   * so a man beside a tank can be hit. Where nothing is hit, the nearest unit within `slack` pixels counts, and then an
-   * enemy's building that is remembered there and still stands.
+   * so a man beside a tank can be hit, and so does a crate. Where nothing is hit, the nearest unit within `slack` pixels counts, and then an
+   * enemy's building that is remembered there and still stands. An enemy's carryall and its load only count where nothing
+   * lies below them. `isMeant`: only these count.
    */
-  at(x: number, y: number, slack = 8): number | null {
+  at(x: number, y: number, slack = 8, isMeant?: (eid: number) => boolean): number | null {
     const world = this.getWorld();
     this.ray.setFromCamera(new THREE.Vector2(x / innerWidth * 2 - 1, 1 - y / innerHeight * 2), this.scene.camera);
-    let hit: number | null = null, hitSize = Infinity, near: number | null = null, nearGap = slack;
+    let hit: number | null = null, hitSize = Infinity, near: number | null = null, nearGap = slack, above: number | null = null;
     for (const eid of selectableQuery(world)) {
-      if (!this.isShown(eid)) continue;
+      if (!this.isShown(eid) || isMeant?.(eid) === false) continue;
       if (hasComponent(world, BuildingType, eid)) {
         const size = 1000 + Body.radius[eid];
         if (size < hitSize && this.isHitByRay(eid)) { hit = eid; hitSize = size; }
@@ -38,27 +53,27 @@ export class Picker {
       if (!middle) continue;
       const r = this.radiusOnScreen(eid), gap = Math.hypot(middle.x - x, middle.y - y) - r;
       if (gap > 2 * r + slack) continue;
-      if (this.isHitByRay(eid)) {
+      if (Owner.playerId[eid] !== 0 && this.isHauled(eid)) {
+        if (gap < slack) above = eid;
+      } else if (this.isHitByRay(eid)) {
         if (Body.radius[eid] < hitSize) { hit = eid; hitSize = Body.radius[eid]; }
       } else if (gap < nearGap) { near = eid; nearGap = gap; }
     }
-    return hit !== null && hitSize < 1000 ? hit : near ?? hit ?? this.units.memoryAt(x, y)?.eid ?? null;
+    if (hit !== null && hitSize >= 1000 && near === null && this.crateAt(x, y)) return null;
+    return hit !== null && hitSize < 1000 ? hit : near ?? hit ?? above ?? (isMeant ? null : this.units.memoryAt(x, y)?.eid) ?? null;
   }
 
-  /** A player's units in a box: the army; if there is none, the rest of the units; if there is none, the buildings. */
-  inside(rect: ScreenRect, owner: number): number[] {
-    const world = this.getWorld();
-    const kinds: number[][] = [[], [], []];
+  inside(rect: ScreenRect, owner: number): Boxed {
+    const world = this.getWorld(), army: number[] = [], others: number[] = [];
     for (const eid of selectableQuery(world)) {
-      if (Owner.playerId[eid] !== owner || !this.isShown(eid)) continue;
+      if (Owner.playerId[eid] !== owner || hasComponent(world, BuildingType, eid) || !this.isShown(eid)) continue;
       const middle = this.toScreen(eid);
       if (!middle) continue;
-      const isBuilding = hasComponent(world, BuildingType, eid);
-      const r = isBuilding ? 0 : this.radiusOnScreen(eid) * 0.7;
+      const r = this.radiusOnScreen(eid) * 0.7;
       if (middle.x + r < rect.x1 || middle.x - r > rect.x2 || middle.y + r < rect.y1 || middle.y - r > rect.y2) continue;
-      kinds[isBuilding ? 2 : this.goesWithArmy(eid) ? 0 : 1].push(eid);
+      (this.goesWithArmy(eid) ? army : others).push(eid);
     }
-    return kinds.find(kind => kind.length > 0) ?? [];
+    return { army, others };
   }
 
   isOnScreen(eid: number): boolean {
