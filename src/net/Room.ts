@@ -10,10 +10,10 @@ import { Battle, type BattleStart } from './Battle';
 import { isCampaignRoom, newCampaignRoom, whatDiffers } from './campaignRoom';
 import { Circle } from './Circle';
 import { myChoices } from './myChoices';
-import { ownCopyOf } from './ownCopy';
-import { arrive, change, countDown, leave, lose, newRoom, setupOf, shownName } from './roomRules';
+import { ownCopyOf, type OwnCopy } from './ownCopy';
+import { arrive, change, countDown, leave, lose, MOST_PEOPLE, newRoom, setupOf, shownName } from './roomRules';
 import { thisGame } from './sameGame';
-import type { PersonId, RoomChange, RoomState, RoomView } from './RoomState';
+import type { PersonId, RoomChange, RoomState, RoomView, Way } from './RoomState';
 
 /** What whoever leads writes down in the room for those who come when nobody is there. */
 interface Note { room: RoomState; battle: BattleStart | null }
@@ -159,14 +159,14 @@ export class Room implements RoomView {
   private get isFighting(): boolean { return this.battle !== null && !this.battle.isOver; }
 
   /** From what this browser has kept. */
-  private goOn(room: RoomState, start: BattleStart, savedGame: SavedBattle): void {
+  private goOn(room: RoomState, start: BattleStart, own: OwnCopy): void {
     this.truth = room;
     const battle = this.battle = this.fight(new Battle(start, this.circle, true));
-    battle.takeOwnCopy(savedGame);
+    battle.takeOwnCopy(own);
     battle.leaderChanged();
     for (const id of this.circle.others) this.greet(id);
     this.resolveEntry();
-    this.resolveBegun({ battle, start, savedGame });
+    this.resolveBegun({ battle, start, savedGame: own.saved });
   }
 
   private fight(battle: Battle): Battle {
@@ -283,7 +283,7 @@ export class Room implements RoomView {
     let note: Note | null = null;
     try { note = text === null ? null : JSON.parse(text) as Note; } catch { /* of another version */ }
     if (note && !this.truth) this.noted = note;
-    if (note?.battle) void ownCopyOf(note.battle.id).then(saved => { this.ownCopy = saved; this.patience = saved ? OTHERS_HAVE_IT : NOBODY_HAS_IT; });
+    if (note?.battle) void ownCopyOf(note.battle.id).then(own => { this.ownCopy = own; this.patience = own ? OTHERS_HAVE_IT : NOBODY_HAS_IT; });
     else this.patience = isAlone ? 0 : OTHERS_HAVE_IT;
   }
 
@@ -301,7 +301,7 @@ export class Room implements RoomView {
   private noted: Note | null = null;
   /** I have led until now. */
   private led = false;
-  private ownCopy: SavedBattle | null = null;
+  private ownCopy: OwnCopy | null = null;
 
   private leaderChanged(): void {
     const { led } = this;
@@ -351,6 +351,7 @@ export class Room implements RoomView {
     clearInterval(this.timer);
     location.reload();
   }
+  private waysBefore = '';
   private strayed = 0;
   private playedLast = 0;
 
@@ -359,6 +360,8 @@ export class Room implements RoomView {
     this.comeAway();
     this.beginAlone();
     this.goOnAlone();
+    this.advertise();
+    this.tellWays();
     // At 0 the battle has begun, and who leads is about to tell it
     if (this.truth && (this.battle ? this.battle.isOver : this.truth.begins !== 0)) this.circle.canLead = true;
     if (!this.leads || !this.truth) return;
@@ -374,6 +377,22 @@ export class Room implements RoomView {
     if (!this.isFighting && state.begins && ++this.second >= 4) { this.second = 0; state = countDown(state); }
     if (!state.begins) this.second = 0;
     this.set(state);
+  }
+
+  /** The host lets those on his Wi-Fi see the room for as long as somebody can come in. */
+  private advertise(): void {
+    const { truth, me } = this, map = this.maps.find(({ id }) => id === truth?.map);
+    const isOpen = truth !== null && map !== undefined && truth.host === me && truth.begins === null && !this.isFighting;
+    this.circle.show(isOpen ? { name: shownName(truth, me), map: map.name, people: truth.people.length, places: Math.min(MOST_PEOPLE, map.players) } : null);
+  }
+
+  wayTo(person: PersonId): Way | null { return this.circle.wayTo(person); }
+
+  private tellWays(): void {
+    const ways = this.circle.others.map(id => this.wayTo(id)).join();
+    if (ways === this.waysBefore) return;
+    this.waysBefore = ways;
+    this.onChange?.();
   }
 
   private readonly goAway = (): void => this.circle.bye();
@@ -421,11 +440,15 @@ async function keyFor(code: string): Promise<string> {
   return mine;
 }
 
+/** What this page holds: it may leave a room and come in again. */
+const held = new Set<string>();
+
 /** False when another window of this browser holds it. It is held as long as this page is open. */
 function claim(name: string): Promise<boolean> {
-  if (!('locks' in navigator)) return Promise.resolve(true);
+  if (!('locks' in navigator) || held.has(name)) return Promise.resolve(true);
   return new Promise(resolve => {
     void navigator.locks.request(name, { ifAvailable: true }, lock => {
+      if (lock) held.add(name);
       resolve(lock !== null);
       return lock && new Promise(() => {});
     });

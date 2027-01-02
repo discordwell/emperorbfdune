@@ -24,6 +24,8 @@ export interface LineHolder {
 }
 
 /** ms */
+/** ms in which the straight way is found, if there is one */
+const LOOKS_FOR_IT = 6000;
 const DIRECT_IS_GOOD = 1500, DIRECT_IS_DEAD = 6000, HEARTBEAT = 400, SEND_AGAIN = 3000, ACK_AFTER = 40, TRY_AGAIN = [1000, 3000, 8000, 20000];
 /** Bytes of sure messages that may be under way at once, and that may wait in the browser */
 const UNDER_WAY = 160_000, MAY_WAIT = 64_000;
@@ -38,6 +40,7 @@ const isSignal = (content: unknown): content is { $way: Signal } => typeof conte
 export class Line {
   /** When something arrived last, by the page's clock; 0 before the first time */
   heardAt = 0;
+  private firstHeardAt = 0;
   /** ms there and back */
   roundTrip = 0;
   /** How much that changes */
@@ -68,6 +71,13 @@ export class Line {
   constructor(readonly id: PersonId, private readonly holder: LineHolder) {}
 
   get isDirect(): boolean { return this.direct?.quick.readyState === 'open' && clock() - this.directHeardAt < DIRECT_IS_GOOD; }
+
+  /** The way that it takes, for people: a moment without the straight one is none worth telling. */
+  get way(): 'direct' | 'server' | null {
+    const now = clock();
+    if (this.directHeardAt > 0 && now - this.directHeardAt < DIRECT_IS_DEAD) return 'direct';
+    return this.firstHeardAt > 0 && now - this.firstHeardAt > LOOKS_FOR_IT ? 'server' : null;
+  }
 
   /** May get lost. The newest one has to say everything that matters. */
   quick(content: unknown): void {
@@ -127,6 +137,7 @@ export class Line {
     if (!message || message.opened < this.opened) return;
     const now = clock();
     this.heardAt = now;
+    this.firstHeardAt ||= now;
     this.hasLeft = false;
     if (isDirect) this.directHeardAt = now;
     if (message.opened > this.opened) this.meet(message.opened);

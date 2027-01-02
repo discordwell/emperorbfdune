@@ -68,7 +68,7 @@ export function arrive(state: RoomState, id: PersonId, maps: SkirmishMap[]): Roo
   const known = state.people.find(person => person.id === id);
   if (known) return known.isHere ? state : setHere(state, id, true);
   if (state.campaign) return comeIn(state, id);
-  if (isBegun(state) || state.people.length >= MOST_PEOPLE) return state;
+  if (isBegun(state) || state.people.length >= MOST_PEOPLE || state.out?.includes(id)) return state;
   return next(state, seated({ ...state, people: [...state.people, { id, name: '', isHere: true }] }, maps));
 }
 
@@ -81,7 +81,7 @@ export function lose(state: RoomState, id: PersonId): RoomState {
 export function leave(state: RoomState, id: PersonId, maps: SkirmishMap[]): RoomState {
   if (isBegun(state) && !state.campaign || !state.people.some(person => person.id === id)) return state;
   if (state.campaign) return next(state, { people: state.people.filter(person => person.id !== id) });
-  return next(state, seated({ ...state, people: state.people.filter(person => person.id !== id) }, maps));
+  return next(state, { ...seated({ ...state, people: state.people.filter(person => person.id !== id) }, maps), host: state.host === id ? undefined : state.host });
 }
 
 /** `wanted` comes from the browsers of strangers, and late: what is impossible or outdated leaves the state as it is. */
@@ -90,6 +90,7 @@ export function change(state: RoomState, by: PersonId, wanted: unknown, maps: Sk
   // Each field is looked at below before it is used
   const asked = wanted as unknown as RoomChange;
   if (state.campaign && asked.do !== 'name' && asked.do !== 'game') return asked.do === 'campaign' || asked.do === 'fight' ? changeCampaign(state, by, asked) : state;
+  if (state.host !== undefined && by !== state.host && !isOwnMatter(state, by, asked)) return state;
   switch (asked.do) {
     case 'name': return typeof asked.name === 'string' ? rename(state, by, cleanName(asked.name)) : state;
     case 'game': return isObject(asked.game) ? tellGame(state, by, asked.game) : state;
@@ -121,9 +122,22 @@ export function change(state: RoomState, by: PersonId, wanted: unknown, maps: Sk
       return next(state, { money, units, win, usualMoney });
     }
     case 'begin': return state.begins === null && !whatIsMissing(state, maps) ? next(state, { begins: SECONDS }) : state;
+    case 'host': return state.host === undefined ? next(state, { host: by }) : state;
+    case 'sendAway': {
+      if (by !== state.host || asked.person === by || !state.people.some(({ id }) => id === asked.person)) return state;
+      return next(leave(state, asked.person, maps), { out: [...state.out ?? [], asked.person] });
+    }
     case 'hold': return state.begins === null ? state : next(state, {});
     default: return state;
   }
+}
+
+/** On a Wi-Fi strangers may come in: what is common to all only the host decides there, and when it begins. */
+function isOwnMatter({ sides, people }: RoomState, by: PersonId, asked: RoomChange): boolean {
+  if (asked.do === 'side') return sides.some(({ id, person }) => id === asked.side && person === by);
+  // Nobody has to wait for somebody whose line is gone, be it the host
+  if (asked.do === 'removeComputer') return people.some(({ id, isHere }) => !isHere && sides.some(side => side.id === asked.side && side.person === id));
+  return asked.do === 'name' || asked.do === 'game' || asked.do === 'hold';
 }
 
 /** The leader calls it once a second. At 0 the battle begins, and nothing in the room changes any more but who is here. */

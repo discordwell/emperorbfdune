@@ -4,14 +4,14 @@
  */
 import { HOUSES, HOUSE_IDS, SIDES, SIDE_IDS, STRENGTHS, type HouseId, type SideId, type SkirmishMap } from '../config/skirmish';
 import { LONGEST_NAME, MODES, TEAMS, shownName } from '../net/roomRules';
-import type { Person, PersonId, RoomChange, RoomMode, RoomSide, RoomState } from '../net/RoomState';
+import type { PersonId, RoomChange, RoomMode, RoomSide, RoomState, Way } from '../net/RoomState';
 import { PALETTE } from '../rendering/SideColors';
 import { el, setText } from './dom';
 import { emblem } from './emblem';
 import { glyph } from './glyphs';
 import { liveChoice, menuButton } from './menuScreen';
 
-export interface RoomShown { state: RoomState; me: PersonId; map: SkirmishMap }
+export interface RoomShown { state: RoomState; me: PersonId; map: SkirmishMap; wayTo(person: PersonId): Way | null }
 interface Part { element: HTMLElement; draw(shown: RoomShown): void }
 type Ask = (change: RoomChange) => void;
 
@@ -22,10 +22,14 @@ const MODE_NAMES: Record<RoomMode, { name: string; says: string }> = {
 };
 const COLOUR_NAMES = ['Blue', 'Red', 'Pale green', 'Orange', 'Green', 'Violet', 'Yellow', 'Pink'];
 const TYPING = 350;
+/** ms in which one may still think better of it */
+const SURE = 4000;
+/** Of a game on one's own Wi-Fi: there it should be the first */
+const WAYS: Record<Way, string> = { near: 'Direct on this Wi-Fi', direct: 'Direct', server: 'Over the server' };
 
 export function roomSeats(ask: Ask): Part {
   const mode = liveChoice(MODES.map(value => ({ value, label: MODE_NAMES[value].name })), value => ask({ do: 'mode', mode: value }));
-  const says = el('p', 'side-text'), mine = mySide(ask), rows = el('div', 'seats'), others = new Map<number, Part>(), free: HTMLElement[] = [];
+  const says = el('p', 'side-text'), mine = mySide(ask), rows = el('div', 'seats'), computers = new Map<number, Part>(), others = new Map<PersonId, Part>(), free: HTMLElement[] = [];
   const add = menuButton('btn add', '', () => ask({ do: 'addComputer' }));
   return {
     element: el('div', 'glass parties', [el('div', 'mode', [mode.element, says]), mine.element, rows, el('div', 'adding', [add])]),
@@ -34,23 +38,27 @@ export function roomSeats(ask: Ask): Part {
       mode.mark(state.mode);
       setText(says, MODE_NAMES[state.mode].says);
       mine.draw(shown);
-      for (const id of others.keys()) if (!sides.some(side => side.id === id)) others.delete(id);
-      const rowsOf = (isWanted: (side: RoomSide) => boolean): HTMLElement[] => sides.filter(isWanted).map(side => {
-        let row = others.get(side.id);
-        if (!row) others.set(side.id, row = side.person === null ? computerRow(side.id, ask) : personRow(side.id, ask));
+      const isLed = state.host !== undefined && state.host !== me;
+      mode.element.inert = isLed;
+      add.hidden = isLed;
+      for (const id of computers.keys()) if (!sides.some(side => side.id === id)) computers.delete(id);
+      for (const id of others.keys()) if (!people.some(person => person.id === id)) others.delete(id);
+      const rowOf = (known: Map<number, Part>, id: number, make: (id: number, ask: Ask) => Part): HTMLElement => {
+        const row = known.get(id) ?? make(id, ask);
+        known.set(id, row);
         row.draw(shown);
         return row.element;
-      });
+      };
       const isAlone = people.length < 2, places = Math.max(0, map.players - sides.length);
       while (free.length < places) free.push(el('div', 'party-row free', [el('i', 'chip'), el('span')]));
       free.forEach((row, i) => {
         row.classList.toggle('awaited', isAlone && i === 0);
         setText(row.lastElementChild as HTMLElement, isAlone && i === 0 ? 'Waiting for a friend' : 'Free place');
       });
-      const standing = people.filter(person => person.id !== me && !sides.some(side => side.person === person.id));
+      const hasPlace = (id: PersonId): boolean => sides.some(({ person }) => person === id), friends = people.filter(({ id }) => id !== me);
       arrange(rows, [
-        ...rowsOf(side => side.person !== null && side.person !== me), ...standing.map(person => standingRow(state, person)),
-        ...free.slice(0, places), ...rowsOf(side => side.person === null).reverse(),
+        ...[...friends.filter(({ id }) => hasPlace(id)), ...friends.filter(({ id }) => !hasPlace(id))].map(({ id }) => rowOf(others, id, personRow)),
+        ...free.slice(0, places), ...sides.filter(({ person }) => person === null).map(({ id }) => rowOf(computers, id, computerRow)).reverse(),
       ]);
       add.disabled = places === 0;
       setText(add, places ? '+ Computer' : `Room for ${map.players}`);
@@ -94,7 +102,7 @@ function mySide(ask: Ask): Part {
     return { value, label: [spot], title };
   }), value => choose({ colour: value }), 'btn pick colour');
   const team = liveChoice(TEAMS.map(value => ({ value, label: String(value), title: `Team ${value}` })), value => choose({ team: value }), 'btn pick team');
-  const you = el('span', 'party-who', 'You'), teams = el('div', 'my-team', [el('span', 'party-who', 'Team'), team.element]);
+  const isYou = el('span'), sides = el('small'), you = el('span', 'party-who', [isYou, sides]), teams = el('div', 'my-team', [el('span', 'party-who', 'Team'), team.element]);
   const choices = el('div', 'my-choices', [
     el('div', 'party-row houses-row', [house.element, ally.element]), about,
     el('div', 'party-row colours-row', [colour.element]),
@@ -111,7 +119,7 @@ function mySide(ask: Ask): Part {
       choices.inert = side === undefined;
       teams.hidden = state.mode !== 'teams' || !side;
       you.hidden = !teams.hidden;
-      setText(you, state.people[index]?.name ? 'You' : 'Your name');
+      setText(isYou, state.people[index]?.name ? 'You' : 'Your name');
       if (!side) { setText(about, index < 0 ? '' : 'No place for you on this map'); return; }
       paint(chip, side, state);
       house.mark(side.house);
@@ -120,39 +128,57 @@ function mySide(ask: Ask): Part {
       team.mark(side.team);
       colour.buttons.forEach((node, i) => { node.disabled = state.sides.some(one => one.colour === i && one.person !== null && one.person !== me); });
       const { name, strengths } = HOUSES[side.house];
+      // For a phone, which has no room for the line below
+      setText(sides, side.ally ? `${name}, ${SIDES[side.ally].name}` : name);
       setText(about, side.ally ? `${name} with ${SIDES[side.ally].name}: ${SIDES[side.ally].brings}` : `${name}: ${strengths.join(', ')}`);
     },
   };
 }
 
-function personRow(id: number, ask: Ask): Part {
-  const chip = el('i', 'chip'), name = el('b', 'their-name'), signs = el('span', 'their-signs');
-  const remove = menuButton('btn pick remove', glyph('close', 18), () => ask({ do: 'removeComputer', side: id }));
-  const element = el('div', 'party-row person', [chip, name, signs, remove]);
-  let shownSigns = '';
+function personRow(id: PersonId, ask: Ask): Part {
+  const chip = el('i', 'chip'), name = el('b', 'their-name'), note = el('small', 'their-note'), signs = el('span', 'their-signs');
+  let shownSigns = '', side: RoomSide | undefined, isHere = true, sure: ReturnType<typeof setTimeout> | undefined;
+  const remove = menuButton('btn pick remove', glyph('close', 18), () => {
+    // Nobody waits for him, and he may come again; whom the host sends away may not
+    if (!isHere && side) { ask({ do: 'removeComputer', side: side.id }); return; }
+    if (sure) { ask({ do: 'sendAway', person: id }); return; }
+    sure = setTimeout(calm, SURE);
+    remove.classList.add('sure');
+    setText(remove, 'Send away?');
+  });
+  const calm = (): void => {
+    clearTimeout(sure);
+    sure = undefined;
+    remove.classList.remove('sure');
+    remove.innerHTML = glyph('close', 18);
+  };
+  const element = el('div', 'party-row person', [chip, el('div', 'their-text', [name, note]), signs, remove]);
   return {
     element,
-    draw: ({ state }) => {
-      const side = state.sides.find(one => one.id === id)!, { isHere } = state.people.find(one => one.id === side.person)!, called = shownName(state, side.person!);
-      paint(chip, side, state);
+    draw: ({ state, me, wayTo }) => {
+      const called = shownName(state, id), way = state.host === undefined ? null : wayTo(id);
+      side = state.sides.find(({ person }) => person === id);
+      isHere = state.people.some(person => person.id === id && person.isHere);
+      if (side) paint(chip, side, state);
+      element.classList.toggle('standing', !side);
+      element.classList.toggle('away', !isHere);
       setText(name, called);
       name.title = called;
-      element.classList.toggle('away', !isHere);
-      remove.hidden = isHere;
-      remove.setAttribute('aria-label', `Remove ${called}`);
-      if (shownSigns === side.house + side.ally) return;
-      shownSigns = side.house + side.ally;
-      signs.replaceChildren(...[side.house, side.ally].filter(one => one !== '').map(one => {
+      setText(note, !side ? 'No place on this map' : way && isHere ? WAYS[way] : '');
+      note.dataset.way = side && way || '';
+      if (!isHere && sure) calm();
+      remove.hidden = state.host !== me && (isHere || !side);
+      remove.setAttribute('aria-label', isHere ? `Send ${called} away` : `Remove ${called}`);
+      const wanted = side ? side.house + side.ally : '';
+      if (shownSigns === wanted) return;
+      shownSigns = wanted;
+      signs.replaceChildren(...(side ? [side.house, side.ally] : []).filter(one => one !== '').map(one => {
         const sign = emblem(one);
         sign.title = one in HOUSES ? HOUSES[one as HouseId].name : SIDES[one as SideId].name;
         return sign;
       }));
     },
   };
-}
-
-function standingRow(state: RoomState, { id, isHere }: Person): HTMLElement {
-  return el('div', `party-row person${isHere ? '' : ' away'}`, [el('i', 'chip'), el('b', 'their-name', [shownName(state, id)]), el('span', 'no-place', 'No place on this map')]);
 }
 
 function computerRow(id: number, ask: Ask): Part {
@@ -162,10 +188,12 @@ function computerRow(id: number, ask: Ask): Part {
   const house = houses(value => choose({ house: value })), strength = liveChoice(STRENGTHS.map(one => ({ value: one.id, label: one.name })), value => choose({ strength: value }));
   const remove = menuButton('btn pick remove', glyph('close', 18), () => ask({ do: 'removeComputer', side: id }));
   remove.setAttribute('aria-label', 'Remove this computer');
+  const element = el('div', 'party-row computer', [chip, house.element, strength.element, remove]);
   return {
-    element: el('div', 'party-row computer', [chip, house.element, strength.element, remove]),
-    draw: ({ state }) => {
+    element,
+    draw: ({ state, me }) => {
       const side = state.sides.find(one => one.id === id)!;
+      element.inert = state.host !== undefined && state.host !== me;
       team = side.team;
       paint(chip, side, state);
       chip.disabled = state.mode !== 'teams';

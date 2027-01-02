@@ -1,11 +1,12 @@
 // Introduces the browsers of people who play together, and no more. It knows who is in which room, and hands bytes from one
 // to another: first what two browsers need to find each other (WebRTC), and the whole battle where they never do. It reads
-// nothing of it and writes nothing down. One file, no packages.
+// nothing of it and writes nothing down. Who hosts a game on his Wi-Fi is shown to those who come from the same public
+// address, and to nobody else. One file, no packages.
 //
 //   PORT=8790 node server/introduce.js           listens on 127.0.0.1, for a web server in front of it
 //
 // `npm start` has it inside (server/serve.js). The address is /together, with and without what comes after it:
-//   Caddy:  handle /together* { reverse_proxy 127.0.0.1:8790 }
+//   Caddy:  handle /together* { reverse_proxy 127.0.0.1:8790 }        (it says by itself from where somebody comes)
 //
 // HOST       where to listen, 127.0.0.1 if left out
 // STUN_PORT  a UDP port on which browsers can ask for their own public address, for example 3478; it must be open to the
@@ -21,7 +22,9 @@ const PUBLIC_STUN = 'stun:stun.cloudflare.com:3478,stun:stun.l.google.com:19302'
 const MOST_IN_ROOM = 16, MOST_ROOMS = 2000, MOST_PEOPLE = 1000;
 const LONGEST_MESSAGE = 128 * 1024, LONGEST_NOTE = 32 * 1024, LONGEST_KEY = 64;
 /** ms: a room without people is forgotten after so long; who says nothing for so long is gone */
-const ROOM_STAYS = 12 * 3600_000, SILENCE = 20_000, LOOK_EVERY = 5_000;
+const ROOM_STAYS = 12 * 3600_000, SILENCE = 20_000, LOOK_EVERY = 2_000;
+/** ms: a game on a Wi-Fi is not shown any more when its host has been silent for so long. And so many are shown in one network. */
+const HOST_SILENT = 5_000, MOST_SHOWN = 30;
 /** Bytes a second that one may send for long, and at once: a whole battle is a few hundred thousand. */
 const STEADY = 500_000, AT_ONCE = 6_000_000;
 /** What waits for a slow reader: then first the messages that may get lost, and then he */
@@ -32,17 +35,17 @@ const MAY_GET_LOST = 0;
 /** Lets a web server answer at ADDRESS. */
 export function introduce(server, { stun = process.env.STUN ?? PUBLIC_STUN, stunPort = Number(process.env.STUN_PORT) || 0 } = {}) {
   const rooms = new Map();
-  let people = 0;
+  /** Everybody with a line, also who is in no room and only looks which games are open near him */
+  const everybody = new Set();
 
   const askBack = setInterval(() => {
     const now = Date.now();
-    for (const [name, room] of rooms) {
-      for (const person of room.here.values()) {
-        if (now - person.heard > SILENCE) person.end();
-        else person.frame(9, Buffer.alloc(0));
-      }
-      if (room.here.size === 0 && now - room.left > ROOM_STAYS) rooms.delete(name);
+    for (const person of everybody) {
+      if (now - person.heard > SILENCE) person.end();
+      else person.frame(9, Buffer.alloc(0));
     }
+    for (const [name, room] of rooms) if (room.here.size === 0 && now - room.left > ROOM_STAYS) rooms.delete(name);
+    tellLookers();
   }, LOOK_EVERY);
   askBack.unref();
 
@@ -50,18 +53,36 @@ export function introduce(server, { stun = process.env.STUN ?? PUBLIC_STUN, stun
     if (new URL(request.url, 'http://any').pathname !== ADDRESS) return socket.destroy();
     const key = request.headers['sec-websocket-key'], origin = request.headers.origin;
     const isOurs = !origin || URL.canParse(origin) && new URL(origin).host === request.headers.host;
-    if (!key || !isOurs || people >= MOST_PEOPLE) return socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+    if (!key || !isOurs || everybody.size >= MOST_PEOPLE) return socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
     const accept = createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
-    meet(socket, String(request.headers.host ?? '').replace(/:\d+$/, ''));
+    meet(socket, String(request.headers.host ?? '').replace(/:\d+$/, ''), networkOf(request));
   });
 
+  let telling;
+  /** Changes that come quickly after each other are told together. */
+  const tellSoon = () => { telling ??= setTimeout(() => { telling = undefined; tellLookers(); }, 150).unref(); };
+
+  /** Everybody who looks for games hears which are open in his network, when that has changed. */
+  function tellLookers() {
+    const now = Date.now(), open = new Map();
+    for (const { shows, heard, network } of everybody) if (shows && now - heard < HOST_SILENT) open.set(network, [...open.get(network) ?? [], shows].slice(-MOST_SHOWN));
+    for (const person of everybody) {
+      if (person.saw === null) continue;
+      const games = open.get(person.network) ?? [], sees = JSON.stringify(games);
+      if (sees === person.saw) continue;
+      person.saw = sees;
+      person.say({ games });
+    }
+  }
+
   /** One person, from now until the line ends. */
-  function meet(socket, host) {
-    let room = null, number = 0;
-    people++;
+  function meet(socket, host, network) {
+    let room = null, code = '', number = 0;
     socket.setNoDelay(true);
-    const person = { heard: Date.now(), ...speak(socket) };
+    /** `shows`: the game that he hosts on his Wi-Fi. `saw`: the games that he was told of, null for who does not look for any. */
+    const person = { heard: Date.now(), network, shows: null, saw: null, ...speak(socket) };
+    everybody.add(person);
 
     const enter = ({ room: name, key, was, note }) => {
       if (room || typeof name !== 'string' || !/^[\w-]{4,40}$/.test(name) || typeof key !== 'string' || !key || key.length > LONGEST_KEY) return person.end();
@@ -71,16 +92,19 @@ export function introduce(server, { stun = process.env.STUN ?? PUBLIC_STUN, stun
         // After this program was started anew the first who comes back brings what was written in the room
         rooms.set(name, room = { numbers: new Map(), here: new Map(), note: readNote(note), left: 0 });
       }
+      code = name;
       number = numberOf(room, key, was);
       if (!number || (room.here.size >= MOST_IN_ROOM && !room.here.has(number))) { room = null; person.say({ full: true }); return person.end(); }
       // The same browser over a new line, before the old one was seen to be dead
       const before = room.here.get(number);
       room.here.set(number, person);
-      before?.end();
-      person.say({ you: number, here: [...room.here.keys()], note: room.note, ice: iceFor(host) });
+      if (before) { before.shows = null; before.end(); }
+      person.say({ you: number, ...whoIsHere(person), note: room.note, ice: iceFor(host) });
       tell();
     };
-    const tell = () => { for (const [other, { say }] of room.here) if (other !== number) say({ here: [...room.here.keys()] }); };
+    /** `near`: who of them shares his network */
+    const whoIsHere = reader => ({ here: [...room.here.keys()], near: [...room.here].filter(([, one]) => one !== reader && one.network === reader.network).map(([other]) => other) });
+    const tell = () => { for (const [other, reader] of room.here) if (other !== number) reader.say(whoIsHere(reader)); };
 
     const hear = (isText, message) => {
       person.heard = Date.now();
@@ -91,6 +115,8 @@ export function introduce(server, { stun = process.env.STUN ?? PUBLIC_STUN, stun
       // A page cannot see that its line is dead: it asks now and then
       else if (said?.hi) person.say({ hi: 1 });
       else if (room && typeof said?.note === 'string') room.note = readNote(said.note) ?? room.note;
+      else if (room && said?.show !== undefined) { person.shows = readGame(said.show, code); tellSoon(); }
+      else if (said?.look) { person.saw ??= ''; tellSoon(); }
     };
     /** The first byte says to whom (0: to all others), and for the reader from whom. */
     const handOn = message => {
@@ -103,7 +129,8 @@ export function introduce(server, { stun = process.env.STUN ?? PUBLIC_STUN, stun
     listen(socket, hear, person);
     socket.on('error', () => {});
     socket.on('close', () => {
-      people--;
+      everybody.delete(person);
+      if (person.shows) tellSoon();
       if (room?.here.get(number) !== person) return;
       room.here.delete(number);
       room.left = Date.now();
@@ -123,6 +150,13 @@ export function introduce(server, { stun = process.env.STUN ?? PUBLIC_STUN, stun
     return number;
   }
 
+  /** What strangers in the same network may read: a name, a map and how many play, and the room behind it. */
+  const readGame = (game, room) => {
+    if (typeof game !== 'object' || game === null) return null;
+    const text = (value, most) => String(value ?? '').replace(/[\p{Cc}\p{Cf}]/gu, '').slice(0, most), count = value => Math.min(Math.max(Math.trunc(Number(value)) || 0, 0), 99);
+    return { room, name: text(game.name, 40), map: text(game.map, 60), people: count(game.people), places: count(game.places) };
+  };
+
   const readNote = note => typeof note === 'string' && note.length <= LONGEST_NOTE ? note : null;
 
   /** The empty room that was left first. */
@@ -134,8 +168,28 @@ export function introduce(server, { stun = process.env.STUN ?? PUBLIC_STUN, stun
   const own = stunPort ? answerStun(stunPort) : null;
   const iceFor = host => [...own ? [`stun:${host}:${stunPort}`] : [], ...stun.split(',').filter(Boolean)];
 
-  return { counts: () => ({ rooms: rooms.size, people }), close: () => { clearInterval(askBack); own?.close(); } };
+  return { counts: () => ({ rooms: rooms.size, people: everybody.size }), close: () => { clearInterval(askBack); own?.close(); } };
 }
+
+const IS_HOME = /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|::1$|f[cd]|fe80:)/i;
+
+/**
+ * Who shares a network: everybody behind one router comes from its one public address. A web server in front of this
+ * program says it (the last one in X-Forwarded-For; what stands before it anybody could have written). Addresses inside a
+ * house are all the same house: then this program runs there itself.
+ */
+function networkOf({ headers, socket }) {
+  const near = plainAddress(socket.remoteAddress ?? ''), said = String(headers['x-forwarded-for'] ?? '').split(',').at(-1).trim();
+  const address = IS_HOME.test(near) && said ? plainAddress(said) : near;
+  if (IS_HOME.test(address)) return 'home';
+  // By the newer protocol each machine has an address of its own, and the house the first half of it
+  return address.includes(':') ? expand(address).slice(0, 4).join(':') : address;
+}
+const plainAddress = address => address.replace(/^::ffff:(?=\d+\.)/i, '');
+const expand = address => {
+  const [before, after] = address.split('::').map(part => part.split(':').filter(Boolean).map(piece => parseInt(piece, 16)));
+  return after ? [...before, ...Array(Math.max(0, 8 - before.length - after.length)).fill(0), ...after] : before;
+};
 
 /** What can be sent to somebody, in the frames of a WebSocket. */
 function speak(socket) {

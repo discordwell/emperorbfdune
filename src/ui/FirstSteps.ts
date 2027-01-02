@@ -183,7 +183,7 @@ export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean =
   const count = (suffix: string): number => buildings().filter(eid => nameOf(eid) === own(suffix)).length;
   const buildingStep = (suffix: string, isDone = (): boolean => count(suffix) > 0): Step => () => {
     const type = own(suffix), def = gameRules.buildings.get(type);
-    return !def || isDone() ? null : order(type, `build ${aOrAn(getShortName(type))}. ${purposeOfBuilding(gameRules, def)}`);
+    return !def || isDone() ? null : order(type, `build ${count(suffix) > 0 ? `another ${getShortName(type)}` : aOrAn(getShortName(type))}. ${purposeOfBuilding(gameRules, def)}`);
   };
 
   const armedKinds = (isInfantry: boolean): UnitDef[] => [...gameRules.units.values()]

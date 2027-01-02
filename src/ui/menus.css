@@ -63,6 +63,9 @@
 .home { justify-content: flex-end; gap: 0; }
 .home-list { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; }
 .home .home-list { position: absolute; bottom: 3.2%; left: 0; }
+.fe-pair { display: flex; gap: 10px; max-width: 100%; }
+.fe-pair .fe-btn { flex: 1 0 0; text-wrap: balance; }
+@media (min-width: 701px) and (min-height: 520px) { .fe-pair .fe-btn { flex: none; } }
 .home-list .ends { padding: 5px 16px; font-size: 15px; color: #ffd9ae; background: #04142acc; }
 .corner-left, .corner-right { position: absolute; bottom: calc(22px + var(--safe-b)); }
 .corner-left { left: calc(16px + var(--safe-l)); }
@@ -326,6 +329,9 @@ body:has(.houses.plain) .sky-planet { display: none; }
   .home .home-list { position: absolute; top: 50%; bottom: auto; left: auto; right: calc(24px + var(--safe-r)); translate: 0 -50%; width: 250px; gap: 8px; }
   .home:has(.corner-left.corner-stack) .home-list { top: calc(50% - 30px); }
   .home .corner-left, .home .corner-right { bottom: calc(12px + var(--safe-b)); }
+  .fe-pair { width: 100%; gap: 8px; }
+  .fe-pair .fe-btn { padding-inline: 4px; font-size: 14px; letter-spacing: .04em; line-height: 1.15; }
+  .fe-pair small { display: none; }
   .home .corner-left { left: calc(16px + var(--safe-l)); }
   .home .corner-left.corner-stack { flex-direction: row; }
   .home .corner-left .fe-btn, .home .corner-right { width: 150px; font-size: 14px; padding-inline: 10px; }

@@ -2,6 +2,13 @@
 
 ## Session Summaries
 
+### 2027-01-02T00:30UTC - One Wi-Fi, and the way out (branch love-link)
+- **Play on this Wi-Fi**: `server/introduce.js` tells those who come from one public address of each other's rooms (`show`, `look`, `near`); `src/net/Nearby.ts` and `Introducer.ts` stand on one `Wire.ts`. `RoomState.host` makes a room one of these: the host alone chooses the map and begins, and may send somebody away (`out`). Page: `src/ui/WifiPage.ts`.
+- **The Escape menu**: `src/ui/MenuPause.ts` pauses for all where everybody fights the computer. `exitGame` in `core/KeepBattle.ts` closes the tab, or marks it and loads it anew: `src/import/closed.ts` shows the quiet page before the game is loaded. A second entry in the browser's history makes every browser refuse, so a desk's fresh tab gets none (`followBackButton`).
+- **Back to a battle with others**: `ownCopy.ts` keeps it and where it was (`leftBattle`), for twelve hours as the server keeps the room. Who comes first goes on and waits for nobody who had gone.
+- **Faults found on the way, all with tests**: who led and left for good was waited for; a pause stayed when its owner left; a page that left a room and came in again counted as somebody new (the owner of a shared campaign became a guest in it).
+- **Tools**: `tools/together/houses.mjs` builds houses with routers that translate addresses and a real Caddy in front. A router must drop what comes uninvited, as all for the home do: without that Linux gives out new ports and no two houses meet directly. `PauseMenu` is made before `ctx.together` is set: ask for it when it is needed.
+
 ### 2027-01-01T22:35UTC - Playing together (branch love-link)
 - **From a link to victory**: "Play together" in the menu, one link, one room (`src/net/RoomState.ts`, `roomRules.ts` pure; `Room.ts` on the line; `src/ui/RoomScreen.ts`), a battle, back into the same room. Who comes late watches. How it works and what the server needs: `docs/TOGETHER.md`.
 - **The campaign for two**: "With a friend" on the map and in the briefing. Both lead side 0, one army and one purse; the friend's browser makes the owner's screens from his state (`src/campaign/Host.ts`, `Guest.ts`). Whom the other has in hand has thin rings, and a box does not take him (`src/ui/SameSide.ts`).
@@ -205,15 +212,6 @@
 - Key insight: Crash handler at 0x5b44fc is game code — no process filtering needed (unlike ExitProcess at 0x75a5214f which fires for all processes)
 - Key insight: QEMU GDB IAT patches get evicted (dirty bit bypass) — only HW breakpoints + code-address BPs survive
 - Reference script: `/tmp/qemu-gdb-callfn45.ts`
-
-### 2026-03-11T13:50UTC - Parser Bug Fixes: Case Sensitivity, ViewRange, Armour
-- **CRITICAL FIX**: 4 bullet types (Cal50_B→[cal50_B], Mortar_B→[MORTAR_B], KobraHowitzer_B→[KOBRAHOWITZER_B], Howitzer_B→[HOWITZER_B]) had case-mismatched section headers. Parser now uses case-insensitive fallback via `getSection()` helper.
-  - Sniper was doing 100 dmg instead of 600, Mortar doing 100 instead of 375, Kobra deployed doing 100 instead of 600
-- **ViewRange fix**: Extended values parsed — "4,8,InfRock" now captures viewRangeExtended=8, viewRangeExtendedTerrain=InfRock (40+ units affected)
-- **Armour fix**: Terrain bonus parsed — "None, 50, InfRock" now captures armourTerrainBonus=50, armourTerrainType=InfRock (36+ infantry affected)
-- Added 4 new UnitDef fields: viewRangeExtended, viewRangeExtendedTerrain, armourTerrainBonus, armourTerrainType
-- Source truth: 13,389 fields (up from 12,785), 0 mismatches
-- All 772 tests pass (6 new regression tests)
 
 ## Key Findings
 

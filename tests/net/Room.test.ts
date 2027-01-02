@@ -16,7 +16,7 @@ vi.mock('../../src/net/Circle', () => ({
     get leaderlessFor() { return line.leaderlessFor; }
     isHere() { return true; }
     write(note: string) { line.written = note; }
-    sure() {} quick() {} tellAll() {} raise() {}
+    sure() {} quick() {} tellAll() {} raise() {} show() {} wayTo() { return null; }
   },
 }));
 vi.mock('../../src/net/ownCopy', () => ({ ownCopyOf: async () => null }));
@@ -71,4 +71,16 @@ it('whoever missed the end of a battle that the others have left comes back into
   line.events!.sure(1, { say: 'room', room: campaignRoom(null), heard: [] });
   await vi.advanceTimersByTimeAsync(8000);
   expect(reload).toHaveBeenCalledOnce();
+});
+
+// The owner of a campaign went from its map to the main menu and back, in one page: she was a stranger in her own campaign
+it('whoever leaves a room and comes in again from the same page is the same person, and a second window is not', async () => {
+  const taken = new Set<string>();
+  const locks = { request: async (name: string, _options: unknown, use: (lock: object | null) => unknown) => { if (taken.has(name)) return use(null); taken.add(name); return use({}); } };
+  vi.stubGlobal('navigator', { locks });
+  const first = await Room.join('a-room', []), again = await Room.join('a-room', []);
+  expect(again.key).toBe(first.key);
+  taken.add(`ebfd_room_elsewheretheirs`);
+  sessionStorage.setItem('ebfd_room_elsewhere', 'theirs');
+  expect((await Room.join('elsewhere', [])).key).not.toBe('theirs');
 });

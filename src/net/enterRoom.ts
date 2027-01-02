@@ -27,9 +27,11 @@ export function goToDuel(code: string, campaign: string): void {
   location.assign(`/?${new URLSearchParams({ room: code, from: campaign })}`);
 }
 
-/** The address of the page is then the link to the room: loading it again leads back. */
-export async function enterRoom(code: string | null): Promise<Room> {
+/** `isHost`: those on the same Wi-Fi see it too. The address of the page is then the link to the room: loading it again leads back. */
+export async function enterRoom(code: string | null, isHost = false): Promise<Room> {
   const room = code ?? newCode(), campaign = waitingCampaign();
   history.replaceState(null, '', `/?room=${room}${campaign ? `&from=${campaign}` : ''}`);
-  return Room.open(room, skirmishMaps(await loadMapManifest()));
+  const entered = await Room.open(room, skirmishMaps(await loadMapManifest()));
+  if (isHost) entered.ask({ do: 'host' });
+  return entered;
 }

@@ -40,7 +40,9 @@ export function endBattle(battle: string): void {
 /** The one that was left last */
 /** A look at the training is no battle that one wants back in the evening */
 const LESSON_WAITS = 30 * 60_000;
-const isPast = (slot: string, note: string): boolean => /\bTraining\b/.test(note) && Date.now() - Number(slot.slice(AUTO.length)) > LESSON_WAITS;
+/** When it began, or was loaded */
+export const openedAt = (slot: string): number => Number(slot.slice(AUTO.length));
+const isPast = (slot: string, note: string): boolean => /\bTraining\b/.test(note) && Date.now() - openedAt(slot) > LESSON_WAITS;
 
 export function lastOpenBattle(): { slot: string; note: string } | null {
   const last = Object.entries(read()).filter(([slot, note]) => !isPast(slot, note)).at(-1);

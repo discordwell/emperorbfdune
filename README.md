@@ -13,7 +13,7 @@ npm start
 
 Open http://localhost:8080 and choose your files. `PORT=8000 npm start` takes another port. Only this computer reaches it; `HOST=0.0.0.0 npm start` lets a phone in the same network play too.
 
-With friends: press `Play together` and send them the link. It works on one machine at once, over the net as soon as they can reach your server ([how](docs/TOGETHER.md)). A campaign has a button of its own for that, `With a friend`: both lead the same army.
+With friends: press `Play together` and send them the link. It works on one machine at once, over the net as soon as they can reach your server ([how](docs/TOGETHER.md)). A campaign has a button of its own for that, `With a friend`: both lead the same army. In one house `Play on this Wi-Fi` lists the games that others host there.
 
 The menu has the campaign of each house, the lesson, skirmish against one or more computer players, saved games and the films. `?` in a battle lists the keys.
 

@@ -6,7 +6,7 @@ const SAYS_SO = 4000;
 const canShare = (): boolean => matchMedia('(pointer: coarse)').matches && typeof navigator.share === 'function';
 
 /** The link for the others: one button, and the link itself. */
-export function roomInvite(link: string): { element: HTMLElement; button: HTMLButtonElement; welcome(host: string): void; draw(trouble: string, isAlone: boolean): void } {
+export function roomInvite(link: string): { element: HTMLElement; button: HTMLButtonElement; say(what: string): void; draw(trouble: string, isAlone: boolean): void } {
   const says = el('span', 'invite-says'), field = el('input'), usual = canShare() ? 'Send link' : 'Copy link';
   Object.assign(field, { type: 'text', readOnly: true, value: link });
   field.setAttribute('aria-label', 'Link to this room');
@@ -38,8 +38,8 @@ export function roomInvite(link: string): { element: HTMLElement; button: HTMLBu
   });
   return {
     element: el('div', 'glass invite', [says, field, button]), button,
-    // Who was sent the link need not wonder whom he is to send it
-    welcome: host => { asks = `You have joined ${host}`; tell(); },
+    /** In place of the request to send it */
+    say: what => { asks = what; tell(); },
     draw: (now, isAlone) => {
       trouble = now;
       // As long as nobody is there this comes first

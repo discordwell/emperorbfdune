@@ -5,8 +5,9 @@
  */
 import { Introducer } from './Introducer';
 import { Line, type LineHolder } from './Line';
+import type { Showing } from './Nearby';
 import type { Opened, Quick } from './packets';
-import type { PersonId } from './RoomState';
+import type { PersonId, Way } from './RoomState';
 
 export interface CircleEvents {
   /** Every message that may get lost, also an empty one (null): somebody is there. */
@@ -44,6 +45,7 @@ export class Circle {
   readonly lines = new Map<PersonId, Line>();
   private able = new Map<PersonId, boolean>();
   private here = new Set<PersonId>();
+  private near = new Set<PersonId>();
   private readonly introducer: Introducer;
   private readonly timer: ReturnType<typeof setInterval>;
   private leaderlessSince = 0;
@@ -68,17 +70,18 @@ export class Circle {
       arrived: line => { this.able.delete(line.id); events.arrived(line.id); },
     };
     this.introducer = new Introducer(room, key, {
-      welcome: ({ you, here, note, ice }) => {
+      welcome: ({ you, here, near = [], note, ice }) => {
         this.me = you;
         ways = ice;
         this.here = new Set(here);
+        this.near = new Set(near);
         this.meet();
         if (this.hasNote) return;
         this.hasNote = true;
         this.leaderlessSince = performance.now();
         this.events.note(note, here.length === 1);
       },
-      here: ids => { this.here = new Set(ids); this.meet(); },
+      here: (ids, near) => { this.here = new Set(ids); this.near = new Set(near); this.meet(); },
       message: packet => this.lineTo(packet[0]).take(packet, false),
       line: isOpen => this.events.line(isOpen),
       full: () => this.events.full(),
@@ -114,6 +117,11 @@ export class Circle {
 
   /** A battle begins: from now on nobody who knows nothing of it and begins alone can count for more than who leads it. */
   raise(): void { if (this.leads) this.term += 10; }
+
+  wayTo(id: PersonId): Way | null {
+    const way = this.isHere(id) ? this.lines.get(id)?.way ?? null : null;
+    return way === 'direct' && this.near.has(id) ? 'near' : way;
+  }
 
   /** All but me of whom something is heard */
   get others(): PersonId[] { return [...this.lines.keys()].filter(id => this.isHere(id)); }
@@ -172,6 +180,7 @@ export class Circle {
   }
 
   write(note: string): void { this.introducer.write(note); }
+  show(game: Showing | null): void { this.introducer.show(game); }
 
   /** So that the others need not wait for the silence. */
   bye(): void { for (const line of this.lines.values()) if (line.heardAt > 0) for (let i = 0; i < 3; i++) line.quick(BYE); }

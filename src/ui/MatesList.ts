@@ -4,6 +4,7 @@ import { PLAYER } from '../core/Me';
 import { getFactionName } from '../config/DisplayNames';
 import { EventBus } from '../core/EventBus';
 import type { Battle } from '../net/Battle';
+import type { Way } from '../net/RoomState';
 import { button, el, setText } from './dom';
 import { glyph, type GlyphName } from './glyphs';
 import { signOf, Steady, type Mate, type Sign } from './MatesWho';
@@ -12,6 +13,8 @@ import { explain, keyLine } from './Tooltip';
 
 /** Beside a name; a slow line has only a sign, for there is nothing to do about it */
 const WORDS: Record<Sign, string> = { fine: '', slow: '', away: 'away', computer: 'computer', out: 'beaten' };
+/** How his orders come here, as long as all is well */
+const LINES: Record<Way, string> = { near: 'direct on this Wi-Fi', direct: 'direct line', server: 'line over the server' };
 /** What one press sends */
 const GIFTS = [500, 1000];
 /** ms: a sign that comes for less is not worth a look, and a slow line not before it has been slow for a while */
@@ -40,7 +43,7 @@ export class MatesList {
   constructor(private readonly ctx: GameContext, private readonly battle: Battle, mates: readonly Mate[], does: { write(): void; point: (() => void) | null }) {
     this.names = button('mates-names', '', () => { click(); this.toggle(); });
     this.names.setAttribute('aria-label', 'Who is there');
-    explain(this.names, () => `<b>Who is there</b>${this.hasFriends ? '<div class="use">Click: send money to an ally</div>' : ''}${this.signs.map(({ mate, now }) => tell(mate, now)).filter(Boolean).map(line => `<div class="note">${line}</div>`).join('')}`, 'column');
+    explain(this.names, () => `<b>Who is there</b>${this.hasFriends ? '<div class="use">Click: send money to an ally</div>' : ''}${this.signs.map(({ mate, now }) => tell(mate, now) || this.lineTo(mate)).filter(Boolean).map(line => `<div class="note">${line}</div>`).join('')}`, 'column');
     const act = (name: GlyphName, label: string, what: string, key: string, run: () => void): HTMLElement => {
       const node = button('cmd', glyph(name), () => { click(); run(); });
       node.setAttribute('aria-label', label);
@@ -112,6 +115,11 @@ export class MatesList {
     bubble.classList.toggle('heard', lines > 0);
   }
 
+  private lineTo({ id, name, relation }: Mate): string {
+    const way = relation === 'me' ? null : this.battle.wayTo(id);
+    return way ? `${name}: ${LINES[way]}` : '';
+  }
+
   private get hasFriends(): boolean { return this.rows.some(({ gifts }) => gifts.length > 0); }
 
   private toggle(isOpen = this.sheet.hidden): void {
@@ -145,7 +153,7 @@ export class MatesList {
     const money = ctx.harvestSystem.getSolaris(PLAYER);
     for (const { side, mate, state, gifts } of this.rows) {
       const sign = this.signs.find(one => one.mate === mate)?.now ?? 'fine', isOut = side !== null && ctx.victorySystem.isBeaten(side);
-      const words = mate ? sign === 'slow' ? `slow line, ${(battle.roundTrip(mate.id) / 1000).toFixed(1)} s` : sign === 'computer' ? 'a computer plays' : WORDS[sign] : isOut ? WORDS.out : 'computer';
+      const words = mate ? sign === 'slow' ? `slow line, ${(battle.roundTrip(mate.id) / 1000).toFixed(1)} s` : sign === 'computer' ? 'a computer plays' : WORDS[sign] || LINES[battle.wayTo(mate.id)!] : isOut ? WORDS.out : 'computer';
       // What an ally has says whether he needs any
       const has = gifts.length > 0 && !isOut ? `$${Math.floor(ctx.harvestSystem.getSolaris(side!)).toLocaleString('en')}` : '';
       setText(state, [side === null ? 'watches' : mate ? getFactionName(ctx.sides[side].prefix) : '', has, words].filter(Boolean).join(', '));

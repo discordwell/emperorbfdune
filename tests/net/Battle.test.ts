@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { OrderLine } from '../../src/core/Orders';
 import { Battle } from '../../src/net/Battle';
 
+vi.mock('../../src/net/ownCopy', () => ({ keepOwnCopy: () => ({ now: async () => {}, end() {} }) }));
+
 /** The circle of two people as Battle.ts asks it, led by whom the test says */
 function circleOf(me: number) {
   return { me, leader: 2, canLead: true, isCutOff: false, leaderlessFor: 0, others: [3 - me], met: [3 - me], lines: new Map(), isHere: () => true, quick: vi.fn(), sure: vi.fn(), tellAll: vi.fn(), raise() {}, get leads() { return this.leader === this.me; } };

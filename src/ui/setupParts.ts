@@ -18,6 +18,8 @@ export interface PlaceMark { place: number; isMine: boolean; colour?: string; na
 export interface MapShown {
   map: SkirmishMap;
   marks: PlaceMark[];
+  /** Somebody else chooses the map. */
+  isFixed?: boolean;
   /** What one starts with, in words */
   words: string;
   /** Maps for fewer cannot be chosen. */
@@ -62,7 +64,8 @@ export function mapPanel(maps: SkirmishMap[], onMap: (map: SkirmishMap) => void,
   };
   return {
     element: el('div', 'glass map', [list, el('div', 'map-view', [places, about])]),
-    draw: ({ map, marks, words: text, least = 0, whenRead }) => {
+    draw: ({ map, marks, words: text, isFixed = false, least = 0, whenRead }) => {
+      list.inert = isFixed;
       if (map !== drawn) { change(map); void read(map, whenRead); }
       rows.forEach((row, i) => { row.disabled = maps[i].players < least; });
       buttons.forEach((node, i) => {

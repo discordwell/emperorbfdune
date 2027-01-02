@@ -1,11 +1,30 @@
 /**
  * Each browser keeps the battle it fights with others, for the case that nobody is left who has it: two people who load
- * their pages anew at the same time. One minute old at most; a page that is being left writes down its last moment.
+ * their pages anew at the same time, or who both go to bed. One minute old at most; a page that is being left writes down
+ * its last moment. And it keeps where that battle was: the main menu leads back to it (leftBattle).
  */
+import { battleTitle } from '../campaign/battleTitle';
 import { captureBattle, packAtOnce, packBattle, unpackBattle, type SavedBattle } from '../core/save/SaveFile';
 import type { GameContext } from '../core/GameContext';
+import { roomOfAddress } from './enterRoom';
+import type { PersonId } from './RoomState';
 
 const NAME = 'ebfd_together', EVERY = 60_000;
+const LEFT = 'ebfd_left_battle';
+/** ms for which the introducing program remembers a room without people (ROOM_STAYS in server/introduce.js) */
+const ROOM_STAYS = 12 * 3600_000;
+
+/** `gone`: for whom a computer played already. Nobody waits for them again. */
+export interface OwnCopy { saved: SavedBattle; gone: PersonId[] }
+/** What of a battle only its line knows: who fights it, and who has gone */
+export interface Kept { id: string; others(): string[]; gone(): PersonId[] }
+
+/** The battle with others that this browser has not seen the end of, or null. */
+export function leftBattle(): { room: string; note: string; time: number } | null {
+  const left = JSON.parse(localStorage.getItem(LEFT) ?? 'null') as ReturnType<typeof leftBattle>;
+  return left && Date.now() - left.time < ROOM_STAYS ? left : null;
+}
+export const forgetLeftBattle = (): void => localStorage.removeItem(LEFT);
 
 const textOf = (bytes: Uint8Array): string => {
   let text = '';
@@ -13,44 +32,51 @@ const textOf = (bytes: Uint8Array): string => {
   return btoa(text);
 };
 
-/** From now on. Returns how to end it, when the battle is over. */
-export function keepOwnCopy(ctx: GameContext, id: string): () => void {
+/** From now on. `now`: this very moment. `end`: the battle is over. */
+export function keepOwnCopy(ctx: GameContext, { id, others, gone }: Kept): { now(): Promise<void>; end(): void } {
   let keptAt = ctx.game.getTickCount();
-  const timer = setInterval(() => {
-    const now = ctx.game.getTickCount();
-    if (now === keptAt) return;
-    keptAt = now;
-    void packBattle(captureBattle(ctx)).then(file => write(id, file)).catch(error => console.warn('The battle with the others is not kept here:', error));
-  }, EVERY);
+  const noteLeft = (): void => {
+    const room = roomOfAddress(), names = others();
+    if (room) localStorage.setItem(LEFT, JSON.stringify({ room, note: `${names.length ? `With ${names.join(', ')}, ` : ''}${battleTitle(ctx.setup)}`, time: Date.now() }));
+  };
+  const now = async (): Promise<void> => {
+    keptAt = ctx.game.getTickCount();
+    noteLeft();
+    await packBattle(captureBattle(ctx)).then(file => write({ id, file, gone: gone() })).catch(error => console.warn('The battle with the others is not kept here:', error));
+  };
+  noteLeft();
+  const timer = setInterval(() => { if (ctx.game.getTickCount() !== keptAt) void now(); }, EVERY);
   const leave = (): void => {
     if (ctx.game.getTickCount() === 0) return;
-    try { sessionStorage.setItem(NAME, JSON.stringify({ id, file: textOf(packAtOnce(captureBattle(ctx))) })); } catch { /* no room: then the one in the database */ }
+    try { sessionStorage.setItem(NAME, JSON.stringify({ id, file: textOf(packAtOnce(captureBattle(ctx))), gone: gone() })); } catch { /* no room: then the one in the database */ }
   };
   // A phone throws a page out without another word once it is hidden
   const hide = (): void => { if (document.hidden) leave(); };
   window.addEventListener('pagehide', leave);
   document.addEventListener('visibilitychange', hide);
-  return () => {
+  const end = (): void => {
     clearInterval(timer);
     window.removeEventListener('pagehide', leave);
     document.removeEventListener('visibilitychange', hide);
     sessionStorage.removeItem(NAME);
-    void write('', new Uint8Array(0)).catch(() => {});
+    forgetLeftBattle();
+    void write({ id: '', file: new Uint8Array(0), gone: [] }).catch(() => {});
   };
+  return { now, end };
 }
 
 /** What this browser has of that battle: the newest. */
-export async function ownCopyOf(id: string): Promise<SavedBattle | null> {
-  const found: SavedBattle[] = [];
-  const left = JSON.parse(sessionStorage.getItem(NAME) ?? 'null') as { id: string; file: string } | null;
-  const kept = await read().catch(() => undefined);
-  for (const file of [left?.id === id ? Uint8Array.from(atob(left.file), letter => letter.charCodeAt(0)) : null, kept?.id === id ? kept.file : null]) {
-    if (file) await unpackBattle(file).then(saved => found.push(saved), () => {});
+export async function ownCopyOf(id: string): Promise<OwnCopy | null> {
+  const found: OwnCopy[] = [];
+  const left = JSON.parse(sessionStorage.getItem(NAME) ?? 'null') as { id: string; file: string; gone?: PersonId[] } | null;
+  const inTab: Stored | null = left && { ...left, file: Uint8Array.from(atob(left.file), letter => letter.charCodeAt(0)) };
+  for (const one of [inTab, await read().catch(() => undefined)]) {
+    if (one?.id === id) await unpackBattle(one.file).then(saved => found.push({ saved, gone: one.gone ?? [] }), () => {});
   }
-  return found.sort((a, b) => b.info.tick - a.info.tick)[0] ?? null;
+  return found.sort((a, b) => b.saved.info.tick - a.saved.info.tick)[0] ?? null;
 }
 
-interface Kept { id: string; file: Uint8Array<ArrayBuffer> }
+interface Stored { id: string; file: Uint8Array<ArrayBuffer>; gone?: PersonId[] }
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -72,5 +98,5 @@ async function transact<T>(mode: IDBTransactionMode, work: (store: IDBObjectStor
   } finally { db.close(); }
 }
 
-const write = (id: string, file: Uint8Array<ArrayBuffer>): Promise<unknown> => transact('readwrite', store => store.put({ id, file } satisfies Kept, 'last'));
-const read = (): Promise<Kept | undefined> => transact('readonly', store => store.get('last') as IDBRequest<Kept | undefined>);
+const write = (battle: Stored): Promise<unknown> => transact('readwrite', store => store.put(battle, 'last'));
+const read = (): Promise<Stored | undefined> => transact('readonly', store => store.get('last') as IDBRequest<Stored | undefined>);

@@ -19,9 +19,9 @@ import { EventBus } from '../core/EventBus';
 import type { Order } from '../simulation/Commands';
 import type { Circle } from './Circle';
 import { Clock } from './Clock';
-import { keepOwnCopy } from './ownCopy';
+import { keepOwnCopy, type OwnCopy } from './ownCopy';
 import { Pace } from './Pace';
-import type { PersonId } from './RoomState';
+import type { PersonId, Way } from './RoomState';
 import { Turns, type Asked, type Entry } from './Turns';
 
 /** What everybody needs to begin the same battle. */
@@ -164,7 +164,7 @@ export class Battle implements Conductor {
   isOver = false;
   /** The step of the decision */
   decidedAt: number | null = null;
-  private stopKeeping: (() => void) | null = null;
+  private own: ReturnType<typeof keepOwnCopy> | null = null;
   /** The battle is decided; in the campaign with what its map has to know. */
   onOver: ((result: BattleResult | null) => void) | null = null;
   onCalledOff: (() => void) | null = null;
@@ -222,6 +222,7 @@ export class Battle implements Conductor {
   /** My own line is gone: nobody is to be heard. */
   get isCutOff(): boolean { return this.circle.isCutOff; }
   isHere(person: PersonId): boolean { return this.circle.isHere(person); }
+  wayTo(person: PersonId): Way | null { return this.circle.wayTo(person); }
   roundTrip(person: PersonId): number { return this.circle.lines.get(person)?.roundTrip ?? 0; }
 
   /** ms that my orders take until they have their turn */
@@ -247,7 +248,10 @@ export class Battle implements Conductor {
     ctx.game.conduct(this);
     // So the battle goes on in a tab that nobody looks at, and evenly where pictures are slow
     this.clock = new Clock(STEP / 2, () => ctx.game.beat());
-    this.stopKeeping = keepOwnCopy(ctx, this.id);
+    this.own = keepOwnCopy(ctx, {
+      id: this.id, others: () => this.start.seats.filter(([person]) => person !== this.me).map(([person]) => this.nameOf(person)),
+      gone: () => [...this.members].filter(([, { hasLeft, isReplaced }]) => hasLeft || isReplaced).map(([person]) => person),
+    });
     EventBus.on('game:decided', () => this.end());
     EventBus.on('campaign:battle-over', result => this.end(result));
   }
@@ -283,7 +287,12 @@ export class Battle implements Conductor {
 
   get isPaused(): boolean { return this.halt.paused !== 0 || this.halt.waits.length > 0; }
   get speed(): number { return this.halt.speed; }
-  pause(isPaused: boolean): void { this.ask({ battle: this.id, say: 'pause', isPaused }); }
+  pause(isPaused: boolean): void {
+    this.hasPaused = isPaused;
+    this.ask({ battle: this.id, say: 'pause', isPaused });
+  }
+  /** Said so last; whoever leads may not have heard it yet. */
+  private hasPaused = false;
   setSpeed(speed: number): void { this.ask({ battle: this.id, say: 'speed', speed }); }
   goOn(): void { this.ask({ battle: this.id, say: 'goOn' }); }
 
@@ -645,7 +654,7 @@ export class Battle implements Conductor {
     if (this.isOver) return;
     this.isOver = true;
     this.decidedAt = this.ctx?.game.getTickCount() ?? 0;
-    this.stopKeeping?.();
+    this.own?.end();
     this.onOver?.(result);
   }
 
@@ -668,7 +677,8 @@ export class Battle implements Conductor {
   }
 
   /** Nobody has the battle any more, but this browser has kept it: I go on from there, and the others take it from me. */
-  takeOwnCopy(saved: SavedBattle): void {
+  takeOwnCopy({ saved, gone }: OwnCopy): void {
+    this.halt = { ...this.halt, replaced: gone };
     this.turns.begin(saved.info.tick, []);
     this.since = this.head = saved.info.tick;
     this.hasState = true;
@@ -685,8 +695,10 @@ export class Battle implements Conductor {
 
   /** I go, and the others need not wait for me. */
   async leave(): Promise<void> {
-    // Nobody is left who would end it
-    if (this.halt.paused === this.me) this.pause(false);
+    // My pause goes with me
+    if (this.halt.paused === this.me || this.halt.paused === 0 && this.hasPaused) this.pause(false);
+    // I may want to come back when nobody is there any more
+    if (!this.isOver) await this.own?.now();
     this.circle.tellAll({ battle: this.id, say: 'leave' } satisfies Sure);
     await new Promise(done => setTimeout(done, 150));
   }

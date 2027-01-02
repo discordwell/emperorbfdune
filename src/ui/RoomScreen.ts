@@ -21,15 +21,15 @@ const ANSWER = 3000;
 /** Done twice these do something else, so they wait for the answer. */
 const WAITS: RoomChange['do'][] = ['addComputer', 'begin', 'hold'];
 
-/** 'begin' when the countdown has ended, null when the player has left. */
-export async function showRoom(stage: MenuStage, room: RoomView): Promise<'begin' | null> {
+/** 'begin' when the countdown has ended, null when the player has left, 'out' when the host has sent him away. */
+export async function showRoom(stage: MenuStage, room: RoomView): Promise<'begin' | 'out' | null> {
   const maps = skirmishMaps(await loadMapManifest());
   await showSetupScene(stage);
 
   return new Promise(resolve => {
     /** What I have chosen and the room has not confirmed yet: it stays as it is under my finger. */
     let unanswered: { change: RoomChange; version: number; isLate: boolean; timer: ReturnType<typeof setTimeout> }[] = [];
-    const title = document.title;
+    const tabTitle = document.title;
     let before: RoomState | null = null, isIn = false;
 
     const ask = (wanted: RoomChange): void => {
@@ -62,13 +62,13 @@ export async function showRoom(stage: MenuStage, room: RoomView): Promise<'begin
       const mine = room.state.sides.find(side => side.person === room.me);
       if (mine) ask({ do: 'side', side: mine.id, to: { place: shownState().sides.find(side => side.id === mine.id)?.place === place ? 0 : place } });
     });
-    const invite = roomInvite(room.link), talk = roomTalk(room);
+    const title = el('h1', 'title', 'Play together'), invite = roomInvite(room.link), talk = roomTalk(room);
     seats.element.append(talk.element);
     const begin = menuButton('btn go start', '', () => ask({ do: 'begin' })), stop = menuButton('btn danger stop', 'Stop', () => ask({ do: 'hold' }));
     const back = menuButton('fe-btn', waitingCampaign() ? 'Back to the campaign' : 'Back', () => finish(null));
     const body = el('div', 'room-body', [seats.element, ground.element, rules.element]);
     const page = openPage(el('div', 'screen setup room', [
-      el('h1', 'title', 'Play together'), invite.element, body, el('footer', '', [back, stop, begin]),
+      title, invite.element, body, el('footer', '', [back, stop, begin]),
     ]), () => { if (room.state.begins) ask({ do: 'hold' }); else finish(null); }, invite.button);
     page.element.dataset.page = 'room';
 
@@ -80,12 +80,21 @@ export async function showRoom(stage: MenuStage, room: RoomView): Promise<'begin
       setHouseTint(mine?.house ?? '');
       body.inert = trouble !== '';
       page.element.classList.toggle('waiting', isAlone);
-      invite.draw(trouble, isAlone);
-      seats.draw({ state, me, map });
+      // The host has no need to send anything
+      invite.draw(trouble, isAlone && state.host === undefined);
+      // On a Wi-Fi the host decides what is common to all (roomRules.ts)
+      const isLed = state.host !== undefined && state.host !== me;
+      page.element.classList.toggle('led', isLed);
+      rules.element.inert = isLed;
+      if (state.host !== undefined) {
+        setText(title, 'Play on this Wi-Fi');
+        if (state.host === me) invite.say(isAlone ? 'Others on this Wi-Fi see your game now' : 'Your game is seen on this Wi-Fi');
+      }
+      seats.draw({ state, me, map, wayTo: id => room.wayTo(id) });
       rules.draw(state);
       talk.draw();
       ground.draw({
-        map, least: state.people.length,
+        map, isFixed: isLed, least: state.people.length,
         marks: state.sides.filter(side => side.place).map(side => ({
           place: side.place, isMine: side === mine, colour: PALETTE[side.colour], name: side.person === null ? 'Computer' : shownName(state, side.person),
         })),
@@ -96,8 +105,8 @@ export async function showRoom(stage: MenuStage, room: RoomView): Promise<'begin
       });
       isMyMap = false;
       const { begins } = state;
-      setText(begin, begins !== null && !trouble ? `Begins in ${begins}` : missing || 'Begin for all');
-      begin.disabled = missing !== '';
+      setText(begin, begins !== null && !trouble ? `Begins in ${begins}` : missing || (isLed ? `${shownName(state, state.host!)} begins` : 'Begin for all'));
+      begin.disabled = missing !== '' || isLed;
       begin.classList.toggle('counting', begins !== null);
       stop.hidden = begins === null;
       back.hidden = !stop.hidden;
@@ -106,6 +115,7 @@ export async function showRoom(stage: MenuStage, room: RoomView): Promise<'begin
     const hear = (): void => {
       const { state } = room;
       if (state.begins === 0) return finish('begin');
+      if (state.out?.includes(room.me)) return finish('out');
       if (before && state.begins && state.begins !== before.begins) EventBus.emit('ui:sound', { cue: 'slider' });
       const newcomer = before && state.people.find(person => person.id !== room.me && !before!.people.some(other => other.id === person.id));
       if (newcomer) {
@@ -119,21 +129,22 @@ export async function showRoom(stage: MenuStage, room: RoomView): Promise<'begin
         const [first] = state.people;
         if (first.id !== room.me) {
           page.element.classList.add('guest');
-          invite.welcome(shownName(state, first.id));
+          // Who was sent the link need not wonder whom he is to send it
+          invite.say(`You have joined ${shownName(state, state.host ?? first.id)}`);
           invite.button.blur();
         }
         introduce(room, ask);
       }
       draw();
     };
-    const look = (): void => { if (!document.hidden) document.title = title; };
+    const look = (): void => { if (!document.hidden) document.title = tabTitle; };
     document.addEventListener('visibilitychange', look);
 
-    const finish = (result: 'begin' | null): void => {
+    const finish = (result: 'begin' | 'out' | null): void => {
       room.onChange = null;
       for (const { timer } of unanswered) clearTimeout(timer);
       document.removeEventListener('visibilitychange', look);
-      document.title = title;
+      document.title = tabTitle;
       page.close();
       resolve(result);
     };

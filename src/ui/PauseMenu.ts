@@ -25,7 +25,7 @@ function goalOf({ house, commands, game, diplomacy }: GameContext): string {
   return `To win: destroy everything. Enemy buildings left: ${left}`;
 }
 
-/** Out of a battle that others fight on: a computer plays for who goes. */
+/** Out of a battle that others fight on: a computer plays for who goes, until he comes back. */
 export async function leaveBattle({ together }: GameContext): Promise<void> {
   await together?.leave();
   await toMainMenu();
@@ -86,7 +86,7 @@ export class PauseMenu {
     ] : [];
     const leaving = together ? [
       pauseForAll, ...ofCampaign, giveUp,
-      giveUp ? sureButton('btn', 'Leave', 'For good? A computer plays on', () => void leaveBattle(ctx)) : menuButton('btn', 'Leave', () => void leaveBattle(ctx)),
+      menuButton('btn', 'Main menu', () => void leaveBattle(ctx)),
     ] : campaign ? [
       ...ofCampaign, menuButton('btn', 'Main menu', toMainMenu),
     ] : [
@@ -94,12 +94,11 @@ export class PauseMenu {
       giveUp,
       menuButton('btn', 'Main menu', toMainMenu),
     ];
-    // Where he is missed a computer plays for him, and he is asked as he is when he leaves
-    const exit = together && giveUp ? sureButton('btn last', 'Exit game', 'For good? A computer plays on', () => leave()) : menuButton('btn last', 'Exit game', () => leave());
-    const leave = (): void => {
+    // No question before it: the main menu leads back to every battle that is not over, also to one with others
+    const exit = menuButton('btn last', 'Exit game', () => {
       exit.disabled = true;
       void exitGame(ctx).then(() => { exit.disabled = false; });
-    };
+    });
     const draw = (): void => {
       const by = pause.by();
       setText(title, by ? 'Paused' : 'Menu');

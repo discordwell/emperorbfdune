@@ -4,16 +4,17 @@ import { savedCampaign, startCampaign } from '../campaign/CampaignFlow';
 import { missionSetup } from '../campaign/CampaignSetup';
 import { runCampaign } from '../campaign/CampaignStart';
 import { HOUSE_FILM, INTRO_FILMS } from '../campaign/Films';
-import { forgetRoom } from '../campaign/Host';
+import { forgetRoom, mayBeHost } from '../campaign/Host';
 import { LESSON } from '../campaign/Lesson';
 import { HOUSES, STRENGTHS, skirmishSetup } from '../config/skirmish';
 import type { BattleSetup } from '../core/Session';
 import { askForSave } from '../core/save/SaveGames';
-import { lastOpenBattle } from '../core/save/OpenBattles';
+import { lastOpenBattle, openedAt } from '../core/save/OpenBattles';
 import { copying, hasOwnCopy, onArrived, onCopying, showFiles } from '../import/ownCopy';
 import { whatIsMissing } from '../import/recognise';
 import { look } from '../import/storage';
 import { enterRoom, waitingCampaign } from '../net/enterRoom';
+import { forgetLeftBattle, leftBattle } from '../net/ownCopy';
 import type { Begun } from '../net/Room';
 import { showFilmMenu } from './FilmMenu';
 import { isNew, loadFilms, playFilmsOnce } from './FilmPlayer';
@@ -24,6 +25,8 @@ import { showRoom } from './RoomScreen';
 import { setUpSkirmish } from './SkirmishSetup';
 import { showOptions } from './Options';
 import { showSaves } from './SavePage';
+import { showNotice } from './Notice';
+import { showWifi, type WifiChoice } from './WifiPage';
 import { el, setHouseTint, setText } from './dom';
 import { wordmark } from './emblem';
 import { isOnTop, menuButton, openPage } from './menuScreen';
@@ -49,7 +52,7 @@ const CAMPAIGN_RULES: Record<Difficulty, string> = {
 interface Entry { label: string; note?: string; run: () => void }
 /** A battle with others begins in their room. */
 export type Chosen = BattleSetup | { begun: Begun };
-type Way = 'continue' | 'campaign' | 'training' | 'together' | 'skirmish';
+type Way = 'continue' | 'campaign' | 'training' | 'together' | 'skirmish' | WifiChoice;
 
 /** From the title to the choice of a battle. The game takes over the canvas afterwards. */
 export class MainMenu {
@@ -86,7 +89,9 @@ export class MainMenu {
 
   /** Null: back to the title. */
   private async follow(way: Way, room: string | null): Promise<Chosen | null> {
+    if (typeof way === 'object') return this.together(way.join);
     switch (way) {
+      case 'host': return this.together(null, true);
       case 'continue': return this.campaign();
       case 'campaign': return await this.newCampaign() ? this.campaign() : null;
       case 'training': return missionSetup(LESSON, 'normal', Date.now() >>> 0);
@@ -99,11 +104,14 @@ export class MainMenu {
   }
 
   /** Null for a new room. The address names it from then on, so that loading the page again leads back into it. */
-  private async together(code: string | null): Promise<Chosen | null> {
-    const room = await enterRoom(code);
+  private async together(code: string | null, isHost = false): Promise<Chosen | null> {
+    const room = await enterRoom(code, isHost);
     Object.assign(window, { room }); // for scripts (tools/together)
-    if (!await showRoom(this.stage, room)) {
-      room.leave(true);
+    const end = await showRoom(this.stage, room);
+    if (end !== 'begin') {
+      // Who was sent away is still known there, and does not come in again as somebody new
+      room.leave(end !== 'out');
+      if (end === 'out') void showNotice('The host has sent you away');
       const campaign = waitingCampaign();
       if (campaign) return new Promise(() => setTimeout(() => location.assign(`/?room=${campaign}`), 400)); // the others hear first that I go
       history.replaceState(null, '', '/');
@@ -129,18 +137,23 @@ export class MainMenu {
       lookAtFiles(),
       this.showTitle(),
     ]);
-    const running = campaignNote(), battle = lastOpenBattle();
+    const running = campaignNote(), alone = lastOpenBattle(), together = leftBattleOfOthers();
+    const battle = together && (!alone || together.time > openedAt(alone.slot)) ? null : alone;
     return new Promise(resolve => {
       const closed = new AbortController();
       const go = (next: Way | 'saved') => () => { closed.abort(); page.close(); resolve(next); };
       // In this page: loading it anew would end the copying of the player's discs
       const load = (slot: string): void => { askForSave(slot); go('saved')(); };
-      const main: Entry[] = [
+      const main: (Entry | Entry[])[] = [
+        ...(!battle && together ? [{ label: 'Back to the battle', note: together.note, run: () => { forgetLeftBattle(); location.assign(`/?room=${together.room}`); } }] : []),
         ...(battle ? [{ label: 'Back to the battle', note: battle.note, run: () => load(battle.slot) }] : []),
         ...(running ? [{ label: 'Continue campaign', note: running, run: go('continue') }] : []),
         { label: 'New campaign', note: 'Alone or with a friend', run: go('campaign') },
         { label: 'Training', run: go('training') },
-        { label: 'Play together', note: 'A battle with friends', run: go('together') },
+        [
+          { label: 'Play together', note: 'A battle with friends', run: go('together') },
+          { label: 'Play on this Wi-Fi', note: 'Games near you', run: () => showWifi(choice => go(choice)()) },
+        ],
         { label: 'Skirmish', run: go('skirmish') },
         { label: 'Load game', run: () => void showSaves({ onLoad: load }) },
       ];
@@ -185,7 +198,7 @@ export class MainMenu {
       }), closed.signal);
       const page = openPage(el('div', `screen home${this.stage.isScenic ? ' scenic' : ''}`, [
         wordmark(),
-        el('nav', 'home-list', main.map(one => entry(one))),
+        el('nav', 'home-list', main.map(one => Array.isArray(one) ? el('div', 'fe-pair', one.map(each => entry(each))) : entry(one))),
         left,
         entry({ label: 'Options', run: () => void showOptions(this.audio) }, 'fe-btn corner-right'),
       ]));
@@ -240,6 +253,12 @@ function asReleased(scene: FrontEndScene): void {
   // A brown ball under bright bands of dust
   scene.dim(0x9a7a62, '^planet');
   scene.addLight('cloud');
+}
+
+/** With others. Whose own campaign it belongs to finds it where the campaign goes on. */
+function leftBattleOfOthers(): ReturnType<typeof leftBattle> {
+  const left = leftBattle();
+  return left && !mayBeHost(left.room) ? left : null;
 }
 
 /** "Atreides, Chapter 2": the campaign that is under way, or null. */

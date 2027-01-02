@@ -24,6 +24,9 @@ export interface Person {
   isHere: boolean;
 }
 
+/** 'near': from browser to browser inside one Wi-Fi. */
+export type Way = 'near' | 'direct' | 'server';
+
 /** One side of the battle: led by a person, or by the computer. */
 export interface RoomSide {
   /** Stays with the side while others come and go and its index changes. */
@@ -75,6 +78,13 @@ export interface RoomState {
   usualMoney?: number;
   /** Somebody has pressed Begin: how many seconds are left. Any change stops it. Null: nobody has. */
   begins: number | null;
+  /**
+   * Who hosts this room on his Wi-Fi, where strangers may come in too: he may send them away. Left out in a room that only
+   * the link leads to.
+   */
+  host?: PersonId;
+  /** Whom he has sent away. They do not come in again. */
+  out?: PersonId[];
   /** Left out in a room for single battles; in that of a campaign nothing from `mode` to `win` counts. */
   campaign?: RoomCampaign;
 }
@@ -94,6 +104,10 @@ export type RoomChange =
   /** `isForMap`: the map asked for this money and not a person. */
   | { do: 'rules'; to: Partial<Pick<RoomState, 'money' | 'units' | 'win'>>; isForMap?: boolean }
   | { do: 'begin' }
+  /** I let those on my Wi-Fi see this room. */
+  | { do: 'host' }
+  /** By the host */
+  | { do: 'sendAway'; person: PersonId }
   | { do: 'hold' }
   /** Of a campaign, by its owner: how it stands now, and then a battle. */
   | { do: 'campaign'; progress: Progress; look: Look; stamp: number }
@@ -108,6 +122,8 @@ export interface RoomView {
   readonly link: string;
   /** 'joining' until the room has answered for the first time; 'lost' while the line is gone, it comes back by itself. */
   readonly line: 'joining' | 'open' | 'lost';
+  /** How one reaches somebody: from browser to browser, or over the server. Null as long as that is not clear. */
+  wayTo(person: PersonId): Way | null;
   /** Of the battle that begins, the same for everybody. Read when \`begins\` is 0. */
   readonly seed: number;
   /** Called after each change of any of these. */
