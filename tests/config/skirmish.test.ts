@@ -11,7 +11,7 @@ it.each(STRENGTHS)('the page says what a battle against $id enemies makes the pl
 });
 
 it('the first of several enemies sets the prices, as in the battle', () => {
-  expect(pricesAgainst(['hard', 'easy'])).toBe('Enemy 1 sets your prices: you pay full prices. Hard gets $800 a minute on top until 20:00');
+  expect(pricesAgainst(['hard', 'easy'])).toBe('Enemy 1 sets your prices: you pay full prices. Hard gets $500 a minute on top until 20:00');
 });
 
 /** On a map for two one computer alone was let into an empty map, and a second one could not be chosen. */

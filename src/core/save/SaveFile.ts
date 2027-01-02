@@ -14,9 +14,12 @@ import { captureState, restoreState, type Reader } from './GameState';
 import { SaveMismatch, type StateImage } from './StateImage';
 
 /** Raise this when the state of the game changes its meaning. Other versions are refused, but for those that `restoreBattle` can still read. */
-export const SAVE_VERSION = 13;
-/** Before 13 the computer players had other plans and measures in mind. */
+export const SAVE_VERSION = 14;
+/** Before 13, and before 14 again, the computer players had other plans and measures in mind: they begin anew. */
 const OLDEST = 12;
+/** Fields that came with a version: an older save goes on without them, as at the beginning of a battle. */
+const CAME_WITH: Record<number, string[]> = { 14: ['mission.squad', 'mission.barrels', 'missionScriptRunner.foretold'] };
+const lacksOf = (version: number): Set<string> => new Set(Object.entries(CAME_WITH).flatMap(([since, fields]) => version < +since ? fields : []));
 const isReadable = (version: number): boolean => version >= OLDEST && version <= SAVE_VERSION;
 
 /** What a list of saves shows. */
@@ -112,7 +115,7 @@ export function captureForOther(ctx: GameContext, reader: Reader): SavedBattle {
 
 /** Puts a saved battle into one that was just started with its setup and has no entities yet. */
 export function restoreBattle(ctx: GameContext, saved: SavedBattle): void {
-  restoreState(ctx, saved.state, saved.page ? 'rules' : 'all', saved.reader);
+  restoreState(ctx, saved.state, saved.page ? 'rules' : 'all', saved.reader, lacksOf(saved.info.version));
   if (saved.info.version < SAVE_VERSION) for (const computer of ctx.aiPlayers) computer.beginAnew();
   if (saved.page) restorePage(ctx, saved.page, saved.reader);
   ctx.orders.record.splice(0, Infinity, ...saved.orders);

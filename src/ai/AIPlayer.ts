@@ -8,10 +8,13 @@ import { EventBus } from '../core/EventBus';
 import { TILE_SIZE } from '../utils/MathUtils';
 import { Army, type Matter, type Mood } from './Army';
 import { bookOf, type Book } from './Book';
+import { Director } from './Director';
 import { GreatArmy } from './GreatArmy';
 import { Economy } from './Economy';
 import { Ways, groundOf, type Ground, type Point } from './Ground';
 import { Hands } from './Hands';
+import { LEGIONS, ledBy, mannerOf } from './houses';
+import type { Manner } from './houses/Manner';
 import type { AINote } from './Notes';
 import { OPENINGS, chooseOpening, type Opening } from './Openings';
 import { Roster } from './Roster';
@@ -41,6 +44,8 @@ const OWN_SIDE = 0.4;
 /** Where somebody is hit one looks so many times sooner. */
 const PRESSING = 4;
 
+const mannerIn = (ctx: GameContext, { house, subhouse }: AISetup): Manner => isLarge(ctx.house) ? LEGIONS : mannerOf(house, subhouse);
+
 /** A computer player. It knows only what its Sight has seen, and gives the same orders as a person. */
 export class AIPlayer implements GameSystem {
   static readonly transient = ['onNote', 'note'];
@@ -64,7 +69,7 @@ export class AIPlayer implements GameSystem {
     const { ctx, setup } = this, { strength } = setup, foes = ctx.sides.filter((_, side) => ctx.diplomacy.isEnemy(setup.player, side)).length;
     const usual = ctx.setup.battle ? campaignSkill(strength)
       : isLarge(ctx.house) ? enlarged(SKILLS[strength], strength, ctx.house.skirmishOptions!.unitCap) : skirmishSkill(strength, foes, ctx.house.gameMode === 'observer');
-    const skill = setup.temper ? tempered(usual, setup.temper, setup.tech ?? 1, setup.attacks === true) : usual;
+    const skill = ledBy(mannerIn(ctx, setup), setup.temper ? tempered(usual, setup.temper, setup.tech ?? 1, setup.attacks === true) : usual);
     // Who stands in for a person lives on what that one has
     return ctx.sides[setup.player].person === undefined ? skill : { ...skill, bonus: 0 };
   }
@@ -73,7 +78,10 @@ export class AIPlayer implements GameSystem {
     EventBus.on('combat:hit', ({ entityId, targetOwner, attackerOwner, attackerEntity, x, z }) => {
       if (targetOwner === this.playerId && attackerOwner !== targetOwner) this.mind?.hitAt(entityId, x, z, attackerEntity);
     });
-    EventBus.on('building:destroyed', ({ owner }) => { if (owner === this.playerId) this.mind?.economy.lost(); });
+    EventBus.on('building:destroyed', ({ owner, x, z, taken }) => {
+      if (owner === this.playerId) this.mind?.economy.lost();
+      else if (!taken && this.ctx.diplomacy.isEnemy(this.playerId, owner)) this.mind?.army.fell({ x, z });
+    });
   }
 
   /** What a mission script tells it; 'normal' gives it back its own judgement. */
@@ -137,6 +145,7 @@ export class Mind {
   private specials: Specials;
   private surrender: Surrender;
   private settlers: Settlers;
+  private director: Director;
   private waysStep = -Infinity;
   private waysBusy = false;
   private hands: Hands;
@@ -145,17 +154,19 @@ export class Mind {
   private busyUntil = 0;
 
   constructor(private ctx: GameContext, setup: AISetup, private skill: Skill, opening: Opening, base: Point, note: (note: AINote) => void) {
+    const manner = mannerIn(ctx, setup);
     this.book = bookOf(ctx);
     this.ground = groundOf(ctx);
     this.sight = new Sight(ctx, setup.player, this.book);
-    this.roster = new Roster(ctx, setup.player, this.book);
+    this.roster = new Roster(ctx, setup.player, this.book, manner.apart);
     this.ways = new Ways(this.ground);
     const hands = this.hands = new Hands(ctx);
     this.settlers = new Settlers(ctx, setup.player, setup.house, this.book, this.roster, this.sight, this.ground, this.ways, hands, note);
     this.army = new (isLarge(ctx.house) ? GreatArmy : Army)(ctx, setup.player, skill, opening, this.book, this.roster, this.sight, this.ways, hands, note);
-    this.specials = new Specials(ctx, setup.player, setup.house, setup.subhouse, skill, this.book, this.roster, this.sight, this.ways, this.army, hands, note);
-    this.economy = new Economy(ctx, setup.player, setup.house, setup.subhouse, skill, opening, this.book, this.roster, this.sight, this.settlers, this.specials);
-    this.surrender = new Surrender(ctx, setup.player, setup.house, this.book, this.roster, this.army, note);
+    this.specials = new Specials(ctx, setup.player, setup.house, setup.subhouse, skill, this.book, this.roster, this.sight, this.ways, this.army, hands, note, manner);
+    this.director = new Director({ ctx, player: setup.player, house: setup.house, subhouse: setup.subhouse, skill, book: this.book, roster: this.roster, sight: this.sight, ways: this.ways, army: this.army, hands, note }, manner.ventures);
+    this.economy = new Economy(ctx, setup.player, setup.house, setup.subhouse, skill, opening, this.book, this.roster, this.sight, this.settlers, this.specials, this.army, this.director, manner);
+    this.surrender = new Surrender(ctx, setup.player, setup.house, this.book, this.roster, this.army, note, manner.end);
     this.army.home = this.army.front = base;
     this.roster.read();
     this.findHome();
@@ -168,8 +179,9 @@ export class Mind {
     this.findWays(step);
     if (this.skill.orders < Infinity) { this.oneByOne(step); return; }
     if (step % this.skill.economyEvery === 1) { this.roster.read(); this.economy.think(step, this.army.inDanger, this.army.isThreatened(step)); }
-    if (step % 25 === 9) this.specials.think(step);
+    if (step % 25 === 9) { this.specials.tend(); this.specials.think(step); }
     if (step % 50 === 21) this.settlers.think(step, this.army.home);
+    if (step % 25 === 16 && !isLarge(this.ctx.house)) { this.roster.read(); this.director.think(step); }
     if (step % this.skill.armyEvery === 3) { this.roster.read(); this.army.think(step); }
     this.army.goOn(step);
   }
@@ -185,11 +197,12 @@ export class Mind {
   /** As a person plays: he looks after one thing at a time, and every order takes him a moment. What he does not look at goes on by itself. */
   private oneByOne(step: number): void {
     const { army, economy, specials, hands } = this;
-    if (step % 25 === 3) { this.roster.read(); army.keepUp(step); this.settlers.drive(); }
+    if (step % 25 === 3) { this.roster.read(); army.keepUp(step); this.settlers.drive(); specials.tend(); }
     if (step < this.busyUntil || step % 3 !== 0) return;
     this.roster.read();
     const matters: Matter[] = [
       ...army.matters(step),
+      ...this.director.matters(step),
       { key: 'shop', pressing: army.inDanger, see: () => economy.think(step, army.inDanger, army.isThreatened(step)) },
       { key: 'specials', pressing: false, see: () => specials.think(step) },
       { key: 'settlers', pressing: this.settlers.isPressing(), see: () => this.settlers.think(step, army.home) },

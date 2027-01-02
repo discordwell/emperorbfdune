@@ -111,8 +111,11 @@ function lastChapter(ctx: GameContext): boolean {
 /** The three final battles, and the flight of the Duke: at the true speeds he fell in eight of twelve, and with these terms in three */
 const HARDEST = /^((AT|HK|OR)ENDMission|DAT Save The Duke)$/i;
 
+/** Only in these */
+export const finalTerms = (ctx: GameContext): Terms['finalBattle'] | null => HARDEST.test(ctx.mission?.battle.script ?? '') ? termsOf(ctx).finalBattle : null;
+
 /** What a great battle asks of the player on his level; null in every other one */
-const greatTerms = (ctx: GameContext): Terms['lastChapter'] | null => !lastChapter(ctx) ? null : termsOf(ctx)[HARDEST.test(ctx.mission!.battle.script ?? '') ? 'finalBattle' : 'lastChapter'];
+const greatTerms = (ctx: GameContext): Terms['lastChapter'] | null => finalTerms(ctx) ?? (lastChapter(ctx) ? termsOf(ctx).lastChapter : null);
 
 /** How long the clocks of the script run, over the original */
 export const clockShare = (ctx: GameContext): number => greatTerms(ctx)?.clock ?? 1;
@@ -241,7 +244,7 @@ export const SCRIPT_FUNCTIONS: Partial<Record<number, ScriptFunction>> = {
   [FUNC.GetSideColor]: call => call.ctx.sideColours.get(int(call, 0)) ?? 6,
   [FUNC.AddSideCash]: call => {
     const side = int(call, 0), terms = greatTerms(call.ctx);
-    const share = (side === PLAYER ? terms?.playerMoney : side === ENEMY ? terms?.enemyMoney : 1) ?? 1;
+    const share = (side === PLAYER ? terms?.playerMoney : side === ENEMY ? terms?.enemyMoney : finalTerms(call.ctx)?.armiesMoney) ?? 1;
     call.ctx.harvestSystem.addSolaris(side, int(call, 1) * share);
   },
   [FUNC.GetSideCash]: call => call.ctx.harvestSystem.getSolaris(int(call, 0)),

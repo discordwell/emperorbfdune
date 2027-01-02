@@ -47,7 +47,7 @@ try {
     return Object.entries(count).map(([side, [u, b]]) => `${side}:${u}u${b}b`).join(' ');
   };
   ctx.report.say = ({ key, text }) => { report.said.push(`${now().toFixed(1)} ${key}: ${text.replace(/^[^:]{2,30} : /, '')}`); };
-  const robot = new Robot(ctx, { passive: flag('passive'), beginner: flag('beginner') });
+  const robot = new Robot(ctx, { passive: flag('passive'), beginner: flag('beginner'), hands: option('hands') ? Number(option('hands')) : undefined });
   const measure = new Measure(ctx);
   report.measures = measure.result;
   let result = null as BattleResult | null;

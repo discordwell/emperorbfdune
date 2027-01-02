@@ -1,15 +1,18 @@
 /** A campaign battle while it runs: reinforcements, retreat and its end. */
 import type { GameContext } from '../core/GameContext';
 import type { BattleResult, CampaignBattle } from './Battle';
+import { Barrels } from './Barrels';
 import { BattleEnd } from './BattleEnd';
 import { Reinforcements } from './Reinforcements';
 import { Retreat } from './Retreat';
+import { Squad } from './Squad';
 import { ComputerSide } from './ComputerSide';
 import { Teacher } from './Teacher';
 import { FirstMission } from './FirstMission';
 import { isLesson } from './Lesson';
 import { MissionGoals } from './goals/MissionGoals';
 import { secondTaskOf } from './goals/SecondTasks';
+import { tellInTime } from './MissionHelp';
 import { NoWayBack } from './NoWayBack';
 import { termsOf } from '../ai/Skill';
 import { ENEMY, PLAYER } from '../simulation/Diplomacy';
@@ -24,6 +27,9 @@ export class CampaignMission {
   readonly first: FirstMission | null;
   /** Only in the lesson */
   readonly teacher: Teacher | null;
+  /** Only on the Heighliner of the Harkonnen */
+  readonly squad: Squad | null;
+  private readonly barrels = new Barrels();
   private readonly noWayBack: NoWayBack;
   readonly end: BattleEnd;
   readonly goals: MissionGoals;
@@ -39,6 +45,7 @@ export class CampaignMission {
     this.computer = new ComputerSide(battle);
     this.first = FirstMission.of(battle);
     this.teacher = isLesson(battle) ? new Teacher() : null;
+    this.squad = Squad.of(battle);
     this.noWayBack = new NoWayBack(battle);
   }
 
@@ -55,6 +62,9 @@ export class CampaignMission {
       this.first?.update(ctx, tick);
       this.teacher?.update(ctx, tick);
       this.noWayBack.update(ctx, tick);
+      this.barrels.update(ctx, tick);
+      tellInTime(ctx, this.battle.script, tick);
+      this.computer.update(ctx, tick);
       const ended = this.retreat.update(ctx);
       if (ended) this.end.onRetreat(ctx, ended.side, ended.success);
     }

@@ -2,11 +2,12 @@
  * Two people play some missions of one campaign one after the other, from its map: the first has the campaign and answers
  * its screens, the second came with the link, and both give orders to the one army.
  *   PORT=8080 node tools/together/campaign.mjs [--house=AT] [--seed=5] [--difficulty=easy] [--missions=3] [--speed=3] [--minutes=25]
- *     [--steps=3000] [--bad] [--guest] [--owner] [--stuck] [--repairs] [--shots=FOLDER]
+ *     [--steps=3000] [--bad] [--guest] [--owner] [--stuck] [--repairs] [--shots=FOLDER] [--phase=13] [--hands=8]
  * --steps: after so many steps an order of this tool wins the battle; left out, the two play it to its end.
  * --bad: 200 ms there and back, one packet in twenty lost (Linux, sudo). --guest, --owner: he loads his page anew in the middle of each mission.
  * --stuck: both pages do nothing for up to seven seconds again and again, so that the lead changes hands; it says who asked for which state.
  * --repairs: whoever follows takes the state of the other every three seconds, as if he had been too late.
+ * --phase: the campaign stands there already: 10 the Heighliner, 11 the attack on the home world, 12 the enemy's, 13 the last battle. --hands: both look at the battle once in so many seconds, as tools/missions/play.ts has it.
  */
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -24,7 +25,7 @@ const game = await bundle(`
   import './src/index'; import { Robot } from './tools/missions/robot'; import { EventBus } from './src/core/EventBus';
   // It thinks in each 25th step, and the page tells of several steps at once
   Object.assign(window, { playWell: () => {
-    let now = 0; const clock = Object.create(ctx.game, { getTickCount: { value: () => now } }), robot = new Robot(Object.create(ctx, { game: { value: clock } }));
+    let now = 0; const clock = Object.create(ctx.game, { getTickCount: { value: () => now } }), robot = new Robot(Object.create(ctx, { game: { value: clock } }), { hands: ${Number(flag('hands', 1))} });
     EventBus.on('game:tick', ({ tick }) => { if (tick - now >= 25 && !ctx.mission.end.decided) { now = tick - tick % 25; robot.think(); } });
     // An order that only this tool knows: --steps. The rules run in their worker
     void window.inRules(({ ctx }) => {
@@ -47,13 +48,18 @@ async function prepare(one) {
   await page.goto(`${one.site}/blank`);
   await page.waitForFunction(() => window.begin);
   // The second one has a campaign of his own, which nobody may touch
-  await page.evaluate(([i, house, difficulty, seed, code]) => {
+  await page.evaluate(([i, house, difficulty, seed, code, phase]) => {
     window.begin(i ? 'OR' : house, difficulty, seed);
+    if (!i && phase) {
+      const kept = JSON.parse(localStorage.getItem('ebfd_campaign'));
+      Object.assign(kept.rules, { phase, tech: 7, target: house === 'OR' ? 'AT' : 'OR', stages: [{ kind: 'mission' }] });
+      localStorage.setItem('ebfd_campaign', JSON.stringify(kept));
+    }
     localStorage.setItem('ebfd_room', JSON.stringify({ name: i ? 'Ben' : 'Anna' }));
     if (i) return;
     localStorage.setItem(`ebfd_room_${code}`, 'anna');
     localStorage.setItem('ebfd_campaign_room', JSON.stringify({ code, key: 'anna', battle: null }));
-  }, [one.i, house, flag('difficulty', 'easy'), Number(flag('seed', 5)), code]);
+  }, [one.i, house, flag('difficulty', 'easy'), Number(flag('seed', 5)), code, Number(flag('phase', 0))]);
   one.own = await page.evaluate(() => localStorage.getItem('ebfd_campaign'));
   await page.close();
 }

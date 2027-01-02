@@ -30,8 +30,8 @@ interface EventMap {
   'unit:move': { entityIds: number[]; x: number; z: number };
   'unit:stop': { entityIds: number[] };
   'unit:attack': { attackerIds: number[]; targetId: number };
-  /** The computer sends men against the base of its enemy */
-  'computer:attack': { side: number; men: number[] };
+  /** The computer sends men against the base of its enemy, `at` the target there. `isGreat`: with so many that the enemy is told in any battle */
+  'computer:attack': { side: number; men: number[]; at: { x: number; z: number }; isGreat: boolean };
   /** It gives up following somebody who is too fast, and goes back. */
   'unit:gaveUp': { eid: number; target: number };
   'unit:attacked': { attackerEid: number; targetEid: number };

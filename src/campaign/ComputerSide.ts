@@ -8,10 +8,13 @@ import type { CampaignBattle, SideHouse } from './Battle';
 import { termsOf, type Terms } from '../ai/Skill';
 import { place, settle, unitsWorth } from '../core/CampaignSpawn';
 import { Health, Owner, Position, UnitType, buildingQuery, unitQuery } from '../core/ECS';
+import { PLAYER as ME, WATCHES } from '../core/Me';
+import { HOUSES, type HouseId } from '../config/skirmish';
 import { ENEMY, PLAYER } from '../simulation/Diplomacy';
 import { directionOf } from '../utils/Compass';
 import { GameConstants } from '../utils/Constants';
 import { TILE_SIZE } from '../utils/MathUtils';
+import { finalTerms } from './scripting/tok/ScriptFunctions';
 import { sidePosition } from './scripting/tok/ScriptPlaces';
 import { pointAt } from './PointedPlaces';
 
@@ -34,6 +37,12 @@ export class ComputerSide {
   private landings = 0;
 
   constructor(private battle: CampaignBattle) {}
+
+  /** In the final battles the script's armies come first, and he himself only defends until then. */
+  update(ctx: GameContext, tick: number): void {
+    const from = (finalTerms(ctx)?.ownAttacks ?? 0) * TICKS_PER_MINUTE;
+    if (from > 0 && tick <= from) ctx.aiPlayers[ENEMY - 1]?.setBehaviour(tick < from ? 'defensive' : 'normal');
+  }
 
   private mcv(ctx: GameContext): number | undefined {
     return unitQuery(ctx.game.getWorld()).find(eid => Owner.playerId[eid] === ENEMY && Health.current[eid] > 0
@@ -86,4 +95,14 @@ export function announceAttack(ctx: GameContext, men: number[]): void {
   const who = [[onFoot, 'infantry'], [men.length - onFoot, men.length - onFoot === 1 ? 'vehicle' : 'vehicles']].filter(([n]) => n).map(([n, kind]) => `${n} ${kind}`).join(' and ');
   const from = directionOf(middle.x - base.x, middle.z - base.z);
   ctx.report.say({ key: 'EnemyAttackComes', passing: true, text: `Mentat : An attack is coming from the ${from}${warnings === 'where' ? '' : `: ${who}`}.` });
+}
+
+/** In any battle he whose base it is for is told when a computer player comes with all that he could bring together. Only tells, and decides nothing. */
+export function announceGreatAttack(ctx: GameContext, side: number, men: number[], at: Spot): void {
+  if (WATCHES || !ctx.diplomacy.isEnemy(ME, side) || men.length === 0) return;
+  const far = (owner: number) => { const { x, z } = sidePosition(ctx, owner); return Math.hypot(x - at.x, z - at.z); };
+  if (ctx.sides.some((_, other) => other !== ME && ctx.diplomacy.isEnemy(other, side) && far(other) < far(ME))) return;
+  const base = sidePosition(ctx, ME), middle = { x: men.reduce((sum, eid) => sum + Position.x[eid], 0) / men.length, z: men.reduce((sum, eid) => sum + Position.z[eid], 0) / men.length };
+  const who = HOUSES[ctx.sides[side].prefix as HouseId]?.name ?? 'The enemy';
+  ctx.report.say({ key: 'EnemyAttackComes', passing: true, text: `Mentat : ${who} attacks in force, from the ${directionOf(middle.x - base.x, middle.z - base.z)}.` });
 }

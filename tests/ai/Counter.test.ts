@@ -19,11 +19,11 @@ const spawn = (ctx: Ctx, type: string, owner: number, x: number, z: number) => c
 
 describe('A computer player whose base is attacked', () => {
   it.each(['easy', 'normal', 'hard'] as const)('sends a few to the base of the attacker, on %s', async difficulty => {
-    const ctx = await code.createBattle(root, { map: 'M15', seed: 5, person: 'AT', players: [{ prefix: 'HK', difficulty }] });
+    const ctx = await code.createBattle(root, { map: 'M15', seed: 5, person: 'OR', players: [{ prefix: 'AT', difficulty }] });
     play(ctx, 2 * MINUTE);
     const mind = mindOf(ctx), { home } = mind.army;
     const army = Array.from({ length: 10 }, (_, i) => spawn(ctx, 'ATMinotaurus', 0, home.x + 40 + (i % 5) * 6, home.z + 24 + Math.floor(i / 5) * 6));
-    for (let i = 0; i < 6; i++) spawn(ctx, 'HKBuzzsaw', 1, home.x - 10 - i * 4, home.z - 12);
+    for (let i = 0; i < 6; i++) spawn(ctx, 'ATTrike', 1, home.x - 10 - i * 4, home.z - 12);
     const sent: number[] = [];
     ctx.aiPlayers[0].onNote = note => { if (note.text.startsWith('strikes back')) sent.push(note.units!); };
     play(ctx, 750, last(army));
@@ -102,6 +102,7 @@ describe('Raiders', () => {
     const refinery = ctx.spawnBuilding(world, 'ATRefinery', 0, place.x, place.z), trap = ctx.spawnBuilding(world, 'ATSmWindtrap', 0, place.x - 34, place.z);
     const men = Array.from({ length: 8 }, (_, i) => spawn(ctx, i < 6 ? 'HKLightInf' : 'HKBuzzsaw', 1, ...around(-10 + i * 3, 22)));
     play(ctx, 24);
+    army.skill.content = Infinity; // on Easy it goes home after one building
     army.strikeAt(men, { x: place.x, z: place.z, eid: refinery });
     play(ctx, 500, last([refinery, trap, ...men]));
     const aims = men.map(eid => ctx.combatSystem.targetOf(eid));

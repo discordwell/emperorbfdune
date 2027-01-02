@@ -87,6 +87,42 @@ export function fatalCounters(program: TokProgram): Set<number> {
   return slots;
 }
 
+/** A time at which the script sends somebody against the player: a side that stands there already, or men whom it makes in the same moment */
+export interface March {
+  at: number;
+  /** `towards`: whom they hunt, if the script names one */
+  sides: { side: TokExpr; towards?: TokExpr }[];
+  /** `nameless`: the script keeps no hold of him, see `thinRaids` */
+  made: { side: TokExpr; type: TokExpr; spot: TokExpr; nameless: boolean }[];
+  /** Sides that become his enemies only then */
+  foes: TokExpr[];
+  guards: TokExpr[];
+}
+
+const HUNTS: ReadonlySet<number> = new Set([FUNC.SideAIAggressive, FUNC.SideAIAggressiveTowards]);
+const MAKES: ReadonlySet<number> = new Set([FUNC.NewObject, FUNC.NewObjectOffsetOrientation]);
+
+export function marchesOf(program: TokProgram): March[] {
+  const marches: March[] = [];
+  const look = (block: TokBlock, outer: TokExpr[]): void => {
+    const conditions = [...outer, ...conjuncts(block.condition)], calls = block.body.flatMap(callIn);
+    const at = conditions.map(timeIn).find(time => time?.kind === 'literal'), guards = conditions.filter(e => timeIn(e) === null);
+    const sides = calls.filter(({ funcId }) => HUNTS.has(funcId)).map(({ args: [side, towards] }) => ({ side, towards }));
+    if (at?.kind === 'literal' && sides.length > 0 && guards.every(isHarmless)) marches.push({
+      at: at.value, sides, guards, made: calls.filter(({ funcId }) => MAKES.has(funcId)).map(({ funcId, args: [side, type, spot], isKept }) => ({ side, type, spot, nameless: funcId === FUNC.NewObject && !isKept })),
+      foes: calls.filter(({ funcId }) => funcId === FUNC.SideEnemyTo).map(({ args }) => args[0]),
+    });
+    for (const inner of nested(block.body)) look(inner, conditions);
+  };
+  for (const block of program) look(block, []);
+  return marches.sort((a, b) => a.at - b.at);
+}
+
+/** `NewObject(...)` and `v85 = NewObject(...)` */
+function callIn(s: TokStatement): { funcId: number; args: TokExpr[]; isKept: boolean }[] {
+  return s.kind === 'call' ? [{ ...s, isKept: false }] : s.kind === 'assign' && s.value.kind === 'callExpr' ? [{ ...s.value, isKept: true }] : [];
+}
+
 /**
  * What of a condition that held led here: all parts of an `&&`, and of an `||` those that are true. The parts of an `&&`
  * are not asked again: a script often sets its own mark ("said already") before it ends the battle.

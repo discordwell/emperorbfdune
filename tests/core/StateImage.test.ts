@@ -60,6 +60,21 @@ describe('StateImage', () => {
     expect(hashState(written(copy))).toBe(hashState(written(squad)));
   });
 
+  // Every mission that was saved before the computer players got new plans was refused
+  it('leaves a field as the game was started that the save is too old to know, and refuses one that nobody names', () => {
+    const squad = new Squad(), old = written(squad), read = (lacks?: Set<string>): Squad => {
+      const copy = new Squad();
+      copy.leader.heat = 7;
+      readState(scope(copy), new Map([['squad', copy]]), old, false, lacks);
+      return copy;
+    };
+    const fields = old.parts.squad as unknown[];
+    fields.splice(fields.indexOf('leader'), 2);
+
+    expect(read(new Set(['squad.leader'])).leader.heat).toBe(7);
+    expect(() => read()).toThrow(SaveMismatch);
+  });
+
   it('keeps shared objects shared, also in a circle', () => {
     const squad = new Squad();
     const point = { x: 1, z: 2, self: null as object | null };

@@ -40,6 +40,14 @@ export class Hands {
     for (const eid of news) this.ctx.combatSystem.attack(eid, target, force);
   }
 
+  /** Throw at a place, whoever is there or not, until another order comes. */
+  fireAt(eids: number[], x: number, z: number): void {
+    if (eids.length === 0) return;
+    this.given++;
+    this.release(eids);
+    for (const eid of eids) this.ctx.combatSystem.attackGround(eid, x, z);
+  }
+
   /** Kindjals, mortars and Kobras set their big gun up as soon as it reaches the target, and fire from there. */
   aim(eids: number[], target: number): void {
     const { combatSystem } = this.ctx, others: number[] = [];

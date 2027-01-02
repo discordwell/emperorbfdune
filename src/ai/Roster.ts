@@ -9,23 +9,27 @@ export class Roster {
   /** Everything that can fight, in the order of its age */
   fighters: number[] = [];
   harvesters: number[] = [];
-  /** Engineers, saboteurs, scouts, repair vehicles and others without a weapon */
+  /** Engineers, saboteurs, scouts, repair vehicles and others without a weapon, and those of the side house who go only on ventures */
   helpers: number[] = [];
   buildings: OwnBuilding[] = [];
+  /** All units on the map */
+  size = 0;
   private counts = new Map<string, number>();
 
-  constructor(private ctx: GameContext, private player: number, private book: Book) {}
+  constructor(private ctx: GameContext, private player: number, private book: Book, private apart: string[] = []) {}
 
   read(): void {
     const world = this.ctx.game.getWorld();
     this.fighters = []; this.harvesters = []; this.helpers = []; this.buildings = [];
     this.counts.clear();
+    this.size = 0;
     for (const eid of unitQuery(world)) {
       if (!this.owns(eid) || Position.x[eid] < 0 || this.ctx.specials.replicas.has(eid) || this.ctx.combatSystem.holdsPost(eid)) continue; // passengers wait outside the map
       const kind = this.book.of(eid);
       this.count(kind.name);
+      this.size++;
       if (hasComponent(world, Harvester, eid)) this.harvesters.push(eid);
-      else if (kind.armed && !kind.unit!.engineer) this.fighters.push(eid);
+      else if (kind.armed && !kind.unit!.engineer && !this.apart.includes(kind.name)) this.fighters.push(eid);
       else this.helpers.push(eid);
     }
     for (const eid of buildingQuery(world)) {

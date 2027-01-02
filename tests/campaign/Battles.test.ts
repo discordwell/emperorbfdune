@@ -231,6 +231,40 @@ withFiles('the first mission', () => {
   }, 90_000);
 });
 
+withFiles('what a person could not have known', () => {
+  const levels = ['normal', 'hard'] as const;
+  const onLevel = async (mission: string, level: typeof levels[number]) => {
+    const battle = await code.startBattle(code.setupOf(code.battleOf(mission), level)), said: string[] = [];
+    battle.ctx.report.say = ({ text }: { text: string }) => { said.push(text); };
+    return { ...battle, said };
+  };
+
+  // A frigate fell, the eight barrels beside it went off, and the mission was over after 54 seconds
+  it('a squad that is blown up on the Heighliner gets new men once, and none on Hard', async () => {
+    const after = await Promise.all(levels.map(async level => {
+      const { ctx, step } = await onLevel('HHK Heighliner Mission', level), { ecs } = code;
+      const men = () => [...ecs.unitQuery(ctx.game.getWorld())].filter(eid => ecs.Owner.playerId[eid] === 0 && ecs.Health.current[eid] > 0);
+      const blowUp = () => { for (const eid of men()) { ecs.Health.current[eid] = 0; code.EventBus.emit('unit:died', { entityId: eid, killerEntity: -1 }); } step(2); };
+      step(50);
+      blowUp();
+      const first = { men: men().length, decided: ctx.mission!.end.decided };
+      blowUp();
+      return [first, ctx.mission!.end.decided];
+    }));
+    expect(after).toEqual([[{ men: 6, decided: null }, 'lost'], [{ men: 0, decided: 'lost' }, 'lost']]);
+  }, 60_000);
+
+  // Seventeen men came in at the player's own door, and the first word of them was "Enemy raiders detected"
+  it('raiders are told of half a minute before the script makes them, with their direction, but not on Hard', async () => {
+    const heard = await Promise.all(levels.map(async level => {
+      const { step, said } = await onLevel('HKP1D10OR', level);
+      step(1800);
+      return said.filter(text => /gather/.test(text));
+    }));
+    expect(heard).toEqual([['Mentat : Raiders gather in the north-west and come in 0:30.'], []]);
+  }, 60_000);
+});
+
 withFiles('a mission of the story', () => {
   // Its script asks for the last unit: with nothing but a repair vehicle it could be neither won nor lost
   it('is lost a minute after the last man who can do anything', async () => {

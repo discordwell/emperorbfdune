@@ -35,7 +35,7 @@ describe('The first attack of a computer player', () => {
 it.each(['easy', 'normal'] as const)('on %s the first raid and the first attack come at another time and to another place in every battle', async difficulty => {
   const raids: string[] = [], waves: string[] = [];
   for (const seed of [1, 2, 3, 54]) {
-    const ctx = await code.createBattle(root, { map: 'M15', seed, person: 'OR', players: [{ prefix: 'HK', difficulty }] }), person = new code.SteadyPlayer(ctx, 'OR', 12, Infinity, 2), first: Record<string, string> = {};
+    const ctx = await code.createBattle(root, { map: 'M15', seed, person: 'HK', players: [{ prefix: 'AT', difficulty }] }), person = new code.SteadyPlayer(ctx, 'HK', 12, Infinity, 2), first: Record<string, string> = {};
     ctx.aiPlayers[0].onNote = note => { if (note.kind === 'raid' || note.kind === 'attack') first[note.kind] ??= `${(ctx.game.getTickCount() / MINUTE).toFixed(1)} ${note.text.split(' at ').pop()}`; };
     while (ctx.game.getTickCount() < 7 * MINUTE && !(first.raid && first.attack)) { person.act(); code.step(ctx); }
     raids.push(first.raid); waves.push(first.attack);
@@ -95,6 +95,7 @@ describe('A computer player whose base is attacked', () => {
 
   it('gathers its last men at the yard, instead of sending one after the other against an enemy at the edge of the base', async () => {
     const { ctx, mind, play } = await attacked(0, 12, 40, 22), { Position, Health } = code.ecs, { home } = mind.army, world = ctx.game.getWorld();
+    mind.army.skill.giveUp = 0; // else they leave this base to the enemy and gather at the second
     for (const eid of [...mind.roster.fighters]) { Health.current[eid] = 0; code.EventBus.emit('unit:died', { entityId: eid, killerEntity: -1, silent: true }); }
     play(100);
     const around = Array.from({ length: 24 }, (_, i) => ({ x: home.x + Math.cos(i * Math.PI / 12) * 32 * T, z: home.z + Math.sin(i * Math.PI / 12) * 32 * T }))

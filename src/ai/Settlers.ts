@@ -16,7 +16,9 @@ import { MINUTE } from './Skill';
 
 const T = TILE_SIZE;
 /** A second base makes sense only where the first does not reach. */
-const FAR = 40 * T;
+const FAR = 40 * T, NEARER = 27 * T;
+/** At so many fields it looks for room at most, and keeps so many places in mind. */
+const LOOKS_AT = 8, MOST = 3;
 /** An MCV keeps so far away from armed enemies. */
 const CLEAR = 20 * T;
 /** Whoever was seen so many steps ago still stands there; and so long one does not count on a road being free again. */
@@ -172,19 +174,39 @@ export class Settlers {
   }
 
   private lookForPlaces(step: number, home: Point): void {
-    const inParts = isLarge(this.ctx.house);
-    if (step - this.looked > MINUTE) {
-      this.looked = step;
-      this.fields = this.richest(home);
+    const isDue = step - this.looked > MINUTE;
+    if (isDue) this.looked = step;
+    if (!isLarge(this.ctx.house)) {
+      if (isDue) this.places = this.findPlaces(home);
+      return;
+    }
+    if (isDue) {
+      this.fields = this.richest(home, FAR).slice(0, MOST);
       this.sites = [];
-      if (inParts && this.fields.length > 0) return;
-    } else if (this.fields.length === 0) return;
-    this.sites.push(...this.sitesOf(this.fields.splice(0, inParts ? 1 : Infinity)));
+    } else if (this.fields.length > 0) {
+      const site = this.siteAt(this.fields.shift()!);
+      if (site) this.sites.push(site);
+    } else return;
     if (this.fields.length === 0) this.places = this.sites;
   }
 
-  /** The best fields of spice for a second base, the best first */
-  private richest(home: Point): Point[] {
+  /** The best first; where there is no spice so far from everybody, nearer ones */
+  private findPlaces(home: Point): Point[] {
+    const beyond = (far: number): Point[] => {
+      const places: Point[] = [];
+      for (const field of this.richest(home, far).slice(0, LOOKS_AT)) {
+        const site = this.siteAt(field);
+        if (site && places.every(p => Math.hypot(p.x - site.x, p.z - site.z) > 10 * T)) places.push(site);
+        if (places.length === MOST) break;
+      }
+      return places;
+    };
+    const far = beyond(FAR);
+    return far.length > 0 ? far : beyond(NEARER);
+  }
+
+  /** The fields of spice for a second base, so far from everybody, the best first */
+  private richest(home: Point, far: number): Point[] {
     const bases = [home, ...this.roster.buildings.filter(b => b.kind.name.endsWith('ConYard') || b.kind.building!.refinery)];
     const others: Point[] = [...this.sight.buildings(), ...buildingsOfAllies(this.ctx, this.player)];
     // Beside a place where somebody may have begun whom nobody has seen yet, a second base began a war of hundreds in the fifth minute
@@ -193,14 +215,15 @@ export class Settlers {
       others.push(...unseen);
     }
     return spiceFields(this.ctx, this.player)
-      .filter(f => bases.every(b => Math.hypot(b.x - f.x, b.z - f.z) > FAR) && others.every(e => Math.hypot(e.x - f.x, e.z - f.z) > FAR))
+      .filter(f => bases.every(b => Math.hypot(b.x - f.x, b.z - f.z) > far) && others.every(e => Math.hypot(e.x - f.x, e.z - f.z) > far))
       .map(f => ({ ...f, score: f.amount / (60 + this.ways.costTo(f)) }))
       .filter(f => f.score > 0)
-      .sort((a, b) => b.score - a.score).slice(0, 3);
+      .sort((a, b) => b.score - a.score);
   }
 
-  private sitesOf(fields: Point[]): Point[] {
-    return fields.map(field => this.siteNear(field, 24)).filter((site): site is Point => site !== null && this.ways.costTo(site) < Infinity);
+  private siteAt(field: Point): Point | null {
+    const site = this.siteNear(field, 24);
+    return site && this.ways.costTo(site) < Infinity ? site : null;
   }
 }
 

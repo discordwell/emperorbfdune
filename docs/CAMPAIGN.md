@@ -78,6 +78,8 @@ In battle, against an enemy whom the briefing calls a normal attacker:
 | Nobody attacks in the first mission for | 150 s | 100 s | 50 s |
 | Builds a lost yard again, gets help from a side house | no | no | yes |
 | The mentat says of an attack | from where, and who | from where | nothing |
+| And before the men of a script set out | 30 seconds before, for 20 or more 2 minutes, with a clock | the same | nothing |
+| New men on the Heighliner of the Harkonnen, when three are left | twice | once | never |
 | The computer's reinforcements grow, and it attacks with everything when clearly ahead, from minute | never | 30 | 20 |
 | The player's buildings mend by themselves | yes | no | no |
 
@@ -117,6 +119,8 @@ The button "With a friend" stands over all screens of the campaign. How it works
 - Fewer nameless men come in the raids of the mission scripts on easy and normal.
 - The mentat warns of the bomb on a gift of the smugglers (ATP2D11SM, HKP2D12SM) eight seconds after it has come, and from then on everybody shoots at it. In the original he does so 20 or 32 seconds after the harvester has met somebody [exe 0x4F0CA7]. By then it has blown up in the base, unless the player has men far outside.
 - The last chapters (capitals, home worlds, civil war, final battle) are milder on easy and normal: what their scripts send has less health, the computer gets less of their money and the player more, and their clocks run half as long again on normal and twice as long on easy. The numbers stand in `lastChapter` in Skill.ts; hard has the original's.
+- The three final battles come one thing after the other on easy and normal: the first army of the script is smaller, its armies have less money to go on building, and the computer itself only defends at first (`finalBattle` in Skill.ts).
+- On easy and normal no barrels lie beside the ships that have to fall on the Heighliner of the Harkonnen: they went off with the ship and took the whole squad along. The mentat names barrels when the player's men come near the first ones.
 - A mission of the story that can no longer be won ends after a minute, and every lost battle says what lost it.
 
 ## Trying it without a picture

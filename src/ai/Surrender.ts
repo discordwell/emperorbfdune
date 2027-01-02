@@ -4,6 +4,7 @@ import { EventBus } from '../core/EventBus';
 import { NOBODY } from '../simulation/combat/Damage';
 import type { Army } from './Army';
 import type { Book, Kind } from './Book';
+import type { Manner } from './houses/Manner';
 import type { AINote } from './Notes';
 import type { Roster } from './Roster';
 import { MINUTE } from './Skill';
@@ -17,7 +18,8 @@ const MAKERS = ['Factory', 'Barracks', 'Starport'];
  * of an enemy's, until it is worth more than that other part. Turrets do not count: behind them one held out for an hour. But only while
  * enemies are in his base, or were so many minutes ago: whoever builds up a great army at home gets his battle.
  */
-const LATE = 15, WORN_FOR = 5, WORN = 0.2, RECOVERED = 0.35, VISITED = 2;
+const LATE = 11, WORN_FOR = 4, WORN = 0.2, RECOVERED = 0.35, VISITED = 2;
+const LAST_WORDS: Record<Manner['end'], string> = { charges: 'makes a last charge with everybody', stands: 'makes a last stand at its yard', scatters: 'scatters in all directions' };
 /** Steps from one explosion to the next. */
 const NEXT_FALL = 12;
 
@@ -31,7 +33,7 @@ export class Surrender {
   /** When enemies were last in his base */
   private visited = -Infinity;
 
-  constructor(private ctx: GameContext, private player: number, private house: string, private book: Book, private roster: Roster, private army: Army, private note: (note: AINote) => void) {}
+  constructor(private ctx: GameContext, private player: number, private house: string, private book: Book, private roster: Roster, private army: Army, private note: (note: AINote) => void, private end: Manner['end']) {}
 
   /** True once he has given up: nobody thinks for him any more. */
   think(step: number): boolean {
@@ -41,9 +43,9 @@ export class Surrender {
     const { fighters } = this.roster;
     if (this.chargeSince === 0) {
       this.chargeSince = step;
-      if (fighters.length > 0) this.note({ kind: 'attack', text: 'makes a last charge with everybody', units: fighters.length });
+      if (fighters.length > 0) this.note({ kind: 'attack', text: LAST_WORDS[this.end], units: fighters.length });
     }
-    if (step - this.chargeSince < MINUTE && (fighters.length > 0 || this.canMake())) { this.army.charge(); return false; }
+    if (step - this.chargeSince < MINUTE && (fighters.length > 0 || this.canMake())) { this.army.lastHour(this.end); return false; }
     this.hasGivenUp = true;
     this.note({ kind: 'retreat', text: 'gives up' });
     EventBus.emit('player:surrendered', { owner: this.player });

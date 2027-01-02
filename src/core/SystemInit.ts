@@ -169,7 +169,7 @@ function createRules(ctx: GameContext, { gameRules, artMap, typeRegistry, setup,
   };
 }
 
-const SIDE_HOUSES = Object.values(SIDE_HOUSE_PREFIX);
+const FRIENDS = { AT: ['FR', 'IX', 'GU'], HK: ['IM', 'TL', 'GU'], OR: ['IX', 'TL', 'GU'] };
 
 function allyPrefix(ctx: GameContext, battle: CampaignBattle): string {
   const ally = computersAlly(battle, termsOf(ctx));
@@ -177,8 +177,13 @@ function allyPrefix(ctx: GameContext, battle: CampaignBattle): string {
 }
 
 function createComputerPlayers(ctx: GameContext): AIPlayer[] {
-  const { house, setup: { battle } } = ctx;
-  const free = SIDE_HOUSES.filter(prefix => prefix !== house.subhouse?.prefix);
+  const { house, setup: { battle, seed } } = ctx;
+  /** One of those who stand with this house in the story, now this, now that; not the person's own and, if it can be, no other's. */
+  const friendOf = (prefix: string, i: number): string => {
+    const taken = [house.subhouse?.prefix, ...ctx.opponents.map(({ subhouse }) => subhouse)], all = FRIENDS[prefix as keyof typeof FRIENDS] ?? FRIENDS.AT, free = all.filter(one => !taken.includes(one));
+    const from = free.length > 0 ? free : all.filter(one => one !== taken[0]);
+    return from[(seed + i) % from.length];
+  };
   /** Who takes over from a person must make something of a grown base: Normal is made to be beaten and leaves most of the money lying. But no other person shall pay for it that somebody's line is gone. */
   const standIn = (player: number): Difficulty => (ctx.sides.some(({ person }, other) => person !== undefined && ctx.diplomacy.isEnemy(other, player)) ? 'normal' : 'hard');
   const create = (side: SideSetup, player: number): AIPlayer => new AIPlayer(ctx, {
@@ -186,7 +191,7 @@ function createComputerPlayers(ctx: GameContext): AIPlayer[] {
     temper: battle?.enemy?.temper, tech: battle?.enemy?.tech, attacks: battle?.playerAttacks === false,
   });
   // Nobody chose the side house of a computer. A person without one has none
-  ctx.opponents.forEach((opponent, i) => { if (opponent.person === undefined) opponent.subhouse ??= battle ? allyPrefix(ctx, battle) : free[i % free.length]; });
+  ctx.opponents.forEach((opponent, i) => { if (opponent.person === undefined) opponent.subhouse ??= battle ? allyPrefix(ctx, battle) : friendOf(opponent.prefix, i); });
   // The only person needs nobody who stands in for him
   return ctx.sides.flatMap((side, player) => player > 0 || isShared(ctx.sides) ? [create(side, player)] : []);
 }

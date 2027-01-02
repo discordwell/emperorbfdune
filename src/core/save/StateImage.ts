@@ -229,7 +229,7 @@ class Reader {
   private taken = new Set<object>();
   private byName: Map<string, object>;
 
-  constructor(private scope: Scope, private blobs: readonly Numbers[]) {
+  constructor(private scope: Scope, private blobs: readonly Numbers[], private lacks: ReadonlySet<string>) {
     this.byName = new Map([...scope.names].map(([value, name]) => [name, value]));
   }
 
@@ -330,7 +330,7 @@ class Reader {
     const saved = new Set<string>();
     for (let i = 0; i < fields.length; i += 2) saved.add(fields[i] as string);
     if (existing) {
-      for (const key of fieldsOf(object, hidden)) if (!saved.has(key)) throw new SaveMismatch(`The save does not know ${where}.${key}`);
+      for (const key of fieldsOf(object, hidden)) if (!saved.has(key) && !this.lacks.has(`${where}.${key}`)) throw new SaveMismatch(`The save does not know ${where}.${key}`);
     }
     for (let i = 0; i < fields.length; i += 2) {
       const key = fields[i] as string;
@@ -340,9 +340,12 @@ class Reader {
   }
 }
 
-/** Puts the state back into the parts of a freshly started game. `isPartial`: what else is in the image belongs to somebody else. */
-export function readState(scope: Scope, parts: ReadonlyMap<string, object>, image: StateImage, isPartial = false): void {
-  const reader = new Reader(scope, image.blobs);
+/**
+ * Puts the state back into the parts of a freshly started game. `isPartial`: what else is in the image belongs to somebody else. `lacks`: fields
+ * that did not exist yet when it was written; they stay as the game was started.
+ */
+export function readState(scope: Scope, parts: ReadonlyMap<string, object>, image: StateImage, isPartial = false, lacks: ReadonlySet<string> = new Set()): void {
+  const reader = new Reader(scope, image.blobs, lacks);
   for (const name of parts.keys()) if (!(name in image.parts)) throw new SaveMismatch(`The save does not know ${name}`);
   for (const [name, node] of Object.entries(image.parts)) {
     const live = parts.get(name);

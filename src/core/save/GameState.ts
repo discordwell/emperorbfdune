@@ -4,6 +4,7 @@ import type { GameContext } from '../GameContext';
 import { Mind } from '../../ai/AIPlayer';
 import { Army } from '../../ai/Army';
 import { bookOf } from '../../ai/Book';
+import { Director } from '../../ai/Director';
 import { Economy } from '../../ai/Economy';
 import { Ways, groundOf } from '../../ai/Ground';
 import { GreatArmy } from '../../ai/GreatArmy';
@@ -15,6 +16,7 @@ import { Sight } from '../../ai/Sight';
 import { SKILLS } from '../../ai/Skill';
 import { Specials } from '../../ai/Specials';
 import { Surrender } from '../../ai/Surrender';
+import { Barrels } from '../../campaign/Barrels';
 import { BattleEnd } from '../../campaign/BattleEnd';
 import { ComputerSide } from '../../campaign/ComputerSide';
 import { FirstMission } from '../../campaign/FirstMission';
@@ -23,6 +25,7 @@ import { MissionGoals } from '../../campaign/goals/MissionGoals';
 import { NoWayBack } from '../../campaign/NoWayBack';
 import { Reinforcements } from '../../campaign/Reinforcements';
 import { Retreat } from '../../campaign/Retreat';
+import { Squad } from '../../campaign/Squad';
 import { Teacher } from '../../campaign/Teacher';
 import { ScriptCamera } from '../../campaign/scripting/ScriptCamera';
 import { ScriptEvents } from '../../campaign/scripting/tok/ScriptEvents';
@@ -82,8 +85,8 @@ const FIELDS: Record<keyof GameContext, Kind> = {
 const CLASSES = {
   Navigation, AttackRuns, Fighters, Nearby, CombatSight, Shots, Damage, Spice, Refineries, Carryalls, Starport,
   DoorList, EntitySet, ForcedMap, ShellerList, SpotMap, WhomMap, RustNavigation, RustDamage, RustHunts, RustNearby, RustRuns, RustShots, RustSight,
-  Mind, Army, GreatArmy, Economy, Ways, Hands, Roster, Settlers, Sight, Specials, Surrender,
-  BattleEnd, ComputerSide, FirstMission, MissionGoals, NoWayBack, Teacher, Classroom, Reinforcements, Retreat, ScriptCamera, ScriptEvents, ScriptObjects, ScriptState, Vector3,
+  Mind, Army, Director, GreatArmy, Economy, Ways, Hands, Roster, Settlers, Sight, Specials, Surrender,
+  Barrels, BattleEnd, ComputerSide, FirstMission, MissionGoals, NoWayBack, Teacher, Classroom, Reinforcements, Retreat, Squad, ScriptCamera, ScriptEvents, ScriptObjects, ScriptState, Vector3,
 };
 
 const fields = Object.entries(FIELDS) as [keyof GameContext, Kind][];
@@ -159,13 +162,13 @@ export function captureState(ctx: GameContext, whose: Whose = 'all', reader: Rea
   return writeState(scopeOf(ctx, partsOf(ctx)), new Map([['world', captureWorld(ctx.game.getWorld())], ['values', values], ...partsOf(ctx, whose, reader)]));
 }
 
-/** Puts a state into a battle that was just started with the same setup and has no entities yet. */
-export function restoreState(ctx: GameContext, image: StateImage, whose: Whose = 'all', reader: Reader = 'self'): void {
+/** Puts a state into a battle that was just started with the same setup and has no entities yet. `lacks`: see readState */
+export function restoreState(ctx: GameContext, image: StateImage, whose: Whose = 'all', reader: Reader = 'self', lacks?: ReadonlySet<string>): void {
   const world = {} as ReturnType<typeof captureWorld>;
   const values = {};
   const parts = partsOf(ctx, whose, reader), scope = scopeOf(ctx, partsOf(ctx));
   if (whose === 'page') return readState(scope, parts, image, true);
-  readState(scope, new Map<string, object>([['world', world], ['values', values], ...parts]), image);
+  readState(scope, new Map<string, object>([['world', world], ['values', values], ...parts]), image, false, lacks);
   restoreWorld(ctx.game.getWorld(), world);
   Object.assign(ctx, values);
   ctx.movement.nav.mapOut();

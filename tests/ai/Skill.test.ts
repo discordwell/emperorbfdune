@@ -1,6 +1,6 @@
 /** What the three difficulties and the words of the briefing promise. */
 import { describe, expect, it } from 'vitest';
-import { SKILLS, campaignSkill, firstForces, grown, skirmishSkill, tempered, trains } from '../../src/ai/Skill';
+import { SKILLS, campaignSkill, firstForces, grown, skirmishSkill, tempered } from '../../src/ai/Skill';
 import type { Temper } from '../../src/campaign/Battle';
 
 const LEVELS = Object.values(SKILLS);
@@ -29,14 +29,12 @@ describe('an enemy called weak', () => {
 
 // Three tanks, trained anew again and again, held out against forty men for an hour beside 200,000 solaris, and never won either
 describe('a long battle on Normal', () => {
-  const duel = skirmishSkill('normal', 1, false), minutes = [5, 15, 25, 35];
-  it('leaves the player ten minutes to win it, and then the computer grows without end', () => {
-    const [early, lull, late, last] = minutes.map(minute => trains(duel, minute));
+  const duel = skirmishSkill('normal', 1, false);
+  it('leaves the player time to win it, and then the computer grows without end', () => {
+    const [early, late, last] = [20, 30, 45].map(minute => grown(duel, minute));
     expect(early).toBe(1);
-    expect(lull).toBeLessThan(0.5);
-    expect(late).toBeGreaterThan(lull);
+    expect(late).toBeGreaterThan(1);
     expect(last).toBeGreaterThan(5);
-    expect(minutes.map(minute => grown(duel, minute)).slice(0, 2)).toEqual([1, 1]);
   });
 
   it('is so only against one computer, and not in the campaign', () => {

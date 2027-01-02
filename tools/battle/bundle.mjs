@@ -10,12 +10,12 @@ export const root = resolve(here, '../..');
 const stubs = resolve(here, 'view-stubs.ts');
 const stubbed = new Set([...readFileSync(stubs, 'utf8').matchAll(/^export const (\w+) =/gm)].map(m => m[1]));
 
-/** Build `entry` (a .ts file that exports a battle's code) into one file. `options` of esbuild, for a page. */
-export async function bundleBattleCode(entry, outfile, options = {}) {
+/** Build `entry` (a .ts file that exports a battle's code) into one file. `options` of esbuild, for a page; its `plugins` come before the one here. */
+export async function bundleBattleCode(entry, outfile, { plugins = [], ...options } = {}) {
   await esbuild.build({
     entryPoints: [entry], outfile, bundle: true, format: 'esm', platform: 'node', target: 'node22',
     sourcemap: 'inline', logLevel: 'error', loader: { '.wasm': 'binary' },
-    plugins: [{
+    plugins: [...plugins, {
       name: 'no-view',
       setup(build) {
         build.onResolve({ filter: /^\.\.?\// }, args =>

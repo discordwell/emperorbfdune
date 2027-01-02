@@ -13,6 +13,7 @@ import { HOUSE_NAMES, type House } from '../campaign/Arrakis';
 import { SIDE_HOUSE_IN_RULES, SIDE_HOUSE_PREFIX, type SideHouse } from '../campaign/Battle';
 import { computersAlly } from '../campaign/ComputerSide';
 import { isLesson } from '../campaign/Lesson';
+import { barrelsBesideShips } from '../campaign/Squad';
 import { findFreePlace } from './Placement';
 import { firstForces, termsOf, usualTroops } from '../ai/Skill';
 import { GameConstants } from '../utils/Constants';
@@ -130,8 +131,9 @@ function forcesOf(ctx: GameContext, { enemy, playerAttacks, player, phase }: Cam
 /** Houses, barrels, garrisons and the great bases that belong to the map itself. Returns what is the computer's. */
 function placeMapObjects(ctx: GameContext, field: Battlefield, battle: CampaignBattle): number[] {
   const garrison: number[] = [];
-  const owners = [PLAYER, battle.enemy ? ENEMY : HOSTILE, NEUTRAL, HOSTILE];
+  const owners = [PLAYER, battle.enemy ? ENEMY : HOSTILE, NEUTRAL, HOSTILE], isLeftOut = barrelsBesideShips(ctx, field, battle);
   for (const [name, owner, x, z, clockwise] of field.objects) {
+    if (/^INBarrel/.test(name) && isLeftOut(x, z)) continue;
     const spot = { x: x * TILE_SIZE, z: z * TILE_SIZE }, turns = turnsFrom(clockwise);
     const crate = ctx.gameRules.crates.get(name);
     if (crate) ctx.crates.drop({ kind: 'gift', object: crate.crateGiftObject }, spot.x, spot.z);

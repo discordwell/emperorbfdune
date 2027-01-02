@@ -35,6 +35,8 @@ export interface RobotOptions {
   passive?: boolean;
   /** It unpacks and puts up a building a minute, and its men get no orders: what a new player meets */
   beginner?: boolean;
+  /** Plays at a person's pace: looks at the battle and gives orders once in so many seconds, orders several units at a time, and has never heard of barrels */
+  hands?: number;
 }
 
 export class Robot {
@@ -66,7 +68,7 @@ export class Robot {
 
   think(): void {
     const { ctx } = this;
-    if (ctx.game.getTickCount() % THINK_EVERY !== 0 || this.options.passive) return;
+    if (ctx.game.getTickCount() % ((this.options.hands ?? 1) * THINK_EVERY) !== 0 || this.options.passive) return;
     const units = this.own(unitQuery(ctx.game.getWorld()));
     const buildings = this.own(buildingQuery(ctx.game.getWorld()));
     this.unpack(units);
@@ -235,9 +237,10 @@ export class Robot {
     const fighters = [...gameRules.units.values()].filter(u => u.turretAttach && u.cost > 0 && !u.canFly && !u.leech && production.canBuild(PLAYER, u.name, false));
     for (const infantry of [false, true]) {
       const queue = production.getQueue(PLAYER, false, infantry ? 'infantry' : 'vehicle').length;
-      if (queue >= 2) continue;
+      const ordered = this.options.hands ? 5 : 2;
+      if (queue >= ordered) continue;
       const best = fighters.filter(u => u.infantry === infantry).map(u => ({ u, merit: this.merit(u.name, mix, count(other => other.name === u.name) / Math.max(1, units.length)) })).sort((a, b) => b.merit - a.merit);
-      if (best[0]) this.make(best[0].u.name);
+      if (best[0]) for (let i = this.options.hands ? queue : ordered - 1; i < ordered; i++) this.make(best[0].u.name);
     }
   }
 
@@ -503,7 +506,7 @@ export class Robot {
     const centre = this.middle(army);
     const near = (at: Spot, reach: number) => army.filter(eid => Math.hypot(Position.x[eid] - at.x, Position.z[eid] - at.z) < reach + 4).length >= army.length * 0.6;
     const guards = (at: Spot, reach: number) => this.enemiesNear(at, reach).filter(eid => !this.isScenery(eid));
-    if (this.clearBarrels(army, centre)) return;
+    if (!this.options.hands && this.clearBarrels(army, centre)) return;
     // Who cannot fight walks behind those who can
     const safe = this.enemiesNear(centre, 46).filter(eid => !this.isScenery(eid)).length === 0;
     const straggling = !safe ? [] : others.filter(eid => Math.hypot(Position.x[eid] - centre.x, Position.z[eid] - centre.z) > 10 && MoveTarget.active[eid] === 0);

@@ -5,6 +5,7 @@
  */
 import type { GameContext } from '../core/GameContext';
 import { Health, Position, UnitType, unitQuery } from '../core/ECS';
+import { termsOf } from '../ai/Skill';
 import type { SideHouse } from './Battle';
 import type { MissionMessage } from './CampaignData';
 import { pointAt } from './PointedPlaces';
@@ -55,6 +56,15 @@ export function isOldNews(ctx: GameContext, key: string): boolean {
 const WARNINGS: readonly string[] = ['ATP2D11SMe', 'HKP2D12SMe'];
 
 export const inTime = (line: MissionMessage): MissionMessage => (WARNINGS.includes(line.key) ? { ...line, urgent: true } : line);
+/** The script tells of the Guild's sixteen only when they march, and they do as soon as one man comes near them, in the middle of the map. In the second minute nobody has gone there yet */
+const GUILD = { tick: 2250, text: 'The Guild holds the middle of the map. Its army attacks when our men come near.' };
+const IN_TIME: Record<string, typeof GUILD> = { atendmission: GUILD, hkendmission: GUILD, orendmission: GUILD };
+
+/** Says what a person has to know before it is too late, where the difficulty tells anything. */
+export function tellInTime(ctx: GameContext, script: string | null, tick: number): void {
+  const line = IN_TIME[script?.toLowerCase() ?? ''];
+  if (line?.tick === tick && termsOf(ctx).warnings !== 'nothing') ctx.report.say({ key: 'InTime', silent: true, text: `Mentat : ${line.text}` });
+}
 
 /** Whom a line of the script speaks of without saying where he is */
 const MEANT: Record<string, Record<string, string>> = { hkp3m5hk: { HKP3M5HKa: 'IXScientist' } };

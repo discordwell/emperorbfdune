@@ -7,7 +7,7 @@ import { Health, Owner, unitQuery } from './ECS';
 import { GameConstants } from '../utils/Constants';
 import { isOnArrakis } from '../config/Worlds';
 import { hashGame } from './SimulationHash';
-import { announceAttack } from '../campaign/ComputerSide';
+import { announceAttack, announceGreatAttack } from '../campaign/ComputerSide';
 import { EventBus } from './EventBus';
 import { runDeferredActions } from './Deferred';
 import { registerSpecials, updateSpecials } from '../simulation/abilities';
@@ -31,7 +31,10 @@ export function registerStep(ctx: GameContext): void {
   EventBus.on('harvest:delivered', ({ amount, owner }) => ctx.gameStats.recordCreditsEarned(owner, amount));
   EventBus.on('spice:cashFallback', ({ amount, sides }) => { for (const side of sides) ctx.gameStats.recordCreditsEarned(side, amount); });
   EventBus.on('combat:hit', ({ damage, attackerOwner }) => ctx.gameStats.recordDamage(attackerOwner, damage));
-  EventBus.on('computer:attack', ({ side, men }) => { if (side === ENEMY && ctx.mission) announceAttack(ctx, men); });
+  EventBus.on('computer:attack', ({ side, men, at, isGreat }) => {
+    if (side === ENEMY && ctx.mission) announceAttack(ctx, men);
+    else if (isGreat) announceGreatAttack(ctx, side, men, at);
+  });
   ctx.game.setRules({ isAsked: () => ctx.orders.pending.length > 0, begin: tick => ctx.orders.run(ctx, tick), end: tick => step(ctx, tick) });
 }
 
@@ -69,6 +72,7 @@ function step(ctx: GameContext, tick: number): void {
 function runMission(ctx: GameContext, tick: number): void {
   // The scripts count from 0: `if (ModelTick() == 0)` sets a mission up
   if (ctx.missionScriptRunner?.isActive() && !ctx.mission?.end.decided) {
+    ctx.mission?.squad?.update(ctx, tick - 1);
     const first = ctx.mission?.first, time = first ? first.scriptTime(ctx, tick - 1) : tick - 1;
     if (time !== null) ctx.missionScriptRunner.tick(ctx, time);
   }

@@ -16,9 +16,9 @@ import { ScriptObjects, NO_OBJECT } from './ScriptObjects';
 import { ScriptEvents } from './ScriptEvents';
 import { SCRIPT_FUNCTIONS, clock, clockShare, type ScriptValue } from './ScriptFunctions';
 import { ScriptState } from './ScriptState';
-import { thinRaids } from '../Raids';
+import { ARMY, ARMY_TOLD, foretell, raiders, thinArmy, thinRaids, type Coming } from '../Raids';
 import { clockMeaning, isKept } from '../../MissionHelp';
-import { causesOf, failuresOf, fatalCounters, shownCounters, vitalObjects, type Failure } from './Outlook';
+import { causesOf, failuresOf, fatalCounters, marchesOf, shownCounters, vitalObjects, type Failure, type March } from './Outlook';
 import { TOK_TYPE_NAMES } from './TokNames';
 import { NO_BASE_LEFT } from '../../BattleEnd';
 import { getDisplayName } from '../../../config/DisplayNames';
@@ -33,7 +33,7 @@ const SOON = 30;
 const ALARMS = [0.5, 0.25, 0.1];
 
 export class TokInterpreter {
-  static readonly transient = ['program', 'types', 'listeners', 'nameless', 'failures', 'fatal', 'clocks', 'vital', 'reasons'];
+  static readonly transient = ['program', 'types', 'listeners', 'nameless', 'failures', 'marches', 'fatal', 'clocks', 'vital', 'reasons'];
 
   private program: TokProgram = [];
   private scriptId = '';
@@ -45,6 +45,9 @@ export class TokInterpreter {
   /** What the script will call a failure, and the variables that count down to a defeat */
   private failures: Failure[] = [];
   private fatal = new Set<number>();
+  /** When it sends somebody against the player, and which of these he has been told of, by their place in the list */
+  private marches: March[] = [];
+  private foretold = new Set<number>();
   /** The variables that it shows as a clock */
   private clocks = new Set<number>();
   /** Variables with an object with whose fall the battle is lost */
@@ -75,6 +78,7 @@ export class TokInterpreter {
     this.scriptId = scriptId;
     this.types = varDecls;
     this.failures = failuresOf(program);
+    this.marches = marchesOf(program);
     this.fatal = fatalCounters(program);
     this.clocks = shownCounters(program);
     this.vital = vitalObjects(program);
@@ -122,6 +126,7 @@ export class TokInterpreter {
     this.state.beforePass(ctx, this, tick);
     for (const block of this.program) this.block(block, ctx, tick);
     if (tick > 0) thinRaids(ctx, this.nameless.map(handle => this.objects.entity(ctx.game.getWorld(), handle)));
+    else if (this.marches.length > 0) thinArmy(ctx, this.coming(this.marches[0], ctx, tick).flatMap(({ eid }) => eid ?? []));
     this.nameless = [];
     if (tick % 25 === 0) this.lookAhead(ctx, tick);
     this.events.clear();
@@ -132,12 +137,43 @@ export class TokInterpreter {
     const near = this.failures.filter(failure => failure.guards.every(guard => truthy(this.value(guard, ctx, tick))));
     const times = near.flatMap(failure => (failure.kind === 'time' ? [{ left: Number(this.value(failure.at, ctx, tick)) - tick, defeat: failure.defeat }] : []))
       .filter(({ left }) => left > 0 && left <= CLOCK_FROM && (this.ownClock || left >= CLOCK_LEAST)).sort((a, b) => a.left - b.left);
+    const army = this.lookOut(ctx, tick);
     if (times.length > 0) ctx.report.setClock(`${times[0].defeat ? 'Defeat' : 'Goal lost'} in ${clock(times[0].left / 25)}`);
+    else if (army && !this.shown) ctx.report.setClock(`Attack from the ${army.from} in ${clock(army.left / 25)}`);
     else if (this.ownClock) ctx.report.setClock(null);
-    this.ownClock = times.length > 0;
+    this.ownClock = times.length > 0 || (army !== null && !this.shown);
 
     for (const slot of this.vital) this.watchOver(ctx, Number(this.vars[slot]), tick, isKept(this.scriptId, slot, tick));
     for (const failure of near) if (failure.kind === 'flight' && !truthy(this.value(failure.who, ctx, tick))) this.pointAtFugitive(ctx, failure.who, tick);
+  }
+
+  /** Tells of whoever is about to march on the player. Returns the army that comes next, while it has not set out. */
+  private lookOut(ctx: GameContext, tick: number): { from: string; left: number } | null {
+    let next: { from: string; left: number } | null = null;
+    for (const [i, march] of this.marches.entries()) {
+      const left = march.at - tick;
+      if (left <= 0 || left > ARMY_TOLD || !march.guards.every(guard => truthy(this.value(guard, ctx, tick)))) continue;
+      const men = this.coming(march, ctx, tick), from = foretell(ctx, men, left, this.foretold.has(i));
+      if (from === null) continue;
+      this.foretold.add(i);
+      if (men.length >= ARMY) next ??= { from, left };
+    }
+    return next;
+  }
+
+  /** Who would march now: those who stand there, and those who are made only then. */
+  private coming({ sides, made, foes }: March, ctx: GameContext, tick: number): Coming[] {
+    const number = (e: TokExpr) => Number(this.value(e, ctx, tick)), isThere = (side: number) => side >= ctx.totalPlayers;
+    // A side that the script makes in the same moment has no number yet, and is known by its variable
+    const name = (e: TokExpr) => (e.kind === 'var' ? e.slot : -1), become = new Set(foes.map(name));
+    const hunters = sides.filter(({ side, towards }) => (!towards || number(towards) === PLAYER) && (become.has(name(side)) || (isThere(number(side)) && ctx.diplomacy.isEnemy(PLAYER, number(side))))).map(({ side }) => side);
+    const names = new Set(hunters.map(name)), numbers = new Set(hunters.map(number).filter(isThere));
+    const there = [...unitQuery(ctx.game.getWorld())].filter(eid => numbers.has(Owner.playerId[eid]) && Health.current[eid] > 0 && Position.x[eid] >= 0);
+    const fresh = made.filter(({ side }) => names.has(name(side))), nameless = raiders(ctx, fresh.filter(one => one.nameless));
+    return [
+      ...there.map(eid => ({ eid, type: String(this.kindOf(ctx, eid)), x: Position.x[eid], z: Position.z[eid] })),
+      ...[...fresh.filter(one => !one.nameless), ...nameless].flatMap(({ type, spot }) => { const at = this.value(spot, ctx, tick); return typeof at === 'object' ? [{ type: TOK_TYPE_NAMES[number(type)] ?? '', ...at }] : []; }),
+    ];
   }
 
   /** Says while there is still time that what everything depends on is being destroyed: the Great Hall of the Ordos fell to a single leech that nobody saw. */

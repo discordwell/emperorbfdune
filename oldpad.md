@@ -1,5 +1,38 @@
 # Older session summaries
 
+### 2026-03-19T12:00UTC - DInput Hook v2: Full Navigation Testing + Key Discoveries
+- **Built & deployed new DInput hook** to QEMU VM via floppy image (game dir: `C:\Users\User\Emperor\`)
+- **Snapshots**: `desktop-new-dll` (desktop + new hook DLL), `title-new-hook` (title screen + new hook running)
+- **GDB direct shellcode works**: `title-to-campaign-inject.ts` — enters game context, writes Bink stubs via GDB (bypasses page permissions), calls prepScreen+openScreen+commitScreen → DEADBEEF+CAFEBABE confirmed
+- **BUT**: Campaign map renders as static frame only. The shellcode's GetMessage loop replaces the game's real rendering loop → DInput polling stops, game frozen. Campaign-v45 has the same issue — it was never truly interactive.
+- **Key discoveries**:
+  - `pokevp` stubs crash (0xC0000005) because .data section pages are non-executable. GDB writes bypass this. Even with DEP=AlwaysOff, page-level NX is still set.
+  - `selectFn(1)` from title screen enters a BLOCKING event loop (house-select screen's main loop). It doesn't return → HW breakpoint on crash handler never fires.
+  - Interrupt after selectFn(1) lands in kernel mode. Single-stepping through kernel requires 50+ steps and still doesn't reach user mode. **Fix needed**: set breakpoint at PeekMessageA or similar frequently-called game function.
+  - For interactive campaign: game MUST go through normal exit→relaunch flow (launcher re-launches GAME.EXE with campaign params). The shellcode shortcut only produces a static frame.
+- **Path forward for interactive campaign**:
+  1. **Option A**: Figure out the launcher's IPC protocol (0xBEEF message + shared memory) to launch GAME.EXE directly in campaign mode
+  2. **Option B**: After selectFn(1) interrupt, use breakpoint at a game-loop function (e.g., hooked PeekMessageA) to re-enter game context, then call selectFn(3). Let the crash proceed normally → game exits → launcher relaunches in campaign mode → new DLL hooks the new process
+  3. **Option C**: Wine backend (macOS) — game runs with macOS focus, DInput hook intercepts input. Wine doesn't need the relaunch workaround since it runs in a virtual desktop. But requires solving the macOS foreground focus requirement.
+
+### 2026-03-19T09:00UTC - DInput Hook v2 Build + QEMU Deployment + Navigation Testing
+- **Built updated DInput hook** (842 new lines): both QEMU (`dinput.dll`, TCP_HOST=10.0.2.2) and Wine (`dinput-wine.dll`, TCP_HOST=127.0.0.1) variants
+- **New hook features tested**: `pokevp`, `forceclick`, `moveclick`, `timerscreen`, `timernav`, `houseselect`, `selectidx`, `gaslog`, PeekMessageA hook
+- **Deployed new DLL to QEMU VM**: cold-booted Win7, copied via floppy image (mtools + QMP `change floppy0`), game dir is `C:\Users\User\Emperor\`
+- **Saved snapshots**: `desktop-new-dll` (desktop with new DLL), `title-new-hook` (title screen, game running with new hook)
+- **TCP hook confirmed working**: Hook polls 10.0.2.2:18890, all new commands respond correctly
+- **Key findings**:
+  - `wmkey 27` (Escape) successfully skips intro videos — confirmed WM_KEYDOWN delivery works
+  - `screenentrysync Campaign` finds the correct screen entry but game crashes (0xC0000005) during transition
+  - **Root cause**: Bink video stubs written via `pokevp` are on non-executable pages (PAGE_READWRITE .data section); game crashes executing them. GDB writes bypass page permissions — that's why GDB injection works but TCP doesn't
+  - `forceclick` successfully moves cursor + forces GetAsyncKeyState/GetCursorPos but title menu ignores it (gas=3 total calls, not polled during menu)
+  - `moveclick` pure DInput injection completes (state=7=COMPLETE) but menu still ignores clicks
+  - PeekMessageA saw 8 mouse button events from forceclick but menu doesn't use PeekMessage for button detection
+  - QMP keyboard (Down/Enter/Space) doesn't navigate title menu items
+  - Title menu buttons resist ALL synthetic input methods — DInput, Win32 API, QMP keyboard, QMP mouse
+- **GDB injection from title screen**: Created `title-to-campaign-inject.ts` — gets to game context, writes stubs, calls selectFn(1) for Campaign entry. HW breakpoint on crash handler fires but GDB register read fails. **Needs fix**: 2-step navigation (selectFn(1)→Campaign, then selectFn(3)→Atreides) and proper GDB error handling
+- **Architecture conclusion**: GDB injection required for menu navigation (title→house-select→campaign). TCP hook handles in-game control (clicks, keys, observation)
+
 ### 2026-03-18T04:07UTC - GdbClient Module Extraction + readDword Null Safety
 - Extracted `GdbClient` class from `house-select-inject.ts` into standalone `tools/visual-oracle/qemu/GdbClient.ts`
 - `readDword` now returns `number | null` (was `number` returning -1 on error)

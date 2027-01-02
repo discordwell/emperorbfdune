@@ -84,7 +84,7 @@ export function connectInput(ctx: GameContext, withMenu: (openMenu: () => void) 
   return (x, z, type) => events.add(x, z, type);
 }
 
-const tellNoSaves = ({ selectionPanel }: GameContext): void => selectionPanel.addMessage('A battle with others cannot be saved');
+const tellNoSaves = ({ selectionPanel, campaign }: GameContext): void => selectionPanel.addMessage(campaign ? 'Only whose campaign it is can save' : 'A battle with others cannot be saved');
 
 /**
  * The browser's Back goes one step out, like Escape: to the menu, and from there to the main menu. For that the battle

@@ -170,8 +170,11 @@ const civilWar: Record<string, Story> = {
   },
 };
 
+/** When the first of the two armies has set out, in all three */
+const MARCHED = 37;
+
 /** The Worm sleeps among eight refineries, and with each that falls the script weakens it. */
-const lastBattle = (worm: number, cannon: number, told: number, clock: number): Story => ({
+const lastBattle = (worm: number, cannon: number, told: number, clock: number, factories: number[]): Story => ({
   win: 'To win, kill the Emperor Worm. Each refinery around it that falls makes it weaker.',
   lose: 'You lose when the Worm wakes: your first shot there starts the clock. You lose as well when you have neither a structure nor an MCV.',
   goals: [
@@ -180,14 +183,15 @@ const lastBattle = (worm: number, cannon: number, told: number, clock: number): 
       id: 'refineries', deed: 'destroy', text: 'Destroy the refineries around it: each makes it weaker', mark: 'Refinery', count: 'done', extra: true,
       targets: look => look.buildingsOf(5).filter(eid => look.nameOf(eid) === 'GURefinery'),
     },
+    { id: 'factories', deed: 'destroy', text: 'Destroy the two factories: new tanks come from there', mark: 'Factory', count: 'left', extra: true, when: look => look.flag(MARCHED), targets: look => look.objects(...factories) },
     { id: 'cannon', deed: 'take', text: 'Take the great cannon with an engineer: it shoots across half the map', mark: 'Great cannon', extra: true, when: look => look.flag(told), targets: look => look.objects(cannon).filter(look.notOurs) },
   ],
 });
 
 const finals: Record<string, Story> = {
-  ATENDMission: lastBattle(80, 81, 49, 72),
-  ORENDMission: lastBattle(75, 79, 48, 68),
-  HKENDMission: lastBattle(75, 79, 47, 68),
+  ATENDMission: lastBattle(80, 81, 49, 72, [86, 88]),
+  ORENDMission: lastBattle(75, 79, 48, 68, [81, 83]),
+  HKENDMission: lastBattle(75, 79, 47, 68, [81, 83]),
 };
 
 const first: Story = {

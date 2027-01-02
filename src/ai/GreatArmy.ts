@@ -108,10 +108,10 @@ export class GreatArmy extends Army {
   /** From several sides at once, the slow ones straight at it */
   private sendLegions(units: number[], target: Goal, step: number): void {
     if (units.length === 0) return;
-    const places = this.stagingPlaces(target);
+    const places = this.sidesOf(target);
     if (places.length === 0) return;
     this.wave++;
-    EventBus.emit('computer:attack', { side: this.player, men: units });
+    EventBus.emit('computer:attack', { side: this.player, men: units, at: target, isGreat: false });
     const bySpeed = [...units].sort((a, b) => this.book.of(a).speed - this.book.of(b).speed || a - b), legions = Math.ceil(units.length / LEGION);
     for (let i = 0; i < legions; i++) {
       const legion = bySpeed.slice(Math.floor(i * units.length / legions), Math.floor((i + 1) * units.length / legions)), from = places[i % places.length];
@@ -193,7 +193,7 @@ export class GreatArmy extends Army {
   // --- Fighting ---
 
   /** Who has nothing to shoot at goes on towards the enemy; whom to shoot at everybody knows himself. */
-  protected override fight(units: number[], enemies: Sighting[], first: Point): void {
+  override fight(units: number[], enemies: Sighting[], first: Point): void {
     if (units.length === 0) return;
     const middle = this.roster.middle(units);
     let at = first, far = Infinity;

@@ -7,11 +7,14 @@ import { buildingsOfAllies } from './Allies';
 import { Force, type Book, type Kind } from './Book';
 import type { Point, Ways } from './Ground';
 import type { Hands } from './Hands';
+import type { Manner } from './houses/Manner';
+import { walkOn, type March } from './March';
+import { roundTo, sideOf } from './ventures/slyly';
 import type { AINote } from './Notes';
 import type { Opening } from './Openings';
 import type { Roster } from './Roster';
 import type { Sight, Sighting } from './Sight';
-import { MINUTE, grown, type Skill } from './Skill';
+import { LEFT_ALONE, MINUTE, grown, type Skill } from './Skill';
 
 /** What a mission script tells a computer player. 'defensive': everybody comes home and stays there. */
 export type Mood = 'normal' | 'aggressive' | 'defensive';
@@ -23,19 +26,13 @@ export interface Matter { key: unknown; pressing: boolean; see(): void }
 interface Hit extends Point { step: number; side: Point | null }
 
 /** A group with one task. All groups of a wave start together and strike at the same moment. */
-export interface Squad {
+export interface Squad extends March {
   /** A landing is a few men whom a carrier has set down behind the enemy: what becomes of them says nothing about the next wave */
   sort: 'attack' | 'raid' | 'landing' | 'counter';
   wave: number;
-  units: number[];
   /** A scout that walks with them and sees further than they do, or `NONE` */
   spotter: number;
   stage: 'march' | 'wait' | 'strike' | 'retreat';
-  since: number;
-  way: Point[];
-  leg: number;
-  /** The leg it was last ordered to, -1 when it has to be ordered anew */
-  ordered: number;
   goal: Point;
   target: number;
   front: string;
@@ -44,6 +41,13 @@ export interface Squad {
   struck: number;
   /** Thoughts in a row in which the fight looked lost */
   losing: number;
+  /** Buildings that it has pulled down */
+  felled: number;
+  /** Which of its wave it is, when they strike one after the other, and the step at which it may: once all are there */
+  turn: number;
+  due: number;
+  /** How often it has gone round to another side */
+  slid: number;
 }
 
 /** No target and no spotter: 0 is somebody, most often the yard of the person */
@@ -54,8 +58,10 @@ interface Target extends Point { eid: number; name: string }
 interface Mark { at: Target; score: number }
 
 const T = TILE_SIZE;
-/** With such odds against who is in its base the battle is lost by single men: then the rest stands together, so many at once. */
-const LAST_STAND = 0.5, LAST_MEN = 6;
+/** With such odds against who is in its base the battle is lost by single men, as they come out of the barracks: then they gather first, and strike so many at once. */
+const LAST_STAND = 0.8, LAST_MEN = 6;
+/** With less hope than this he leaves a base for another, if that stands so far away. */
+const LEAVES = 0.35, APART = 24 * T;
 /** Who is no farther from a yard belongs to its base. */
 const BASE = 50 * T;
 /** So long they wait for his army to leave. */
@@ -70,6 +76,22 @@ const SEARCHES = 40 * 25;
 const RAID_TIME = 90, SIEGE_TIME = 240;
 /** From here a group looks for the enemy around it. */
 const CONTACT = 20 * T;
+/** So long before a great attack he keeps his men together, so long before it he has more of them trained, and so long he waits for those who are missing. */
+const GATHERS = 1.3 * MINUTE, ARMS = 3 * MINUTE, WAITS = 1.2 * MINUTE;
+/** Until then he has so many times as many men as later: whoever came with everybody at minute 4 had won at minute 6, before there was a battle. */
+const EARLY = 8 * MINUTE, STANDS = 1.7;
+/** Fewer are no great attack, and nobody is told. */
+const CROWD = 6;
+/** Of what his army may be worth otherwise, after a great attack. */
+const KEEPS = 0.5;
+/** An army that a newcomer may have; for each so much above it, seen by him who answers, he wants a refinery more, and so many at most. */
+const USUAL = 9000, EACH = 3500, MOST_ANSWERS = 2;
+/** So long until an army that he sees no more counts for nothing. */
+const FADES = 8 * MINUTE;
+/** Who wants only some buildings stays no longer than this. */
+const VISIT = 3.5 * MINUTE;
+/** Where a wave was beaten the way seems so many times as long, and after so long as it is again. */
+const SHY = 2.5, FORGETS = 9 * MINUTE;
 /** How much a wave likes harvesters, beside the numbers for buildings */
 const HARVESTERS = 4;
 const VALUE: [RegExp, number][] = [[/ConYard/, 6], [/Factory/, 6], [/Refinery/, 5], [/Barracks|Camp|FleshVat|ResCentre/, 4], [/Palace|Starport|Hanger/, 4], [/Windtrap/, 2.5]];
@@ -90,13 +112,17 @@ export class Army {
   private hurt = new Set<number>();
   protected defenders = new Set<number>();
   private scouts = new Map<number, Point>();
-  /** Taken by Specials for a while */
+  /** Taken by Specials or a venture for a while */
   private lent = new Set<number>();
+  /** They wait in the base for a venture: they defend it, but go with no wave. */
+  readonly promised = new Set<number>();
   private alarm = 0;
   protected wave = 0;
   protected lastWave = -Infinity;
   private lastRaid = 0;
   private lastCounter = -Infinity;
+  /** The base that he has left to the enemy: nobody fights for it until the enemy has gone */
+  private given: Point | null = null;
   /** Last step at which his army was not in the base */
   private peace = 0;
   /** Men who stand by a yard, with the yard */
@@ -122,6 +148,15 @@ export class Army {
   /** Minutes from which waves and raids go out in this battle */
   private wavesFrom: number;
   private raidsFrom: number;
+  /** Step of the next great attack, and whether the waves that are out now want everything */
+  private greatAt: number;
+  private lastGreat = -Infinity;
+  private isLast = false;
+  /** Worth of the largest enemy army that he has seen at once; it fades when he sees no more of it */
+  private foe = 0;
+  private foeStep = 0;
+  /** When he was beaten last on which side of the enemy's base */
+  private beatenAt = new Map<string, number>();
 
   constructor(
     protected ctx: GameContext, protected player: number, protected skill: Skill, private opening: Opening,
@@ -130,6 +165,7 @@ export class Army {
   ) {
     this.wavesFrom = skill.firstAttack;
     this.raidsFrom = skill.raidsFrom;
+    this.greatAt = skill.great.from < Infinity ? (skill.great.from + simRng.float(-1, 1)) * MINUTE : Infinity;
     if (skill.varies === 0) return;
     // Now the wave comes first and now the raid, at a minute that nobody knows, and the other one some time after it
     const first = skill.firstAttack + simRng.float(-skill.varies, skill.varies), second = first + simRng.float(0.4, 1);
@@ -198,6 +234,8 @@ export class Army {
 
   private plan(step: number): void {
     this.scout();
+    // Who was besieged when it was time for his great attack has spent his men at home
+    if (step > this.greatAt + 2 * WAITS) this.hasGone(step);
     if (this.mood === 'defensive') {
       for (const squad of this.squads) if (squad.stage !== 'retreat') this.fallBack(squad, step, 'is called back');
     } else {
@@ -215,11 +253,28 @@ export class Army {
     return this.roster.fighters.filter(eid => !this.busy.has(eid));
   }
 
+  /** And of them those who wait for nothing else, see `promised`. */
+  free(): number[] { return this.reserve().filter(eid => !this.promised.has(eid)); }
+
+  /** The same of those without a weapon: nobody who scouts, and nobody whom Specials has sent out */
+  freeHelpers(): number[] { return this.roster.helpers.filter(eid => !this.busy.has(eid) && !this.promised.has(eid)); }
+
+  /** Where his groups are out, without those who come home */
+  parties(): number[][] { return this.squads.filter(squad => squad.stage !== 'retreat').map(squad => squad.units); }
+
+  isLent(eid: number): boolean { return this.lent.has(eid); }
+
   lend(eids: number[]): void {
     for (const eid of eids) { this.lent.add(eid); this.busy.add(eid); this.defenders.delete(eid); this.hurt.delete(eid); }
     for (const squad of this.squads) squad.units = squad.units.filter(eid => !eids.includes(eid));
   }
   giveBack(eids: number[]): void { for (const eid of eids) { this.lent.delete(eid); this.busy.delete(eid); } }
+
+  /** What a wave is about to fall upon that gathers before it now */
+  get mark(): Point | null { return this.squads.find(squad => squad.sort === 'attack' && squad.stage === 'wait')?.goal ?? null; }
+
+  /** A wave is on its way, or he arms for a great one. */
+  isComing(step: number): boolean { return this.isArming(step) || this.squads.some(squad => squad.sort === 'attack' && squad.stage === 'march'); }
 
   isStriking(): boolean { return this.squads.some(squad => squad.sort === 'attack' && squad.stage === 'strike'); }
 
@@ -235,13 +290,20 @@ export class Army {
     return squad ? this.roster.middle(squad.units) : null;
   }
 
-  /** Everybody, wherever he stands and whatever he was told, goes for the enemy. */
-  charge(): void {
+  /** All is lost. Everybody, wherever he stands and whatever he was told: at the enemy, to the yard, or away in all directions. */
+  lastHour(how: Manner['end']): void {
     this.squads = [];
     this.guards.clear(); this.hurt.clear(); this.defenders.clear();
-    const goal = this.enemyPlace();
-    for (const eid of this.roster.fighters) this.busy.add(eid);
-    this.hands.attackMove(this.roster.fighters.filter(eid => this.hands.isIdle(eid)), goal.x, goal.z);
+    const { roster, hands, home } = this, goal = how === 'stands' ? home : this.enemyPlace(), { terrain } = this.ctx;
+    for (const eid of roster.fighters) this.busy.add(eid);
+    const idle = roster.fighters.filter(eid => hands.isIdle(eid) && (how !== 'stands' || hands.distance(eid, home.x, home.z) > 12 * T));
+    if (how !== 'scatters') { hands.attackMove(idle, goal.x, goal.z); return; }
+    const inside = (at: number, size: number) => Math.max(4 * T, Math.min((size - 4) * T, at)), marks = this.sight.buildings().filter(b => !b.kind.armed);
+    // Each at something else of his, as long as he has something that they know
+    idle.forEach((eid, i) => {
+      const to = marks[(i * 7 + eid) % marks.length] ?? { x: inside(home.x + Math.cos(eid * 2.4) * 60 * T, terrain.getMapWidth()), z: inside(home.z + Math.sin(eid * 2.4) * 60 * T, terrain.getMapHeight()) };
+      hands.attackMove([eid], to.x, to.z);
+    });
   }
 
   /** They are there already. */
@@ -268,7 +330,7 @@ export class Army {
       if (!alive.has(eid) || Health.current[eid] > Health.max[eid] * 0.9) this.hurt.delete(eid);
     }
     for (const eid of this.defenders) if (!alive.has(eid)) this.defenders.delete(eid);
-    for (const eid of this.scouts.keys()) if (!alive.has(eid)) this.scouts.delete(eid);
+    for (const eid of this.scouts.keys()) if (!alive.has(eid) || this.lent.has(eid)) this.scouts.delete(eid);
     this.busy = new Set([...this.squads.flatMap(squad => [squad.spotter, ...squad.units]), ...this.hurt, ...this.scouts.keys(), ...this.lent, ...this.guards.keys()]);
   }
 
@@ -332,7 +394,8 @@ export class Army {
 
   protected defend(step: number): void {
     const { roster, sight } = this;
-    const posts: Point[] = roster.buildings.map(b => ({ x: b.x, z: b.z }));
+    const posts: Point[] = roster.buildings.filter(b => !this.isGiven(b)).map(b => ({ x: b.x, z: b.z }));
+    if (this.given && sight.around(this.given.x, this.given.z, BASE / 2, MINUTE / 2).every(e => !e.kind.armed)) this.given = null;
     const near = (known: Sighting, places: Point[], reach: number) => places.some(p => Math.abs(p.x - known.x) < reach && Math.abs(p.z - known.z) < reach);
     const harvesters = roster.harvesters.map(eid => ({ x: Position.x[eid], z: Position.z[eid] }));
     const waiting = this.reserve().filter(eid => !this.staysHome(eid)), shelled = this.lastHit(waiting);
@@ -368,7 +431,8 @@ export class Army {
     }
     if (step - this.alarm < this.skill.reaction) return;
 
-    if (inBase.length > 0 && this.book.odds(roster.combatants(roster.fighters), inBase) < LAST_STAND) { this.standTogether(inBase, step); return; }
+    const hope = inBase.length > 0 ? this.book.odds(roster.combatants(roster.fighters), inBase) : Infinity;
+    if (hope < LAST_STAND) { if (hope > LEAVES || !this.leaveBase(inBase, step)) this.standTogether(inBase, step); return; }
 
     // In the base all at once: who comes in portions falls in portions, and there are more enemies than one sees.
     // Elsewhere as many as it takes, the nearest first. When that is not enough, the attackers come home
@@ -403,6 +467,28 @@ export class Army {
   protected isEnough(ours: Force, theirs: Force): boolean {
     return !(this.inDanger && this.skill.allHands) && this.book.oddsOf(ours, theirs) > 1.8;
   }
+
+  /**
+   * More than he can hold, and he has another yard: who does not fight to the last man leaves this base to the enemy and gathers at that one, while
+   * there is still somebody to gather. So the fall of the first base is not the end.
+   */
+  private leaveBase(inBase: Sighting[], step: number): boolean {
+    const { roster, hands } = this, far = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z), lost = this.baseAt(inBase[0]);
+    if (this.skill.giveUp === 0) return false;
+    const yards = roster.buildings.filter(b => b.kind.name.endsWith('ConYard') && far(b, lost) > APART && inBase.every(e => far(e, b) > APART));
+    if (yards.length === 0) return false;
+    const to = yards.reduce((a, b) => far(a, lost) <= far(b, lost) ? a : b);
+    this.given = { x: lost.x, z: lost.z };
+    this.home = this.front = { x: to.x, z: to.z };
+    for (const squad of this.squads) if (squad.stage !== 'retreat' && squad.sort !== 'counter') this.fallBack(squad, step, 'comes to the other base', false);
+    const all = roster.fighters.filter(eid => !this.busy.has(eid));
+    this.defenders.clear();
+    hands.move(all, to.x, to.z);
+    this.note({ kind: 'retreat', text: `leaves its base at ${place(lost)} to the enemy and gathers at ${place(to)}`, units: all.length });
+    return true;
+  }
+
+  private isGiven(b: Point): boolean { return this.given !== null && Math.hypot(b.x - this.given.x, b.z - this.given.z) < Math.min(BASE, Math.hypot(this.home.x - this.given.x, this.home.z - this.given.z) / 2); }
 
   /** The army is gone and the enemy is in the base: whoever can still fight comes, gathers at the yard, and then they go for him together. */
   private standTogether(inBase: Sighting[], step: number): void {
@@ -461,7 +547,7 @@ export class Army {
   }
 
   private lookouts(): number[] {
-    return this.roster.helpers.filter(eid => { const def = this.book.of(eid).unit!; return def.infantry && def.viewRange >= 15 && !def.engineer && !def.saboteur; });
+    return this.roster.helpers.filter(eid => { const def = this.book.of(eid).unit!; return def.infantry && def.viewRange >= 15 && !def.engineer && !def.saboteur && !this.lent.has(eid) && !this.promised.has(eid); });
   }
 
   /** Start places first, then spice, then what has not been looked at for longest. */
@@ -514,7 +600,7 @@ export class Army {
     if (!skill.raids || step < (opening.raids ? 2 : 6) * MINUTE || step - this.lastRaid < (opening.raids ? 1.2 : 2.5) * MINUTE) return;
     if (this.squads.some(squad => squad.sort === 'raid')) return;
     const speed = (eid: number) => this.book.of(eid).speed;
-    const fast = this.reserve().filter(eid => this.isQuick(eid) && Health.current[eid] > Health.max[eid] * 0.6).sort((a, b) => speed(b) - speed(a) || a - b);
+    const fast = this.free().filter(eid => this.isQuick(eid) && Health.current[eid] > Health.max[eid] * 0.6).sort((a, b) => speed(b) - speed(a) || a - b);
     if (fast.length < 3) return;
     const units = fast.slice(0, 5), best = this.quarry(units, known => this.ways.costTo(known));
     this.lastRaid = step;
@@ -524,13 +610,13 @@ export class Army {
   }
 
   /** A harvester on the ground, where one sees it or may still hope to find it */
-  private isPrey(known: Sighting): boolean {
+  isPrey(known: Sighting): boolean {
     if (!isHarvester(known)) return false;
     return this.sight.isVisible(known) ? this.ctx.combatSystem.fighters.flies[known.eid] === 0 : !this.sight.sees(known.x, known.z);
   }
 
   /** The harvester that raiders should go for; `far` is the way there in cells. */
-  private quarry(units: number[], far: (known: Sighting) => number): Sighting | null {
+  quarry(units: number[], far: (known: Sighting) => number): Sighting | null {
     const { sight } = this, ours = this.roster.combatants(units);
     let best: Sighting | null = null, bestScore = 0;
     for (const known of sight.enemies.values()) {
@@ -564,12 +650,12 @@ export class Army {
     if (!due && !isNews && !this.isThreatened(step)) return;
     if (this.inDanger && roster.fighters.length < LAST_MEN + 3) return; // the last men stand at the yard
     const speed = (eid: number) => this.book.of(eid).speed, isFree = (eid: number) => coming.every(e => hands.distance(eid, e.x, e.z) > Math.max(12 * T, e.kind.range));
-    const units = this.reserve().filter(eid => { const kind = this.book.of(eid); return kind.hitsGround && kind.range < 14 * T && Health.current[eid] > Health.max[eid] * 0.5 && isFree(eid); })
+    const units = this.free().filter(eid => { const kind = this.book.of(eid); return kind.hitsGround && kind.range < 14 * T && Health.current[eid] > Health.max[eid] * 0.5 && isFree(eid); })
       .sort((a, b) => speed(b) - speed(a) || a - b).slice(0, skill.strikesBack);
     if (units.length < 3) return;
     const goal = this.raidTarget(units, step);
     // Not where a cliff lies between: the nearest by road, if that is near enough
-    const sides = this.stagingPlaces(goal).filter(({ front }) => front !== 'front').map(at => ({ at, road: this.roadBetween(at, goal) })).sort((a, b) => a.road - b.road);
+    const sides = this.sidesOf(goal).filter(({ front }) => front !== 'front').map(at => ({ at, road: this.roadBetween(at, goal) })).sort((a, b) => a.road - b.road);
     const side = sides[0]?.road < 60 * T ? sides[0].at : undefined;
     this.lastCounter = step;
     this.send('counter', units, this.ways.to(side ?? goal), goal, goal.eid, 'side', step);
@@ -593,7 +679,7 @@ export class Army {
   }
 
   /** The spice where his harvesters most likely drive */
-  private hisSpice(): Target | null {
+  hisSpice(): Target | null {
     const his = this.sight.buildings().filter(b => b.kind.building!.refinery || b.kind.building!.dockable), far = (p: Point) => Math.min(...his.map(b => Math.hypot(b.x - p.x, b.z - p.z)));
     const fields = (this.ctx.mapMetadata?.spiceFields ?? []).map(({ x, z }) => ({ x: x * T, z: z * T, eid: NONE, name: 'the spice beside his base' })).filter(field => far(field) < Math.min(35 * T, this.fromHome(field)));
     return fields.length > 0 ? fields.reduce((a, b) => far(a) <= far(b) ? a : b) : null;
@@ -700,11 +786,12 @@ export class Army {
 
   protected attack(step: number): void {
     const { skill, opening, roster } = this;
-    const minute = step / MINUTE, bold = this.mood === 'aggressive';
+    const minute = step / MINUTE, bold = this.mood === 'aggressive', isGreat = step >= this.greatAt;
     const fighting = this.squads.filter(squad => squad.sort === 'attack' && squad.stage !== 'retreat');
     // Who goes round the enemy's army goes also while that stands in his own base
-    let units = this.reserve().filter(eid => (skill.aside || !this.defenders.has(eid)) && Health.current[eid] > Health.max[eid] * 0.5);
+    let units = this.free().filter(eid => (skill.aside || !this.defenders.has(eid)) && Health.current[eid] > Health.max[eid] * 0.5);
     if ((this.inDanger && !skill.aside) || units.length < 3) return;
+    if (!isGreat && step > this.greatAt - GATHERS && !bold) return;
     this.caution = Math.max(1, this.caution - CALMS_DOWN * skill.armyEvery / MINUTE);
     const grows = grown(skill, minute), need = Math.min(skill.waveMost, skill.wave * (1 + (opening.wave - 1) * skill.surprise) + skill.waveGrowth * minute) * grows * this.caution * (bold ? 0.5 : 1);
 
@@ -721,27 +808,30 @@ export class Army {
       return;
     }
     // Two guns can shell his base for half an hour: after a while whoever is still there holds up nobody
-    if (!skill.overlap && fighting.some(squad => squad.stage !== 'strike' || step - squad.struck < 3 * MINUTE)) return;
+    if (!isGreat && !skill.overlap && fighting.some(squad => squad.stage !== 'strike' || step - squad.struck < 3 * MINUTE)) return;
     const finish = this.canFinish(units, step);
-    if (!bold && !finish && (minute < this.wavesFrom * (1 + (opening.attack - 1) * skill.surprise / 2) || step - this.lastWave < skill.quiet * MINUTE || step < this.restUntil)) return;
+    if (!bold && !finish && !isGreat && (minute < this.wavesFrom * (1 + (opening.attack - 1) * skill.surprise / 2) || step - this.lastWave < skill.quiet * MINUTE || step < this.restUntil)) return;
 
     // Every other wave goes round the army that stands in the way, for the edge of the base
-    const aside = skill.aside && !finish && (this.inDanger || this.wave % 2 === 0), goal = this.chooseTarget(units, aside, skill.varies > 0);
+    const aside = skill.aside && !finish && (this.inDanger || this.wave % 2 === 0), goal = this.chooseTarget(units, aside, skill.varies > 0 && !isGreat);
     const defence = this.sight.around(goal.x, goal.z, 18 * T, 2 * MINUTE).filter(e => e.kind.armed);
     const odds = this.book.odds(roster.combatants(units), defence), worth = roster.worth(units);
     const full = this.isFull(), idle = (step - Math.max(this.lastWave, 0)) / MINUTE;
     // Who cannot pay for a bigger army goes in the end with what he has
     const over = idle - skill.patience, patience = over > 0 ? Math.max(0, 0.6 - over * 0.9 / skill.patience) : 1;
-    if (!full && !bold && !finish && (worth < need * patience || odds < skill.dare * (skill.patience < 6 ? patience : 1))) return;
+    const force = this.greatForce(step);
+    if (isGreat ? worth < force * 0.8 && !full && step < this.greatAt + WAITS : !full && !bold && !finish && (worth < need * patience || odds < skill.dare * (skill.patience < 6 ? patience : 1))) return;
 
     // Some stay at home
     if (minute > 6 && !bold && !finish) units = this.closest(units, goal, Math.ceil(units.length * 0.85));
-    if (!finish) units = this.pick(units, need * skill.waveLimit, limit);
+    if (!finish) units = isGreat ? this.pick(units, force, Infinity) : this.pick(units, need * skill.waveLimit, limit);
     this.sent = finish ? 0 : units.length;
-    const places = this.stagingPlaces(goal), fronts = Math.min(skill.fronts, places.length, Math.max(1, Math.floor(units.length / 5)));
+    this.isLast = finish;
+    if (isGreat) this.hasGone(step);
+    const places = this.sidesOf(goal), usual = places[0]?.front, fronts = Math.min(skill.fronts, places.length, Math.max(1, Math.floor(units.length / (skill.apart ? 3 : 5))));
     if (places.length === 0) {
       const way = this.ways.to(goal);
-      if (way.length > 0) places.push({ ...way[Math.max(0, way.length - 3)], front: 'front' });
+      if (way.length > 0) places.push({ ...way[Math.max(0, way.length - 3)], front: 'front', cost: 0 });
       else { this.lastWave = step; return; }
     }
     if (aside) {
@@ -749,27 +839,84 @@ export class Army {
       const sides = places.filter(p => p.front !== 'front').length;
       if (skill.varies > 0 && sides > 1) places.unshift(...places.splice(Math.floor(simRng.random() * sides), 1));
     }
+    // Where he was beaten a while ago he does not go again at once. Whoever stays to the last man learns nothing from it
+    const shy = (front: string) => 1 + Math.max(0, 1 - (step - (this.beatenAt.get(front) ?? -Infinity)) / FORGETS) * SHY;
+    if (this.beatenAt.size > 0 && !aside && skill.giveUp > 0) places.sort((a, b) => a.cost * shy(a.front) - b.cost * shy(b.front));
+    if (places.length > 1 && places[0].front !== usual && !aside) this.note({ kind: 'attack', text: `tries the other side, the ${places[0].front}` });
     this.wave++;
     this.lastWave = step;
-    EventBus.emit('computer:attack', { side: this.player, men: units });
+    EventBus.emit('computer:attack', { side: this.player, men: units, at: goal, isGreat: (isGreat || finish) && skill.great.isTold && units.length >= CROWD });
     // The quick ones go round, the others straight at them
     const bySpeed = [...units].sort((a, b) => this.book.of(a).speed - this.book.of(b).speed || a - b);
     const main = fronts > 1 ? Math.ceil(units.length * (fronts === 2 ? 0.6 : 0.5)) : units.length;
     const groups = [bySpeed.slice(0, main)], rest = bySpeed.slice(main), share = Math.ceil(rest.length / Math.max(1, fronts - 1));
     for (let i = 0; i < rest.length; i += share) groups.push(rest.slice(i, i + share));
     groups.forEach((group, i) => {
-      const from = places[Math.min(i, places.length - 1)];
-      this.send('attack', group, this.ways.to(from), goal, goal.eid, from.front, step);
-      this.note({ kind: 'attack', text: `sends ${this.describe(group)} from the ${from.front} at ${goal.name} at ${place(goal)}`, units: group.length, front: from.front });
+      const from = places[Math.min(i, places.length - 1)], mark = skill.apart && i > 0 ? this.chooseTarget(group, true, true) : goal;
+      this.send('attack', group, this.ways.to(from), mark, mark.eid, from.front, step, i);
+      this.note({ kind: 'attack', text: `${isGreat && units.length >= CROWD ? 'comes with everything: ' : ''}sends ${this.describe(group)} from the ${from.front} at ${mark.name} at ${place(mark)}`, units: group.length, front: from.front });
     });
   }
 
-  /** Late in the battle, when nothing that it has seen of the enemy lately is a match for what stands ready: then everybody goes, and at once. */
+  /** How large the enemy's army is, as far as he knows */
+  foeWorth(step: number): number {
+    if (step - this.foeStep < 25) return this.foe;
+    let seen = 0;
+    for (const e of this.sight.enemies.values()) if (e.kind.unit && e.kind.armed && step - e.step < MINUTE) seen += e.kind.cost;
+    this.foe = Math.max(seen, this.foe * (1 - (step - this.foeStep) / FADES));
+    this.foeStep = step;
+    return this.foe;
+  }
+
+  /** Worth of the next great attack: a part of what he has seen of the enemy's army lately */
+  private greatForce(step: number): number {
+    const { share, least, most } = this.skill.great, over = this.skill.answers > 0 ? Math.max(0, this.ctx.harvestSystem.getSolaris(this.player) - LEFT_ALONE) / 2 : 0;
+    return (Math.max(least, Math.min(most, this.foeWorth(step) * share)) + Math.min(over, least)) * grown(this.skill, step / MINUTE);
+  }
+
+  private hasGone(step: number): void {
+    this.lastGreat = step;
+    this.greatAt = step + this.skill.great.every * MINUTE;
+  }
+
+  /** He has given all that he had in a great attack, and for some minutes little comes after it. */
+  isSpent(step: number): boolean { return step - this.lastGreat < this.skill.great.gap * MINUTE && step < this.greatAt - ARMS; }
+
+  /** So much his army may be worth */
+  mostWorth(step: number): number {
+    const { maxWorth, answers } = this.skill;
+    if (this.isSpent(step)) return maxWorth * KEEPS;
+    return Math.max(maxWorth, Math.min(maxWorth * 4, this.foeWorth(step) * answers)) * (answers > 0 && step < EARLY ? STANDS : 1) * grown(this.skill, step / MINUTE);
+  }
+
+  /** How many refineries more he needs against what he has seen, if he is one who answers */
+  get answers(): number { return this.skill.answers > 0 ? Math.max(0, Math.min(MOST_ANSWERS, Math.floor((this.foeWorth(this.foeStep) - USUAL) / EACH))) : 0; }
+
+  /** He has seen more than he has, and is one who answers: then men are trained as fast as it goes. */
+  isOutgunned(step: number): boolean {
+    return this.skill.answers > 0 && !this.isSpent(step) && Math.min(this.foeWorth(step) * this.skill.answers * (step < EARLY ? STANDS : 1), this.mostWorth(step)) > this.roster.worth(this.roster.fighters);
+  }
+
+  /** So much the army may be worth now whatever its usual limit: he arms for a great attack. */
+  armsFor(step: number): number { return this.isArming(step) ? this.greatForce(step) * 1.25 : 0; }
+
+  isArming(step: number): boolean { return step > this.greatAt - ARMS; }
+
+  /** One of the enemy's buildings has fallen here. */
+  fell(at: Point): void {
+    for (const squad of this.squads) if (squad.stage === 'strike') { const { x, z } = this.roster.middle(squad.units); if (Math.hypot(x - at.x, z - at.z) < 25 * T) squad.felled++; }
+  }
+
+  /**
+   * Late in the battle, when nothing that it has seen of the enemy lately is a match for what stands ready: then everybody goes, and at once. Who is
+   * content with a few buildings wants to be twice as strong for it, and who wants all less and less so: on Hard battles stood for forty minutes.
+   */
   protected canFinish(units: number[], step: number): boolean {
-    if (step < this.skill.finishFrom * MINUTE) return false;
+    const late = step / MINUTE - this.skill.finishFrom, clear = this.skill.content < Infinity ? 2 : Math.max(1.2, 2 - late * 0.08);
+    if (late < 0) return false;
     const goal = this.chooseTarget(units, false);
     if (this.sight.age(goal.x, goal.z) > 3 * MINUTE) return false;
-    return this.book.odds(this.roster.combatants(units), this.sight.around(goal.x, goal.z, 40 * T, 3 * MINUTE).filter(e => e.kind.armed)) > 2;
+    return this.book.odds(this.roster.combatants(units), this.sight.around(goal.x, goal.z, 40 * T, 3 * MINUTE).filter(e => e.kind.armed)) > clear;
   }
 
   /** So many of them that are worth so much together at most, in their order; more than half of the number in any case, and then the cheapest. */
@@ -784,7 +931,7 @@ export class Army {
   /** More will not come, by its own measure, by the limit of the battle or because there is no base: who waits now waits for ever. */
   protected isFull(): boolean {
     const { buildings, fighters } = this.roster;
-    return (buildings.length === 0 && !this.roster.has('MCV')) || fighters.length >= this.skill.maxUnits * 0.85 || this.roster.worth(fighters) >= this.skill.maxWorth * grown(this.skill, this.ctx.game.getTickCount() / MINUTE) * 0.85 || this.ctx.productionSystem.roomForUnits(this.player) <= 2;
+    return (buildings.length === 0 && !this.roster.has('MCV')) || fighters.length >= this.skill.maxUnits * 0.85 || this.roster.worth(fighters) >= this.mostWorth(this.ctx.game.getTickCount()) * 0.85 || this.ctx.productionSystem.roomForUnits(this.player) <= 2;
   }
 
   /** It has been at the enemy for a while, still stands, and something there has fallen or is about to. */
@@ -817,7 +964,7 @@ export class Army {
   private guess(): Target { return { ...this.enemyPlace(), eid: NONE, name: 'the place where it expects the enemy' }; }
 
   /** Places round the target where a group can gather unseen, the easiest way first, each from another side. */
-  protected stagingPlaces(goal: Point): (Point & { front: string })[] {
+  sidesOf(goal: Point): (Point & { front: string; cost: number })[] {
     const homeward = Math.atan2(this.home.z - goal.z, this.home.x - goal.x);
     const best = new Map<string, Point & { front: string; cost: number }>();
     for (let i = 0; i < 16; i++) {
@@ -835,7 +982,7 @@ export class Army {
     return list.filter(p => p.cost < list[0].cost * 2.2 + 30);
   }
 
-  protected send(sort: Squad['sort'], units: number[], way: Point[], goal: Point, target: number, front: string, step: number): void {
+  protected send(sort: Squad['sort'], units: number[], way: Point[], goal: Point, target: number, front: string, step: number, turn = 0): void {
     let spotter = NONE;
     if (sort === 'attack' && this.skill.spotters) {
       const free = this.lookouts().filter(eid => !this.squads.some(squad => squad.spotter === eid));
@@ -845,7 +992,7 @@ export class Army {
     }
     this.squads.push({
       sort, wave: this.wave, units: [...units], spotter, stage: 'march', since: step, way, leg: 0, ordered: -1,
-      goal: { x: goal.x, z: goal.z }, target, front, startWorth: this.roster.worth(units), struck: step, losing: 0,
+      goal: { x: goal.x, z: goal.z }, target, front, startWorth: this.roster.worth(units), struck: step, losing: 0, felled: 0, turn, due: Infinity, slid: 0,
     });
     for (const eid of units) { this.busy.add(eid); this.defenders.delete(eid); }
   }
@@ -865,7 +1012,8 @@ export class Army {
     squad.losing = armed.length > 0 && odds < skill.giveUp ? squad.losing + 1 : 0;
     const left = roster.worth(squad.units) / squad.startWorth;
     // Whoever turns his back in the middle of a fight is shot down on the way home: it decides before. Raiders are quick enough
-    const canLeave = skill.giveUp > 0 && squad.sort !== 'counter' && (squad.sort === 'raid' || !this.isInContact(squad, armed));
+    const isQuick = squad.sort === 'raid' || (skill.slides !== undefined && !this.hasArtillery(squad.units));
+    const canLeave = skill.giveUp > 0 && squad.sort !== 'counter' && (isQuick || !this.isInContact(squad, armed));
     if (canLeave && (squad.losing > 1 || (armed.length > 0 && ((odds < 1 && left < 0.6) || left < 0.25)))) {
       this.fallBack(squad, step, `retreats with ${squad.units.length} units`);
       return;
@@ -906,10 +1054,28 @@ export class Army {
         this.caution = Math.min(2.2, this.caution * 1.15);
         return;
       }
-      for (const other of wave) if (other.stage === 'wait') { other.stage = 'strike'; other.since = other.struck = step; other.ordered = -1; }
+      for (const other of wave) {
+        if (other.stage !== 'wait') continue;
+        other.due = Math.min(other.due, step + other.turn * (skill.apart ?? 0) * MINUTE);
+        if (other.due > step || this.slide(other, step)) continue;
+        other.stage = 'strike'; other.since = other.struck = step; other.ordered = -1;
+      }
       return;
     }
     this.strike(squad, middle, enemies, step);
+  }
+
+  /** Too many stand where it wants to strike: round the base to something that nobody guards. */
+  private slide(squad: Squad, step: number): boolean {
+    const { sight, roster, skill, ctx, ways } = this, ours = roster.combatants(squad.units), at = roster.middle(squad.units);
+    const hope = (goal: Point) => this.book.odds(ours, sight.around(goal.x, goal.z, 16 * T, MINUTE).filter(e => e.kind.armed));
+    if (squad.slid >= (skill.slides ?? 0) || hope(squad.goal) >= 1) return false;
+    const marks = sight.buildings().filter(b => !b.kind.armed && ways.costTo(b) < Infinity && Math.hypot(b.x - squad.goal.x, b.z - squad.goal.z) > 14 * T).map(b => ({ b, odds: hope(b) })).sort((a, b) => b.odds - a.odds || a.b.eid - b.b.eid);
+    if (!marks[0] || marks[0].odds < 1) return false;
+    const goal = marks[0].b, staff = { ctx, sight, ways, army: this };
+    Object.assign(squad, { way: roundTo(staff, at, sideOf(staff, goal, at)), leg: 1, ordered: -1, stage: 'march', since: step, goal: { x: goal.x, z: goal.z }, target: goal.eid, due: Infinity, slid: squad.slid + 1 });
+    this.note({ kind: 'attack', text: `finds too many there and goes round to ${goal.kind.name} at ${place(goal)}`, units: squad.units.length });
+    return true;
   }
 
   /** One of them has an enemy in range, or is in his, or nearly so. */
@@ -934,6 +1100,11 @@ export class Army {
 
   private strike(squad: Squad, middle: Point, enemies: Sighting[], step: number): void {
     const { sight } = this;
+    const grows = grown(this.skill, step / MINUTE);
+    if (squad.sort === 'attack' && !this.isLast && this.mood === 'normal' && this.skill.content < Infinity && (squad.felled >= this.skill.content * grows || step - squad.struck > VISIT * grows)) {
+      this.fallBack(squad, step, squad.felled > 0 ? `is content with ${squad.felled} buildings and goes home` : 'has been there long enough', false);
+      return;
+    }
     const armed = enemies.filter(e => e.kind.armed && sight.isVisible(e)), siege = this.hasArtillery(squad.units);
     if (armed.length > 0 && !siege) { this.fight(squad.units, armed, armed[0]); squad.ordered = -1; return; }
     let target = sight.enemies.get(squad.target);
@@ -1109,24 +1280,9 @@ export class Army {
     return true;
   }
 
-  /** On to the next point of the way, before they stand at the last one */
   private walk(squad: Squad, step: number): void {
-    const at = squad.way[squad.leg];
-    if (!at) return;
-    const middle = this.roster.middle(squad.units), last = squad.leg === squad.way.length - 1;
-    if (Math.hypot(middle.x - at.x, middle.z - at.z) < (last ? 7 : 14) * T || step - squad.since > (last ? 30 : 60) * 25) {
-      // Nobody runs ahead: slow ones catch up, unless it is a flight
-      const behind = squad.units.filter(eid => this.hands.distance(eid, at.x, at.z) > 18 * T).length;
-      if (squad.stage === 'retreat' || behind <= squad.units.length * 0.3 || step - squad.since > 12 * 25) {
-        squad.leg = last ? squad.way.length : Math.min(squad.way.length - 1, squad.leg + 2);
-        squad.since = step;
-      }
-    }
-    const next = squad.way[squad.leg];
-    if (!next || squad.ordered === squad.leg) return;
-    squad.ordered = squad.leg;
-    if (squad.sort === 'raid' || squad.sort === 'counter' || squad.stage === 'retreat') this.hands.move(squad.units, next.x, next.z);
-    else this.hands.attackMove(squad.units, next.x, next.z);
+    const flees = squad.stage === 'retreat';
+    walkOn(squad, step, this.hands, this.roster, { waits: !flees, fights: !flees && squad.sort !== 'raid' && squad.sort !== 'counter' });
   }
 
   private fallBack(squad: Squad, step: number, text: string, beaten = true): void {
@@ -1140,6 +1296,7 @@ export class Army {
     if (beaten && squad.losing > 0 && squad.sort === 'attack') { // a handful of raiders says nothing about the next wave
       this.caution = Math.min(2.2, this.caution * 1.25);
       this.restUntil = step + this.skill.rest * MINUTE;
+      this.beatenAt.set(squad.front, step);
       this.callOff(squad, step);
     }
     if (!this.skill.overlap && squad.sort === 'attack') this.lastWave = step;
@@ -1153,6 +1310,7 @@ export class Army {
       this.caution = Math.min(2.2, this.caution * 1.2);
       this.restUntil = this.ctx.game.getTickCount() + this.skill.rest * MINUTE;
       if (!this.skill.overlap) this.lastWave = this.ctx.game.getTickCount();
+      this.beatenAt.set(squad.front, this.ctx.game.getTickCount());
       this.callOff(squad, this.ctx.game.getTickCount());
     }
   }
@@ -1193,7 +1351,7 @@ export class Army {
 
   // --- Fighting ---
 
-  protected fight(units: number[], enemies: Sighting[], first: Point): void {
+  fight(units: number[], enemies: Sighting[], first: Point): void {
     if (units.length === 0) return;
     if (!this.skill.focusFire) {
       const lost = units.filter(eid => AttackTarget.active[eid] !== 1 && (MoveTarget.active[eid] !== 1 || !this.ctx.combatSystem.isAttackMove(eid)));
@@ -1223,7 +1381,7 @@ export class Army {
     this.hands.attackMove(idle, first.x, first.z);
   }
 
-  protected describe(units: number[]): string {
+  describe(units: number[]): string {
     const counts = new Map<string, number>();
     for (const eid of units) { const name = this.book.of(eid).name; counts.set(name, (counts.get(name) ?? 0) + 1); }
     return [...counts].map(([name, n]) => `${n} ${name}`).join(', ');
