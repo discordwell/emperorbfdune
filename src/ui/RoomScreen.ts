@@ -57,7 +57,7 @@ export async function showRoom(stage: MenuStage, room: RoomView): Promise<'begin
       return state.begins === room.state.begins ? state : { ...state, begins: room.state.begins };
     };
 
-    let isMyMap = false;
+    let isMyMap = false, shownMap = '';
     const chooseMap = (map: SkirmishMap): void => { isMyMap = true; ask({ do: 'map', map: map.id }); };
     const seats = roomSeats(ask), rules = rulesPanel(to => ask({ do: 'rules', to }));
     const ground = mapPanel(chooseMap, place => {
@@ -106,6 +106,9 @@ export async function showRoom(stage: MenuStage, room: RoomView): Promise<'begin
           if (!hasSpice && shownState().money < MONEY_WITHOUT_SPICE) ask({ do: 'rules', to: { money: MONEY_WITHOUT_SPICE }, isForMap: true });
         } : undefined,
       });
+      // Somebody else has chosen it: it may lie outside of the part of the list that one sees
+      if (map.id !== shownMap && !isMyMap) ground.findChosen();
+      shownMap = map.id;
       isMyMap = false;
       const { begins } = state;
       setText(begin, begins !== null && !trouble ? `Begins in ${begins}` : missing || (isLed ? `${shownName(state, state.host!)} begins` : 'Begin for all'));

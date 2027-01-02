@@ -4,7 +4,7 @@ import type { MapLighting } from '../config/MapLoader';
 import type { PIPRenderer } from './PIPRenderer';
 import { pause } from '../utils/Later';
 import { USUAL_DISTANCE } from '../utils/MathUtils';
-import { beginLook, isOriginal, look } from './Look';
+import { beginLook, drawWith, isOriginal } from './Look';
 import { Glow } from './Glow';
 import { Overhead } from './Overhead';
 import { showLarger } from './original/Larger';
@@ -127,9 +127,9 @@ export class SceneManager implements RenderSystem {
     // For the few things that are not drawn from the original's files
     this.scene.add(new THREE.AmbientLight(0xffffff, 2));
 
-    this.quality = new Quality((pixelRatio, shadowSize, isSoft, fine) => {
+    this.quality = new Quality((pixelRatio, shadowSize, isSoft, fine, hasForm) => {
       surroundings.softShadows.value = isSoft;
-      look.fine.value = fine;
+      drawWith(fine, hasForm);
       this.renderer.setPixelRatio(pixelRatio);
       this.setShadowSize(shadowSize);
     });

@@ -59,7 +59,9 @@ function whyLost(ctx: GameContext): HTMLElement | null {
   const { game, victorySystem, orders } = ctx;
   if (orders.record.some(({ player, order }) => player === PLAYER && order.type === 'giveUp')) return null;
   const world = game.getWorld(), { units, buildings } = victorySystem.remainsOf(world, PLAYER);
-  if (units.length + buildings.length > 0) return null; // given up, or another rule
+  if (buildings.length > 0) return null; // given up, or another rule
+  // He came out of the last ruin when all was decided
+  if (units.length > 0 && !isForYards(ctx)) return el('p', 'label', 'The last building that counts has fallen');
   const hasOthers = buildingQuery(world).some(eid => Owner.playerId[eid] === PLAYER && Health.current[eid] > 0);
   return el('p', 'label', isForYards(ctx) ? 'No Construction Yard is left' : hasOthers ? 'Only Windtraps and walls are left' : 'Nothing is left');
 }

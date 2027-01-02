@@ -37,4 +37,6 @@ A drawn map has no pictures that say what is sand and what is rock. Its shader t
 | Points painted | 9.1M | 12.3M | 12.9M | 12.4M | 9.7M |
 | Looks at a texture | 25M | 58M | 66M | 56M | 36M |
 
+`--fine -1` is the step after that: the form of the ground goes, and it costs as much as the original's again (`drawWith` in `Look.ts`, `hasForm` in `Quality.ts`). At the start of a battle a picture then looks 15.5 million times at a texture, the original 13.9 and Rich with fine 0 24; with 1,000 units 24, 21 and 31. Only when that is too slow fewer points are drawn. A card that is three times too slow goes there in one step.
+
 One card was timed, an M4 Max at 1920 by 1080, at the start of a battle: 3.8, 5.2 and 6.9 ms. Counted for the same scene those are 22, 43 and 62 million looks at a texture. So a picture takes about 2.1 ms and 0.08 ms for each million, and with 1,000 units Rich would take 1.8 times as long as Original. That is worked out and not measured: `tools/play/measure.mjs 1000 --look rich` measures it on a machine with a card.

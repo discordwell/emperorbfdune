@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LEVELS, Quality } from '../../src/rendering/Quality';
 
 /** A machine: milliseconds that the card needs for each picture at full size, for each of the two dear parts of the better look, and the script. Its screen shows 60 pictures a second. */
-interface Machine { card: number; dear?: number; script: number; hz?: number }
+interface Machine { card: number; dear?: number; /** for the form of the rich ground */ form?: number; script: number; hz?: number }
 
 const COARSEST = LEVELS.length - 1;
 
@@ -20,10 +20,10 @@ describe('the automatic choice of graphics', () => {
     isLoading = false;
   });
   const start = (): Quality => new Quality(() => {}, () => isLoading);
-  const run = (quality: Quality, { card, dear = 0, script, hz = 60 }: Machine, seconds: number): number => {
+  const run = (quality: Quality, { card, dear = 0, form = 0, script, hz = 60 }: Machine, seconds: number): number => {
     for (let time = 0; time < seconds;) {
-      const { pixels, fine } = LEVELS[quality.now];
-      const needed = Math.max(card * (0.2 + 0.8 * pixels * pixels) + dear * fine, script) / 1000;
+      const { pixels, fine, hasForm } = LEVELS[quality.now];
+      const needed = Math.max(card * (0.2 + 0.8 * pixels * pixels) + dear * fine + (hasForm ? form : 0), script) / 1000;
       const frame = Math.ceil(needed / STEP(hz) - 1e-6) * STEP(hz);
       quality.frame(frame, script / 1000);
       time += frame;
@@ -37,6 +37,13 @@ describe('the automatic choice of graphics', () => {
     const now = run(start(), { card: 13, dear: 3, script: 5 }, 20);
     expect(LEVELS[now]).toMatchObject({ pixels: 1, fine: 1 });
     expect(LEVELS[run(start(), { card: 15, dear: 9, script: 5 }, 20)]).toMatchObject({ pixels: 1, fine: 0 });
+  });
+
+  it('gives up the form of the ground too before it gives up pixels, and at once on a card that is far too slow', () => {
+    expect(LEVELS[run(start(), { card: 15, form: 9, script: 5 }, 20)]).toMatchObject({ pixels: 1, hasForm: false });
+    const quality = start();
+    run(quality, { card: 15, form: 30, dear: 20, script: 5 }, 3);
+    expect(LEVELS[quality.now]).toMatchObject({ pixels: 1, hasForm: false });
   });
 
   it('goes on to the level that helps when the first step is hidden by the beat of the screen', () => {

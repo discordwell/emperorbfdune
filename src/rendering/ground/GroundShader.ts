@@ -372,7 +372,8 @@ export const fragmentShader = /* glsl */ `
       // In its pictures about 0.4 of the sand is hidden in the middle of a field, and streaks of sand are left
       float cover = 1.0 - exp(-amount * (0.12 + thick.a * 4.5));
       if (isRich) {
-        color.rgb = mix(spiceOn(color.rgb, thick.rgb / 3.0 * (0.6 + 0.4 * open), cover, rough), heapsOn(color.rgb, thick.rgb / 3.0, cover, amount, soft, rough, open), formed);
+        vec3 heaps = heapsOn(color.rgb, thick.rgb / 3.0, cover, amount, soft, rough, open);
+        color.rgb = formed < 1.0 ? mix(spiceOn(color.rgb, thick.rgb / 3.0 * (0.6 + 0.4 * open), cover, rough), heaps, formed) : heaps;
       } else if (isBetter) {
         color.rgb = spiceOn(color.rgb, thick.rgb / 3.0 * (0.6 + 0.4 * open), cover, rough);
       } else {

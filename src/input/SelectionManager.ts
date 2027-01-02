@@ -79,7 +79,8 @@ export class SelectionManager {
       const inBox = new Set([...army, ...others]);
       this.select(now.filter(eid => !inBox.has(eid)));
     }
-    if (newArmy.length > 0 && newOthers.length > 0) this.onLeftOut(newOthers);
+    const held = box.army.filter(eid => !army.includes(eid));
+    if (newArmy.length > 0 && newOthers.length + held.length > 0) this.onLeftOut([...newOthers, ...held]);
   }
 
   /** Shift: put them to the others, or take them out if all are in already. */

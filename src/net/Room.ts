@@ -34,6 +34,8 @@ type Said =
 export interface Begun { battle: Battle; start: BattleStart; savedGame: KeptBattle | null }
 
 const KEY = 'ebfd_room_';
+/** ms for which the place of somebody who is gone is kept on a Wi-Fi: long enough to load the page anew */
+const KEEPS_PLACE = 20_000;
 /** ms */
 const TEND_EVERY = 250;
 /** Letters that the introducing program keeps */
@@ -355,6 +357,9 @@ export class Room implements RoomView {
   private strayed = 0;
   private playedLast = 0;
 
+  /** ms for which each of the people has not been heard */
+  private readonly awayFor = new Map<PersonId, number>();
+
   private tend(): void {
     this.takeBack();
     this.comeAway();
@@ -369,6 +374,10 @@ export class Room implements RoomView {
     for (const { id, isHere } of state.people) {
       if (id === this.me) continue;
       if (this.left.has(id)) { state = leave(state, id, this.maps); continue; }
+      // On a Wi-Fi nobody keeps an empty place for long: who went to the main menu from the page of the result has told nobody that he goes, and was the host still
+      const gone = isHere || this.circle.isHere(id) || this.isFighting ? 0 : (this.awayFor.get(id) ?? 0) + TEND_EVERY;
+      this.awayFor.set(id, gone);
+      if (gone > KEEPS_PLACE && state.host !== undefined) { state = leave(state, id, this.maps); continue; }
       if (isHere && !this.circle.isHere(id)) state = lose(state, id);
       if (!isHere && this.circle.isHere(id)) state = arrive(state, id, this.maps);
     }

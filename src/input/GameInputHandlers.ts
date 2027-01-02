@@ -1,5 +1,6 @@
 import type { GameContext } from '../core/GameContext';
 import { EventBus } from '../core/EventBus';
+import { Health } from '../core/ECS';
 import { getShortName } from '../config/DisplayNames';
 import { count, list } from '../config/Words';
 import { quickLoad } from '../core/KeepBattle';
@@ -28,12 +29,21 @@ export function connectInput(ctx: GameContext, withMenu: (openMenu: () => void) 
 
   // They go into a building and are used up by it, or the battle is lost with them, so they do not run along with an army; but the player counts on them
   selectionManager.onLeftOut = (eids, isWholeArmy) => {
-    const persons = new Set(eids.flatMap(eid => ctx.missionScriptRunner?.getTooltipForEntity(eid) ?? []));
-    const names = isWholeArmy ? [] : eids.map(eid => ctx.commands.unitDef(eid)).flatMap(def => def?.engineer || def?.saboteur ? [getShortName(def.name)] : []);
-    const guards = isWholeArmy ? eids.filter(eid => ctx.commands.goesWithArmy(eid) && ctx.combatSystem.getStance(eid) === 2).length : 0;
-    const kinds = [...guards > 0 ? [`${guards} on Hold Position`] : [], ...persons, ...[...new Set(names)].map(name => count(names.filter(other => other === name).length, name))];
+    const named = new Map<number, string>(), kindsOf = (eids: number[]): string[] => eids.map(eid => named.get(eid)!);
+    const isGuard = (eid: number): boolean => isWholeArmy === true && ctx.commands.goesWithArmy(eid) && ctx.combatSystem.getStance(eid) === 2;
+    const persons = eids.filter(eid => { const name = ctx.missionScriptRunner?.getTooltipForEntity(eid); if (name) named.set(eid, name); return !!name; });
+    const guards = eids.filter(eid => !named.has(eid) && isGuard(eid));
+    // Two lead one army: F2 took eleven of forty, and whoever had pressed it saw his attack come to nothing
+    const held = eids.filter(eid => !named.has(eid) && !guards.includes(eid) && ctx.commands.goesWithArmy(eid) && selectionManager.isInOtherHand(eid));
+    const helpers = isWholeArmy ? [] : eids.filter(eid => { const def = ctx.commands.unitDef(eid); if (named.has(eid) || !def?.engineer && !def?.saboteur) return false; named.set(eid, getShortName(def.name)); return true; });
+    const names = kindsOf(helpers), kinds = [...held.length > 0 ? [`${held.length} that a friend leads`] : [], ...guards.length > 0 ? [`${guards.length} on Hold Position`] : [], ...new Set(kindsOf(persons)), ...[...new Set(names)].map(name => count(names.filter(other => other === name).length, name))];
     if (kinds.length === 0) return;
-    ctx.selectionPanel.addMessage(`Without ${list(kinds)}: ${byFinger() ? 'tap' : 'click'} them to take them`);
+    const all = [...persons, ...held, ...guards, ...helpers];
+    // A whole mission was lost twice with the Duke whom nobody had seen stay behind
+    ctx.selectionPanel.feed.tell({
+      text: `Without ${list(kinds)}. Press here to take ${all.length > 1 ? 'them' : 'this one'} too`, weight: persons.length > 0 ? 'warning' : 'news', key: 'left out', isSame: true,
+      go: () => selectionManager.select([...selectionManager.getSelectedEntities(), ...all.filter(eid => Health.current[eid] > 0)]),
+    });
   };
 
   game.addRenderSystem(input);

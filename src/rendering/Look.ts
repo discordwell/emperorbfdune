@@ -51,6 +51,8 @@ const uniforms = Object.fromEntries(Object.entries(STRENGTHS[now]).map(([name, v
 export const look = { ...uniforms, fine: { value: 2 } };
 
 const listeners = new Set<(now: Look) => void>();
+/** False on a machine that has no time for the form of the ground */
+let hasForm = true;
 
 export const lookNow = (): Look => now;
 export const isOriginal = (): boolean => now === 'original';
@@ -58,7 +60,18 @@ export const isOriginal = (): boolean => now === 'original';
 function take(next: Look): void {
   now = next;
   for (const [name, value] of Object.entries(STRENGTHS[next])) uniforms[name as keyof Strength].value = value;
+  if (!hasForm) uniforms.relief.value = 0;
   for (const tell of listeners) tell(next);
+}
+
+/** Has this look a form of the ground that a slow machine could do without? */
+export const wantsForm = (): boolean => STRENGTHS[now].relief > 0;
+
+/** What this machine draws of the look, see Quality.ts. */
+export function drawWith(fine: number, isFormed: boolean): void {
+  look.fine.value = fine;
+  hasForm = isFormed;
+  uniforms.relief.value = isFormed ? STRENGTHS[now].relief : 0;
 }
 
 export function setLook(next: Look): void {

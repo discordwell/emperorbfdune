@@ -1,9 +1,9 @@
 import { laterCount } from '../utils/Later';
-import { isOriginal, lookNow, onLook } from './Look';
+import { isOriginal, lookNow, onLook, wantsForm } from './Look';
 
 /**
  * Keeps the picture smooth: if frames take too long because of the graphics card, first the dear parts of the better look
- * go (`fine`, see Look.ts), then fewer pixels and a coarser shadow are drawn. If that does not help, the time goes elsewhere and the fine picture comes back.
+ * go (`fine`, see Look.ts) and then the form of its ground, which costs as much as on the original's again; then fewer pixels and a coarser shadow are drawn. If that does not help, the time goes elsewhere and the fine picture comes back.
  */
 export type Graphics = 'auto' | 'best' | 'fast';
 
@@ -12,14 +12,17 @@ export type Graphics = 'auto' | 'best' | 'fast';
  * for each point of the ground, or one), and how many clouds may lie over each other (Particles.most): at the finest all of them, else the smoke of a blast seen from near is gone.
  */
 export const LEVELS = [
-  { fine: 2, pixels: 1, shadow: 2048, isSoft: true, clouds: Infinity },
-  { fine: 1, pixels: 1, shadow: 2048, isSoft: true, clouds: Infinity },
-  { fine: 0, pixels: 1, shadow: 2048, isSoft: true, clouds: Infinity },
-  { fine: 0, pixels: 0.8, shadow: 2048, isSoft: true, clouds: 5 },
-  { fine: 0, pixels: 0.7, shadow: 1024, isSoft: false, clouds: 3.5 },
-  { fine: 0, pixels: 0.55, shadow: 1024, isSoft: false, clouds: 2 },
+  { fine: 2, hasForm: true, pixels: 1, shadow: 2048, isSoft: true, clouds: Infinity },
+  { fine: 1, hasForm: true, pixels: 1, shadow: 2048, isSoft: true, clouds: Infinity },
+  { fine: 0, hasForm: true, pixels: 1, shadow: 2048, isSoft: true, clouds: Infinity },
+  { fine: 0, hasForm: false, pixels: 1, shadow: 2048, isSoft: true, clouds: Infinity },
+  { fine: 0, hasForm: false, pixels: 0.8, shadow: 2048, isSoft: true, clouds: 5 },
+  { fine: 0, hasForm: false, pixels: 0.7, shadow: 1024, isSoft: false, clouds: 3.5 },
+  { fine: 0, hasForm: false, pixels: 0.55, shadow: 1024, isSoft: false, clouds: 2 },
 ];
-const FAST = 4;
+/** All pixels, and nothing that the original look has not */
+const PLAIN = 3;
+const FAST = 5;
 /** So many frames are looked at together; on a very slow machine fewer, after this many seconds. */
 const WINDOW = 45;
 const FEW = 8;
@@ -27,6 +30,8 @@ const LONG_ENOUGH = 2;
 /** A screen of 50 Hz is not too slow. */
 const TOO_LONG = 1 / 45;
 const SMOOTH = 1 / 57;
+/** A picture that takes so much longer than it may: nobody has to watch each of the dear parts go. */
+const FAR_TOO_LONG = 3 * TOO_LONG;
 /** If the script takes more than this share of a frame, fewer pixels do not help. */
 const SCRIPT_SHARE = 0.6;
 /** Windows of smooth frames before a finer picture is tried again. */
@@ -47,8 +52,11 @@ export const keepGraphics = (mode: Graphics): void => localStorage.setItem(KEY, 
 /** Another window or screen has other numbers of pixels, and another look other work for the card: there the search begins anew. */
 const screenNow = (): string => [window.innerWidth, window.innerHeight, window.devicePixelRatio, lookNow()].join('x');
 
-/** The original look has none of the dear parts, so there some levels are the same. */
-const isSame = (level: number, other: number): boolean => isOriginal() && LEVELS[level].pixels === LEVELS[other].pixels && LEVELS[level].shadow === LEVELS[other].shadow;
+/** The original look has none of the dear parts, and the sharp one no form of the ground, so there some levels are the same. */
+function isSame(level: number, other: number): boolean {
+  const a = LEVELS[level], b = LEVELS[other];
+  return a.pixels === b.pixels && a.shadow === b.shadow && (isOriginal() || a.fine === b.fine) && (!wantsForm() || a.hasForm === b.hasForm);
+}
 
 function levelFound(): number {
   const [screen, level] = (localStorage.getItem(FOUND_KEY) ?? '').split(' ');
@@ -70,7 +78,7 @@ export class Quality {
   private mode = readGraphics();
   private skipsNext = true;
 
-  constructor(private readonly apply: (pixelRatio: number, shadowSize: number, isSoft: boolean, fine: number) => void, private readonly isLoading: () => boolean = () => laterCount() > 0) {
+  constructor(private readonly apply: (pixelRatio: number, shadowSize: number, isSoft: boolean, fine: number, hasForm: boolean) => void, private readonly isLoading: () => boolean = () => laterCount() > 0) {
     this.begin();
     // In a hidden tab no frames are drawn: the first one afterwards seems to have taken minutes.
     document.addEventListener('visibilitychange', () => this.restart());
@@ -103,7 +111,7 @@ export class Quality {
   private use(level: number): void {
     this.level = level;
     this.restart();
-    this.apply(Math.min(window.devicePixelRatio, 2) * LEVELS[level].pixels, LEVELS[level].shadow, LEVELS[level].isSoft, LEVELS[level].fine);
+    this.apply(Math.min(window.devicePixelRatio, 2) * LEVELS[level].pixels, LEVELS[level].shadow, LEVELS[level].isSoft, LEVELS[level].fine, LEVELS[level].hasForm);
   }
 
   private restart(): void {
@@ -155,6 +163,7 @@ export class Quality {
     if (this.level === LEVELS.length - 1 || this.rest > 0 || busy > time * SCRIPT_SHARE) return;
     if (!this.way) { this.way = { from: this.level, times: [] }; this.way.times[this.level] = time; }
     let next = this.level + 1;
+    if (time > FAR_TOO_LONG) next = Math.max(next, PLAIN);
     while (isSame(next, this.level)) this.way.times[next++] = time;
     this.use(next);
   }

@@ -220,12 +220,12 @@ test('a box takes no buildings, and says whom it left out of an army', async () 
   const men: number[] = await inRules(({ ctx }) => ['ATInfantry', 'ATEngineer', 'ATEngineer'].map(name => ctx.spawnUnit(ctx.game.getWorld(), name, 0, 40, 40)));
   await expect.poll(() => page.evaluate(men => men.every(eid => (window as any)._ecsRefs.Health.current[eid] > 0), men)).toBe(true);
   const told = await page.evaluate(([taken, ...left]) => {
-    const { ctx } = window as any, lines: string[] = [], say = ctx.selectionPanel.addMessage.bind(ctx.selectionPanel);
-    ctx.selectionPanel.addMessage = (text: string, color?: string) => { lines.push(text); say(text, color); };
+    const { ctx } = window as any, lines: string[] = [], { feed } = ctx.selectionPanel, say = feed.tell.bind(feed);
+    feed.tell = (message: any) => { lines.push(message.text); say(message); };
     ctx.selectionManager.selectBox({ army: [taken], others: left });
     return lines;
   }, men);
-  expect(told).toEqual(['Without 2 Engineers: click them to take them']);
+  expect(told).toEqual(['Without 2 Engineers. Press here to take them too']);
   await inGame(ctx => ctx.selectionManager.clear());
 });
 
@@ -234,8 +234,8 @@ test('a Shift box adds the engineer who is not chosen yet to the tank and the en
   await expect.poll(() => page.evaluate(units => units.every(eid => (window as any)._ecsRefs.Health.current[eid] > 0), units)).toBe(true);
   const sizes = await page.evaluate(([tank, ...others]) => {
     const { ctx } = window as any, { selectionManager: selection } = ctx, size = () => selection.getSelectedEntities().length;
-    const army = [tank], lines: string[] = [], say = ctx.selectionPanel.addMessage.bind(ctx.selectionPanel);
-    ctx.selectionPanel.addMessage = (text: string, color?: string) => { lines.push(text); say(text, color); };
+    const army = [tank], lines: string[] = [], { feed } = ctx.selectionPanel, say = feed.tell.bind(feed);
+    feed.tell = (message: any) => { lines.push(message.text); say(message); };
     selection.select([...army, ...others.slice(0, 2)]);
     selection.selectBox({ army, others }, true);
     const added = size();

@@ -5,18 +5,18 @@ import { leave, shownName } from '../../src/net/roomRules';
 import type { RoomState } from '../../src/net/RoomState';
 
 interface Events { note(note: string | null, isAlone: boolean): void; leader(): void; sure(from: number, content: unknown): void }
-const line = vi.hoisted(() => ({ events: null as Events | null, canLead: false, leaderlessFor: 0, leader: 0, written: '' }));
+const line = vi.hoisted(() => ({ events: null as Events | null, canLead: false, leaderlessFor: 0, leader: 0, written: '', gone: false }));
 
 vi.mock('../../src/net/Circle', () => ({
   Circle: class {
-    me = 2; others = [1]; lines = new Map(); isCutOff = false;
+    me = 2; get others() { return line.gone ? [] : [1]; } lines = new Map(); isCutOff = false;
     get leader() { return line.leader; }
     get leads() { return line.leader === 2; }
     constructor(_room: string, _key: string, events: Events) { line.events = events; }
     get canLead() { return line.canLead; }
     set canLead(can: boolean) { line.canLead = can; }
     get leaderlessFor() { return line.leaderlessFor; }
-    isHere() { return true; }
+    isHere() { return !line.gone; }
     write(note: string) { line.written = note; }
     sure() {} quick() {} tellAll() {} raise() {} show() {} wayTo() { return null; }
   },
@@ -25,7 +25,7 @@ vi.mock('../../src/net/ownCopy', () => ({ ownCopyOf: async () => null }));
 
 beforeEach(() => {
   vi.useFakeTimers();
-  Object.assign(line, { canLead: false, leaderlessFor: 0, leader: 0, written: '' });
+  Object.assign(line, { canLead: false, leaderlessFor: 0, leader: 0, written: '', gone: false });
   const kept = new Map<string, string>(), storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } };
   vi.stubGlobal('localStorage', storage);
   vi.stubGlobal('sessionStorage', storage);
@@ -93,6 +93,21 @@ it('when the host leaves, who came next is the host', () => {
   const room = { version: 1, people, mode: 'together', map: 'M1', sides: [], money: 5000, units: 50, win: 'annihilate', begins: null, host: 1 } as RoomState;
   expect(leave(room, 1, maps).host).toBe(3);
   expect(leave(room, 2, maps).host).toBe(1);
+});
+
+// He pressed "Main menu" on the page of the result, and she sat before "Ben is away" with everything grey
+it('a host who is not heard any more leaves his place on a Wi-Fi to the next one', async () => {
+  const maps = [{ id: 'M1', name: 'One', players: 4, width: 9, height: 9, places: [] }] as unknown as Parameters<typeof leave>[2];
+  const people = [1, 2].map(id => ({ id, isHere: true, name: '' })), sides = people.map(({ id }) => ({ id, person: id, house: 'AT', ally: '', colour: id, team: id, place: 0, strength: 'easy' }));
+  line.gone = true;
+  await Room.join('a-room', maps);
+  line.events!.note(JSON.stringify({ room: { version: 1, people, mode: 'against', map: 'M1', sides, money: 5000, units: 50, win: 'annihilate', begins: null, host: 1 }, battle: null }), false);
+  line.leader = 2;
+  line.events!.leader();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(JSON.parse(line.written).room.host).toBe(1);
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(JSON.parse(line.written).room).toMatchObject({ host: 2, people: [{ id: 2 }] });
 });
 
 // In the chat of the room a friend's name stood between tags as he had sent it: a name could be a program in the other one's page

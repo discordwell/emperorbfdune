@@ -103,6 +103,8 @@ const fragmentShader = /* glsl */ `
     return clamp((high - slope * flatly) / (high * sqrt(1.0 + slope * slope)), 0.0, 2.0) * (1.0 - clamp(dark, 0.0, 1.0));
   }
 
+  /** How much of its form a crater shows. With all of it a field of them after a fight was a heap of bright rings in which one lost the soldiers */
+  const float CRATERS = 0.55;
   vec4 inRelief(vec4 color, float gets, float fade) {
     vec3 tone = (sandTone.a > 0.5 ? mix(rockTone.rgb, sandTone.rgb, texture2D(land, vWorld.xz / mapSize).a) : groundTone) * (groundAmbient * (gets > 1.0 ? 1.0 : 0.6) + groundSun * (gets > 1.0 ? 1.35 : 0.0));
     float much = clamp(abs(gets - 1.0) * (gets > 1.0 ? 0.75 : 0.85), 0.0, 0.8) * fade * lookRelief, all = 1.0 - (1.0 - color.a) * (1.0 - much);
@@ -127,7 +129,7 @@ const fragmentShader = /* glsl */ `
     color.rgb *= light;
     if (hasForm) {
       vec2 rim = smoothstep(0.0, 0.12, 0.5 - abs(vPicture.xy - 0.5));
-      color = inRelief(color, mix(1.0, form, open * 0.85 + 0.15), vTint.a * (isCrater ? rim.x * rim.y : rim.x * 1.5));
+      color = inRelief(color, mix(1.0, form, open * 0.85 + 0.15), vTint.a * (isCrater ? CRATERS * rim.x * rim.y : rim.x * 1.5));
     }
     gl_FragColor = vec4(aired(color.rgb, vWorld, 1.0) * seen(vWorld), color.a);
   }

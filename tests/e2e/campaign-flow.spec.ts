@@ -43,6 +43,7 @@ test('Esc in the first moment of a mission opens the menu', async ({ page }) => 
 // Two attack orders in the last battle ended on an arrow: the view flew away, and the order went on waiting
 test('an order that waits for its place goes to the ground also where an arrow stands', async ({ page }) => {
   test.setTimeout(300_000);
+  await page.addInitScript(() => localStorage.setItem('ebfd_look', 'original'));
   await page.goto('/?mission=ATP1M1FR&seed=7');
   await page.waitForFunction(() => (window as any).game?.getTickCount() > 60 && !document.body.classList.contains('mission-film') && !document.getElementById('loading-screen')?.checkVisibility() && !(window as any).ctx.scene.isPanning());
   await page.keyboard.press('F2');
@@ -54,7 +55,8 @@ test('an order that waits for its place goes to the ground also where an arrow s
   await page.keyboard.press('a');
   await page.waitForFunction(() => document.body.classList.contains('aiming'));
   await page.mouse.click(...at);
-  await expect.poll(async () => (await seen()).last).toBe('attackMove');
+  // Six browsers at once on a machine without a graphics card: seven steps took eleven seconds
+  await expect.poll(async () => (await seen()).last, { timeout: 60_000 }).toBe('attackMove');
   expect((await seen()).view).toEqual(view);
   // Nothing waits any more: now it leads there
   await page.waitForFunction(() => !document.body.classList.contains('aiming'));

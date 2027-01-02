@@ -154,7 +154,7 @@ export class MissionGoals {
       const known = !goal.search || isNearlyDone || (look.ctx.gameRules.units.has(named) ? look.visible(target) : look.explored(target));
       // Nobody has to be led to what he keeps at home
       const isAtHome = goal.deed === 'protect' && (worth === 'main' || (typeof target === 'number' && !look.notOurs(target)));
-      const label = typeof goal.mark === 'function' ? goal.mark(target) : goal.mark ?? getShortName(named);
+      const label = typeof goal.mark === 'function' ? goal.mark(target) : goal.mark ?? (goal.deed === 'destroy' ? `Enemy ${getShortName(named)}` : getShortName(named)); // the player has a Con. Yard too, and it may lie where the arrow stands
       this.marks.push({ goal: goal.id, deed: goal.deed, target, label, rough: !known, aside: worth === 'helps' || isAtHome, rests: goal.id === CONQUEST && this.progress.get(CONQUEST)!.left.length > FEW });
     }
   }

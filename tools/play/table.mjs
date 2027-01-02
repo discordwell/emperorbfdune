@@ -201,7 +201,8 @@ function standStill() {
       const renderer = window.ctx?.scene?.renderer;
       if (!renderer) return;
       window.table.render ??= renderer.render;
-      renderer.render = on ? window.table.render : (scene, camera) => { scene.updateMatrixWorld(); camera.updateMatrixWorld(); };
+      // Only the battlefield is left out: what is painted once, as the form of the ground, would stay empty and the ground black
+      renderer.render = on ? window.table.render : (scene, camera) => { if (scene !== window.ctx.scene.scene) { window.table.render.call(renderer, scene, camera); return; } scene.updateMatrixWorld(); camera.updateMatrixWorld(); };
       return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))));
     },
     /** The battle stands still from its first step on. */

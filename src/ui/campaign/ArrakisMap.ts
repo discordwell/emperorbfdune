@@ -94,7 +94,8 @@ export class ArrakisMap {
 
   private listen(): void {
     const at = (event: PointerEvent | MouseEvent) => Number((event.target as Element).closest('.land')?.getAttribute('data-id')) || null;
-    this.element.addEventListener('pointermove', event => { if (event.pointerType === 'mouse') this.onPoint(at(event)); });
+    // A browser tells of a move too when the page changes under a mouse that rests: the page of an attack then spoke of another territory
+    this.element.addEventListener('pointermove', event => { if (event.pointerType === 'mouse' && (event.movementX !== 0 || event.movementY !== 0)) this.onPoint(at(event)); });
     this.element.addEventListener('pointerleave', () => this.onPoint(null));
     this.element.addEventListener('focusin', event => this.onPoint(at(event as unknown as MouseEvent)));
     this.element.addEventListener('click', event => {

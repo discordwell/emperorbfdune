@@ -546,7 +546,7 @@ export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean =
     if (!middle || army.length < (isFull ? MANY : ENOUGH) || attackers().length > 0 || areBusy(army, 5)) return null;
     const goals = ctx.mission!.goals.marks.filter(({ deed, aside }) => !aside && (deed === 'destroy' || deed === 'take')).map(mark => { const [x, z] = placeOf(ctx, mark); return { x, z, label: mark.label }; });
     const [to] = goals.sort((a, b) => Math.hypot(a.x - middle.x, a.z - middle.z) - Math.hypot(b.x - middle.x, b.z - middle.z)).filter(at => commands.canReach([army[0].eid], at));
-    return to ? { text: `Next: attack. Press here: all ${army.length} fighters go to the ${to.label}`, go: () => { take(army); ctx.orders.give({ type: 'attackMove', eids: army.map(({ eid }) => eid), x: to.x, z: to.z }); } } : null;
+    return to ? { text: `Next: attack. Press here: all ${army.length} fighters go to the ${to.label.replace('Enemy', 'enemy')}`, go: () => { take(army); ctx.orders.give({ type: 'attackMove', eids: army.map(({ eid }) => eid), x: to.x, z: to.z }); } } : null;
   };
   const steps = (): Step[] => { if (isMission) return [defend, yard, refinery, ...economy, attackGoal, ...spend]; const army = attackers(); return [defend, finish, yard, refinery, ...army.length > 0 ? attacking(army) : [...economy, moreRoom, ...war]]; };
 

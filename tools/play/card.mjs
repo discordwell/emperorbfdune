@@ -1,7 +1,7 @@
 /**
  * What a picture costs the graphics card and the script: one large melee of five sides (tools/battle/melee.ts) in the middle of
  * the picture, with the rules on the page and without the shroud, so that everybody is seen. There need be no graphics card: it counts what one would be told to do.
- *   PORT=8120 node tools/play/card.mjs [200,1000,2000,5000] [usual,near,far,out,base] [--map M29] [--points] [--profile] [--kept] [--worker] [--shroud] [--steps 120] [--size 1600x900] [--dpr 1] [--query draw=old] [--look rich] [--fine 0]
+ *   PORT=8120 node tools/play/card.mjs [200,1000,2000,5000] [usual,near,far,out,base] [--map M29] [--points] [--profile] [--kept] [--worker] [--shroud] [--steps 120] [--size 1600x900] [--dpr 1] [--query draw=old] [--look rich] [--fine 0]     --fine -1: without the form of the ground too
  * It prints for one picture: calls, triangles, corners (runs of the vertex shader at the least) and, with --points, runs of the
  * fragment shader for each part of the picture, how often it reads a texture, and how often a point is painted over; the bytes sent to the card, for the first
  * picture after a step and for those between; and milliseconds of script (the lowest middle of eight rounds, nothing drawn, and less by as much as other programs held it up) for
@@ -35,7 +35,7 @@ try {
     for (const view of views) {
       const client = isProfiled ? await page.context().newCDPSession(page) : null;
       const seen = await page.evaluate(lookAt, view);
-      await page.evaluate(async fine => { await window.hand.finer(); if (fine !== null) window.ctx.scene.scene.getObjectByName('ground').material.uniforms.fine.value = Number(fine); }, fine);
+      await page.evaluate(async fine => { await window.hand.finer(); if (fine !== null) { const { uniforms } = window.ctx.scene.scene.getObjectByName('ground').material; uniforms.fine.value = Math.max(0, Number(fine)); if (fine === '-1') uniforms.lookRelief.value = 0; } }, fine);
       const count = await page.evaluate(countPicture, isPainted);
       console.log(`\n== ${living} units, ${view} (${seen.zoom} from the ground), ${map}, ${width}x${height}x${dpr}: ${seen.units} living, ${seen.shown} of them in the picture, ${count.particles} clouds, ${count.lights} lights`);
       table(count);

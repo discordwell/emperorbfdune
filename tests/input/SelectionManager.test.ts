@@ -45,3 +45,20 @@ it("'Army' leaves the tank at home that is on Hold Position, and tells so", () =
   selection.selectArmy();
   expect([left.length, visits]).toEqual([1, [1.5]]);
 });
+
+// Two lead one army. The friend had thirty of forty-one in hand: eleven went to attack, and nothing said why
+it('tells whom a box leaves to the friend who has them in hand', () => {
+  const world = createWorld();
+  const [mine, hers, both] = [1, 2, 3].map(x => {
+    const eid = addEntity(world);
+    for (const component of [Position, Health, Owner, Selectable, UnitType]) addComponent(world, component, eid);
+    Position.x[eid] = x; Health.current[eid] = 1; Owner.playerId[eid] = 0;
+    return eid;
+  });
+  const left: number[][] = [], selection = new SelectionManager({ panTo: () => {} } as never, {} as never, () => true, () => false, () => world);
+  selection.onLeftOut = eids => left.push(eids);
+  selection.isInOtherHand = eid => eid === hers;
+  selection.selectBox({ army: [mine, hers, both], others: [] });
+  expect(selection.getSelectedEntities()).toEqual([mine, both]);
+  expect(left).toEqual([[hers]]);
+});
