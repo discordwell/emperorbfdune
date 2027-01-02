@@ -27,7 +27,7 @@ export class SelectionManager {
   private mixed: number[] = [];
   private mixedKind = -1;
 
-  constructor(private scene: SceneManager, private picker: Picker, private goesWithArmy: (eid: number) => boolean, private getWorld: () => World) {}
+  constructor(private scene: SceneManager, private picker: Picker, private goesWithArmy: (eid: number) => boolean, private holdsPosition: (eid: number) => boolean, private getWorld: () => World) {}
 
   setEnabled(enabled: boolean): void { this.enabled = enabled; }
   isEnabled(): boolean { return this.enabled; }
@@ -57,7 +57,7 @@ export class SelectionManager {
   /** Another side sits here now: also the groups are gone. */
   forgetAll(): void { this.groups.clear(); this.clear(); }
 
-  /** Told of the units in a box that it did not take, or of all that do not belong to the whole army */
+  /** Told of the units in a box that it did not take, or of all whom `selectArmy` leaves out */
   onLeftOut: (eids: number[], isWholeArmy?: boolean) => void = () => {};
 
   /** Two people may lead one army: does the other have him in hand now? */
@@ -71,19 +71,22 @@ export class SelectionManager {
   /** The army in the box; if there is none, the others. With Shift those who are not chosen yet, first of the army; if all are, they go out. */
   selectBox(box: Boxed, add = false): void {
     const army = this.free(box.army), others = this.free(box.others);
-    const now = add ? this.getSelectedEntities() : [], isNew = (eid: number) => !now.includes(eid);
+    const now = add ? this.getSelectedEntities() : [], chosen = new Set(now), isNew = (eid: number) => !chosen.has(eid);
     const newArmy = army.filter(isNew), newOthers = others.filter(isNew);
     if (newArmy.length > 0) this.select([...now, ...newArmy]);
     else if (newOthers.length > 0) this.select([...now, ...newOthers]);
-    else this.select(now.filter(eid => !army.includes(eid) && !others.includes(eid)));
+    else {
+      const inBox = new Set([...army, ...others]);
+      this.select(now.filter(eid => !inBox.has(eid)));
+    }
     if (newArmy.length > 0 && newOthers.length > 0) this.onLeftOut(newOthers);
   }
 
   /** Shift: put them to the others, or take them out if all are in already. */
   toggle(eids: number[]): void {
-    const now = this.getSelectedEntities();
-    const isIn = eids.length > 0 && eids.every(eid => now.includes(eid));
-    this.select(isIn ? now.filter(eid => !eids.includes(eid)) : [...now, ...eids.filter(eid => !now.includes(eid))]);
+    const now = new Set(this.getSelectedEntities()), these = new Set(eids);
+    const isIn = eids.length > 0 && eids.every(eid => now.has(eid));
+    this.select(isIn ? [...now].filter(eid => !these.has(eid)) : [...new Set([...now, ...eids])]);
   }
 
   /** All of the kinds that are selected, on the screen or on the whole map; `adds`: to those who are chosen already. */
@@ -95,15 +98,14 @@ export class SelectionManager {
 
   hasArmy(): boolean { return this.units().some(eid => this.goesWithArmy(eid)); }
 
-  /** The whole army; when it is chosen already, the camera goes there. */
+  /** The whole army but for those on Hold Position; when it is chosen already, the camera goes there. */
   selectArmy(): void {
-    const army = this.free(this.units().filter(eid => this.goesWithArmy(eid))), now = this.getSelectedEntities();
-    if (army.length === 0) return;
-    if (army.length === now.length && army.every(eid => now.includes(eid))) this.lookAt(army);
-    else {
-      this.select(army);
-      this.onLeftOut(this.units().filter(eid => !army.includes(eid)), true);
-    }
+    if (!this.hasArmy()) return;
+    const army = this.free(this.units().filter(eid => this.goesWithArmy(eid) && !this.holdsPosition(eid))), now = new Set(this.getSelectedEntities());
+    if (army.length > 0 && army.length === now.size && army.every(eid => now.has(eid))) { this.lookAt(army); return; }
+    const taken = new Set(army);
+    if (army.length > 0) this.select(army);
+    this.onLeftOut(this.units().filter(eid => !taken.has(eid)), true);
   }
 
   /** Tab: only the next kind of a mixed selection, after the last one all of them again. */
@@ -162,7 +164,9 @@ export class SelectionManager {
 
   /** Where most of them are together: the middle of all may be empty ground. */
   private lookAt(eids: number[]): void {
-    const beside = eids.map(eid => eids.filter(other => Math.hypot(Position.x[other] - Position.x[eid], Position.z[other] - Position.z[eid]) < TOGETHER));
+    // Of a thousand it is enough to ask some
+    const some = eids.filter((_eid, i) => i % Math.ceil(eids.length / 100) === 0);
+    const beside = some.map(eid => eids.filter(other => Math.hypot(Position.x[other] - Position.x[eid], Position.z[other] - Position.z[eid]) < TOGETHER));
     const crowd = beside.reduce((most, some) => some.length > most.length ? some : most), middle = (at: Float32Array): number => crowd.reduce((sum, eid) => sum + at[eid], 0) / crowd.length;
     this.scene.panTo(middle(Position.x), middle(Position.z));
   }

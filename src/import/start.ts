@@ -57,13 +57,20 @@ async function serviceWorkerAnswers(): Promise<void> {
   await taken;
 }
 
-async function begin(): Promise<void> {
+/** Whether this browser can keep the player's files and has somebody who answers from them. */
+async function startServiceWorker(): Promise<boolean> {
+  if (!isSecureContext || !('serviceWorker' in navigator) || !await canStore()) return false;
   // Without the option the browser may take what sw.js imports from its cache, and never see a new version.
-  const canKeep = isSecureContext && 'serviceWorker' in navigator && await canStore() && await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
-    .then(() => true, error => { console.warn('No service worker:', error); return false; });
-  if (canKeep) void askServer().then(state => meetServer(state));
+  return navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(() => true, error => { console.warn('No service worker:', error); return false; });
+}
+
+async function begin(): Promise<void> {
   const isWished = new URLSearchParams(location.search).has(WISH);
-  if (!isWished && await gameAnswers()) return play();
+  // Both at once: where the files are there already, the game does not wait for the service worker
+  const answers = isWished ? false : gameAnswers(), keeps = startServiceWorker();
+  void keeps.then(async canKeep => { if (canKeep) await meetServer(await askServer()); });
+  if (await answers) return play();
+  const canKeep = await keeps;
   kept = await look();
   if (!isWished && canKeep && canPlay(kept)) {
     await serviceWorkerAnswers();

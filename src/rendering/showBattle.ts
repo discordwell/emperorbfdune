@@ -1,5 +1,6 @@
 /** The picture of what the rules did: after each step, and once for each picture. */
 import * as THREE from 'three';
+import { LARGE_VIEW, isLarge } from '../config/LargeBattle';
 import type { GameContext } from '../core/GameContext';
 import { PLAYER } from '../core/Me';
 import { EventBus, type DeathType, type SpecialEvent } from '../core/EventBus';
@@ -24,6 +25,7 @@ export function showBattle(ctx: GameContext): void {
     if (Math.hypot(middle.x - x, middle.z - z) < FELT_WITHIN) scene.shake(strength);
   };
   scene.setMapBounds(terrain.getMapWidth() * TILE_SIZE, terrain.getMapHeight() * TILE_SIZE);
+  if (isLarge(ctx.house)) scene.setRoom(LARGE_VIEW);
 
   showDeaths(ctx, shake);
   showFights(ctx);
@@ -31,9 +33,9 @@ export function showBattle(ctx: GameContext): void {
   showDesert(ctx, shake);
   setupEnemyLosses(ctx);
 
-  game.setOnlooker(world => {
+  game.setOnlooker((world, seen) => {
     effectsManager.follow();
-    unitRenderer.update(world);
+    unitRenderer.update(world, seen);
     for (const show of onceTheyStand.splice(0)) show();
     effects.tick();
     effectsManager.tick();

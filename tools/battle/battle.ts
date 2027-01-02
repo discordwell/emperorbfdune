@@ -1,8 +1,11 @@
 /** One battle without a picture, started as the page starts it (src/core/Session.ts). */
+import { loadGameTexts } from '../../src/campaign/GameTexts';
 import { readFileSync } from 'node:fs';
 import { parseRules, type GameRules } from '../../src/config/RulesParser';
 import { markOffered, parseArtIni } from '../../src/config/ArtIniParser';
+import type { DrawnMap } from '../../src/config/DrawnMap';
 import { HOUSES, type HouseId } from '../../src/config/skirmish';
+import type { BattleSize } from '../../src/config/LargeBattle';
 import { loadConstants, loadSpiceMoundConfig } from '../../src/utils/Constants';
 import { buildTypeRegistries } from '../../src/core/TypeRegistry';
 import { startSession, type BattleSetup, type SessionResources, type SessionSetup } from '../../src/core/Session';
@@ -26,25 +29,28 @@ export interface Skirmish {
   /** Prefix of the person's side house */
   subhouse?: string;
   victoryCondition?: 'annihilate' | 'conyard';
+  size?: BattleSize;
+  /** A map out of the editor, in place of one of the game's */
+  drawn?: DrawnMap;
   /** The first two players change their start places. */
   swapPlaces?: boolean;
   /** 'empty': no bases and nobody thinks, for tests of orders and weapons. */
   start?: 'bases' | 'empty';
 }
 
-export function setupOf({ person, map, players, seed, credits = 5000, unitCap = 200, subhouse, victoryCondition = 'annihilate', swapPlaces, shared }: Skirmish): BattleSetup {
+export function setupOf({ person, map, players, seed, credits = 5000, unitCap = 200, subhouse, victoryCondition = 'annihilate', size, swapPlaces, shared, drawn }: Skirmish): BattleSetup {
   const nameOf = (prefix: string) => HOUSES[prefix as HouseId]?.name ?? prefix;
   const prefix = person ?? players[0].prefix, enemyPrefix = players[person ? 0 : 1]?.prefix ?? prefix;
   return {
     house: {
       id: prefix.toLowerCase(), name: nameOf(prefix), prefix, enemyPrefix, enemyName: nameOf(enemyPrefix),
       difficulty: (shared ? players.find(one => one.person === undefined) : players[0])?.difficulty ?? 'normal', gameMode: person ? 'skirmish' : 'observer', opponents: players,
-      skirmishOptions: { startingCredits: credits, unitCap, victoryCondition },
+      skirmishOptions: { startingCredits: credits, unitCap, victoryCondition, ...size && { size } },
       subhouse: subhouse ? { prefix: subhouse, name: subhouse } : undefined,
       startPlace: swapPlaces ? 2 : undefined,
       ...shared,
     },
-    mapId: map, seed, battle: null,
+    mapId: map, seed, battle: null, drawn,
   };
 }
 
@@ -63,13 +69,14 @@ function readResources(root: string): SessionResources {
   tryCorrections(gameRules);
   loadConstants(gameRules.general);
   loadSpiceMoundConfig(gameRules.spiceMound);
-  return { gameRules, artMap, typeRegistry: buildTypeRegistries(gameRules), audioManager: new AudioManager(), renderer: null! };
+  return { gameRules, artMap, typeRegistry: buildTypeRegistries(gameRules), audioManager: new AudioManager(), renderer: null!, engine: process.env.ENGINE === 'old' ? 'old' : 'rust' };
 }
 
 export async function startBattle(root: string, setup: SessionSetup): Promise<GameContext> {
   EventBus.clear(); // of the battle before
-  const ctx = await startSession(resourcesOf(root), setup, () => {});
-  return ctx;
+  const resources = resourcesOf(root);
+  await loadGameTexts(); // as src/index.ts does: marks and messages with names are part of a saved mission
+  return startSession(resources, setup, () => {});
 }
 
 export function createBattle(root: string, { start, ...skirmish }: Skirmish): Promise<GameContext> {

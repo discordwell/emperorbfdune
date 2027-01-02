@@ -41,6 +41,10 @@ import { CampaignMission } from '../campaign/CampaignMission';
 import { computersAlly } from '../campaign/ComputerSide';
 import { SideOrders } from '../campaign/scripting/SideOrders';
 import { GameStats, VictorySystem } from '../simulation/Victory';
+import type { Engine } from '../engine/Engine';
+import { RustCombat } from '../engine/RustCombat';
+import { RustMovement } from '../engine/RustMovement';
+import { RustNavigation } from '../engine/RustNavigation';
 
 export interface SystemInitConfig {
   gameRules: GameRules;
@@ -49,6 +53,8 @@ export interface SystemInitConfig {
   audioManager: AudioManager;
   sharedRenderer: THREE.WebGLRenderer;
   setup: BattleSetup;
+  /** Null: all rules in TypeScript */
+  engine: Engine | null;
 }
 
 /** In this order: the ground, the rules, the picture of both, and what the player steers it with. */
@@ -61,11 +67,12 @@ export function initializeSystems(config: SystemInitConfig): GameContext {
   ctx.aiPlayers.push(...createComputerPlayers(ctx));
   Object.assign(ctx, createView(ctx));
   Object.assign(ctx, createControls(ctx));
+  scene.translate();
   return ctx;
 }
 
 /** `ctx` is not complete yet: only what is called later may ask it for more than the ground. */
-function createRules(ctx: GameContext, { gameRules, artMap, typeRegistry, setup }: SystemInitConfig): Omit<Rules, 'superweaponSystem'> {
+function createRules(ctx: GameContext, { gameRules, artMap, typeRegistry, setup, engine }: SystemInitConfig): Omit<Rules, 'superweaponSystem'> {
   const { terrain }: Ground = ctx;
   const { house, battle } = setup;
   const { unitTypeNames, buildingTypeNames } = typeRegistry;
@@ -74,8 +81,10 @@ function createRules(ctx: GameContext, { gameRules, artMap, typeRegistry, setup 
 
   const game = new Game();
   const buildingGrid = new BuildingGrid(gameRules, buildingTypeNames, terrain);
-  const movement = new MovementSystem(new Navigation(terrain, buildingGrid));
-  const combatSystem = new CombatSystem(gameRules);
+  const movement = engine
+    ? new RustMovement(new RustNavigation(terrain, buildingGrid, engine), engine, () => sandstorm.at)
+    : new MovementSystem(new Navigation(terrain, buildingGrid));
+  const combatSystem = engine ? new RustCombat(gameRules, engine) : new CombatSystem(gameRules);
   const harvestSystem = new HarvestSystem(terrain);
   const productionSystem = new ProductionSystem(gameRules, harvestSystem);
   const sandwormSystem = new SandwormSystem();
@@ -96,7 +105,7 @@ function createRules(ctx: GameContext, { gameRules, artMap, typeRegistry, setup 
   combatSystem.setDiplomacy(diplomacy);
   combatSystem.setFlying(eid => movement.isFlyer(eid));
   combatSystem.setMarch((eids, x, z) => movement.orderMove(eids, x, z));
-  combatSystem.setWayTo((eid, target) => movement.travelDistance(Position.x[eid], Position.z[eid], Position.x[target], Position.z[target], movement.moverOf(eid)));
+  combatSystem.setFartherThan((eid, target, most) => movement.travelDistance(Position.x[eid], Position.z[eid], Position.x[target], Position.z[target], movement.moverOf(eid), most) > most);
   movement.setFighters(combatSystem);
   movement.setRooted(eid => combatSystem.isRooted(eid));
   movement.setPads((x, z) => padHeightAt(ctx, x, z));
@@ -106,8 +115,11 @@ function createRules(ctx: GameContext, { gameRules, artMap, typeRegistry, setup 
 
   // In the campaign the player always pays the normal price
   sides.forEach((_, side) => { if (leaders.isPerson(side)) productionSystem.setDifficulty(side, battle ? 'normal' : house.difficulty); });
-  productionSystem.setUnitCountCallback(player =>
-    unitQuery(game.getWorld()).filter(eid => Owner.playerId[eid] === player && Health.current[eid] > 0).length);
+  productionSystem.setUnitCountCallback(player => {
+    let count = 0;
+    for (const eid of unitQuery(game.getWorld())) if (Owner.playerId[eid] === player && Health.current[eid] > 0) count++;
+    return count;
+  });
 
   const gameStats = new GameStats(totalPlayers);
   const victorySystem = new VictorySystem(gameRules, typeRegistry, house.skirmishOptions?.victoryCondition, teams, sides.flatMap(({ person }, side) => person === undefined ? [] : [side]));
@@ -117,7 +129,7 @@ function createRules(ctx: GameContext, { gameRules, artMap, typeRegistry, setup 
   const factory = createEntityFactory({ gameRules, typeRegistry, terrain, combatSystem, movement, productionSystem, aircraftAmmo });
 
   const commands = new Commands({
-    rules: gameRules, types: typeRegistry, combat: combatSystem, movement, diplomacy,
+    rules: gameRules, types: typeRegistry, combat: combatSystem, movement, diplomacy, grid: buildingGrid,
     abilities: {
       of: eid => canUse(ctx, eid) ? abilityOf(ctx, eid)!.id : null,
       primaryAction: eid => primaryAction(ctx, eid),

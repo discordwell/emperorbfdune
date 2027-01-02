@@ -1,6 +1,7 @@
 import type { GameContext } from '../core/GameContext';
 import { SAVE_SAYS, describeSave, exportBattle, importBattle, newSlot, saveBattle } from '../core/save/SaveGames';
-import { SAVE_VERSION, undoesCampaign } from '../core/save/SaveFile';
+import { SAVE_VERSION, canOpen, undoesCampaign } from '../core/save/SaveFile';
+import { closeBattle } from '../core/save/OpenBattles';
 import { deleteSave, listSaves, type StoredSave } from '../core/save/SaveStore';
 import { SaveMismatch } from '../core/save/StateImage';
 import { el } from './dom';
@@ -10,14 +11,15 @@ interface SavePageOptions {
   /** The campaign has gone on by the defeat alone, which one wants to undo */
   isAfterDefeat?: boolean;
   onLoad: (slot: string) => void;
-  /** The battle that can be saved here */
+  /** The battle that can be saved here, and what comes after that */
   ctx?: GameContext;
+  onSaved?: () => void;
 }
 
 const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 /** The list of saved games; in a battle with a line above it for a new one. */
-export function showSaves({ onLoad, ctx, isAfterDefeat = false }: SavePageOptions): Promise<void> {
+export function showSaves({ onLoad, ctx, onSaved, isAfterDefeat = false }: SavePageOptions): Promise<void> {
   return new Promise(resolve => {
     const grid = el('div', 'saves');
     const message = el('p', 'label');
@@ -28,9 +30,9 @@ export function showSaves({ onLoad, ctx, isAfterDefeat = false }: SavePageOption
       const { slot, info } = save, { name, note } = describeSave(save);
       const picture = info.picture ? el('img') : el('i', 'no-picture');
       if (picture instanceof HTMLImageElement) { picture.src = info.picture!; picture.alt = ''; }
-      const title = el('b'), about = el('span'), isOld = info.version !== SAVE_VERSION;
+      const title = el('b'), about = el('span');
       title.textContent = name;
-      about.textContent = isOld ? 'From another version of the game' : note;
+      about.textContent = note;
       let isWarned = false;
       const go = menuButton('btn', 'Load', () => {
         if (isWarned || isAfterDefeat || !undoesCampaign(info)) { load(slot); return; }
@@ -39,14 +41,14 @@ export function showSaves({ onLoad, ctx, isAfterDefeat = false }: SavePageOption
         go.classList.add('danger');
         say('The campaign goes back to this battle. What came after it is lost.');
       });
-      go.disabled = isOld;
       let sure = false;
       const remove = menuButton('btn', 'Delete', () => {
         if (!sure) { sure = true; remove.textContent = 'Really?'; remove.classList.add('danger'); return; }
-        void deleteSave(slot).then(draw, () => say('It cannot be deleted'));
+        void deleteSave(slot).then(() => { closeBattle(slot); return draw(); }, () => say('It cannot be deleted'));
       });
       return el('div', 'save-card', [
-        picture, el('div', 'save-text', [title, about.textContent ? about : null, el('span', '', WHEN.format(info.time))]), go, remove,
+        picture, el('div', 'save-text', [title, about.textContent ? about : null, el('span', '', WHEN.format(info.time))]),
+        canOpen(info) ? go : el('span', 'label', info.version < SAVE_VERSION ? 'Older version' : 'Other version'), remove,
       ]);
     };
     const draw = async (): Promise<void> => {
@@ -69,7 +71,9 @@ export function showSaves({ onLoad, ctx, isAfterDefeat = false }: SavePageOption
       const write = async (): Promise<void> => {
         const title = name.value.trim();
         name.value = '';
-        say(SAVE_SAYS[await saveBattle(ctx, newSlot(), title)]);
+        const result = await saveBattle(ctx, newSlot(), title);
+        if (result === 'saved' && page.element.isConnected) { close(); onSaved?.(); return; }
+        say(SAVE_SAYS[result]);
         await draw();
       };
       name.addEventListener('keydown', e => { if (e.key === 'Enter') void write(); });

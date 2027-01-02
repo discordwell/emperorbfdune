@@ -2,7 +2,8 @@
 import type { GameContext } from '../core/GameContext';
 import { TILE_SIZE } from '../utils/MathUtils';
 import { Body, Combat, Harvester, Position, hasComponent, unitQuery } from '../core/ECS';
-import { poolsFor, type Pool } from './Hazards';
+import { blastRoom } from './combat/Damage';
+import { poolsFor, type Pool, type Puddle } from './Hazards';
 import { packToLeave } from './abilities/bigGuns';
 
 interface Place { x: number; z: number }
@@ -11,25 +12,27 @@ interface Place { x: number; z: number }
 const LOOKS = 14 * TILE_SIZE, DIRECTIONS = 16;
 /** A stretch out of reach of his target counts so many times. */
 const OUT_OF_REACH = 3;
+/** A way to a place close by may be so many times as long as it is far, and this much longer. */
+const DETOUR = 4, AROUND_A_CORNER = 8 * TILE_SIZE;
 /** So much farther than a gun shoots somebody is safe from it. */
 const SAFE = 2 * TILE_SIZE;
 
-/** Who stands in poison steps out of it, and who is away from his post does not return into it. */
-export function leavePoison(ctx: GameContext): void {
+/** Who stands in poison steps out of it, and who is away from his post does not return into it. `isNear`: a rough look at whether one of them reaches a place. */
+export function leavePoison(ctx: GameContext, puddles: readonly Puddle[], isNear: (x: number, z: number) => boolean): void {
   const { combatSystem: combat } = ctx, world = ctx.game.getWorld();
   for (const eid of unitQuery(world)) {
     if (hasComponent(world, Harvester, eid)) continue;
     const isSetUp = combat.isDeployed(eid) && combat.getStance(eid) !== 2;
-    if (isSetUp || combat.mayStepAside(eid)) {
+    if (isNear(Position.x[eid], Position.z[eid]) && (isSetUp || combat.mayStepAside(eid))) {
       const target = combat.targetOf(eid), loses = (x: number, z: number) => target < 0 ? 0
         : OUT_OF_REACH * Math.max(0, combat.fighters.gapTo(x, z, target) - Combat.attackRange[eid]);
-      const clean = cleanGround(ctx, eid, { x: Position.x[eid], z: Position.z[eid] }, loses);
+      const clean = cleanGround(ctx, eid, { x: Position.x[eid], z: Position.z[eid] }, puddles, loses);
       if (clean && isSetUp) packToLeave(ctx, eid);
       else if (clean) combat.stepAside(eid, clean.x, clean.z);
     }
     const post = combat.isWaiting(eid) ? combat.getGuardPosition(eid) : undefined;
-    if (!post || Math.hypot(post.x - Position.x[eid], post.z - Position.z[eid]) < TILE_SIZE) continue;
-    const clean = cleanGround(ctx, eid, post);
+    if (!post || !isNear(post.x, post.z) || Math.hypot(post.x - Position.x[eid], post.z - Position.z[eid]) < TILE_SIZE) continue;
+    const clean = cleanGround(ctx, eid, post, puddles);
     if (clean) combat.setGuardPosition(eid, clean.x, clean.z);
   }
 }
@@ -47,11 +50,23 @@ export function standsInPoison(ctx: GameContext, eid: number): boolean {
   return ctx.groundSplats.length > 0 && !isOutOf(poolsFor(ctx, eid, Position.x[eid], Position.z[eid], 2 * LOOKS), Position.x[eid], Position.z[eid]);
 }
 
+/** Length of the way to a place where a gun would set itself up; Infinity when it is closed, or when there is no way as short as that. In Rust: `way_to_place` in rust/src/combat.rs */
+export function wayToGround({ movement }: GameContext, eid: number, x: number, z: number): number {
+  const mover = movement.moverOf(eid);
+  if (movement.isBlocked(x, z, mover)) return Infinity;
+  return movement.travelDistance(Position.x[eid], Position.z[eid], x, z, mover, DETOUR * Math.hypot(Position.x[eid] - x, Position.z[eid] - z) + AROUND_A_CORNER);
+}
+
+export const isCleanFor = (ctx: GameContext, eid: number, x: number, z: number): boolean => ctx.groundSplats.length === 0 || isOutOf(poolsFor(ctx, eid, x, z, LOOKS), x, z);
+
 const isOutOf = (pools: Pool[], x: number, z: number) => pools.every(pool => Math.hypot(pool.x - x, pool.z - z) >= pool.room);
 
 /** Null when the place is clean, or when there is no better one. */
-function cleanGround(ctx: GameContext, eid: number, at: Place, loses?: (x: number, z: number) => number): Place | null {
-  const pools = poolsFor(ctx, eid, at.x, at.z, 2 * LOOKS);
+function cleanGround(ctx: GameContext, eid: number, at: Place, puddles: readonly Puddle[], loses?: (x: number, z: number) => number): Place | null {
+  const unit = ctx.combatSystem.fighters.of(eid).unit!;
+  // Most stand beside all of them, and what each would cost is a longer question
+  if (!puddles.some(({ x, z, gun }) => Math.abs(x - at.x) < blastRoom(gun, unit) && Math.abs(z - at.z) < blastRoom(gun, unit))) return null;
+  const pools = poolsFor(ctx, eid, at.x, at.z, 2 * LOOKS, puddles);
   return isOutOf(pools, at.x, at.z) ? null : nearestGround(ctx, eid, at, (x, z) => isOutOf(pools, x, z), loses);
 }
 

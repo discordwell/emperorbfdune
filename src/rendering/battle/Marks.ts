@@ -184,10 +184,11 @@ export class Marks {
         const dx = (u - 0.5) * width, dz = (v - 0.5) * length;
         const px = x + dx * cos + dz * sin, pz = z - dx * sin + dz * cos;
         const vertex = patch * VERTICES + j * SIDE + i;
-        this.arrays.position.set([px, this.ground(px, pz) + LIFT, pz], vertex * 3);
-        this.arrays.picture.set([u, v, stain], vertex * 3);
-        this.arrays.tint.set([color[0], color[1], color[2], alpha], vertex * 4);
-        this.arrays.span.set([this.now, this.now + seconds, fadesFrom], vertex * 3);
+        const { position, picture, tint, span } = this.arrays, at = vertex * 3, paint = vertex * 4;
+        position[at] = px; position[at + 1] = this.ground(px, pz) + LIFT; position[at + 2] = pz;
+        picture[at] = u; picture[at + 1] = v; picture[at + 2] = stain;
+        tint[paint] = color[0]; tint[paint + 1] = color[1]; tint[paint + 2] = color[2]; tint[paint + 3] = alpha;
+        span[at] = this.now; span[at + 1] = this.now + seconds; span[at + 2] = fadesFrom;
       }
       this.touch(patch);
     }

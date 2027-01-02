@@ -29,6 +29,8 @@ export const surroundings = {
   paintGlow: { value: 0 },
   shadowMap: { value: null as THREE.Texture | null },
   shadowMatrix: { value: new THREE.Matrix4() },
+  /** Four looks at the shadow map for each point, or one */
+  softShadows: { value: true },
   /** Red: how much of the ground is seen, over the whole map. */
   shroud: { value: white as THREE.Texture },
   /** World units that it covers */
@@ -107,6 +109,7 @@ export const SURROUNDINGS_GLSL = /* glsl */ `
   uniform vec3 sunDirection, ambient, sun, groundAmbient, groundSun;
   uniform highp sampler2DShadow shadowMap;
   uniform mat4 shadowMatrix;
+  uniform bool softShadows;
   uniform sampler2D shroud;
   uniform vec2 mapSize, shroudSize;
   uniform vec4 lightPlaces[${MAX_LIGHTS}];
@@ -119,6 +122,7 @@ export const SURROUNDINGS_GLSL = /* glsl */ `
     if (any(lessThan(at.xy, vec2(0.001))) || any(greaterThan(at.xy, vec2(0.999))) || at.z > 1.0) return 1.0;
     vec2 texel = 0.6 / vec2(textureSize(shadowMap, 0));
     float z = at.z - 0.0006;
+    if (!softShadows) return texture(shadowMap, vec3(at.xy, z));
     return 0.25 * (texture(shadowMap, vec3(at.xy + texel * vec2(-1.0, -1.0), z)) + texture(shadowMap, vec3(at.xy + texel * vec2(1.0, -1.0), z))
       + texture(shadowMap, vec3(at.xy + texel * vec2(-1.0, 1.0), z)) + texture(shadowMap, vec3(at.xy + texel * vec2(1.0, 1.0), z)));
   }
@@ -131,8 +135,9 @@ export const SURROUNDINGS_GLSL = /* glsl */ `
     vec3 sum = light;
     for (int i = 0; i < lightCount; i++) {
       vec3 way = lightPlaces[i].xyz - world;
-      float far = length(way), range = lightPlaces[i].w;
-      if (far >= range) continue;
+      float square = dot(way, way), range = lightPlaces[i].w;
+      if (square >= range * range) continue;
+      float far = sqrt(square);
       float strength = max(dot(normal, way), 0.0) / max(far, 0.001) / max(dot(lightFades[i], vec3(1.0, far, far * far)), 0.001);
       sum += lightColors[i] * strength * smoothstep(1.0, 0.75, far / range);
     }

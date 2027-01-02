@@ -22,7 +22,10 @@ export class Picker {
   private readonly box = new THREE.Box3();
   private readonly point = new THREE.Vector3();
 
-  constructor(private scene: SceneManager, private units: UnitRenderer, private goesWithArmy: (eid: number) => boolean, private isHauled: (eid: number) => boolean, private getWorld: () => World, private crates: { lying(): Iterable<{ x: number; z: number }> }) {}
+  constructor(
+    private scene: SceneManager, private units: UnitRenderer, private goesWithArmy: (eid: number) => boolean, private isHauled: (eid: number) => boolean,
+    private getWorld: () => World, private crates: { lying(): Iterable<{ x: number; z: number }> },
+  ) {}
 
   /** The crate that the pointer is on. */
   crateAt(x: number, y: number): { x: number; z: number } | null {
@@ -34,34 +37,34 @@ export class Picker {
   }
 
   /**
-   * What a click here means. A unit goes before the building behind it and the smallest unit before the others,
-   * so a man beside a tank can be hit, and so does a crate. Where nothing is hit, the nearest unit within `slack` pixels counts, and then an
-   * enemy's building that is remembered there and still stands. An enemy's carryall and its load only count where nothing
-   * lies below them. `isMeant`: only these count.
+   * What a click here means. A unit goes before the building behind it, and so does a crate. Seen at a slant, units that stand close cover
+   * each other: of several under the pointer it is the one whose middle is nearest. Where nothing is hit, the nearest unit within `slack`
+   * pixels counts, and then an enemy's building that is remembered there and still stands. An enemy's carryall and its load only count
+   * where nothing lies below them. `isMeant`: only these count.
    */
   at(x: number, y: number, slack = 8, isMeant?: (eid: number) => boolean): number | null {
     const world = this.getWorld();
     this.ray.setFromCamera(new THREE.Vector2(x / innerWidth * 2 - 1, 1 - y / innerHeight * 2), this.scene.camera);
-    let hit: number | null = null, hitSize = Infinity, near: number | null = null, nearGap = slack, above: number | null = null;
+    let hit: number | null = null, hitAway = Infinity, near: number | null = null, nearGap = slack, above: number | null = null;
+    let building: number | null = null, buildingSize = Infinity;
     for (const eid of selectableQuery(world)) {
       if (!this.isShown(eid) || isMeant?.(eid) === false) continue;
       if (hasComponent(world, BuildingType, eid)) {
-        const size = 1000 + Body.radius[eid];
-        if (size < hitSize && this.isHitByRay(eid)) { hit = eid; hitSize = size; }
+        if (Body.radius[eid] < buildingSize && this.isHitByRay(eid)) { building = eid; buildingSize = Body.radius[eid]; }
         continue;
       }
       const middle = this.toScreen(eid);
       if (!middle) continue;
-      const r = this.radiusOnScreen(eid), gap = Math.hypot(middle.x - x, middle.y - y) - r;
+      const r = this.radiusOnScreen(eid), away = Math.hypot(middle.x - x, middle.y - y), gap = away - r;
       if (gap > 2 * r + slack) continue;
       if (Owner.playerId[eid] !== PLAYER && this.isHauled(eid)) {
         if (gap < slack) above = eid;
       } else if (this.isHitByRay(eid)) {
-        if (Body.radius[eid] < hitSize) { hit = eid; hitSize = Body.radius[eid]; }
+        if (away < hitAway) { hit = eid; hitAway = away; }
       } else if (gap < nearGap) { near = eid; nearGap = gap; }
     }
-    if (hit !== null && hitSize >= 1000 && near === null && this.crateAt(x, y)) return null;
-    return hit !== null && hitSize < 1000 ? hit : near ?? hit ?? above ?? (isMeant ? null : this.units.memoryAt(x, y)?.eid) ?? null;
+    if (hit === null && near === null && building !== null && this.crateAt(x, y)) return null;
+    return hit ?? near ?? building ?? above ?? (isMeant ? null : this.units.memoryAt(x, y)?.eid) ?? null;
   }
 
   inside(rect: ScreenRect, owner: number): Boxed {

@@ -10,9 +10,11 @@ import { HarvesterState } from '../simulation/HarvestSystem';
 import { canTeach } from '../simulation/abilities';
 import type { Superweapon } from '../simulation/SuperweaponSystem';
 import { DESERT } from '../simulation/Diplomacy';
+import { GameConstants } from '../utils/Constants';
 import { worldToTile } from '../utils/MathUtils';
 import { byFinger } from './hand';
-import { Alarm } from './Alarm';
+import { secondsLeft } from './acts';
+import { Alarm, SideAlarm } from './Alarm';
 import { watchIntruders } from './Intruders';
 import { LossReport } from './LossReport';
 import type { Message } from './MessageFeed';
@@ -30,11 +32,13 @@ const RANKS = ['', 'Veteran', 'Elite', 'Heroic'];
 /** ms in which the last building is seen to fall before the result covers the picture */
 const LAST_LOOK = 3000;
 const SECOND = 25;
+/** World units from a building within which a fight is one for the base */
+const NEAR_BASE = 40;
 const LINES = ['building', 'infantry', 'vehicle'] as const;
 const MAKER_GONE = { building: 'No yard', infantry: 'No barracks', vehicle: 'No factory' };
 
-/** For the player when it is his unit, and when it is done to him. `{name}` is what it is done to. */
-const SPECIALS: Partial<Record<SpecialEvent, { mine?: string; against?: string }>> = {
+/** For the player when it is his unit, and when it is done to him. `{name}` is what it is done to, `{seconds}` how long the gas of a Deviator works. */
+const SPECIALS: Partial<Record<SpecialEvent, { mine?: string; against?: string; /** Said only the first time in a battle */ once?: boolean }>> = {
   overload: { mine: 'It blows up in a moment' },
   captured: { mine: 'You took the {name}', against: 'The enemy took your {name}' },
   mended: { mine: 'Building repaired' },
@@ -43,13 +47,13 @@ const SPECIALS: Partial<Record<SpecialEvent, { mine?: string; against?: string }
   larvaOff: { mine: 'Leech removed' },
   leechBorn: { mine: 'A new Leech' },
   contaminated: { mine: 'A new Contaminator', against: 'One of your men is a Contaminator now' },
-  deviated: { mine: 'Vehicle taken over', against: 'A vehicle fights for the enemy' },
+  deviated: { mine: '{name} taken over for {seconds} s', against: 'Your {name} fights for the enemy for {seconds} s' },
   deviationOver: { mine: 'Your {name} is yours again', against: 'The {name} is an enemy again' },
   projected: { mine: 'Image ready' },
+  shown: { against: 'Hidden {name} near: your units see him for three seconds after each shot', once: true },
   thumper: { mine: 'Thumper set, a worm will come' },
   noRoom: { mine: 'Needs free, flat rock' },
   settling: { mine: 'No room here: the MCV drives to rock' },
-  fled: { mine: 'A unit fled from the battle' },
 };
 
 /** For somebody who only watches: the rules end a battle only for who fights in it. */
@@ -74,7 +78,7 @@ export type SayWhere = (what: string, at: Place, message: Omit<Message, 'text'> 
 export function tellBattle(ctx: GameContext): void {
   if (ctx.house.gameMode === 'observer') return tellWinner(ctx);
   if (WATCHES) return tellWatched(ctx);
-  const { gameRules, game, minimapRenderer, selectionPanel, productionSystem, commands, audioManager } = ctx;
+  const { gameRules, game, minimapRenderer, selectionPanel, productionSystem, commands, audioManager, specials } = ctx;
   const say = (text: string, color?: string): void => selectionPanel.addMessage(text, color);
   const { where, lookAt } = placesOf(ctx);
   /** Says where it is, too, and a press on the line goes there. Things of one kind share a line with the newest words. */
@@ -121,17 +125,28 @@ export function tellBattle(ctx: GameContext): void {
     else sayWhere(what, { x, z }, { weight: 'loss', key: what, isSame: false });
   });
 
-  const alarms = { base: new Alarm(), harvesters: new Alarm(), units: new Alarm(), ally: new Alarm() };
-  EventBus.on('unit:damaged', ({ entityId, attackerOwner, x, z, isBuilding }) => {
-    const side = Owner.playerId[entityId];
-    if (isBuilding && side !== PLAYER && ctx.sides[side] && ctx.diplomacy.isFriend(PLAYER, side) && ctx.diplomacy.isEnemy(attackerOwner, side) && alarms.ally.isNews(game.getTickCount())) {
-      sayWhere(`${sideName(ctx, side)} is under attack`, { x, z }, { weight: 'warning', key: 'ally attacked' });
+  const alarms = { base: new Alarm(), harvesters: new Alarm(), units: new Alarm(), ally: new Alarm() }, sides = new SideAlarm();
+  /** The yard, or else another building, when something of the base stands near this place */
+  const baseNear = (x: number, z: number): number | undefined => {
+    const own = buildingQuery(game.getWorld()).filter(eid => isMine(eid) && Health.current[eid] > 0);
+    return own.some(eid => Math.hypot(Position.x[eid] - x, Position.z[eid] - z) < NEAR_BASE) ? own.find(eid => commands.isYard(eid)) ?? own[0] : undefined;
+  };
+  EventBus.on('unit:damaged', ({ entityId, attackerEntity, attackerOwner, x, z, isBuilding }) => {
+    const owner = Owner.playerId[entityId];
+    if (isBuilding && owner !== PLAYER && ctx.sides[owner] && ctx.diplomacy.isFriend(PLAYER, owner) && ctx.diplomacy.isEnemy(attackerOwner, owner) && alarms.ally.isNews(game.getTickCount())) {
+      sayWhere(`${sideName(ctx, owner)} is under attack`, { x, z }, { weight: 'warning', key: 'ally attacked' });
       minimapRenderer.flashPing(x, z, '#ff9a3c');
     }
     if (!isMine(entityId) || attackerOwner === PLAYER || attackerOwner === DESERT) return; // the worm is told of by itself
     const what = isBuilding ? 'base' : hasComponent(game.getWorld(), Harvester, entityId) ? 'harvesters' : 'units';
-    if (!alarms[what].isNews(game.getTickCount())) return;
-    sayWhere(`${nameOf(entityId)} under attack`, { x, z }, { weight: 'warning', color: BAD, key: `${what} attacked` });
+    const tick = game.getTickCount(), home = what === 'harvesters' ? undefined : baseNear(x, z);
+    const from = attackerEntity >= 0 ? { x: Position.x[attackerEntity], z: Position.z[attackerEntity] } : { x, z };
+    const side = home === undefined ? null : sides.newsFrom(from.x - Position.x[home], from.z - Position.z[home], tick);
+    if (!alarms[what].isNews(tick) && !side) return;
+    const message = { weight: 'warning', color: BAD, key: `${what} attacked ${side ?? ''}` } as const, attacked = `${nameOf(entityId)} under attack`;
+    // At the base it counts from where they come: with the place behind it the line named two directions
+    if (side) selectionPanel.feed.tell({ ...message, text: `${attacked} from the ${side}`, isSame: true, go: lookAt({ x, z }) });
+    else sayWhere(attacked, { x, z }, message);
     ctx.pushGameEvent(x, z, 'attack');
     minimapRenderer.flashPing(x, z, isBuilding ? '#ff2222' : '#ff9a3c');
     animate('minimap-container', 'under-attack');
@@ -196,10 +211,12 @@ export function tellBattle(ctx: GameContext): void {
     const teaches = buildingQuery(game.getWorld()).some(eid => canTeach(ctx, entityId, eid));
     selectionPanel.feed.tell({ text: `${nameOf(entityId)} is ${RANKS[rank]} now${teaches ? ': send him into the barracks to train the others' : ''}`, color: GOOD, key: teaches ? 'teacher' : 'rank', isSame: true });
   });
+  const said = new Set<SpecialEvent>();
   EventBus.on('special', ({ what, eid, owner, victim, x, z }) => {
-    const text = owner === PLAYER ? SPECIALS[what]?.mine : victim === PLAYER ? SPECIALS[what]?.against : undefined;
+    const text = SPECIALS[what]?.once && said.has(what) ? undefined : owner === PLAYER ? SPECIALS[what]?.mine : victim === PLAYER ? SPECIALS[what]?.against : undefined;
+    if (text) said.add(what);
     const gain = what === 'captured' && owner === PLAYER ? madeIn(nameIn(eid)) : '';
-    if (text) say(text.replace('{name}', () => nameOf(eid)) + gain, owner === PLAYER ? GOOD : BAD);
+    if (text) say(text.replace('{name}', () => nameOf(eid)).replace('{seconds}', () => String(secondsLeft(ctx, specials.deviated.get(eid)))) + gain, owner === PLAYER ? GOOD : BAD);
     if (what !== 'captured' || owner === PLAYER || victim !== PLAYER) return;
     ctx.pushGameEvent(x, z, 'taken');
     minimapRenderer.flashPing(x, z, '#ff2222');
@@ -244,7 +261,7 @@ export function tellBattle(ctx: GameContext): void {
 
   EventBus.on('side:led', ({ side, byPerson }) => {
     if (side !== PLAYER) say(byPerson ? `${sideName(ctx, side)} is back` : `The computer plays for ${sideName(ctx, side)}`, byPerson ? GOOD : WARN);
-    else if (byPerson) say('You lead again', GOOD);
+    else if (byPerson && !ctx.victorySystem.isBeaten(PLAYER)) say('You lead again', GOOD);
   });
   EventBus.on('side:gift', ({ from, to, money }) => {
     if (to === PLAYER) selectionPanel.feed.tell({ text: `${sideName(ctx, from)} sends you $${money}`, weight: 'warning', color: GOOD });
@@ -268,13 +285,18 @@ export function tellBattle(ctx: GameContext): void {
     minimapRenderer.flashPing(x, z, '#ff2222');
     ctx.pushGameEvent(x, z, 'strike');
   });
+  let fled = 0;
+  EventBus.on('special', ({ what, owner }) => {
+    if (what === 'fled' && owner === PLAYER) selectionPanel.feed.tell({ text: `${count(++fled, 'unit')} fled from the map for good`, weight: 'loss', key: 'fled', isSame: true });
+  });
   EventBus.on('superweapon:struck', ({ owner, type, victims }) => {
     const { name } = SUPERWEAPONS[type as Superweapon], mine = victims.filter(isMine).length, others = victims.filter(eid => !isMine(eid));
-    const fate = type === 'HawkStrike' ? 'on the run' : 'out of control';
+    const fate = type === 'HawkStrike' ? `on the run for ${GameConstants.HAWK_STRIKE_DURATION / SECOND} s` : `out of control for ${GameConstants.LIGHTNING_DURATION / SECOND} s`;
     if (owner === PLAYER) {
       const met = others.map(eid => ({ name: nameOf(eid), isBuilding: hasComponent(game.getWorld(), BuildingType, eid), left: Math.max(0, Health.current[eid] / Health.max[eid]) }));
       say(`${name}: ${reportOfStrike(type as Superweapon, met)}`, WARN);
     }
+    if (mine > 0) fled = 0;
     if (mine > 0 && type !== 'DeathHand') say(`${name}: ${count(mine, 'unit')} of yours ${fate}`, BAD);
   });
 
@@ -287,6 +309,7 @@ export function tellBattle(ctx: GameContext): void {
     minimapRenderer.flashPing(x, z, '#ffc65a');
     ctx.pushGameEvent(x, z, 'storm');
   });
+  EventBus.on('storm:holds', ({ owner, x, z }) => { if (owner === PLAYER) sayWhere('Your units wait until the sandstorm has moved on', { x, z }, { weight: 'warning', sign: 'storm', key: 'storm' }); });
   EventBus.on('storm:ended', () => say('The sandstorm is over'));
   EventBus.on('bloom:warning', ({ x, z }) => { if (isSeen(x, z)) sayWhere('The ground swells', { x, z }, { weight: 'news', sign: 'coin', key: 'spice' }); });
   EventBus.on('bloom:eruption', ({ x, z }) => {
@@ -333,6 +356,9 @@ export function tellBattle(ctx: GameContext): void {
 function tellOut(ctx: GameContext): void {
   const isAlone = onlyWatches(ctx);
   if (isAlone) ctx.fogOfWar.setEnabled(false);
+  // What he had in his hand stayed there, with its buttons
+  ctx.buildingPlacement.layAside();
+  ctx.commandManager.setMode(null);
   document.body.classList.add('observing');
   ctx.selectionPanel.feed.hold('out', { text: isAlone ? 'You are out. You may watch' : 'You are out. Your allies fight on', weight: 'news' });
 }

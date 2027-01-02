@@ -63,7 +63,6 @@ export const GameConstants = {
   MAX_WORM_RIDE_WAIT: 2000,
   WORM_RIDER_LIFESPAN: 1000,
   // Abilities
-  STEALTH_DELAY_AFTER_FIRING: 10,
   HAWK_STRIKE_DURATION: 500,
   LIGHTNING_DURATION: 300,
   // Starport
@@ -185,7 +184,6 @@ export function loadConstants(general: Record<string, string>): void {
   GameConstants.MAX_WORM_RIDE_WAIT = g('MaxWormRideWaitDelay', 2000);
   GameConstants.WORM_RIDER_LIFESPAN = g('WormRiderLifespan', 1000);
   // Abilities
-  GameConstants.STEALTH_DELAY_AFTER_FIRING = g('StealthDelayAfterFiring', 10);
   GameConstants.HAWK_STRIKE_DURATION = g('HawkStrikeDuration', 500);
   GameConstants.LIGHTNING_DURATION = g('LightningDuration', 300);
   // Campaign

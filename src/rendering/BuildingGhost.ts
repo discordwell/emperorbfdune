@@ -5,6 +5,8 @@ import { shapesOf } from './Remembered';
 import { sidePaint } from './SideColors';
 import { Figure, type Stage } from './Stage';
 
+const OPACITY = 0.75;
+
 /** The see-through building that hangs under the pointer while the player looks for its place. */
 export class BuildingGhost {
   private figure: Figure | null = null;
@@ -19,7 +21,7 @@ export class BuildingGhost {
       this.figure = new Figure(model);
       this.figure.frame = this.figure.nextFrame = model.clip('Stationary')?.start ?? 0;
       this.figure.house.copy(sidePaint(PLAYER));
-      this.figure.opacity = 0.75;
+      this.figure.opacity = OPACITY;
       this.figure.isPlan = this.figure.aboveShroud = true;
       this.moveTo(this.at.x, this.at.y, this.at.z);
       stage.add(this.figure);
@@ -30,6 +32,9 @@ export class BuildingGhost {
     this.at = { x, y, z };
     this.figure?.place.makeTranslation(x, y, z);
   }
+
+  /** So much of it is left. */
+  fade(left: number): void { if (this.figure) this.figure.opacity = OPACITY * Math.max(0, left); }
 
   remove(): void {
     this.isGone = true;

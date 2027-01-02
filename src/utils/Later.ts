@@ -18,6 +18,18 @@ export const pause = (): Promise<void> => new Promise(resolve => {
   else setTimeout(resolve, 20);
 });
 
+let channel: MessageChannel | null = null;
+const due: (() => void)[] = [];
+/** Runs in a task of its own as soon as the picture that is being made is handed over: until the next one there is mostly time, and that one comes first if there is none. */
+export function afterPicture(work: () => void): void {
+  if (!channel) {
+    channel = new MessageChannel();
+    channel.port1.onmessage = () => due.shift()?.();
+  }
+  due.push(work);
+  channel.port2.postMessage(null);
+}
+
 export function later(job: Job): void {
   jobs.push(job);
   if (isOpen) next();

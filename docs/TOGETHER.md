@@ -36,7 +36,7 @@ handle /together* {
 - **When all have loaded their pages anew,** the battle goes on from what a browser has kept (`ownCopy.ts`). So it does when both have closed their tabs: the main menu of each has "Back to the battle" for twelve hours, and the one who comes first goes on without waiting for those who had gone.
 - The room itself is plain data and pure rules (`RoomState.ts`, `roomRules.ts`); `Room.ts` keeps it on the line, and the server keeps what the one who leads has written down last, for whoever comes when nobody is there.
 
-For an engine in another place than the page (a worker, Rust), this is all that it has to offer: take one step with a given list of orders, give the number for the state of each 25th step, give its state, take a state.
+The rules run in their worker (`docs/WORKER.md`), and the line on the page. Between them go only these: take one step with a given list of orders, the number for the state of each 25th step, a state out and a state in.
 
 ## On one Wi-Fi
 
@@ -74,4 +74,6 @@ Two browsers without a window on one machine, `PORT` as `npm run dev` has it. Th
 | `campaign.mjs [--steps=3000] [--bad] [--guest\|--owner]` | some missions of one campaign one after the other, from its map |
 | `mixed.mjs firefox`, `webkit`, `hidden.mjs` | two kinds of browsers in one battle; the one who leads looks at another tab (both need a screen: `Xvfb`) |
 | `table.mjs` | two people led by hand, picture by picture |
+| `bed.mjs` | two friends against the computer: the menu of one pauses for both, the other goes on, both leave by 'Exit game' and both come back |
+| `repair.mjs` | one of two battles is spoilt on purpose and has to come right again, once and without a trace |
 | `replace.mjs`, `twins.mjs` | without a browser: a state put into a running battle; the same battle from each seat |

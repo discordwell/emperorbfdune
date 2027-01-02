@@ -1,24 +1,25 @@
 import * as THREE from 'three';
 import { openPicture } from './original/OriginalFiles';
 import { LayeredPictures, resize } from './original/Shelf';
+import { SLACK } from './Stage';
+import type { Sight } from './Sight';
 import { solids, SURROUNDINGS_GLSL, surroundings } from './Surroundings';
 
 /**
  * All flat pictures in the air and on the ground: smoke, sparks, flashes, dust, selection rings, rank signs.
- * They are one draw call. Each frame everything is added anew.
+ * They are one draw call. After each step everything is added anew, with the way that it goes until the next one; on that the card moves it.
  */
 const LAYER_SIZE = 64;
 const LAYERS = 160;
-/** 17 numbers are needed; an even one can be moved in pairs */
-const FLOATS = 18, PAIRS = FLOATS / 2;
+/** An even number of them can be moved in pairs */
+const FLOATS = 20, PAIRS = FLOATS / 2;
+/** What is said of a picture in one number: it adds its light, the sun or the sand's light falls on it, it lies flat, the shroud does not fall on it; and from there on the last picture of its row. */
+const GLOWS = 1, IN_SUN = 2, IS_SAND = 4, LIES_FLAT = 8, ABOVE_SHROUD = 16, ROW = 32;
 /** For what is not cut by the ground that it stands on. */
 export const NO_GROUND = -1e4;
 const MOST = 6000;
 /** Sorted by depth in so many steps, which is fine enough for smoke. */
 const BUCKETS = 2048;
-
-const frustum = new THREE.Frustum();
-const view = new THREE.Matrix4();
 
 export interface Picture {
   layer: number;
@@ -34,6 +35,8 @@ export interface Picture {
 
 /** Rings and signs of the chosen. They run up to the border of their picture, and are seen whole. */
 const SIGN = /^@?!(health|shield|harv|empty|halo|guard|veteran)/i;
+
+const STILL = new THREE.Vector3();
 
 const rise = (share: number): number => share >= 1 ? 1 : share * share * (3 - 2 * share);
 
@@ -61,7 +64,7 @@ export function paint(picture: { width: number; height: number; pixels: Uint8Arr
     // Its ground is not quite black, and would be seen as a square
     if (isSign && isGlow) for (let k = 0; k < 3; k++) pixels[i + k] = Math.max(0, pixels[i + k] - 20) * 1.08;
     if (isHouse && pixels[i] < 9 && pixels[i + 1] < 9) pixels[i] = pixels[i + 1] = pixels[i + 2];
-    // The ring where a Devastator hits is raw blue in its file, and looked like a mistake beside fire and smoke
+    // Light without any red or green in it looks like a mistake beside fire and smoke
     else if (!isSign && pixels[i] < 9 && pixels[i + 1] < 9) { pixels[i] = pixels[i + 2] * 0.4; pixels[i + 1] = pixels[i + 2] * 0.6; }
     // Its colour is that of the ground it comes from, and most of that is in the map's light.
     if (isSand) { const grey = (pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3; for (let k = 0; k < 3; k++) pixels[i + k] += (grey - pixels[i + k]) * 0.55; }
@@ -100,48 +103,55 @@ export class Sprites {
   private readonly geometry = new THREE.InstancedBufferGeometry();
   private count = 0;
   private readonly eye = new THREE.Vector3();
-  /** The six sides of what the camera sees, if nobody else looks. */
-  private readonly planes = new Float64Array(24);
-  private isCut = false;
+  private sight: Sight | null = null;
+  /** How much of the picture a square of one unit covers from one unit away */
+  private nearness = 1;
 
-  constructor() {
+  /** `time`: how far it is between two steps. */
+  constructor(time: THREE.IUniform<number>) {
     this.buffer = new THREE.InstancedInterleavedBuffer(this.sorted, FLOATS);
     this.buffer.setUsage(THREE.DynamicDrawUsage);
     this.geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
     this.geometry.setIndex([0, 1, 2, 0, 2, 3]);
-    ['place', 'tint', 'look', 'more'].forEach((name, index) => this.geometry.setAttribute(name, new THREE.InterleavedBufferAttribute(this.buffer, 4, index * 4)));
-    this.geometry.setAttribute('ground', new THREE.InterleavedBufferAttribute(this.buffer, 1, 16));
+    ['place', 'tint', 'way', 'look', 'more'].forEach((name, index) => this.geometry.setAttribute(name, new THREE.InterleavedBufferAttribute(this.buffer, 4, index * 4)));
     this.geometry.instanceCount = 0;
     this.mesh = new THREE.Mesh(this.geometry, new THREE.ShaderMaterial({
-      uniforms: { ...surroundings, ...solids, pictures: this.pictures.uniform },
+      uniforms: { ...surroundings, ...solids, pictures: this.pictures.uniform, time },
       vertexShader: /* glsl */ `
-        attribute vec4 place, tint, look, more; // more: glow, lit by the sun, share of the circle, seen through the shroud
-        attribute float ground; // its height under the middle
+        attribute vec4 place, tint;
+        attribute vec4 way; // until the next step, and the height of the ground under the middle
+        attribute vec4 look; // picture, turn, share of the circle, height against the width
+        attribute vec4 more; // the code, its age, how many pictures of the row go by in a step, steps until it has its full strength
+        uniform float time;
         ${SURROUNDINGS_GLSL}
         varying vec4 vTint;
         varying vec3 vPicture, vWorld, vLight;
         varying vec2 vCorner;
         varying float vRises, vSoft;
-        flat varying vec4 vMore;
+        flat varying vec4 vMore; // glow, sand, share of the circle, above the shroud
         void main() {
+          int code = int(more.x);
+          float age = max(more.y + time, 0.0), ground = way.w;
+          vec3 middle = place.xyz + way.xyz * time;
           float c = cos(look.y), s = sin(look.y);
           vec2 corner = mat2(c, s, -s, c) * position.xy * place.w * vec2(1.0, look.w);
           vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
-          vWorld = place.xyz + (look.z > 0.5 ? vec3(corner.x, 0.0, -corner.y) : right * corner.x + up * corner.y);
-          vPicture = vec3(position.x * 0.5 + 0.5, 0.5 - position.y * 0.5, look.x);
+          bool isFlat = (code & ${LIES_FLAT}) != 0;
+          vWorld = middle + (isFlat ? vec3(corner.x, 0.0, -corner.y) : right * corner.x + up * corner.y);
+          vPicture = vec3(position.x * 0.5 + 0.5, 0.5 - position.y * 0.5, look.x + min(floor(age * more.z), float(code / ${ROW})));
           vCorner = position.xy;
-          vTint = tint;
+          vTint = vec4(tint.rgb, tint.a * (more.w > 0.0 ? min(age / more.w, 1.0) : 1.0));
           vLight = vec3(1.0);
-          if (more.y > 0.5) {
+          if ((code & ${IN_SUN | IS_SAND}) != 0) {
             vec3 light = ambient + sun * 0.75;
-            if (more.y > 1.5) {
+            if ((code & ${IS_SAND}) != 0) {
               // Flying sand is paler than the sand that lies, or nobody would see it against the ground.
               light = groundAmbient + groundSun * 0.85;
               light = mix(light, vec3(dot(light, vec3(0.35, 0.45, 0.2))), 0.45) * 1.12;
             }
-            vLight = lightUp(light, place.xyz, vec3(0.0, 1.0, 0.0));
+            vLight = lightUp(light, middle, vec3(0.0, 1.0, 0.0));
           }
-          vMore = more;
+          vMore = vec4((code & ${GLOWS}) != 0 ? 1.0 : 0.0, (code & ${IS_SAND}) != 0 ? 1.0 : 0.0, look.z, (code & ${ABOVE_SHROUD}) != 0 ? 1.0 : 0.0);
           gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
           // What a model sets off stands at its own depth, as in the original: walls and loose pieces before the middle of a flame or a
           // blast are seen before it, and only where it dips into the ground it fades, or one would see a straight cut.
@@ -150,7 +160,7 @@ export class Sprites {
           vSoft = stands ? min(place.w * 0.5, 0.8) : 0.0;
           // Dust and lamps would lose their lower half: that half is drawn as if it stood on the ground.
           vec3 back = normalize(cameraPosition - vWorld);
-          vec3 near = vWorld + back * (stands ? 0.0 : look.z > 0.5 ? 2.5 : min(place.w * 0.5, 1.5) + max(place.y - vWorld.y, 0.0) / max(back.y, 0.3));
+          vec3 near = vWorld + back * (stands ? 0.0 : isFlat ? 2.5 : min(place.w * 0.5, 1.5) + max(middle.y - vWorld.y, 0.0) / max(back.y, 0.3));
           vec4 front = projectionMatrix * viewMatrix * vec4(near, 1.0);
           gl_Position.z = front.z / front.w * gl_Position.w;
         }`,
@@ -172,7 +182,7 @@ export class Sprites {
         void main() {
           vec4 color = texture(pictures, vPicture) * vTint;
           // On other worlds than Arrakis what flies up is no sand
-          if (vMore.y > 1.5) color.rgb = mix(color.rgb, soil.rgb * max(color.r, max(color.g, color.b)), soil.a);
+          if (vMore.y > 0.5) color.rgb = mix(color.rgb, soil.rgb * max(color.r, max(color.g, color.b)), soil.a);
           color.rgb *= vLight;
           if (vMore.z < 1.0 && atan(-vCorner.x, -vCorner.y) / 6.2831853 + 0.5 > vMore.z) discard;
           float shown = clamp(vRises, 0.0, 1.0);
@@ -254,41 +264,67 @@ export class Sprites {
     await Promise.all([...this.known].map(([key, picture]) => picture && (key.startsWith('digit') ? this.writeDigit(+key[5], picture.layer) : this.fetch(key.slice(0, key.lastIndexOf('*')), picture.count, picture))));
   }
 
-  /** isAlone: no other camera looks at the same sprites. */
-  begin(camera: THREE.Camera, isAlone: boolean): void {
-    this.count = 0;
+  /** So many of them stand at their own depth, and fade where they come through a wall */
+  standing = 0;
+
+  /** From now on everything is added anew. */
+  begin(camera: THREE.Camera, sight: Sight): void {
+    this.count = this.standing = 0;
+    this.nearness = camera.projectionMatrix.elements[0] * camera.projectionMatrix.elements[5];
     this.eye.setFromMatrixPosition(camera.matrixWorld);
-    this.isCut = isAlone;
-    if (!isAlone) return;
-    frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    frustum.planes.forEach(({ normal, constant }, i) => { this.planes[i * 4] = normal.x; this.planes[i * 4 + 1] = normal.y; this.planes[i * 4 + 2] = normal.z; this.planes[i * 4 + 3] = constant; });
+    this.sight = sight;
   }
 
-  isInView(x: number, y: number, z: number, radius: number): boolean {
-    if (!this.isCut) return true;
-    const p = this.planes;
-    for (let i = 0; i < 24; i += 4) if (p[i] * x + p[i + 1] * y + p[i + 2] * z + p[i + 3] < -radius) return false;
-    return true;
+  isInView(x: number, y: number, z: number, radius: number): boolean { return this.sight?.has(x, y, z, radius + SLACK) ?? true; }
+
+  /** How much of the picture one of this size covers there. */
+  shareOf(x: number, y: number, z: number, size: number): number {
+    const dx = x - this.eye.x, dy = y - this.eye.y, dz = z - this.eye.z;
+    return Math.min(1, size * size * this.nearness / (dx * dx + dy * dy + dz * dz));
   }
 
-  /** size is half the width in world units. */
-  add(x: number, y: number, z: number, size: number, r: number, g: number, b: number, a: number, picture: Picture, index = 0, { turn = 0, isFlat = false, height = 1, share = 1, aboveShroud = false, isGlow = picture.isGlow } = {}): void {
+  /** size is half the width in world units. `way`: how far it goes until the next step. */
+  add(x: number, y: number, z: number, size: number, r: number, g: number, b: number, a: number, picture: Picture, index = 0, { turn = 0, isFlat = false, height = 1, share = 1, aboveShroud = false, way = STILL } = {}): void {
     if (this.count >= MOST) return;
     const d = this.data, at = this.count * FLOATS;
-    this.addCloud(x, y, z, size, r, g, b, a, picture, index);
-    d[at + 9] = turn; d[at + 10] = isFlat ? 1 : 0; d[at + 11] = height; d[at + 12] = isGlow ? 1 : 0; d[at + 14] = share; d[at + 15] = aboveShroud ? 1 : 0;
+    this.addCloud(x, y, z, size, r, g, b, a, picture, index, way.x, way.y, way.z);
+    d[at + 13] = turn; d[at + 14] = share; d[at + 15] = height;
+    d[at + 16] += (isFlat ? LIES_FLAT : 0) + (aboveShroud ? ABOVE_SHROUD : 0);
   }
 
-  /** The same without any wishes, for thousands of particles. */
-  addCloud(x: number, y: number, z: number, size: number, r: number, g: number, b: number, a: number, picture: Picture, index: number, shines = false, ground = NO_GROUND): void {
+  /**
+   * One of thousands of clouds, from eleven numbers that lie together: its place, where it goes until the next step, colour and alpha, and
+   * its size. Handed over one by one they would have to be wrapped up each time. For the others see addCloud; `seen`: how much of it, 0 to 1.
+   */
+  addFrom(n: Float32Array, place: number, way: number, color: number, sizeAt: number, groundAt: number, seen: number, picture: Picture, index: number, shines: boolean, age: number, pace: number, rise: number): void {
     if (this.count >= MOST) return;
-    const d = this.data;
-    const at = this.count * FLOATS;
+    const d = this.data, at = this.count * FLOATS, first = Math.min(index, picture.count - 1), light = picture.isGlow ? seen : 1;
+    for (let i = 0; i < 3; i++) { d[at + i] = n[place + i]; d[at + 4 + i] = n[color + i] * light; d[at + 8 + i] = n[way + i]; }
+    // What adds light takes its strength from its colour, the others from alpha
+    d[at + 3] = n[sizeAt]; d[at + 7] = n[color + 3] * seen; d[at + 11] = n[groundAt];
+    this.finish(at, picture, first, shines, age, pace, rise);
+  }
+
+  /** The same as `add` without any wishes. `age` in steps; `pace`: how many pictures of its row go by in one, beginning at `index`; `rise`: steps until it has its full strength. */
+  addCloud(
+    x: number, y: number, z: number, size: number, r: number, g: number, b: number, a: number, picture: Picture, index: number,
+    wayX = 0, wayY = 0, wayZ = 0, ground = NO_GROUND, shines = false, age = 0, pace = 0, rise = 0,
+  ): void {
+    if (this.count >= MOST) return;
+    const d = this.data, at = this.count * FLOATS, first = Math.min(index, picture.count - 1);
     d[at] = x; d[at + 1] = y; d[at + 2] = z; d[at + 3] = size;
     d[at + 4] = r; d[at + 5] = g; d[at + 6] = b; d[at + 7] = a;
-    d[at + 8] = picture.layer + Math.min(index, picture.count - 1); d[at + 9] = 0; d[at + 10] = 0; d[at + 11] = 1;
-    d[at + 12] = picture.isGlow ? 1 : 0; d[at + 13] = shines || picture.isSelfLit ? 0 : picture.isSand ? 2 : 1; d[at + 14] = 1; d[at + 15] = 0; d[at + 16] = ground;
-    const dx = x - this.eye.x, dy = y - this.eye.y, dz = z - this.eye.z;
+    d[at + 8] = wayX; d[at + 9] = wayY; d[at + 10] = wayZ; d[at + 11] = ground;
+    this.finish(at, picture, first, shines, age, pace, rise);
+  }
+
+  private finish(at: number, picture: Picture, first: number, shines: boolean, age: number, pace: number, rise: number): void {
+    const d = this.data, { eye } = this;
+    d[at + 12] = picture.layer + first; d[at + 13] = 0; d[at + 14] = 1; d[at + 15] = 1;
+    d[at + 16] = (picture.isGlow ? GLOWS : 0) + (shines || picture.isSelfLit ? 0 : picture.isSand ? IS_SAND : IN_SUN) + (picture.count - 1 - first) * ROW;
+    d[at + 17] = age; d[at + 18] = pace; d[at + 19] = rise;
+    if (d[at + 11] > NO_GROUND) this.standing++;
+    const dx = d[at] + d[at + 8] / 2 - eye.x, dy = d[at + 1] + d[at + 9] / 2 - eye.y, dz = d[at + 2] + d[at + 10] / 2 - eye.z;
     // A flame shines through its own smoke, which comes from the same place and would lie on it as a grey blot.
     this.depths[this.count++] = Math.sqrt(dx * dx + dy * dy + dz * dz) - (picture.isGlow ? 1.5 : 0);
   }

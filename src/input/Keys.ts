@@ -49,7 +49,7 @@ const KEYS: Key[] = [
   { group: 'Orders', on: 'c', help: ['C', 'Harvesters home'], run: ({ ctx }) => ctx.commandManager.sendHarvestersHome() },
   { group: 'Orders', on: 'n', help: ['N, then click', 'Fire the weapon of the palace'], run: ({ ctx }) => aimPalaceWeapon(ctx) },
 
-  { group: 'Choosing units', on: 'f2 ctrl+a', help: ['F2', 'The whole army; again: go there'], run: ({ ctx }) => ctx.selectionManager.selectArmy() },
+  { group: 'Choosing units', on: 'f2 ctrl+a', help: ['F2', 'The army but for those on Hold Position; again: go there'], run: ({ ctx }) => ctx.selectionManager.selectArmy() },
   {
     group: 'Choosing units', on: 't', help: ['T', 'This kind on the screen; twice: everywhere'],
     run: ({ ctx }) => {
@@ -70,7 +70,7 @@ const KEYS: Key[] = [
 
   { group: 'View', on: ' ', help: ['Space', 'To the last event; again: the one before'], run: ({ ctx, events }) => { if (!events.goToNext()) toBase(ctx); } },
   { group: 'View', on: 'h', help: ['H', 'To your base'], run: ({ ctx }) => toBase(ctx) },
-  { group: 'View', on: 'home', help: ['Home', 'The usual view'], run: ({ ctx }) => ctx.scene.straighten() },
+  { group: 'View', on: 'home', help: ['Home', 'The view as at the beginning'], run: ({ ctx }) => ctx.scene.straighten(ctx.scene.firstDistance) },
   { group: 'View', on: 'f3 f4', help: ['F3 F4', 'To a place (Ctrl: remember it)'], run: ({ ctx }, key) => { const at = ctx.scene.bookmarks.get(key); if (at) ctx.scene.panTo(at.x, at.z); } },
   { group: 'View', on: 'ctrl+f3 ctrl+f4', run: ({ ctx }, key) => { const { x, z } = ctx.scene.getCameraTarget(); ctx.scene.bookmarks.set(key, { x, z }); ctx.selectionPanel.addMessage('Place remembered'); } },
 
@@ -108,6 +108,8 @@ export function listenToKeys(hands: Hands): void {
   ctx.game.addRenderSystem({
     render: () => { if (commandManager.getMode() || buildingPlacement.isActive() || selectionManager.getSelectedEntities().length > 0) lastInHand = performance.now(); },
   });
+  // Also when it was let go of in another window
+  for (const type of ['keyup', 'keydown', 'pointerdown'] as const) window.addEventListener(type, e => { if (!e.shiftKey) commandManager.endWithShift(); }, true);
   window.addEventListener('keydown', e => {
     const at = e.target as HTMLElement;
     if (at.tagName === 'INPUT' || at.tagName === 'TEXTAREA' || e.altKey || document.body.classList.contains('menu-open')) return;

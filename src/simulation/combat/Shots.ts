@@ -14,6 +14,14 @@ const GAS_BITES = 10;
 /** A straight shell hits what stands this near to where it comes down. */
 const TOUCH = 0.75;
 
+/** Steps from the gun to what stands so far away; for what does not fly along a line to there, as if it did. */
+export function flightTime(gun: Gun, far: number): number {
+  if (gun.flight === Flight.Instant) return 0;
+  // Thrown at 45 degrees: far = speed² / gravity
+  if (gun.flight === Flight.Arc) return Math.max(4, Math.round(Math.sqrt(2 * far / (GameConstants.BULLET_GRAVITY * MODEL_SCALE))));
+  return Math.max(1, Math.round(far / gun.speed));
+}
+
 const f32 = () => new Float32Array(MOST);
 const i32 = () => new Int32Array(MOST);
 
@@ -40,10 +48,10 @@ export class Shots {
   private targetSerial = i32();
   private strength = f32();
   private expected = f32();
-  private atBuilding = new Uint8Array(MOST);
+  private sparesOwn = new Uint8Array(MOST);
   private found = new Int32Array(1024);
   private aim = { x: 0, z: 0 };
-  private by: Required<Culprit> = { eid: -1, owner: 0, atBuilding: false };
+  private by: Required<Culprit> = { eid: -1, owner: 0, sparesOwn: false };
   private fireEvent = {
     attackerX: 0, attackerZ: 0, targetX: 0, targetZ: 0, weaponType: '', attackerEntity: 0, targetEntity: 0,
     impactType: 0, impactDamage: 0, instant: false,
@@ -67,7 +75,7 @@ export class Shots {
     EventBus.emit('combat:fire', e);
     if (target >= 0) EventBus.emit('unit:attacked', { attackerEid: shooter, targetEid: target });
 
-    this.by.eid = shooter; this.by.owner = Owner.playerId[shooter]; this.by.atBuilding = target >= 0 && f.building[target] === 1;
+    this.by.eid = shooter; this.by.owner = Owner.playerId[shooter]; this.by.sparesOwn = target >= 0 && (f.building[target] === 1 || f.of(target).unit?.worm === true);
     if (gun.flight === Flight.Instant) {
       if (gun.blast > 0) this.damage.blast(gun, x, z, target >= 0 && f.flies[target] === 1, this.by, strength);
       else if (target >= 0) this.damage.hit(gun, target, this.by, strength);
@@ -83,12 +91,8 @@ export class Shots {
     this.y[i] = this.fromY[i] = Position.y[shooter] + 1;
     this.toX[i] = x; this.toZ[i] = z;
     this.toY[i] = (target >= 0 ? Position.y[target] : this.terrain.height(x, z)) + 0.5;
-    let speed = gun.speed, life = Math.max(1, Math.round(far / speed));
-    if (gun.flight === Flight.Arc) {
-      // Thrown at 45 degrees: far = speed² / gravity
-      life = Math.max(4, Math.round(Math.sqrt(2 * far / (GameConstants.BULLET_GRAVITY * MODEL_SCALE))));
-      speed = far / life;
-    } else if (gun.flight === Flight.Stream) {
+    let speed = gun.speed, life = flightTime(gun, far);
+    if (gun.flight === Flight.Arc) speed = far / life; else if (gun.flight === Flight.Stream) {
       life = Math.max(2, Math.round((Math.max(gun.range, far) + 1) / speed));
     } else if (gun.flight === Flight.Homing) {
       life = Math.round((gun.range * 2 + 8) / speed);
@@ -99,7 +103,7 @@ export class Shots {
     }
     this.age[i] = 0; this.life[i] = life;
     this.owner[i] = this.by.owner;
-    this.atBuilding[i] = this.by.atBuilding ? 1 : 0;
+    this.sparesOwn[i] = this.by.sparesOwn ? 1 : 0;
     this.shooter[i] = shooter; this.shooterSerial[i] = f.serial[shooter];
     this.target[i] = target; this.targetSerial[i] = target >= 0 ? f.serial[target] : 0;
     this.strength[i] = strength;
@@ -120,7 +124,7 @@ export class Shots {
     const shooter = this.shooter[i];
     this.by.eid = f.serial[shooter] === this.shooterSerial[i] && f.lives(shooter) ? shooter : -1;
     this.by.owner = this.owner[i];
-    this.by.atBuilding = this.atBuilding[i] === 1;
+    this.by.sparesOwn = this.sparesOwn[i] === 1;
     let target = this.target[i];
     if (target >= 0 && (f.serial[target] !== this.targetSerial[i] || !f.lives(target))) target = this.target[i] = -1;
     this.age[i]++;
@@ -223,7 +227,7 @@ export class Shots {
   }
 
   private sear(i: number, gun: Gun, eid: number, strength: number): void {
-    const share = this.damage.sideOf(gun, eid, this.owner[i]);
+    const share = this.damage.sideOf(gun, eid, this.by);
     if (share > 0) this.damage.hit(gun, eid, this.by, strength * share);
   }
 
@@ -243,6 +247,6 @@ export class Shots {
 
   private columns: (Float32Array | Int32Array | Uint8Array)[] = [
     this.serial, this.x, this.y, this.z, this.vx, this.vz, this.fromX, this.fromY, this.fromZ, this.toX, this.toY, this.toZ,
-    this.age, this.life, this.owner, this.shooter, this.shooterSerial, this.target, this.targetSerial, this.strength, this.expected, this.atBuilding,
+    this.age, this.life, this.owner, this.shooter, this.shooterSerial, this.target, this.targetSerial, this.strength, this.expected, this.sparesOwn,
   ];
 }

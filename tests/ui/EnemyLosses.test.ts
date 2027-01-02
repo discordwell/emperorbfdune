@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, expect } from 'vitest';
+import { describe, it } from '../withGame';
 import { addComponent, addEntity, createWorld } from 'bitecs';
 import { BuildingType, Health, Owner, Position, UnitType } from '../../src/core/ECS';
 import { EventBus } from '../../src/core/EventBus';

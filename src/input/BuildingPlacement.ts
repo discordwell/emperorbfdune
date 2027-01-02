@@ -3,13 +3,14 @@ import type { GameContext } from '../core/GameContext';
 import { PLAYER } from '../core/Me';
 import type { BuildingDef } from '../config/BuildingDefs';
 import { getShortName } from '../config/DisplayNames';
-import { Health, Owner, Position, unitQuery } from '../core/ECS';
+import { Health, Owner, Position, buildingQuery, unitQuery } from '../core/ECS';
 import { EventBus } from '../core/EventBus';
 import { BuildingGhost } from '../rendering/BuildingGhost';
 import { GroundRing } from '../rendering/GroundRing';
 import { SiteMarks, type Tile } from '../rendering/SiteMarks';
 import { APRON, FREE, SOLID, footprintOf, middleOf, positionOf, type Footprint } from '../simulation/BuildingGrid';
 import { isHeldByEnemy } from '../simulation/Doors';
+import { isFree, panelsNow } from '../ui/FreePicture';
 import { byFinger } from '../ui/hand';
 import { TILE_SIZE } from '../utils/MathUtils';
 import { Sites, inOnePiece } from './Sites';
@@ -21,8 +22,16 @@ const LEASH = 6, FINGER_LEASH = 4;
 const REST = 150;
 /** From so many tiles on a line shows from the pointer to where it will stand. */
 const ASIDE = 3;
+/** Pixels from the middle of a building to the edge of the picture, so that one sees it on a phone */
+const WHOLE = 48;
 /** A fight so many tiles around the middle of the screen is what the player was looking at. */
 const WATCHED = 14;
+
+/** Steps in which the plan of a placed building fades */
+const FADES = 10;
+
+/** `risesSince`: the step in which its scaffold was seen first */
+interface Plan { name: string; x: number; z: number; ghost: BuildingGhost; risesSince: number }
 
 /** What the player holds over the ground: one building or a line of walls. */
 interface Hand {
@@ -87,6 +96,8 @@ export class BuildingPlacement {
   private lineFrom: Tile | null = null;
   /** The view was taken from a fight to where there is room: `to` there, `back` afterwards */
   private trip: { to: { x: number; z: number }; back: { x: number; z: number } } | null = null;
+  /** Of what was placed. The first bars of a scaffold are hardly seen, and the ground looked empty after the click */
+  private plans: Plan[] = [];
   private readonly marks: SiteMarks;
   private readonly reach: GroundRing;
 
@@ -164,8 +175,23 @@ export class BuildingPlacement {
 
   /** The middle of the building with this first tile: on ground that the player has seen, and no panel lies over it. */
   private isInPicture(tile: Tile): boolean {
+    const at = this.onScreen(tile);
+    return at !== null && this.isKnownSite(tile) && document.elementFromPoint(at.x, at.y) === this.ctx.scene.canvas;
+  }
+
+  private onScreen(tile: Tile): { x: number; y: number } | null {
     const { scene, terrain } = this.ctx, { x, z } = this.middleOf(tile), at = new THREE.Vector3(x, terrain.getHeightAt(x, z), z).project(scene.camera);
-    return this.isKnownSite(tile) && at.z < 1 && document.elementFromPoint((at.x + 1) / 2 * innerWidth, (1 - at.y) / 2 * innerHeight) === scene.canvas;
+    return at.z < 1 ? { x: (at.x + 1) / 2 * innerWidth, y: (1 - at.y) / 2 * innerHeight } : null;
+  }
+
+  /** Those in the picture at which a building is seen whole. With a finger it hung at the edge, under a message, and nobody saw where it was. */
+  private wellInPicture(): (tile: Tile) => boolean {
+    if (!byFinger()) return tile => this.isInPicture(tile);
+    const panels = panelsNow(), free = { left: WHOLE, top: WHOLE, right: innerWidth - WHOLE, bottom: innerHeight - WHOLE };
+    return tile => {
+      const at = this.onScreen(tile);
+      return at !== null && isFree(at, free, panels) && this.isInPicture(tile);
+    };
   }
 
   private isKnownSite(tile: Tile): boolean {
@@ -181,7 +207,7 @@ export class BuildingPlacement {
   /** Begin at a place on the screen. Only where nothing on it has room the view goes to where there is some. */
   private bringIntoView(): void {
     const { sites } = this.hand!, { scene } = this.ctx, middle = scene.getCameraTarget(), first = this.firstTileFor(middle);
-    const shown = sites.nearest(...first, Infinity, tile => this.isInPicture(tile) && !this.isHeld(tile));
+    const isSeen = this.wellInPicture(), shown = sites.nearest(...first, Infinity, tile => isSeen(tile) && !this.isHeld(tile));
     const site = shown ?? sites.nearest(...first, Infinity, tile => this.isKnownSite(tile) && !this.isHeld(tile));
     const at = site ? this.middleOf(site) : middle;
     if (site && !shown) {
@@ -205,6 +231,7 @@ export class BuildingPlacement {
 
   /** Once a picture: the map may have moved under the pointer, and other buildings may have come or gone. */
   render(): void {
+    if (this.plans.length > 0) this.plans = this.plans.filter(plan => this.goesOn(plan) || void plan.ghost.remove());
     if (!this.hand) return;
     if (this.isPressed && isSame(this.at, this.seen)) { this.place(); return; }
     this.seen = this.at;
@@ -218,6 +245,18 @@ export class BuildingPlacement {
     else if (byFinger()) this.comeAlong();
   }
 
+  /** The plan stands there until its order is carried out, and fades while the scaffold rises. If the rules have refused the building, there is none. */
+  private goesOn(plan: Plan): boolean {
+    const { orders, game, unitRenderer } = this.ctx, { name, x, z, ghost } = plan, now = game.getTickCount();
+    if (orders.underway.some(order => order.type === 'place' && order.name === name && order.x === x && order.z === z)) return true;
+    const eid = buildingQuery(game.getWorld()).find(eid => Position.x[eid] === x && Position.z[eid] === z && Health.current[eid] > 0);
+    if (eid === undefined) return false;
+    if (unitRenderer.isShown(eid)) plan.risesSince = Math.min(plan.risesSince, now);
+    const left = 1 - Math.max(0, now - plan.risesSince) / FADES;
+    ghost.fade(left);
+    return left > 0;
+  }
+
   /** Once the map rests, a building that was left behind comes to the nearest place in the picture. Where there is none it stays, and the button leads back to it. */
   private comeAlong(): void {
     const { x, z } = this.ctx.scene.getCameraTarget(), now = performance.now(), { view } = this;
@@ -225,7 +264,7 @@ export class BuildingPlacement {
     if (this.view.isDone || this.isCarried || now - this.view.since < REST) return;
     this.view.isDone = true;
     if (this.hand!.def.wall || this.isInPicture(this.at)) return;
-    const site = this.hand!.sites.nearest(...this.firstTileFor({ x, z }), Infinity, tile => this.isInPicture(tile) && !this.isHeld(tile));
+    const isSeen = this.wellInPicture(), site = this.hand!.sites.nearest(...this.firstTileFor({ x, z }), Infinity, tile => isSeen(tile) && !this.isHeld(tile));
     if (site) this.hangOver(this.middleOf(site));
   }
 
@@ -342,7 +381,7 @@ export class BuildingPlacement {
 
   describe(): InHand | null {
     if (!this.hand) return null;
-    const { typeName, def, sites, isUsed } = this.hand, { at, refused } = this, line = this.lineFrom ? lineOf(this.lineFrom, at).length : null, hasNoRoom = sites.all.length === 0;
+    const { typeName, def, sites, isUsed } = this.hand, { at, refused } = this, line = this.lineFrom ? lineOf(this.lineFrom, at).filter(tile => this.isFree(tile)).length : null, hasNoRoom = sites.all.length === 0;
     return {
       typeName, line, isWall: def.wall, cost: this.ctx.productionSystem.getAdjustedCost(PLAYER, typeName, true), hasNoRoom, isPaid: !isUsed, refused,
       problem: at.fits && !hasNoRoom ? '' : this.whyNot(),
@@ -371,7 +410,9 @@ export class BuildingPlacement {
 
   private place(): void {
     if (!this.at.fits) return this.refuse();
-    const { typeName } = this.hand!, { x, z } = this.middleOf(this.at);
+    const { typeName, ghost } = this.hand!, { x, z } = this.middleOf(this.at);
+    if (ghost) this.plans.push({ name: typeName, x, z, ghost, risesSince: Infinity });
+    this.hand!.ghost = null;
     this.endTrip();
     this.ctx.orders.give({ type: 'place', name: typeName, x, z });
     EventBus.emit('ui:sound', { cue: 'place' });
@@ -448,7 +489,7 @@ const isSame = (a: Tile, b: Tile): boolean => a.tx === b.tx && a.tz === b.tz;
 
 /** What a player reads when a building fits nowhere. A yard from an MCV makes room on other rock. */
 export function noRoom(def: BuildingDef): string {
-  return def.dockable ? 'No free place at your refineries' : 'No room: sell something, or set up an MCV on other rock';
+  return def.dockable ? 'No free place at your refineries' : 'No room: sell something, or build an MCV for other rock';
 }
 
 /** The tiles from one to another, side by side, so that a wall has no gaps. */

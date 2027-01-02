@@ -14,7 +14,7 @@ export interface ArchiveEntry {
 }
 
 /** A packed entry has its size and two bytes of zlib in front of it, a stored one has nothing. */
-const PACKED_HEAD = 6;
+const SIZE_HEAD = 4, PACKED_HEAD = 6;
 
 export function readRfh(list: Uint8Array): ArchiveEntry[] {
   const view = viewOf(list);
@@ -32,6 +32,28 @@ export function readRfh(list: Uint8Array): ArchiveEntry[] {
     at += 24 + nameLength;
   }
   return entries;
+}
+
+/** From this size on the browser's own unpacking, beside the script, is worth the way there and back. */
+const LARGE = 16384;
+let isNative = typeof DecompressionStream === 'function';
+
+/** As unpackEntry, and several times faster for what is large */
+export async function unpackBeside(entry: ArchiveEntry, data: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
+  if (isNative && entry.isPacked && entry.size >= LARGE) {
+    try {
+      // What stands in the list is the length with its head already, and behind the end of it the browser takes nothing
+      const { readable, writable } = new DecompressionStream('deflate'), writer = writable.getWriter(), whole = new Response(readable).arrayBuffer();
+      await Promise.all([writer.write(data.subarray(SIZE_HEAD, entry.length - PACKED_HEAD)), writer.close(), whole]);
+      const out = new Uint8Array(await whole);
+      if (out.length === entry.size) return out;
+    } catch (error) {
+      // Of no use here, for one file or for all: the script can do it too
+      console.warn(`${entry.name} is unpacked by the script:`, error);
+      isNative = false;
+    }
+  }
+  return unpackEntry(entry, data);
 }
 
 export function unpackEntry(entry: ArchiveEntry, data: Uint8Array): Uint8Array {

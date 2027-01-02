@@ -49,6 +49,8 @@ interface EventMap {
   'building:repair': { entityId: number; owner: number; what: 'started' | 'stopped' | 'done' | 'poor' };
   'building:packed': { entityId: number; unit: number; owner: number };
   'building:sold': { entityId: number; owner: number; refund: number; ticks: number };
+  /** A computer player gives up: what he still has blows up piece by piece. */
+  'player:surrendered': { owner: number };
   /** `taken`: nobody destroyed it, its owner sold it or folded it up. */
   'building:destroyed': { entityId: number; owner: number; x: number; z: number; taken?: boolean };
   'building:started': { buildingType: string; owner: number };
@@ -96,14 +98,16 @@ interface EventMap {
   'worm:sign': { x: number; z: number; great: boolean };
   'worm:stir': { x: number; z: number };
   /** Idle people run from it by themselves. */
+  /** His units wait before a whirlwind that stands in their only way. */
+  'storm:holds': { owner: number; x: number; z: number };
   'worm:flight': { owner: number; count: number };
   'worm:mounted': { worm: number; rider: number; owner: number };
   'worm:dismounted': { worm: number; rider: number; owner: number };
   'worm:emerge': { x: number; z: number };
   'worm:submerge': { x: number; z: number };
   'worm:eat': { entityId: number; x: number; z: number; ownerId: number };
-  'unit:damaged': { entityId: number; attackerOwner: number; x: number; z: number; isBuilding: boolean };
   /** `attackerEntity` is -1 when he is dead or nobody. */
+  'unit:damaged': { entityId: number; attackerEntity: number; attackerOwner: number; x: number; z: number; isBuilding: boolean };
   'combat:hit': { entityId: number; attackerEntity: number; x: number; z: number; damage: number; targetOwner: number; attackerOwner: number };
   'unit:delivered': { entityId: number; owner: number };
   /** The goods of a ship stand before the starport `port`. */
@@ -141,6 +145,11 @@ type EventName = keyof EventMap;
 class EventBusImpl {
   /** The lists are never changed, only replaced: whoever is being told goes on with the old one. */
   private listeners = new Map<string, readonly EventCallback<any>[]>();
+  /** Hears everything, after all who asked for it: so the rules in their worker tell the page (src/twin). */
+  onlooker: ((event: EventName, data: unknown) => void) | null = null;
+
+  /** What somebody has asked for */
+  get asked(): ReadonlyMap<string, unknown> { return this.listeners; }
 
   on<K extends EventName>(event: K, callback: EventCallback<EventMap[K]>): void {
     const list = this.listeners.get(event) ?? [];
@@ -153,10 +162,10 @@ class EventBusImpl {
 
   emit<K extends EventName>(event: K, data: EventMap[K]): void {
     const list = this.listeners.get(event);
-    if (!list) return;
-    for (let i = 0; i < list.length; i++) {
+    for (let i = 0; list && i < list.length; i++) {
       try { list[i](data); } catch (e) { console.error(`EventBus error in '${event}':`, e); }
     }
+    this.onlooker?.(event, data);
   }
 
   clear(): void {

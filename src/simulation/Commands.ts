@@ -9,11 +9,11 @@ import type { BuildingDef } from '../config/BuildingDefs';
 import type { TypeRegistry } from '../core/TypeRegistry';
 import type { CombatSystem } from './CombatSystem';
 import type { AbilityId, Aim } from './abilities';
+import { FREE, wayOutOf, type BuildingGrid } from './BuildingGrid';
 import type { MovementSystem } from './MovementSystem';
-import { wayOutOf } from './BuildingGrid';
 import { INFANTRY, VEHICLE } from './Navigation';
 import { simRng } from '../utils/DeterministicRNG';
-import { TILE_SIZE } from '../utils/MathUtils';
+import { TILE_SIZE, worldToTile } from '../utils/MathUtils';
 
 export interface Point { x: number; z: number }
 
@@ -31,7 +31,8 @@ export type UnitOrder =
 /** What a person tells the base to do; see BaseOrders.ts. */
 export type BaseOrder =
   | { type: 'build' | 'repeat' | 'upgrade' | 'starport'; name: string }
-  | { type: 'cancel'; line: 'building' | 'infantry' | 'vehicle'; index: number; name: string }
+  /** `index`: the one in its line that was clicked; without it the last of that name */
+  | { type: 'takeBack'; name: string; index?: number }
   | { type: 'place'; name: string; x: number; z: number }
   | { type: 'wall'; name: string; tiles: { tx: number; tz: number }[] }
   | { type: 'giveBack'; name: string }
@@ -85,14 +86,22 @@ export interface CommandsDeps {
   diplomacy: Diplomacy;
   abilities: UnitAbilities;
   movement: MovementSystem;
+  grid: BuildingGrid;
   getWorld: () => World;
 }
 
+/** Tiles from the middle of the largest building to free ground beside it, and some more */
+const BESIDE = 14;
+/** A tile and those around it: nobody gathers right at a wall or in a doorway. */
+const AROUND = [-1, 0, 1].flatMap(z => [-1, 0, 1].map(x => [x, z] as const));
+
 /** Carries out orders: what each group does now, what it does next, and where new units gather. */
 export class Commands {
-  static readonly transient = ['deps', 'makers'];
+  static readonly transient = ['deps', 'makers', 'version'];
 
   private plans = new Map<number, Plan>();
+  /** Changes whenever a plan does. */
+  version = 0;
   private rallies = new Map<number, Point>();
   /** Buildings that let new units out before others like them */
   private primaries = new Set<number>();
@@ -170,10 +179,11 @@ export class Commands {
       const done = plan.eids.filter(eid => this.isDone(world, eid, now));
       const last = plan.tasks.length === 1;
       if (done.length < plan.eids.length * (last ? 1 : 0.5)) continue;
+      this.version++;
       plan.tasks.shift();
       if (now.type === 'patrol') plan.tasks.push(now);
       if (plan.tasks.length > 0) this.begin(plan.eids, plan.tasks[0]);
-      else for (const eid of [...plan.eids]) this.leave(eid);
+      else this.leaveAll(plan.eids);
     }
   }
 
@@ -239,6 +249,33 @@ export class Commands {
     });
   }
 
+  /** One of each sort for which the ways are the same: who asks for many places need not ask for a thousand units each time. */
+  waysOf(eids: number[]): number[] {
+    const { nav } = this.deps.movement, seen = new Set<number>();
+    nav.refresh();
+    return eids.filter(eid => {
+      if (this.buildingDef(eid) || this.deps.movement.isFlyer(eid)) return true;
+      const mover = this.deps.movement.moverOf(eid), key = nav.landOf(mover, nav.nearestOpen(mover, Position.x[eid], Position.z[eid])) * 3 + mover;
+      return !seen.has(key) && seen.add(key);
+    });
+  }
+
+  /** Where what these buildings make can gather: here, or if a building stands here, the nearest free place beside it. Null if there is none. */
+  gatheringPlace(makers: number[], at: Point): Point | null {
+    const { grid } = this.deps, { tx, tz } = worldToTile(at.x, at.z);
+    if (grid.cellAt(tx, tz) === FREE) return at;
+    let best: Point | null = null, bestFar = BESIDE;
+    for (let dz = -BESIDE; dz <= BESIDE; dz++) {
+      for (let dx = -BESIDE; dx <= BESIDE; dx++) {
+        const far = Math.hypot(dx, dz), place = { x: (tx + dx + 0.5) * TILE_SIZE, z: (tz + dz + 0.5) * TILE_SIZE };
+        if (far >= bestFar || !AROUND.every(([x, z]) => grid.cellAt(tx + dx + x, tz + dz + z) === FREE) || !this.canReach(makers, place)) continue;
+        best = place;
+        bestFar = far;
+      }
+    }
+    return best;
+  }
+
   unitDef(eid: number): UnitDef | null {
     if (!hasComponent(this.deps.getWorld(), UnitType, eid)) return null;
     return this.deps.rules.units.get(this.deps.types.unitTypeNames[UnitType.id[eid]] ?? '') ?? null;
@@ -296,12 +333,12 @@ export class Commands {
     if (queue) {
       const parts = new Map<Plan | undefined, number[]>();
       for (const eid of eids) {
-        const plan = this.plans.get(eid);
-        parts.set(plan, [...parts.get(plan) ?? [], eid]);
+        const plan = this.plans.get(eid), part = parts.get(plan);
+        if (part) part.push(eid); else parts.set(plan, [eid]);
       }
       for (const [plan, part] of parts) {
         if (!plan) this.start(part, [task]);
-        else if (part.length === plan.eids.length) plan.tasks.push(task);
+        else if (part.length === plan.eids.length) { plan.tasks.push(task); this.version++; }
         else this.enlist(part, [...plan.tasks, task]);
       }
       return;
@@ -318,9 +355,10 @@ export class Commands {
   }
 
   private enlist(eids: number[], tasks: Task[]): void {
-    for (const eid of eids) this.leave(eid);
+    this.leaveAll(eids);
     const plan: Plan = { eids: [...eids], tasks };
     for (const eid of eids) this.plans.set(eid, plan);
+    this.version++;
   }
 
   private leave(eid: number): void {
@@ -328,6 +366,15 @@ export class Commands {
     if (!plan) return;
     plan.eids = plan.eids.filter(e => e !== eid);
     this.plans.delete(eid);
+    this.version++;
+  }
+
+  /** A whole army at once: one by one a thousand of them took a thousand times a thousand looks. */
+  private leaveAll(eids: number[]): void {
+    const leaving = new Set(eids);
+    for (const plan of new Set(eids.map(eid => this.plans.get(eid)))) if (plan) plan.eids = plan.eids.filter(eid => !leaving.has(eid));
+    for (const eid of leaving) this.plans.delete(eid);
+    this.version++;
   }
 
   private begin(eids: number[], task: Task): void {
@@ -348,6 +395,7 @@ export class Commands {
     // He who is called to somebody does not first walk his old way to its end
     if (task.type === 'escort') this.deps.movement.orderStop(eids);
     if (task.type === 'enter') return; // `enter` sends each on its way
+    if (task.type === 'attack') this.deps.movement.marchTogether(eids, x, z);
     for (const eid of eids) {
       if (task.type === 'attack') combat.attack(eid, target, task.force);
       else {
@@ -384,7 +432,7 @@ export class Commands {
   }
 
   private halt(eids: number[]): void {
-    for (const eid of eids) this.leave(eid);
+    this.leaveAll(eids);
     this.calmDown(eids);
     this.deps.movement.orderStop(eids);
     EventBus.emit('unit:stop', { entityIds: eids });

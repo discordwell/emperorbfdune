@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import { extname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
-import { createGzip, gzip } from 'node:zlib';
+import { brotliCompress, constants, createBrotliCompress, createGzip, gzip } from 'node:zlib';
 import { introduce } from './introduce.js';
 
 const TYPES = {
@@ -20,18 +20,21 @@ const IS_OF_THE_GAME = /^\/(extracted|assets)\//;
 /** The lists of what there is: these are asked for anew each time, all other files of the game once a day. */
 const IS_LIST = /\.json$/;
 const A_DAY = 'max-age=86400', ASK_AGAIN = 'no-cache';
-const PACKED = { level: 5 };
+/** How an answer is packed: brotli, where the browser takes it, makes it a tenth smaller than gzip in the same time. Browsers take it by https and from this computer. */
+const PACKERS = {
+  br: { once: promisify(brotliCompress), stream: createBrotliCompress, how: { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }, best: { params: { [constants.BROTLI_PARAM_QUALITY]: 9 } } },
+  gzip: { once: promisify(gzip), stream: createGzip, how: { level: 5 }, best: { level: 9 } },
+};
+const packerFor = request => ['br', 'gzip'].find(name => new RegExp(`\\b${name}\\b`).test(request.headers['accept-encoding'] ?? ''));
 const LONGEST_LIST = 1 << 20;
 const MISSING = 0xffffffff;
-
-const pack = promisify(gzip);
 
 /** Null for what nobody is to see: hidden files, and whatever lies outside. */
 function fileOf(root, address) {
   return address.split('/').some(part => part.startsWith('.')) || /[\\\0]/.test(address) ? null : join(root, address);
 }
 
-/** `program`: the address of esbuild's own server. */
+/** `program`: the address of esbuild's own server, or null where the program lies built in dist/. */
 export function serve(root, port, program) {
   const server = createServer((request, response) => {
     answer(request, response).catch(error => {
@@ -40,6 +43,9 @@ export function serve(root, port, program) {
       else response.writeHead(500).end();
     });
   });
+
+  /** Texts as they were sent before */
+  const packed = new Map();
 
   // People who play together meet here
   introduce(server);
@@ -50,7 +56,7 @@ export function serve(root, port, program) {
     try { address = decodeURIComponent(pathname); } catch { return response.writeHead(400).end(); }
     if (request.method === 'POST' && address === '/files') return sendPack(request, response);
     if (request.method !== 'GET' && request.method !== 'HEAD') return response.writeHead(405).end();
-    if (address.startsWith('/dist/')) return sendProgram(pathname, request, response);
+    if (program && address.startsWith('/dist/')) return sendProgram(pathname, request, response);
     return sendFile(address === '/' ? '/index.html' : address, request, response);
   }
 
@@ -58,8 +64,8 @@ export function serve(root, port, program) {
     let list = '';
     for await (const piece of request) if ((list += piece).length > LONGEST_LIST) return response.writeHead(413).end();
     const addresses = JSON.parse(list);
-    const isPacked = /\bgzip\b/.test(request.headers['accept-encoding'] ?? '');
-    response.writeHead(200, { 'Content-Type': 'application/octet-stream', ...(isPacked ? { 'Content-Encoding': 'gzip' } : {}) });
+    const packer = packerFor(request);
+    response.writeHead(200, { 'Content-Type': 'application/octet-stream', ...(packer ? { 'Content-Encoding': packer } : {}) });
     const wanted = addresses.map(address => address.split('?')).map(([address, parts]) => ({ file: IS_OF_THE_GAME.test(address) ? fileOf(root, address) : null, parts }));
     async function* pieces() {
       for (const [place, { file, parts }] of wanted.entries()) {
@@ -72,7 +78,7 @@ export function serve(root, port, program) {
         if (content?.length) yield content;
       }
     }
-    await (isPacked ? pipeline(pieces, createGzip(PACKED), response) : pipeline(pieces, response));
+    await (packer ? pipeline(pieces, PACKERS[packer].stream(PACKERS[packer].how), response) : pipeline(pieces, response));
   }
 
   async function sendProgram(path, request, response) {
@@ -84,10 +90,18 @@ export function serve(root, port, program) {
 
   async function sendText(body, headers, request, response) {
     if (request.headers['if-none-match'] === headers.ETag) return response.writeHead(304, headers).end();
-    const isPacked = /\bgzip\b/.test(request.headers['accept-encoding'] ?? '');
-    const sent = isPacked ? await pack(body, PACKED) : body;
-    response.writeHead(200, { ...headers, 'Content-Length': sent.length, Vary: 'Accept-Encoding', ...(isPacked ? { 'Content-Encoding': 'gzip' } : {}) });
+    const packer = packerFor(request), sent = packer ? await packOnce(body, packer, `${packer} ${request.url} ${headers.ETag}`) : body;
+    response.writeHead(200, { ...headers, 'Content-Length': sent.length, Vary: 'Accept-Encoding', ...(packer ? { 'Content-Encoding': packer } : {}) });
     response.end(request.method === 'HEAD' ? undefined : sent);
+  }
+
+  /** The program is packed as well as can be, and once: everybody who comes loads it. */
+  function packOnce(body, packer, key) {
+    if (!packed.has(key)) {
+      if (packed.size > 50) packed.clear();
+      packed.set(key, PACKERS[packer].once(body, PACKERS[packer].best));
+    }
+    return packed.get(key);
   }
 
   async function sendFile(address, request, response) {
@@ -96,7 +110,8 @@ export function serve(root, port, program) {
     const { size, mtimeMs } = found, type = TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream';
     const headers = { 'Content-Type': type, ETag: `"${size.toString(36)}-${Math.round(mtimeMs).toString(36)}"`, 'Cache-Control': IS_OF_THE_GAME.test(address) && !IS_LIST.test(address) ? A_DAY : ASK_AGAIN };
     const [, first, last] = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '') ?? [];
-    if (!first && /text|json|svg/.test(type)) return sendText(await readFile(file), headers, request, response);
+    // Pictures and sounds are packed already
+    if (!first && (/text|json|svg/.test(type) || file.endsWith('.bin'))) return sendText(await readFile(file), headers, request, response);
     if (!first && request.headers['if-none-match'] === headers.ETag) return response.writeHead(304, headers).end();
     const start = Number(first ?? 0), end = Math.min(last ? Number(last) + 1 : size, size);
     if (start > 0 && start >= size) return response.writeHead(416, { 'Content-Range': `bytes */${size}` }).end();

@@ -75,11 +75,15 @@ export class MenuStage {
     return { x: (point.x + 1) / 2 * window.innerWidth, y: (1 - point.y) / 2 * window.innerHeight };
   }
 
-  /** The picture as it is now, small, for the loading screen. */
-  snapshot(): string | null {
+  /** The picture as it is now, for the loading screen: the battle takes the canvas over. */
+  snapshot(): HTMLCanvasElement | null {
     if (!this.scene || !this.renderer) return null;
     this.renderer.render(this.world, this.camera);
-    return this.renderer.domElement.toDataURL('image/jpeg', 0.7);
+    const { domElement } = this.renderer, copy = el('canvas');
+    copy.width = domElement.width;
+    copy.height = domElement.height;
+    copy.getContext('2d')?.drawImage(domElement, 0, 0);
+    return copy;
   }
 
   /** Something else draws on the canvas until the next scene is shown. */

@@ -1,5 +1,6 @@
 /** What the chosen units can do on their own account, for the panel, the pointer's tip and the buttons for fingers. */
 import type { GameContext } from '../core/GameContext';
+import { getShortName } from '../config/DisplayNames';
 import { Health, MoveTarget, Owner } from '../core/ECS';
 import { abilityOf, canUse, gunOf, type AbilityId } from '../simulation/abilities';
 import type { GlyphName } from './glyphs';
@@ -36,7 +37,9 @@ export function actsOf(ctx: GameContext, eids: readonly number[]): ActState[] {
   const found = new Map<AbilityId, number[]>();
   for (const eid of eids) {
     const id = Health.current[eid] > 0 ? abilityOf(ctx, eid)?.id : undefined;
-    if (id && !ctx.specials.replicas.has(eid)) found.set(id, [...found.get(id) ?? [], eid]);
+    if (!id || ctx.specials.replicas.has(eid)) continue;
+    const units = found.get(id);
+    if (units) units.push(eid); else found.set(id, [eid]);
   }
   return ORDER.filter(id => found.has(id)).map(id => {
     const units = found.get(id)!, isOn = units.every(eid => isDone(ctx, eid));
@@ -66,7 +69,7 @@ function problemOf(ctx: GameContext, id: AbilityId, eid: number): string {
 
 /** What goes on with this unit, for the line under its name. */
 export function statusOf(ctx: GameContext, eid: number): string {
-  const { specials, sandwormSystem, combatSystem, commands } = ctx;
+  const { specials, sandwormSystem, combatSystem, commands, movement } = ctx;
   const replica = specials.replicas.get(eid), fuse = specials.fuses.get(eid), asleep = specials.asleep.get(eid), deviated = specials.deviated.get(eid);
   if (replica) return `Image, ${seconds(ctx, replica)}`;
   if (fuse) return `Goes off in ${seconds(ctx, fuse)}`;
@@ -78,7 +81,8 @@ export function statusOf(ctx: GameContext, eid: number): string {
   if (deviated && Owner.playerId[eid] !== deviated.owner) return `Under gas for ${seconds(ctx, deviated)}`;
   if (combatSystem.getEscortTarget(eid) !== undefined) return 'Follows and guards';
   if (commands.routeOf(eid)?.type === 'patrol') return 'On patrol';
-  if (combatSystem.isAttackMove(eid)) return 'Attacks on the way';
+  if (movement.waits(eid)) return 'Waits for the slower ones behind';
+  if (combatSystem.isAttackMove(eid)) return MoveTarget.active[eid] === 0 && combatSystem.targetOf(eid) >= 0 ? 'Fires from here first' : 'Attacks on the way';
   if (combatSystem.fighters.hidden[eid]) return 'Hidden from the enemy';
   const gun = gunOf(ctx, eid);
   if (gun?.state === 'setUp') return `Set up, range ${Math.round(gun.reachSetUp)}`;
@@ -92,6 +96,17 @@ export function gunsOf(ctx: GameContext, eids: readonly number[]): string {
   return guns.length === 0 ? '' : standing === guns.length ? `all ${standing} guns set up` : `${standing} of ${guns.length} guns set up`;
 }
 
-function seconds(ctx: GameContext, end: { until: number } | undefined): string {
-  return `${Math.max(1, Math.ceil(((end?.until ?? 0) - ctx.game.getTickCount()) / 25))} s`;
+/** Why the quick ones of a group that was sent to fight go slowly. */
+export const waitOf = ({ movement }: GameContext, eids: readonly number[]): string => eids.some(eid => movement.waits(eid)) ? 'some wait for the slower ones behind' : '';
+
+/** Of several that the gas has taken over, who turns back first. */
+export function takenOf(ctx: GameContext, eids: readonly number[]): string {
+  const { deviated } = ctx.specials, taken = eids.filter(eid => Health.current[eid] > 0 && deviated.has(eid)).sort((a, b) => deviated.get(a)!.until - deviated.get(b)!.until);
+  return taken.length === 0 ? '' : `${getShortName(ctx.commands.unitDef(taken[0])?.name ?? '')} turns on you in ${seconds(ctx, deviated.get(taken[0]))}`;
 }
+
+export function secondsLeft(ctx: GameContext, end: { until: number } | undefined): number {
+  return Math.max(1, Math.ceil(((end?.until ?? 0) - ctx.game.getTickCount()) / 25));
+}
+
+const seconds = (ctx: GameContext, end: { until: number } | undefined): string => `${secondsLeft(ctx, end)} s`;

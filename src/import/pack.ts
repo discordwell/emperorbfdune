@@ -33,6 +33,17 @@ export function packHead(place: number, length: number | null): Uint8Array<Array
   return new Uint8Array(head.buffer);
 }
 
+/** The same when all of it has come: what the service worker answers comes in one go, for piece by piece it would go back and forth between two scripts hundreds of times. */
+export function openPack(pack: Uint8Array<ArrayBuffer>, take: (place: number, file: PackedFile) => void): void {
+  const numbers = new DataView(pack.buffer, pack.byteOffset);
+  for (let at = 0; at < pack.length;) {
+    const place = numbers.getUint32(at, true), length = numbers.getUint32(at + 4, true);
+    at += HEAD;
+    take(place, length === MISSING ? null : pack.slice(at, at + length));
+    if (length !== MISSING) at += length;
+  }
+}
+
 /** Hands over each file as soon as all of it is there, in memory of its own. */
 export async function readPack(stream: ReadableStream<Uint8Array>, take: (place: number, file: PackedFile) => void): Promise<void> {
   const reader = stream.getReader();

@@ -17,6 +17,8 @@ export interface Place {
 }
 
 const SHOWN_STEPS = 90 * 25;
+/** So many steps after the script pointed there it has said whose enemies they are whom it has just made */
+const SETTLED = 25;
 /** Two places this near are one */
 const SAME = 8 * TILE_SIZE;
 const MOST = 3;
@@ -53,8 +55,9 @@ export function addPlace(places: readonly Place[], place: Place): Place[] {
 
 /** What is still to be shown, each place where those are now who are meant. */
 export function placesNow(ctx: GameContext, places: readonly Place[]): Place[] {
-  return places.filter(place => place.until > ctx.game.getTickCount()).flatMap(place => {
-    if (place.side === null) return [place];
+  const tick = ctx.game.getTickCount();
+  return places.filter(place => place.until > tick).flatMap(place => {
+    if (place.side === null) return [place.who || tick > place.until - SHOWN_STEPS + SETTLED ? place : { ...place, who: whoCame(ctx, place) }];
     const at = nearestOf(ctx, place.side, place);
     return at ? [{ ...place, ...at }] : [];
   });

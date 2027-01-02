@@ -1,32 +1,22 @@
 /**
  * Is a game really its setup, its seed and its orders, and a saved game the game itself?
  *   node tools/battle/same.mjs [minutes] [battle ...]            a second process replays the orders of the first
- *   PORT=8105 node tools/battle/same.mjs --browser [minutes] [battle ...]     the browser at PORT replays them
+ *   PORT=8105 node tools/battle/same.mjs --browser [minutes] [battle ...]     the browser at PORT replays them, its rules in their worker;
+ *                                                                with --page on the page (?engine=page). BROWSER=firefox or webkit takes another one
  *   node tools/battle/same.mjs --saved [minutes] [battle ...]    saved at many moments; for each save a fresh process
  *                                                                loads it and plays ten minutes on
  * The first two compare the check number of every second (hashGame), the last one the whole state every ten seconds.
- * Battles: 0 to 7, or missions by their names; all skirmishes by default, all missions with --missions. Two people fight in 7,
- * and the browser sits at the side of the second: tools/together/twins.mjs has more of these.
+ * Battles: 0 to 8, 7 is a large one; or missions by their names; all skirmishes by default, all missions with --missions. Two people
+ * fight in 8, and the browser sits at the side of the second: tools/together/twins.mjs has more of these.
  */
 import { loadBattleCode, root } from './bundle.mjs';
+import { BATTLES } from './battles.mjs';
 import { fork } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const opponent = (prefix, difficulty) => ({ prefix, difficulty });
-const BATTLES = [
-  { map: 'M29', person: 'AT', seed: 11, players: [opponent('HK', 'hard'), opponent('OR', 'normal'), opponent('AT', 'easy')] },
-  { map: 'M22', person: 'HK', seed: 12, players: [opponent('OR', 'hard')], credits: 20000 },
-  { map: 'M24', person: 'OR', seed: 13, players: [opponent('AT', 'normal'), opponent('HK', 'normal'), opponent('OR', 'hard')], credits: 10000 },
-  { map: 'M29', person: 'OR', seed: 14, players: [opponent('AT', 'easy')], credits: 40000 },
-  { map: 'M22', person: 'AT', seed: 15, players: [opponent('HK', 'hard'), opponent('HK', 'hard')], credits: 10000 },
-  { map: 'M22', seed: 16, players: [opponent('AT', 'easy'), opponent('HK', 'normal'), opponent('OR', 'hard'), opponent('AT', 'hard')], credits: 10000 },
-  { map: 'M25', person: 'AT', seed: 17, players: [opponent('HK', 'hard'), opponent('OR', 'normal'), opponent('AT', 'easy'), opponent('HK', 'hard')], credits: 20000 },
-  { map: 'M22', person: 'AT', subhouse: 'FR', shared: { person: 'Anna', team: 1 }, people: 2, seed: 18, credits: 10000,
-    players: [{ ...opponent('HK', 'normal'), person: 'Ben', team: 1, subhouse: 'IX' }, { ...opponent('OR', 'hard'), team: 2 }, { ...opponent('AT', 'normal'), team: 2 }] },
-];
 /** For saves: steps between two looks at the whole state, steps that a loaded battle goes on, and steps between two saves at least */
 const LOOK = 250, GO_ON = 15000, APART = Number(process.env.APART ?? 500);
 const print = console.log.bind(console);
@@ -69,7 +59,7 @@ async function checkReplay(i) {
   const seen = new Map(b.checks), differs = a.checks.find(([step, hash]) => seen.get(step) !== hash);
   if (differs) bad++;
   const kinds = new Set(a.orders.map(o => o.order.type)).size;
-  print(`battle ${i}: ${differs ? `DIFFERS from step ${differs[0]} on` : 'the same'}, ${seen.size} checks, ${a.orders.length} orders of ${kinds} kinds`);
+  print(`battle ${i}: ${differs ? `DIFFERS from step ${differs[0]} on` : 'the same'}, ${seen.size} checks, the last ${a.checks.at(-1)[1]}, ${a.orders.length} orders of ${kinds} kinds`);
 }
 
 async function checkSaves(i) {
@@ -173,32 +163,49 @@ async function part(what, i, ...rest) {
 }
 
 async function inBrowser(first, out) {
-  const { chromium } = await import('@playwright/test');
+  const { launch } = await import('../play/browser.mjs'), isOnPage = flags.includes('--page');
   const replay = JSON.parse(readFileSync(first)), { house, seed, battle } = replay.setup;
   const { skirmishAddress, skirmishOf } = await loadBattleCode(resolve(root, 'tools/battle/person.ts'));
   const address = battle ? `mission=${encodeURIComponent(battle.script)}&seed=${seed}` : skirmishAddress(skirmishOf(replay.setup), house.person === undefined ? 0 : 1).slice('/?'.length);
-  const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'] });
+  const browser = await launch();
   try {
     const page = await browser.newPage();
-    // The clock of the game stands still until the orders are there
-    await page.addInitScript(() => { window.requestAnimationFrame = () => 0; });
-    await page.goto(`http://localhost:${process.env.PORT ?? 8080}/?ui=2d&${address}`);
+    // The clock of the game stands still until the orders are there, on the page and in the worker
+    await page.addInitScript(() => {
+      window.requestAnimationFrame = () => 0;
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (letter, ...rest) { if (letter?.kind !== 'go') post.call(this, letter, ...rest); };
+    });
+    await page.goto(`http://localhost:${process.env.PORT ?? 8080}/?ui=2d&${address}${isOnPage ? '&engine=page' : ''}`);
     await page.waitForFunction(() => window.game?.running, undefined, { timeout: 300_000, polling: 500 });
-    const checks = await page.evaluate(async ({ orders, steps }) => {
-      const { ctx, game } = window;
-      if (game.getTickCount() > 0) throw new Error('the game has already begun');
-      ctx.orders.play(orders);
-      while (game.getTickCount() < steps) {
-        // Sometimes several steps for one picture, as after a slow one
-        const together = 1 + game.getTickCount() % 3;
-        for (let i = 0; i < together && game.getTickCount() < steps; i++) game.step();
-        window._eventBus.emit('game:tick', { tick: game.getTickCount(), steps: together });
-        if (game.getTickCount() % 50 < 3) await new Promise(done => setTimeout(done));
-      }
-      return ctx.checks;
-    }, replay);
+    const checks = await page.evaluate(isOnPage ? stepPage : stepWorker, { orders: replay.orders, steps: replay.steps });
     writeFileSync(out, JSON.stringify({ checks }));
   } finally {
     await browser.close();
   }
+}
+
+/** In the page */
+async function stepPage({ orders, steps }) {
+  const { ctx, game } = window;
+  if (game.getTickCount() > 0) throw new Error('the game has already begun');
+  ctx.orders.play(orders);
+  while (game.getTickCount() < steps) {
+    // Sometimes several steps for one picture, as after a slow one
+    const together = 1 + game.getTickCount() % 3;
+    for (let i = 0; i < together && game.getTickCount() < steps; i++) game.step();
+    window._eventBus.emit('game:tick', { tick: game.getTickCount(), steps: together });
+    if (game.getTickCount() % 50 < 3) await new Promise(done => setTimeout(done));
+  }
+  return ctx.checks;
+}
+
+/** In the page, which asks its worker */
+function stepWorker(replay) {
+  return window.inRules(({ ctx, game }, { orders, steps }) => {
+    if (game.getTickCount() > 0) throw new Error('the game has already begun');
+    ctx.orders.play(orders);
+    while (game.getTickCount() < steps) game.step();
+    return ctx.checks;
+  }, replay);
 }

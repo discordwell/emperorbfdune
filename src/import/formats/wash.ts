@@ -52,3 +52,21 @@ export function readWash(blocks: Uint8Array, width: number, height: number): Uin
   }
   return out;
 }
+
+/** One point of it, as readWash has it */
+export function readWashAt(blocks: Uint8Array, width: number, x: number, y: number, out: Uint8Array): void {
+  const at = ((y >> 2) * (width >> 2) + (x >> 2)) * BLOCK_BYTES, pick = blocks[at + 12 + (y & 3)] >> (x & 3) * 2 & 3, cover = at + (y & 3) * 2;
+  const first = blocks[at + 8] | blocks[at + 9] << 8, second = blocks[at + 10] | blocks[at + 11] << 8;
+  for (let k = 0; k < 3; k++) {
+    const a = channel(first, k), b = channel(second, k);
+    out[k] = pick === 0 ? a : pick === 1 ? b : pick === 2 ? (a * 2 + b) / 3 : (a + b * 2) / 3;
+  }
+  out[3] = ((blocks[cover] | blocks[cover + 1] << 8) >> (x & 3) * 4 & 15) * 17;
+}
+
+/** Red, green or blue of a colour in 16 bits */
+function channel(packed: number, k: number): number {
+  if (k === 1) { const green = packed >> 5 & 63; return green << 2 | green >> 4; }
+  const value = k === 0 ? packed >> 11 : packed & 31;
+  return value << 3 | value >> 2;
+}

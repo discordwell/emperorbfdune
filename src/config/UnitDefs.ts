@@ -77,7 +77,6 @@ export interface UnitDef {
   getsInfRockRangeBonus: boolean;
   specialGround: string;
   stealthDelay: number; // ticks idle before becoming stealthed (0 = use default 75)
-  stealthDelayAfterFiring: number; // ticks after firing before re-stealthing (0 = use default 125)
   selfDestruct: boolean;
   deviator: boolean;
   apc: boolean;
@@ -225,7 +224,6 @@ export function createDefaultUnitDef(name: string): UnitDef {
     getsInfRockRangeBonus: true,
     specialGround: '',
     stealthDelay: 0,
-    stealthDelayAfterFiring: 0,
     selfDestruct: false,
     deviator: false,
     apc: false,

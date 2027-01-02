@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { it } from '../withGame';
 import { addComponent, addEntity, createWorld } from 'bitecs';
 import { BuildingType, Health, Owner, Position, UnitType } from '../../src/core/ECS';
 import { Diplomacy } from '../../src/simulation/Diplomacy';

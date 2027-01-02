@@ -1,6 +1,7 @@
 /** The room in which friends meet before a battle that they fight together. */
 import { loadMapManifest } from '../config/MapLoader';
 import { MONEY_WITHOUT_SPICE, skirmishMaps, type SkirmishMap } from '../config/skirmish';
+import { expectSoon } from '../core/Ahead';
 import { EventBus } from '../core/EventBus';
 import { waitingCampaign } from '../net/enterRoom';
 import { keepMyChoices, myChoices } from '../net/myChoices';
@@ -58,7 +59,7 @@ export async function showRoom(stage: MenuStage, room: RoomView): Promise<'begin
     let isMyMap = false;
     const chooseMap = (map: SkirmishMap): void => { isMyMap = true; ask({ do: 'map', map: map.id }); };
     const seats = roomSeats(ask), rules = rulesPanel(to => ask({ do: 'rules', to }));
-    const ground = mapPanel(maps, chooseMap, place => {
+    const ground = mapPanel(chooseMap, place => {
       const mine = room.state.sides.find(side => side.person === room.me);
       if (mine) ask({ do: 'side', side: mine.id, to: { place: shownState().sides.find(side => side.id === mine.id)?.place === place ? 0 : place } });
     });
@@ -91,10 +92,11 @@ export async function showRoom(stage: MenuStage, room: RoomView): Promise<'begin
         if (state.host === me) invite.say(isAlone ? 'Others on this Wi-Fi see your game now' : 'Your game is seen on this Wi-Fi');
       }
       seats.draw({ state, me, map, wayTo: id => room.wayTo(id) });
+      expectSoon({ mapId: map.id, houses: mine ? [mine.house] : state.sides.map(({ house }) => house) });
       rules.draw(state);
       talk.draw();
       ground.draw({
-        map, isFixed: isLed, least: state.people.length,
+        maps, map, isFixed: isLed, least: state.people.length,
         marks: state.sides.filter(side => side.place).map(side => ({
           place: side.place, isMine: side === mine, colour: PALETTE[side.colour], name: side.person === null ? 'Computer' : shownName(state, side.person),
         })),

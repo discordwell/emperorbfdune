@@ -168,6 +168,8 @@ async function sit() {
 
 /** Runs in every page before its own code. */
 function standStill() {
+  // Here the battle is stepped by hand: its rules run on the page
+  try { sessionStorage.setItem('ebfd_engine', 'page'); } catch { /* a page without an address has no storage */ }
   // While the player thinks, a battle draws nothing at all: software drawing would take a core for it
   const draw = window.requestAnimationFrame.bind(window), asleep = [];
   let awake = true;

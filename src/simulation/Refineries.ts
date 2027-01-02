@@ -34,6 +34,8 @@ export interface Refinery extends Point {
 /** From side to side, whichever way it is turned */
 const widthOf = (def: BuildingDef): number => footprintOf(def).w;
 
+const waiting = new WeakMap<Refinery, { groundVersion: number; places: readonly Point[] }>();
+
 /** The refineries that stand, and their pads. */
 export class Refineries {
   readonly all: Refinery[] = [];
@@ -114,8 +116,16 @@ export class Refineries {
     return { eid, owner, def, turns, x, z, docks, gate: cell(middle, -1) };
   }
 
-  /** Places beside the apron where harvesters wait for a pad, nearest first. */
-  waitingPlaces(refinery: Refinery): Point[] {
+  /** Places beside the apron where harvesters wait for a pad, nearest first. Everybody in the line asks in every step. */
+  waitingPlaces(refinery: Refinery): readonly Readonly<Point>[] {
+    const known = waiting.get(refinery), { groundVersion } = this.movement;
+    if (known?.groundVersion === groundVersion) return known.places;
+    const places = this.findWaitingPlaces(refinery);
+    waiting.set(refinery, { groundVersion, places });
+    return places;
+  }
+
+  private findWaitingPlaces(refinery: Refinery): Point[] {
     const width = widthOf(refinery.def), places: Point[] = [];
     for (const row of [-1, -5, -9]) {
       for (let k = 0; k < 4; k++) {

@@ -29,7 +29,8 @@ export function connectInput(ctx: GameContext, withMenu: (openMenu: () => void) 
   selectionManager.onLeftOut = (eids, isWholeArmy) => {
     const persons = new Set(eids.flatMap(eid => ctx.missionScriptRunner?.getTooltipForEntity(eid) ?? []));
     const names = isWholeArmy ? [] : eids.map(eid => ctx.commands.unitDef(eid)).flatMap(def => def?.engineer || def?.saboteur ? [getShortName(def.name)] : []);
-    const kinds = [...persons, ...[...new Set(names)].map(name => count(names.filter(other => other === name).length, name))];
+    const guards = isWholeArmy ? eids.filter(eid => ctx.commands.goesWithArmy(eid) && ctx.combatSystem.getStance(eid) === 2).length : 0;
+    const kinds = [...guards > 0 ? [`${guards} on Hold Position`] : [], ...persons, ...[...new Set(names)].map(name => count(names.filter(other => other === name).length, name))];
     if (kinds.length === 0) return;
     ctx.selectionPanel.addMessage(`Without ${list(kinds)}: ${byFinger() ? 'tap' : 'click'} them to take them`);
   };

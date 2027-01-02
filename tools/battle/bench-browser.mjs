@@ -10,7 +10,7 @@ const [map = 'M29', steps = '1000'] = process.argv.slice(2);
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'] });
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
-  await page.goto(`http://localhost:${process.env.PORT ?? 8080}/?ui=2d&skirmish=AT,${map},HK:hard,OR:hard,AT:hard,HK:hard&seed=1`);
+  await page.goto(`http://localhost:${process.env.PORT ?? 8080}/?ui=2d&skirmish=AT,${map},HK:hard,OR:hard,AT:hard,HK:hard&seed=1&engine=page`);
   await page.waitForFunction(() => window.game?.getTickCount() > 0, undefined, { timeout: 180_000 });
   const [living, ...parts] = await page.evaluate(fight, +steps);
   console.log(`${map} in the browser: ${living} living units, ${steps} steps`);

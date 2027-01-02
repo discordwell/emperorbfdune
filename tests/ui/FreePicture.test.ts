@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { boxAt, edgeOfFree, firstWithRoom, isFree, middleOfFree, type Box } from '../../src/ui/FreePicture';
+import { boxAt, edgeOfFree, firstWithRoom, isFree, middleOfFree, rimOf, spotsAtEdge, type Box } from '../../src/ui/FreePicture';
 
 /** An upright phone: money and radar above, the panel of what is chosen and the buttons below. */
 const PICTURE: Box = { left: 0, top: 0, right: 390, bottom: 844 };
@@ -23,7 +23,7 @@ it('of several arrows the same way each has room for itself and its name', () =>
       const at = edgeOfFree(middle, -2.2 + turn, 26, PICTURE, PANELS);
       return { boxes: [boxAt(at, 19, 19), boxAt({ x: Math.max(64, at.x + 40), y: at.y + 26 }, 60, 10)] };
     });
-    const { boxes } = firstWithRoom(choices, taken, PANELS);
+    const { boxes } = firstWithRoom(choices, taken, PANELS)!;
     for (const box of boxes) for (const other of [...taken, ...PANELS]) expect(box.left < other.right && other.left < box.right && box.top < other.bottom && other.top < box.bottom).toBe(false);
     taken.push(...boxes);
   }
@@ -34,5 +34,18 @@ it('the arrows start where there is room around them', () => {
   const picture: Box = { left: 0, top: 0, right: 844, bottom: 390 }, panels: Box[] = [{ left: 368, top: 6, right: 556, bottom: 148 }, { left: 8, top: 268, right: 408, bottom: 330 }];
   const middle = middleOfFree(365, picture, panels, 26), up = edgeOfFree(middle, -1.5, 26, picture, panels), down = edgeOfFree(middle, 1.5, 26, picture, panels);
   expect(Math.hypot(up.x - down.x, up.y - down.y)).toBeGreaterThan(50);
-  for (const { boxes } of [up, down].map(at => ({ boxes: [boxAt(at, 19, 19)] }))) expect(firstWithRoom([{ boxes }], [], panels).boxes.some(box => panels.some(panel => box.left < panel.right && panel.left < box.right && box.top < panel.bottom && panel.top < box.bottom))).toBe(false);
+  for (const { boxes } of [up, down].map(at => ({ boxes: [boxAt(at, 19, 19)] }))) expect(firstWithRoom([{ boxes }], [], panels)!.boxes.some(box => panels.some(panel => box.left < panel.right && panel.left < box.right && box.top < panel.bottom && panel.top < box.bottom))).toBe(false);
+});
+
+// Under a list of goals and messages that reached half down the picture an arrow stood over the fight, and two attack orders ended on it
+it('an arrow goes round a long list and never stands in the middle of the picture', () => {
+  const picture: Box = { left: 0, top: 0, right: 1280, bottom: 720 }, list: Box = { left: 12, top: 50, right: 350, bottom: 335 };
+  const panels: Box[] = [list, { left: 1040, top: 0, right: 1280, bottom: 260 }, { left: 965, top: 250, right: 1280, bottom: 720 }, { left: 12, top: 610, right: 240, bottom: 715 }], rim = rimOf(picture, panels);
+  expect(rim).toEqual({ left: 0, top: 0, right: 965, bottom: 720 });
+  const middle = middleOfFree(510, picture, panels, 26);
+  for (let angle = -Math.PI; angle < Math.PI; angle += 0.1) {
+    const [{ x, y }] = spotsAtEdge(middle, angle, 26, picture, panels);
+    expect(Math.min(x - rim.left, rim.right - x, y - rim.top, rim.bottom - y), `at ${angle.toFixed(1)}: ${x.toFixed()} ${y.toFixed()}`).toBeLessThan(70);
+    expect(isFree({ x, y }, picture, panels)).toBe(true);
+  }
 });

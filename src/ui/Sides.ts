@@ -61,3 +61,8 @@ function mostOf(ctx: GameContext, side: number): string {
   const isCivil = (house: string) => Number(house === 'Incidental');
   return [...count].sort((a, b) => isCivil(a[0]) - isCivil(b[0]) || b[1] - a[1])[0]?.[0] ?? '';
 }
+
+/** Who has lost his Construction Yards is beaten, whatever else he has. */
+export const isForYards = ({ house }: GameContext): boolean => house.skirmishOptions?.victoryCondition === 'conyard';
+/** What an enemy must lose, in a word */
+export const buildingToFall = (ctx: GameContext): string => isForYards(ctx) ? 'Construction Yard' : 'building';

@@ -196,6 +196,37 @@ describe.skipIf(!HAS_GAME)('harvesters', () => {
     expect(least).toBeLessThan(30);
   }, 60_000);
 
+  it('wait for their field while soldiers only pass by it, and do not go to one across the map', async () => {
+    const [a] = games;
+    const ctx = await a.createBattle(root, { ...setup, map: 'M29' });
+    a.placeBase(ctx, 1, 1, true);
+    while (a.harvesters(ctx)[0].state !== a.HarvesterState.Harvesting) a.step(ctx);
+    const field = { ...a.harvesters(ctx)[0] }, { spice } = ctx.harvestSystem, far = 90 * 2;
+    const away = (p: { x: number; z: number }) => Math.hypot(p.x - field.x, p.z - field.z);
+    for (let tz = 0; tz < ctx.terrain.getMapHeight(); tz++) for (let tx = 0; tx < ctx.terrain.getMapWidth(); tx++) {
+      const off = away({ x: tx * 2, z: tz * 2 });
+      if (off > 24 && off < far) spice.take(tx, tz, spice.at(tx, tz));
+    }
+    for (let patch = 0; patch < spice.patches; patch++) {
+      const middle = spice.middleOf(patch), at = middle && { x: middle.tx * 2, z: middle.tz * 2 };
+      if (at && away(at) > far) ctx.combatSystem.sight.reveal(1, at.x, at.z, 8, 50);
+    }
+    const soldiers = [-4, 0, 4].map(z => ctx.spawnUnit(ctx.game.getWorld(), 'HKLightInf', 0, field.x + 24, field.z + z));
+    for (const eid of soldiers) ctx.combatSystem.setSuppressed(eid, true);
+    ctx.combatSystem.sight.reveal(1, field.x + 24, field.z, 12, 200);
+    for (let i = 0; i < 250; i++) a.step(ctx);
+    for (const eid of soldiers) { a.Health.current[eid] = 0; a.EventBus.emit('unit:died', { entityId: eid, killerEntity: -1 }); }
+    let most = 0, wasAway = false, isBack = false;
+    for (let i = 0; i < 2500 && !isBack; i++) {
+      a.step(ctx);
+      const [harvester] = a.harvesters(ctx);
+      most = Math.max(most, away(harvester));
+      wasAway ||= away(harvester) > 16;
+      isBack = wasAway && harvester.state === a.HarvesterState.Harvesting && away(harvester) < 30;
+    }
+    expect({ isBack, wentFar: most > 0.8 * far }).toEqual({ isBack: true, wentFar: false });
+  }, 60_000);
+
   it('bring their load to another refinery when an enemy takes theirs', async () => {
     const [a] = games;
     const ctx = await a.createBattle(root, setup);

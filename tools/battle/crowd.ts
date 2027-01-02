@@ -90,6 +90,7 @@ export function watchSystems(ctx: GameContext) {
       on = false;
       for (const [name, ms] of now) { spent.set(name, (spent.get(name) ?? 0) + ms); worst.set(name, Math.max(worst.get(name) ?? 0, ms)); }
     },
+    clear() { spent.clear(); worst.clear(); },
     report: () => [...spent].sort((a, b) => b[1] - a[1]).map(([name, ms]) => [name, ms, worst.get(name)!] as const),
   };
 }

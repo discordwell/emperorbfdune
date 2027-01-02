@@ -11,7 +11,7 @@ const WHEEL_STEP = 1.12;
 const TURN_SPEED = 1.2;
 /** Radians off north that are not meant */
 const STRAIGHT = 0.15;
-const ARROWS: Record<string, [number, number]> = { arrowup: [0, -1], arrowdown: [0, 1], arrowleft: [-1, 0], arrowright: [1, 0] };
+export const ARROWS: Record<string, [number, number]> = { arrowup: [0, -1], arrowdown: [0, 1], arrowleft: [-1, 0], arrowright: [1, 0] };
 
 /** Moves the camera: arrow keys, the edges of the window, the wheel, and dragging the ground itself. */
 export class InputManager implements RenderSystem {
@@ -21,7 +21,7 @@ export class InputManager implements RenderSystem {
   /** The mouse pointer; null until it moves and whenever it leaves the window */
   private mouse: { x: number; y: number } | null = null;
 
-  constructor(private scene: SceneManager, private picker: Picker) {
+  constructor(private scene: SceneManager, private picker: Pick<Picker, 'placeAt'>, private ways = ARROWS) {
     window.addEventListener('keydown', e => { if (!e.ctrlKey && !e.metaKey) this.keys.add(e.key.toLowerCase()); });
     window.addEventListener('keyup', e => this.keys.delete(e.key.toLowerCase()));
     window.addEventListener('pointermove', e => { this.mouse = e.pointerType === 'mouse' ? { x: e.clientX, y: e.clientY } : null; });
@@ -40,7 +40,7 @@ export class InputManager implements RenderSystem {
   render(_alpha: number, seconds: number): void {
     if (!this.enabled || document.body.classList.contains('menu-open')) return;
     let dx = 0, dz = 0;
-    for (const [key, [x, z]] of Object.entries(ARROWS)) {
+    for (const [key, [x, z]] of Object.entries(this.ways)) {
       if (this.keys.has(key)) { dx += x * KEY_SPEED; dz += z * KEY_SPEED; }
     }
     const edge = this.edge();

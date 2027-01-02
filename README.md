@@ -15,7 +15,7 @@ Open http://localhost:8080 and choose your files. `PORT=8000 npm start` takes an
 
 With friends: press `Play together` and send them the link. It works on one machine at once, over the net as soon as they can reach your server ([how](docs/TOGETHER.md)). A campaign has a button of its own for that, `With a friend`: both lead the same army. In one house `Play on this Wi-Fi` lists the games that others host there.
 
-The menu has the campaign of each house, the lesson, skirmish against one or more computer players, saved games and the films. `?` in a battle lists the keys.
+The menu has the campaign of each house, the lesson, skirmish against one or more computer players, saved games, the films and a map editor, whose maps can be played at once. A skirmish can be a large battle, with up to a thousand units a side. `?` in a battle lists the keys, and F9 stops it while you give orders.
 
 ## Your own files
 
@@ -56,7 +56,10 @@ npm run dev         # serves and builds after each change
 npm run typecheck
 npm test
 npm run test:e2e    # Playwright, through the menus into battles
+rust/build.sh       # only after a change in rust/, with Rust installed: the built engine lies in the repository
 ```
+
+The rules of a battle run in a worker, 25 steps a second, so that the picture never waits for them ([how](docs/WORKER.md)). Movement, ways and combat are written in Rust there ([why only these](docs/ENGINE.md)). Each of them stands in TypeScript as well, and `node tools/battle/judge.mjs` plays a battle in both and compares every number: whoever changes one changes the other.
 
 `src/import/` opens the original files inside the browser. The service worker `src/import/sw.ts` answers `/extracted/...` and most of `/assets/...` from them. The game reads models, maps, rules, texts, mission scripts and films as they are on the discs; only pictures of the menus, sounds and the far ground are converted.
 
@@ -76,6 +79,8 @@ Any battle has an address, and loading the page again fights it again:
 | `/?skirmish=AT&map=M1&enemies=HK:hard,OR&people=Anna,Ben&teams=1,1,2&sit=1` | several people lead the first sides, and this screen sits at side 1. Without a network the others stand still |
 | `/?mission=ATP1M1FR&strength=hard` | one mission of the campaign alone, names in `decompiled_missions/` |
 | `/?fakebattle=1` | the campaign without its battles: it asks who wins |
+| `...&size=large` | a large battle |
+| `...&engine=page` or `old` | the rules on the page and not in their worker, for tools that step a battle by hand; `old` with all of them in TypeScript |
 
 Without a browser, for `extracted/` from your own copy. Each tool says at its top what it can do:
 
@@ -85,7 +90,8 @@ Without a browser, for `extracted/` from your own copy. Each tool says at its to
 | `tools/together/twins.mjs` | the same battle from the seat of each of its people: it must come to the same state everywhere |
 | `tools/missions/*.ts` | missions and whole campaigns, played by a robot: `npx tsx tools/missions/play.ts ATP1M6FR --verbose` |
 | `tools/play/*.mjs` | the page itself with mouse, keys and fingers: `PORT=8080 node tools/play/commanding.mjs` |
+| `tools/play/measure.mjs` | what a melee of 200 to 5,000 units costs on this machine and its graphics card |
 
-More to read: [playing together](docs/TOGETHER.md), [the campaign](docs/CAMPAIGN.md), [its original files](docs/ORIGINAL_CAMPAIGN_FORMAT.md), [how the numbers are checked against rules.txt](PARITY_WORKFLOW.md), and `claudepad.md` with the formats and the rules of the game (`Key Findings`).
+More to read: [playing together](docs/TOGETHER.md), [where the rules run](docs/WORKER.md), [the campaign](docs/CAMPAIGN.md), [its original files](docs/ORIGINAL_CAMPAIGN_FORMAT.md), [how the numbers are checked against rules.txt](PARITY_WORKFLOW.md), and `claudepad.md` with the formats and the rules of the game (`Key Findings`).
 
 The films are played as they are on the discs, in Bink. `src/import/formats/bink.ts` and `binkdata.ts` decode them; they are a translation of the decoder of [FFmpeg](https://ffmpeg.org) and stand under its licence, the LGPL 2.1 or later.

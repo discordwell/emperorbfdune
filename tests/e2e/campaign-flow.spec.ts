@@ -40,6 +40,29 @@ test('Esc in the first moment of a mission opens the menu', async ({ page }) => 
   expect(await page.evaluate(() => (window as any).ctx.game.getTickCount())).toBeLessThan(80);
 });
 
+// Two attack orders in the last battle ended on an arrow: the view flew away, and the order went on waiting
+test('an order that waits for its place goes to the ground also where an arrow stands', async ({ page }) => {
+  test.setTimeout(300_000);
+  await page.goto('/?mission=ATP1M1FR&seed=7');
+  await page.waitForFunction(() => (window as any).game?.getTickCount() > 60 && !document.body.classList.contains('mission-film') && !document.getElementById('loading-screen')?.checkVisibility() && !(window as any).ctx.scene.isPanning());
+  await page.keyboard.press('F2');
+  const arrow = page.locator('.place-mark:not([hidden]):not(.here)').first();
+  await arrow.waitFor();
+  const { x, y, width, height } = (await arrow.boundingBox())!, at = [x + width / 2, y + height / 2] as const;
+  const seen = () => page.evaluate(() => { const { scene, orders } = (window as any).ctx, { x, z } = scene.getCameraTarget(); return { view: [x, z].map(Math.round), last: orders.record.at(-1)?.order.type }; });
+  const { view } = await seen();
+  await page.keyboard.press('a');
+  await page.waitForFunction(() => document.body.classList.contains('aiming'));
+  await page.mouse.click(...at);
+  await expect.poll(async () => (await seen()).last).toBe('attackMove');
+  expect((await seen()).view).toEqual(view);
+  // Nothing waits any more: now it leads there
+  await page.waitForFunction(() => !document.body.classList.contains('aiming'));
+  const now = (await arrow.boundingBox())!;
+  await page.mouse.click(now.x + now.width / 2, now.y + now.height / 2);
+  await expect.poll(async () => (await seen()).view).not.toEqual(view);
+});
+
 /** Whole campaigns through all screens between the battles. The battles themselves are only asked for (?fakebattle=1). */
 const SCREENS = { desktop: { width: 1280, height: 720 }, 'tall phone': { width: 390, height: 844 }, 'phone on its side': { width: 844, height: 390 } };
 const CAMPAIGNS = [['AT', 'desktop'], ['OR', 'tall phone'], ['HK', 'phone on its side']] as const;

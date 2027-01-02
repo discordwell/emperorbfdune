@@ -43,7 +43,7 @@
 #income-rate { position: absolute; left: calc(50% + 66px); font-size: 14px; text-shadow: 0 0 3px #000, 0 1px 2px #000; }
 #clock { position: absolute; left: 0; top: 3px; font-size: 15px; letter-spacing: .04em; color: var(--sand); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #clock .glyph { display: inline-block; vertical-align: -2px; margin: 0 2px 0 -3px; }
-.touch #clock::after { content: ""; position: absolute; inset: -8px -12px; }
+.touch #clock::after { content: ""; position: absolute; inset: -13px -12px; }
 :where(body:not(.touch)) #clock:hover { color: var(--bone); }
 #game-speed { display: block; color: var(--amber); }
 /* The game stands still, and takes orders */
@@ -160,7 +160,7 @@
 /* Where a line was a moment ago, see MessageFeed.ts */
 .shield { position: fixed; z-index: -1; pointer-events: auto; }
 /* Signs of a fight: above the lines, which come and go, each the same button in its place until it is over. What lies between two of them is no order either */
-#alerts { --sign: 34px; display: grid; grid-template-columns: repeat(5, var(--sign)); grid-template-rows: var(--sign); gap: 5px; }
+#alerts { --sign: 34px; display: grid; grid-auto-flow: column; grid-auto-columns: var(--sign); grid-template-rows: var(--sign); gap: 5px; }
 #alerts[hidden] { display: none; }
 #alerts:not(:empty) { pointer-events: auto; }
 .jump { grid-row: 1; }
@@ -218,7 +218,7 @@
 .place-name { position: absolute; left: 0; top: 0; z-index: 11; padding: 0 6px 1px; background: #08070dbf; font-size: 14px; line-height: 19px; white-space: nowrap; text-shadow: 0 1px 2px #000; }
 .place-mark[hidden], .place-name[hidden] { display: none; }
 /* It stands over the very place that one shall click: in the training it took the taps meant for the ground */
-#ui-overlay .place-mark.here { pointer-events: none; }
+#ui-overlay .place-mark.here, .aiming #ui-overlay .place-mark, .placing #ui-overlay .place-mark { pointer-events: none; }
 
 /* --- What people say in a mission: over the panel of the selection, and under a scene like a subtitle --- */
 #mission-report { display: none; width: max-content; max-width: min(560px, 100%); }
@@ -254,7 +254,7 @@
 .touch.lesson-film #ui-overlay::after { content: 'Tap: skip'; }
 .mission-opens #ui-overlay::after { display: none; }
 .mission-film #ui-overlay > *:not(#lower, #pip-viewport), .mission-film #lower > *:not(#mission-report), .mission-film:not(.mission-opens) > .screen { display: none !important; }
-.mission-film #lower { left: 50%; bottom: 11%; translate: -50%; width: min(640px, 94vw); max-width: none; align-items: center; z-index: 15; }
+.mission-film #lower { display: flex; left: 50%; bottom: 11%; translate: -50%; width: min(640px, 94vw); max-width: none; align-items: center; z-index: 15; }
 
 /* --- Who is chosen, and the groups ------------------------------------------------------- */
 #lower { position: absolute; z-index: 10; left: calc(var(--edge) + var(--safe-l)); bottom: calc(10px + var(--safe-b)); display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-width: calc(100vw - var(--grid-w) - 110px); }
@@ -332,7 +332,11 @@ body:not(.touch) .act.brief { padding: 0 6px; }
 /* The words stand on the two buttons that they explain */
 .touch #command-mode { position: static; transform: none; padding-left: 10px; background: var(--strip); width: auto; max-width: none; text-align: left; }
 /* The click is meant for the ground under the panel */
-.placing #selection-info, .touch.aiming #selection-info { display: none; }
+body.placing #selection-info, .touch.aiming #selection-info { display: none; }
+/* What one aims at must be seen: the mentat waits, and a goal takes one line */
+.touch.aiming .report-now { display: none; }
+.touch.aiming #goals .goal { max-width: 200px; }
+.touch.aiming #goals .goal > span:nth-child(2) { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* A tap beside one of the small pictures or buttons is no order for the map behind them */
 .touch #selection-info { pointer-events: auto; }
 /* A finger that has gone leaves the button as it was */
@@ -401,9 +405,17 @@ body:not(.touch) .act.brief { padding: 0 6px; }
   .touch .tab[data-tab], .tab[data-tab] { position: relative; top: auto; right: auto; padding: 0; clip-path: none; border-width: 2px; }
   .tab[data-tab] .glyph { width: 26px !important; height: 26px !important; }
 
-  #lower { gap: 5px; max-width: none; align-items: flex-start; }
-  /* From above: seldom orders, orders, groups. The lower two never move */
+  /* From above: who speaks, what the next tap does, seldom orders, and in one row at the thumb the groups and the orders, or what is being placed */
+  #lower { display: grid; grid-template-columns: auto minmax(46px, 1fr); gap: 5px 6px; max-width: none; align-items: end; justify-items: start; }
+  #lower > *, .sel-rest { grid-column: 1 / -1; }
+  #command-mode { grid-row: 2; }
+  .sel-rest { grid-row: 3; }
+  #lower > #place-bar, .sel-row { grid-area: 4 / 1; }
+  /* They grow from the right edge: the army has its place whoever is chosen, and the orders have theirs at the thumb */
+  #lower > #control-groups { grid-area: 4 / 2; justify-self: end; flex-flow: row-reverse wrap-reverse; }
   #selection-info.open { display: contents; }
+  /* A fight is seen between the lines and the buttons: what can wait goes as long as there is one in the picture */
+  .fight:not(.placing) .step:not(.urgent), .fight #goals:not(.open) .goal:not(.warns) { display: none; }
   /* A tap beside a button is no order for the ground below */
   .sel-row { display: flex; gap: 6px; max-width: 100%; pointer-events: auto; }
   .sel-row .sel-who { flex: 0 1 auto; gap: 5px; overflow: hidden; height: 50px; padding: 2px; }
@@ -447,8 +459,8 @@ body:not(.touch) .act.brief { padding: 0 6px; }
   #grid { max-height: calc(100vh - var(--dial) - 20px - var(--safe-t) - var(--safe-b)); overflow-y: auto; touch-action: pan-y; }
   /* The next row looks out at the edge while there is more */
   #grid.goes-on { -webkit-mask-image: linear-gradient(#000 calc(100% - 26px), #0006); mask-image: linear-gradient(#000 calc(100% - 26px), #0006); }
-  #lower { max-width: calc(100vw - 80px - var(--safe-l) - var(--safe-r)); }
-  .list-open:not(.placing) #lower { max-width: calc(100vw - var(--grid-w) - 92px - var(--safe-l) - var(--safe-r)); }
+  #lower { width: calc(100vw - 80px - var(--safe-l) - var(--safe-r)); grid-template-columns: minmax(0, 1fr) fit-content(252px); }
+  .list-open:not(.placing) #lower { width: calc(100vw - var(--grid-w) - 92px - var(--safe-l) - var(--safe-r)); }
   .retreat-banner { top: calc(60px + var(--safe-t)); left: 60px; translate: none; }
   /* Beside the menu, where no line ever comes. The signs stand right of it */
   #palace-weapon { position: fixed; left: calc(var(--edge) + 52px + var(--safe-l)); top: calc(var(--edge) + var(--safe-t)); height: 44px; }
@@ -477,7 +489,9 @@ body:not(.touch) .act.brief { padding: 0 6px; }
   /* Below the clock, which stands beside the radar */
   #feed { top: calc(80px + var(--safe-t)); max-width: calc(100vw - 142px); }
   #feed::before { display: none; }
-  #alerts { position: static; }
+  /* Beside the menu there is room for the newest two */
+  #alerts, .touch #alerts { --sign: 40px; position: fixed; left: calc(58px + var(--safe-l)); top: calc(10px + var(--safe-t)); gap: 3px; max-width: 83px; overflow: hidden; }
+  .paused:not(.menu-open) #alerts { display: none; }
   .no-base #lower { bottom: calc(10px + var(--safe-b)); }
   #sidebar { position: absolute; z-index: 10; left: 0; right: 0; bottom: calc(6px + var(--safe-b)); width: auto; flex-direction: column-reverse; gap: 2px; padding: 0 6px !important; pointer-events: none; }
   #tabs { flex-direction: row; gap: 4px; padding: 0; }
@@ -488,9 +502,16 @@ body:not(.touch) .act.brief { padding: 0 6px; }
   #grid.goes-on { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 34px), #0005); mask-image: linear-gradient(90deg, #000 calc(100% - 34px), #0005); }
   #lower { left: 6px; right: 6px; bottom: calc(66px + var(--safe-b)); }
   .list-open:not(.placing) #lower { bottom: calc(150px + var(--safe-b)); }
-  /* Who is chosen stands over the orders, which so keep their places */
-  .sel-row { flex-direction: column-reverse; }
+  /* Who is chosen stands over the orders, and over the army the groups, two in a row */
+  #lower { grid-template: auto auto auto auto 50px / 275px minmax(0, 1fr); }
+  .sel-row { display: contents; }
+  .sel-who { grid-area: 4 / 1; max-width: 100%; }
   .sel-rest { flex-wrap: wrap; }
+  .sel-acts:not(.sel-rest) { grid-area: 5 / 1; }
+  .sel-acts .act { width: 51px; }
+  #lower > #place-bar { grid-area: 5 / 1 / 6 / 3; }
+  #lower > #control-groups { grid-area: 4 / 2 / 6 / 3; }
+  .placing #control-groups { display: none; }
   .retreat-banner { top: calc(150px + var(--safe-t)); }
   .palace .retreat-banner { top: calc(190px + var(--safe-t)); }
   #palace-weapon { position: absolute; z-index: 10; right: calc(12px + var(--safe-r)); top: calc(138px + var(--safe-t)); }
@@ -498,7 +519,8 @@ body:not(.touch) .act.brief { padding: 0 6px; }
   .paused:not(.menu-open) #pause-sign { left: calc(58px + var(--safe-l)); transform: none; gap: 5px; padding: 0 8px; }
 }
 
-.no-base #purse { visibility: hidden; }
+/* A mission for a few men */
+.no-purse #purse { visibility: hidden; }
 .observing #purse, .observing #power-status, .observing #sidebar, .observing #commands .cmd:not(.menu) { display: none; }
 #pip-viewport { position: absolute; z-index: 12; display: none; pointer-events: auto; cursor: pointer; box-shadow: 0 0 0 2px var(--amber), 0 0 0 5px var(--well); }
 #help-overlay { position: absolute; z-index: 200; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(1180px, 100vw - 24px); max-height: calc(100vh - 24px); overflow: auto; background: var(--ink-solid); }

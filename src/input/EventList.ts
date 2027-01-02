@@ -2,6 +2,7 @@ import type { SceneManager } from '../rendering/SceneManager';
 import { button } from '../ui/dom';
 import { glyph, type GlyphName } from '../ui/glyphs';
 import { byFinger } from '../ui/hand';
+import { isUpright } from '../ui/layout';
 import { explain } from '../ui/Tooltip';
 
 interface GameEvent { x: number; z: number; type: string; time: number; column: number; sign: HTMLElement }
@@ -11,7 +12,7 @@ const LOOK: Record<string, [GlyphName, string]> = {
   intruder: ['eye', 'Enemy engineer or saboteur'], taken: ['flag', 'Building taken'], strike: ['alert', 'The weapon of a palace'],
   shown: ['point', 'An ally points here'],
 };
-const KEEP = 5;
+const KEEP = 5, KEEP_UPRIGHT = 2;
 /** ms after which an event is over */
 const STALE = 120000;
 /** Space again within this time (ms) goes one event further back. */
@@ -37,7 +38,7 @@ export class EventList {
     this.age();
     let event = this.events.find(e => e.type === type && Math.hypot(e.x - x, e.z - z) < NEAR);
     if (!event) {
-      if (this.events.length === KEEP) this.events.pop()!.sign.remove();
+      for (const most = isUpright() ? KEEP_UPRIGHT : KEEP; this.events.length >= most;) this.events.pop()!.sign.remove();
       event = this.begin(x, z, type);
     }
     Object.assign(event, { x, z, time: performance.now() });

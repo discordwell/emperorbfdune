@@ -14,10 +14,14 @@ import { STILLS } from './stills';
 declare const self: ServiceWorkerGlobalScope;
 
 const PAGE = 'page-1';
+/** When this was built (esbuild.config.js) */
+declare const BUILT: number;
+/** What was made of the grounds of maps. It takes a quarter of a second each time and always comes out the same, until there is a new version of this program. */
+const MADE = `made-${typeof BUILT === 'number' ? BUILT : 0}`, IS_MADE = /^\/assets\/maps\/terrain\//;
 /** Tells the page that the answer is not the server's. */
 const OWN = { [OWN_COPY]: '1' };
-/** So many files are read at the same time for one answer. */
-const AT_ONCE = 8;
+/** So many files are read at the same time for one answer: those that lie side by side on the disc come together. */
+const AT_ONCE = 64;
 const IS_OF_THE_GAME = /^\/(extracted|assets\/(models|textures|audio|maps\/terrain))\//;
 
 /** Undefined until somebody has looked. Null where the files do not come from here. */
@@ -37,14 +41,14 @@ async function serverHasTheGame(): Promise<boolean> {
 self.addEventListener('install', () => void self.skipWaiting());
 
 self.addEventListener('activate', event => {
-  event.waitUntil(caches.keys().then(names => Promise.all(names.filter(name => name !== PAGE && name !== STILLS).map(name => caches.delete(name)))));
+  event.waitUntil(caches.keys().then(names => Promise.all(names.filter(name => ![PAGE, STILLS, MADE].includes(name)).map(name => caches.delete(name)))));
   event.waitUntil(self.clients.claim());
 });
 
 self.addEventListener('message', event => {
   if (event.data === 'files changed') {
     own = undefined;
-    event.waitUntil(caches.delete(STILLS));
+    event.waitUntil(Promise.all([STILLS, MADE].map(name => caches.delete(name))));
     event.ports[0].postMessage('heard');
   }
   // A page that was loaded past the service worker, as with shift and reload, asks for it.
@@ -67,7 +71,7 @@ async function fromOwn(request: Request, path: string): Promise<Response> {
   const assets = await (own ??= openOwn());
   if (!assets) return fetch(request);
   try {
-    const answer = await assets.answer(path);
+    const answer = await answerFor(assets, path);
     return answer ? await respond(answer, request.headers.get('Range')) : new Response(null, { status: 404, headers: OWN });
   } catch (error) {
     console.error(`${path} cannot be converted:`, error);
@@ -75,30 +79,37 @@ async function fromOwn(request: Request, path: string): Promise<Response> {
   }
 }
 
+async function answerFor(assets: OwnAssets, path: string): Promise<Answer | null> {
+  if (!IS_MADE.test(path)) return assets.answer(path);
+  const cache = await caches.open(MADE).catch(() => null), kept = await cache?.match(path);
+  if (kept) return { type: kept.headers.get('Content-Type')!, body: new Uint8Array(await kept.arrayBuffer()) };
+  const answer = await assets.answer(path);
+  // A browser without room for it makes it anew each time
+  if (answer?.body instanceof Uint8Array) void cache?.put(path, new Response(answer.body as Uint8Array<ArrayBuffer>, { headers: { 'Content-Type': answer.type } })).catch(() => {});
+  return answer;
+}
+
 async function packFromOwn(request: Request): Promise<Response> {
   const assets = await (own ??= openOwn());
   if (!assets) return fetch(request);
-  const addresses = await request.json() as string[];
-  let next = 0, open = Math.min(AT_ONCE, addresses.length);
-  const body = new ReadableStream<Uint8Array>({
-    start(stream) {
-      const work = async (): Promise<void> => {
-        while (next < addresses.length) {
-          const place = next++;
-          const [address, parts] = addresses[place].split('?');
-          const answer = await assets.answer(address).catch(error => { console.error(`${address} cannot be converted:`, error); return null; });
-          const whole = answer && (answer.body instanceof Uint8Array ? answer.body : new Uint8Array(await answer.body.arrayBuffer()));
-          const file = whole && parts ? cut(whole, parts) : whole;
-          stream.enqueue(packHead(place, file ? file.length : null));
-          if (file?.length) stream.enqueue(file);
-        }
-        if (--open === 0) stream.close();
-      };
-      if (open === 0) stream.close();
-      for (let i = open; i > 0; i--) void work().catch(error => stream.error(error));
-    },
-  });
-  return new Response(body, { headers: OWN });
+  const addresses = await request.json() as string[], pieces: Uint8Array<ArrayBuffer>[] = [];
+  let next = 0;
+  const work = async (): Promise<void> => {
+    while (next < addresses.length) {
+      const place = next++;
+      const [address, parts] = addresses[place].split('?');
+      const answer = await answerFor(assets, address).catch(error => { console.error(`${address} cannot be converted:`, error); return null; });
+      const whole = answer && (answer.body instanceof Uint8Array ? answer.body : new Uint8Array(await answer.body.arrayBuffer()));
+      const file = whole && parts ? cut(whole, parts) : whole;
+      pieces.push(packHead(place, file ? file.length : null));
+      if (file?.length) pieces.push(file as Uint8Array<ArrayBuffer>);
+    }
+  };
+  await Promise.all(Array.from({ length: AT_ONCE }, work));
+  const pack = new Uint8Array(pieces.reduce((sum, { length }) => sum + length, 0));
+  let at = 0;
+  for (const piece of pieces) { pack.set(piece, at); at += piece.length; }
+  return new Response(pack, { headers: OWN });
 }
 
 async function respond({ type, body }: Answer, range: string | null): Promise<Response> {

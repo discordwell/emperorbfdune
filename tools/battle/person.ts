@@ -4,10 +4,9 @@ import { DeterministicRNG } from '../../src/utils/DeterministicRNG';
 import type { GameContext } from '../../src/core/GameContext';
 import type { Order } from '../../src/simulation/Commands';
 import { missionSetup } from '../../src/campaign/CampaignSetup';
-import { loadGameTexts } from '../../src/campaign/GameTexts';
 import { battleOf } from '../../src/campaign/SingleMission';
 import { dataOf } from '../../src/core/save/GameState';
-import { createBattle, resourcesOf, startBattle, type Skirmish } from './battle';
+import { createBattle, startBattle, type Skirmish } from './battle';
 export { createBattle, startBattle, step } from './battle';
 export { missionNames } from '../../src/campaign/SingleMission';
 export { sceneOf } from './moment';
@@ -15,15 +14,11 @@ export { sitAt } from '../../src/core/Me';
 export { skirmishAddress, skirmishOf } from '../../src/config/skirmish';
 export { replayOf } from '../../src/core/ReplaySystem';
 export { captureState } from '../../src/core/save/GameState';
-export { captureBattle, packAtOnce, packBattle, unpackBattle } from '../../src/core/save/SaveFile';
+export { captureBattle, captureForOther, packAtOnce, packBattle, replaceBattle, unpackBattle } from '../../src/core/save/SaveFile';
 export { differences, hashState } from '../../src/core/save/StateImage';
 
 /** A skirmish, or a mission by its name. Whoever changes the game's data while it runs fails: a save would not keep that. */
 export async function openBattle(root: string, battle: Skirmish | string): Promise<GameContext> {
-  if (typeof battle === 'string') {
-    resourcesOf(root);
-    await loadGameTexts();
-  }
   const ctx = typeof battle === 'string' ? await startBattle(root, { ...missionSetup(battleOf(battle), 'normal', 1), savedGame: null }) : await createBattle(root, battle);
   Object.values(dataOf(ctx)).forEach(freeze);
   return ctx;
@@ -74,7 +69,7 @@ export function restlessPerson(ctx: GameContext, seed: number, player = 0): () =
         const line = dice.pick(['building', 'infantry', 'vehicle'] as const);
         const list = production.getQueue(player, line === 'building', line === 'building' ? undefined : line);
         const index = dice.int(0, 2);
-        return list[index] && dice.chance(0.3) ? { type: 'cancel', line, index, name: list[index].typeName } : null;
+        return list[index] && dice.chance(0.3) ? { type: 'takeBack', index, name: list[index].typeName } : null;
       }
       case 16: {
         const offers = production.getStarportOffers(player);

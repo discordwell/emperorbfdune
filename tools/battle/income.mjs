@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const MAPS = ['M1', 'M12', 'M14', 'M22', 'M29', 'T3', 'T14', 'T21'];
 const SETUPS = ['1x1', '2x1', '3x1', '5x1', '3x2', '5x2', '3x2+c', '5x2+c'];
-const NAMES = ['idle', 'to spice', 'harvest', 'return', 'unload', 'wait', 'leave', 'flee', 'ram', 'ordered', 'carried', 'mending', 'searching'];
+const NAMES = ['idle', 'to spice', 'harvest', 'return', 'unload', 'wait', 'leave', 'flee', 'ordered', 'carried', 'mending', 'searching'];
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => {

@@ -50,25 +50,41 @@ function doorOf(def: BuildingDef, eid: number): Door {
 
 /** The free ground nearest to a point: passable, no wall, nobody within `room` of it. */
 export function freeSpot(ctx: GameContext, x: number, z: number, infantry: boolean, room: number): { x: number; z: number } {
-  const others = unitQuery(ctx.game.getWorld()).filter(eid => Health.current[eid] > 0
-    && Math.abs(Position.x[eid] - x) < 60 && Math.abs(Position.z[eid] - z) < 60);
+  return searchSpot(ctx, x, z, infantry, room, eid => ({ x: Position.x[eid], z: Position.z[eid] }), () => true) ?? { x, z };
+}
+
+/** The same for somebody who goes there and stays: nobody is on his way to that spot either, and from rock he is sent to rock if there is room near, for a worm came for a whole delivery. */
+export function parkingSpot(ctx: GameContext, from: { x: number; z: number }, x: number, z: number, infantry: boolean, room: number): { x: number; z: number } {
+  const goal = (eid: number) => MoveTarget.active[eid] === 1 ? { x: MoveTarget.x[eid], z: MoveTarget.z[eid] } : { x: Position.x[eid], z: Position.z[eid] };
+  const isSand = (tx: number, tz: number) => ctx.terrain.isSand(tx, tz);
+  const onRock = isSand(Math.floor(from.x / TILE_SIZE), Math.floor(from.z / TILE_SIZE)) ? null : searchSpot(ctx, x, z, infantry, room, goal, (tx, tz) => !isSand(tx, tz), ROCK_NEAR);
+  return onRock ?? searchSpot(ctx, x, z, infantry, room, goal, () => true) ?? { x, z };
+}
+
+/** Tiles */
+const ROCK_NEAR = 14;
+
+type Spot = { x: number; z: number };
+
+function searchSpot(ctx: GameContext, x: number, z: number, infantry: boolean, room: number, placeOf: (eid: number) => Spot, isGood: (tx: number, tz: number) => boolean, within = 24): Spot | null {
+  const others = unitQuery(ctx.game.getWorld()).filter(eid => Health.current[eid] > 0).map(placeOf).filter(at => Math.abs(at.x - x) < 60 && Math.abs(at.z - z) < 60);
   const cx = Math.floor(x / TILE_SIZE), cz = Math.floor(z / TILE_SIZE);
-  for (let r = 0; r < 24; r++) {
+  for (let r = 0; r < within; r++) {
     let best: { x: number; z: number } | null = null, bestDist = Infinity;
     for (let dz = -r; dz <= r; dz++) {
       for (let dx = -r; dx <= r; dx += Math.abs(dz) === r ? 1 : 2 * r) {
         const tx = cx + dx, tz = cz + dz, dist = dx * dx + dz * dz;
-        if (dist >= bestDist || ctx.buildingGrid.isSolid(tx, tz)) continue;
+        if (dist >= bestDist || ctx.buildingGrid.isSolid(tx, tz) || !isGood(tx, tz)) continue;
         if (!(infantry ? ctx.terrain.isPassable(tx, tz) : ctx.terrain.isPassableVehicle(tx, tz))) continue;
         const px = (tx + 0.5) * TILE_SIZE, pz = (tz + 0.5) * TILE_SIZE;
-        if (others.some(eid => Math.hypot(Position.x[eid] - px, Position.z[eid] - pz) < room)) continue;
+        if (others.some(at => Math.hypot(at.x - px, at.z - pz) < room)) continue;
         best = { x: px, z: pz };
         bestDist = dist;
       }
     }
     if (best) return best;
   }
-  return { x, z };
+  return null;
 }
 
 /** Do men or vehicles of an enemy stand where the walls of a building would come down? Only those whom its owner sees. */

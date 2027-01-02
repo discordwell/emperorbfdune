@@ -180,7 +180,7 @@ const lastBattle = (worm: number, cannon: number, told: number, clock: number): 
       id: 'refineries', deed: 'destroy', text: 'Destroy the refineries around it: each makes it weaker', mark: 'Refinery', count: 'done', extra: true,
       targets: look => look.buildingsOf(5).filter(eid => look.nameOf(eid) === 'GURefinery'),
     },
-    { id: 'cannon', deed: 'take', text: 'Take the great cannon with an engineer', mark: 'Great cannon', extra: true, when: look => look.flag(told), targets: look => look.objects(cannon).filter(look.notOurs) },
+    { id: 'cannon', deed: 'take', text: 'Take the great cannon with an engineer: it shoots across half the map', mark: 'Great cannon', extra: true, when: look => look.flag(told), targets: look => look.objects(cannon).filter(look.notOurs) },
   ],
 });
 

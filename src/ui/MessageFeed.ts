@@ -17,6 +17,8 @@ const MOST = 3, MOST_COMPACT = 2;
 const BEHIND = 6;
 /** ms: nobody who has begun to press sees sooner that a line has moved */
 const SETTLES = 500;
+/** ms from one change of the lines to the next: in a large battle a dozen fall in each step, and every line that comes or goes asks the browser where all of them lie */
+const PAUSE = 100;
 
 export interface Message {
   text: string;
@@ -41,6 +43,7 @@ class Line {
   private readonly count = el('span', 'times');
   private readonly sign = el('i');
   private times = 1;
+  private shows: GlyphName | null = null;
   private go: (() => void) | undefined;
   fade: Timer;
   end: Timer;
@@ -58,7 +61,8 @@ class Line {
     this.weight = message.weight ?? 'talk';
     this.go = message.go;
     setText(this.label, message.text);
-    this.sign.innerHTML = glyph(message.sign ?? SIGNS[this.weight], 18);
+    const shows = message.sign ?? SIGNS[this.weight];
+    if (shows !== this.shows) this.sign.innerHTML = glyph(this.shows = shows, 18);
     this.node.style.setProperty('--c', message.color ?? COLORS[this.weight]);
     this.node.classList.toggle('live', message.go !== undefined);
     this.node.classList.remove('old');
@@ -81,12 +85,30 @@ export class MessageFeed {
   private readonly behind = button('msg live behind', '', () => { this.isUnfolded = !this.isUnfolded; this.fold(); });
   private isUnfolded = false;
   private readonly held = new Map<string, Line>();
+  /** What was told since the lines changed last */
+  private news: Message[] = [];
+  private changedAt = -Infinity;
 
   constructor() { this.events?.after(this.behind); this.fold(); }
 
   tell(message: Message): void {
     if (!this.events) return;
-    const key = message.key ?? message.text;
+    if (this.news.length === 0) setTimeout(() => this.showNews(), Math.max(0, this.changedAt + PAUSE - performance.now()));
+    // Of a line that only changes its words the newest are enough
+    if (message.isSame) this.news = this.news.filter(other => keyOf(other) !== keyOf(message));
+    this.news.push(message);
+  }
+
+  private showNews(): void {
+    const { news } = this;
+    if (news.length === 0) return;
+    this.news = [];
+    this.changedAt = performance.now();
+    this.fold(news.map(message => this.show(message)).at(-1));
+  }
+
+  private show(message: Message): Line {
+    const key = keyOf(message);
     let line = this.lines.find(other => other.key === key);
     if (line) {
       line.still();
@@ -95,14 +117,14 @@ export class MessageFeed {
     } else {
       line = new Line(key, message);
       this.lines.push(line);
-      this.events.appendChild(line.node);
+      this.events!.appendChild(line.node);
       if (this.lines.length > (isCompact() ? this.room() : MOST + BEHIND)) this.drop(this.lightest(this.lines, line));
     }
     line.isBehind = false;
-    this.fold(line);
     const { node } = line, stays = Math.max(STAYS[line.weight], message.text.length * READING);
     line.fade = setTimeout(() => node.classList.add('old'), stays);
     line.end = setTimeout(() => this.drop(line), stays + FADES);
+    return line;
   }
 
   private room(): number { return Math.max(1, (isCompact() ? MOST_COMPACT : MOST) - this.held.size); }
@@ -134,8 +156,9 @@ export class MessageFeed {
   /** Those below it move up. Where a button was takes a press for a moment longer: on the ground it would send the army there. */
   private takeOut({ node }: Line): void { this.keepPlaces(() => node.remove()); }
 
-  private keepPlaces(change: () => void): void {
-    const { feed } = this, buttons = feed ? [...feed.querySelectorAll('.msg.live')].map(line => line.getBoundingClientRect()) : [];
+  /** Changes what stands there, and where a button was it takes a press for a moment longer. */
+  keepPlaces(change: () => void): void {
+    const { feed } = this, buttons = feed ? [...feed.querySelectorAll('.msg.live, .goal')].map(line => line.getBoundingClientRect()).filter(({ height }) => height > 0) : [];
     change();
     for (const { left, top, width, height } of buttons) {
       const shield = el('div', 'shield');
@@ -161,6 +184,8 @@ export class MessageFeed {
     }
   }
 }
+
+const keyOf = ({ key, text }: Message): string => key ?? text;
 
 /** For those who only give a colour: red warns, grey is small talk, all others are news. */
 export function weightOf(color: string): Weight {

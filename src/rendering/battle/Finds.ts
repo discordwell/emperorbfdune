@@ -15,7 +15,7 @@ interface Crate { figure: Figure | null; x: number; z: number; age: number; type
 /** What is seen when somebody opens it, by its name in ArtIni.txt */
 const CRATE_ART: Partial<Record<CrateKind, string>> = { cash: 'CashCrate', gift: 'CashCrate', veterancy: 'VetLevelFX', stealth: 'StealthCrate', map: 'ShroudCrate', bomb: 'Explosion' };
 type StainKind = 'inkvine' | 'burning' | 'fallout';
-interface Spill { away: () => void; fire: Playing | null; type: StainKind; x: number; z: number; radius: number }
+interface Spill { /** That a cloud rises from it in a step */ odds: number; away: () => void; fire: Playing | null; type: StainKind; x: number; z: number; radius: number }
 interface Bloom { figure: Figure | null; x: number; z: number; age: number; swell: number; shakes: number }
 
 const PUFF: Emitter = own({ mode: 'cone', cone: 40, count: 1, life: 30, lifeMore: 16, speed: 3, speedMore: 3, gravity: 0.07, size: 22, color: [225, 150, 90], texture: '!sp', pictures: 11, colorStep: [-6, -5, -4, 0], colorAfter: 0, grow: 1.05, growAfter: 0 });
@@ -25,6 +25,8 @@ const FALLOUT: Emitter = own({ mode: 'node', count: 1, life: 90, lifeMore: 50, r
 const FUMES: Emitter = own({ ...FALLOUT, life: 50, lifeMore: 30, rise: 14, size: 46, color: [290, 420, 80], alpha: 420, colorAfter: 14 });
 /** Of a world unit squared, in each tick */
 const CLOUDS = 0.00042, MANY_FUMES = 0.006;
+/** That burning ink vine lights up in a step */
+const GLARES = 0.1;
 const FOLD: Emitter = own({ mode: 'up', count: 1, life: 14, lifeMore: 10, size: 62, texture: '!pl', pictures: 10, colorStep: [-6, -12, -8, 0], colorAfter: 0, grow: 0.97, growAfter: 0 });
 const SPARKS: Emitter = own({ mode: 'cone', cone: 55, count: 2, life: 12, lifeMore: 8, speed: 2.4, speedMore: 2, gravity: 0.25, size: 3.5, color: [255, 235, 190], texture: '!%FFlash', pictures: 1 });
 const FALLS = 26;
@@ -130,12 +132,12 @@ export class Finds {
     this.removeStain(x, z);
     const isFallout = type === 'fallout', width = radius * 2.1;
     const away = this.marks.lay(isFallout ? Stain.Fallout : Stain.Inkvine, x, z, width, { turn: Math.random() * Math.PI * 2, seconds: left + 2, fadesFrom: 0.12, alpha: isFallout ? 0.9 : 0.85 });
-    this.stains.set(placeOf(x, z), { away, fire: isFallout ? null : this.vine(x, z, type === 'burning'), type, x, z, radius });
+    this.stains.set(placeOf(x, z), { odds: radius * radius * Math.PI * (isFallout ? CLOUDS : MANY_FUMES), away, fire: isFallout ? null : this.vine(x, z, type === 'burning'), type, x, z, radius });
   }
 
   /** The makers' patch of vine. The only clip that it has is its fire. */
   private vine(x: number, z: number, isAlight: boolean): Playing {
-    return this.effects.play('inkvinehit', x, this.ground(x, z) + 0.2, z, { loop: true, clip: 'Explode', isQuiet: !isAlight, move: () => true });
+    return this.effects.play('inkvinehit', x, this.ground(x, z) + 0.2, z, { loop: true, clip: 'Explode', isQuiet: !isAlight, stays: Infinity });
   }
 
   /** Something has set the ink vine alight. */
@@ -193,10 +195,11 @@ export class Finds {
       }
       if (Math.random() < 0.05 + grown * grown * 0.3) this.effects.particles.burst({ ...PUFF, size: 12 + grown * 14, speed: 1.5 + grown * 2.5 }, matrix.makeRotationX(Math.PI / 2).setPosition(bloom.x, this.ground(bloom.x, bloom.z) + 0.6 + grown, bloom.z));
     }
-    for (const { type, x, z, radius } of this.stains.values()) {
+    for (const stain of this.stains.values()) {
+      if (Math.random() > (stain.type === 'burning' ? GLARES : stain.odds)) continue;
+      const { type, x, z, radius } = stain;
       // The makers' fire in the middle is all that burns of ink vine; it has no light of its own
-      if (type === 'burning') { if (Math.random() < 0.1) this.effects.flash(x, this.ground(x, z) + 1, z, '#ff7028', 12, 9); continue; }
-      if (Math.random() > radius * radius * Math.PI * (type === 'fallout' ? CLOUDS : MANY_FUMES)) continue;
+      if (type === 'burning') { this.effects.flash(x, this.ground(x, z) + 1, z, '#ff7028', 12, 9); continue; }
       const angle = Math.random() * Math.PI * 2, out = Math.sqrt(Math.random()) * radius * 0.88, px = x + Math.cos(angle) * out, pz = z + Math.sin(angle) * out;
       this.effects.particles.burst(type === 'fallout' ? FALLOUT : FUMES, aimed(at.set(px, this.ground(px, pz) + (type === 'fallout' ? 1.1 : 0.7), pz), WIND, matrix));
     }

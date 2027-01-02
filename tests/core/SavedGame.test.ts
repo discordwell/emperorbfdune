@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 import { loadBattleCode, root } from '../../tools/battle/bundle.mjs';
+import { twoRocks } from '../drawnMaps';
 
 /** tools/battle/same.mjs --saved does the same with many battles, moments and minutes. */
 const SKIRMISH = {
@@ -11,6 +12,8 @@ const SKIRMISH = {
 
 it.skipIf(!existsSync(resolve(root, 'extracted'))).each([
   ['skirmish', SKIRMISH], ['mission', 'ATP1M6FR'],
+  // The editor's own copy is not there: it may have been changed or deleted since
+  ['skirmish on a drawn map', { ...SKIRMISH, map: 'OWN-TEST', drawn: twoRocks('OWN-TEST'), players: SKIRMISH.players.slice(0, 1) }],
 ])('a loaded %s has the whole state of the saved one and goes on step for step the same', async (_kind, battle) => {
   const load = () => loadBattleCode(resolve(root, 'tools/battle/person.ts')) as Promise<typeof import('../../tools/battle/person')>;
   // Two copies of the code, so that nothing outside the save can carry over
@@ -62,3 +65,14 @@ it.skipIf(!existsSync(resolve(root, 'extracted')))('orders in a pause are carrie
   steps(c, again, first.game.getTickCount());
   expect(c.replayOf(again).checks).toEqual(a.replayOf(first).checks);
 }, 120_000);
+
+// Whoever had taken the state of the one who leads was held against his own old number again, and asked for the state four times over
+it.skipIf(!existsSync(resolve(root, 'extracted')))('a state that takes the place of a running battle brings its own check numbers', async () => {
+  const code = await loadBattleCode(resolve(root, 'tools/battle/person.ts')) as typeof import('../../tools/battle/person');
+  const ctx = await code.openBattle(root, SKIRMISH), play = (steps: number) => { for (let i = 0; i < steps; i++) code.step(ctx); };
+  play(60);
+  const state = code.captureForOther(ctx, 'other side');
+  play(20);
+  code.replaceBattle(ctx, { ...state, checks: [[25, 1], [50, 2]] });
+  expect([25, 50, 75].map(step => ctx.hashTracker.getHash(step))).toEqual([1, 2, null]);
+}, 60_000);

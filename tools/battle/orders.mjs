@@ -1,6 +1,6 @@
 /**
  * Are orders carried out? Sends groups through gaps, over ramps and across real maps and prints how they got on.
- *   node tools/battle/orders.mjs [scenario ...] [--map M1,M29] [--out FOLDER for pictures]
+ *   node tools/battle/orders.mjs [scenario ...] [--map M1,M29] [--out FOLDER for pictures] [--as attackMove] [--count 200 for 'across']
  */
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +13,7 @@ const STEPS_PER_SECOND = 25;
 
 const args = process.argv.slice(2);
 const option = name => { const i = args.indexOf(name); return i < 0 ? null : args.splice(i, 2)[1]; };
-const out = option('--out'), maps = option('--map')?.split(',') ?? REAL_MAPS;
+const how = option('--as') ?? 'move', many = Number(option('--count') ?? 200), out = option('--out'), maps = option('--map')?.split(',') ?? REAL_MAPS;
 
 const { createBattle, step, ecs, TerrainType } = await loadBattleCode(fileURLToPath(new URL('./orders-code.ts', import.meta.url)));
 const { Position, MoveTarget, Health, Body, Speed, Rotation } = ecs;
@@ -195,7 +195,7 @@ function run(watch, seconds) {
   watch.times.length = at;
 }
 
-const order = (ctx, eids, tx, tz) => ctx.movement.orderMove(eids, tx * 2 + 1, tz * 2 + 1);
+const order = (ctx, eids, tx, tz) => ctx.commands.execute({ type: how, eids, x: tx * 2 + 1, z: tz * 2 + 1 });
 
 /** Two places on a real map that lie far apart by road, one of them the first start place */
 function farApart(ctx) {
@@ -240,9 +240,9 @@ const scenarios = {
   async across() {
     for (const map of maps) {
       const ctx = await battle(map), spots = farApart(ctx);
-      const eids = spawnGroup(ctx, MIXED, 200, ...spots[0]), watch = new Watch(ctx, eids);
+      const eids = spawnGroup(ctx, MIXED, many, ...spots[0]), watch = new Watch(ctx, eids);
       order(ctx, eids, ...spots[1]); watch.begin(); run(watch, 150);
-      watch.report(`${map} 200 across`); watch.draw(`across-${map}`);
+      watch.report(`${map} ${many} across`); watch.draw(`across-${map}`);
     }
   },
   async harvesters() {
@@ -375,7 +375,7 @@ const wanted = args.length > 0 ? args : Object.keys(scenarios);
 if (process.env.ORDERS_CHILD || wanted.length === 1) {
   for (const name of wanted) await scenarios[name]();
 } else {
-  const waiting = [...wanted], more = [...(out ? ['--out', out] : []), '--map', maps.join(',')];
+  const waiting = [...wanted], more = [...(out ? ['--out', out] : []), '--map', maps.join(','), '--as', how, '--count', many];
   const next = () => {
     const name = waiting.shift();
     if (!name) return;

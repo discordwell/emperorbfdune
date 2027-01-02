@@ -4,6 +4,7 @@ import { BuildingType, Health, Owner, Position, UnitType, buildingQuery, unitQue
 import { PLAYER } from '../../simulation/Diplomacy';
 import { worldToTile } from '../../utils/MathUtils';
 import type { TokPos } from '../scripting/tok/TokTypes';
+import type { GoalMark } from './MissionGoals';
 
 /** A unit or building by its entity, or a place on the ground */
 export type Target = number | TokPos;
@@ -121,4 +122,15 @@ export class Look {
 
 export function spotOf(target: Target): TokPos {
   return typeof target === 'number' ? { x: Position.x[target], z: Position.z[target] } : target;
+}
+
+/** World units: the middle of an area in which something lies that the player has not seen yet */
+const AREA = 32;
+
+/** Where a mark stands: a place that is not known is only told by its area. */
+export function placeOf({ terrain }: GameContext, { target, rough }: GoalMark): [x: number, z: number] {
+  const { x, z } = spotOf(target);
+  if (!rough) return [x, z];
+  const within = (at: number, tiles: number): number => Math.min((Math.floor(at / AREA) + 0.5) * AREA, tiles * 2 - 8);
+  return [within(x, terrain.getMapWidth()), within(z, terrain.getMapHeight())];
 }

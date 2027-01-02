@@ -285,10 +285,6 @@ describeWithRules('GeneralConstantsParity — [General] section verification', (
       expect(GameConstants.STEALTH_DELAY).toBe(rawNum(raw, 'StealthDelay'));
     });
 
-    it('StealthDelayAfterFiring matches rules.txt', () => {
-      expect(GameConstants.STEALTH_DELAY_AFTER_FIRING).toBe(rawNum(raw, 'StealthDelayAfterFiring'));
-    });
-
     it('HawkStrikeDuration matches rules.txt', () => {
       expect(GameConstants.HAWK_STRIKE_DURATION).toBe(rawNum(raw, 'HawkStrikeDuration'));
     });

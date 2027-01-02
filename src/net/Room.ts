@@ -5,7 +5,7 @@
  */
 import type { BattleResult } from '../campaign/Battle';
 import type { SkirmishMap } from '../config/skirmish';
-import type { SavedBattle } from '../core/save/SaveFile';
+import type { KeptBattle } from '../core/save/SaveFile';
 import { Battle, type BattleStart } from './Battle';
 import { isCampaignRoom, newCampaignRoom, whatDiffers } from './campaignRoom';
 import { Circle } from './Circle';
@@ -31,7 +31,7 @@ type Said =
   | { say: 'hello' };
 
 /** The battle that begins, or goes on */
-export interface Begun { battle: Battle; start: BattleStart; savedGame: SavedBattle | null }
+export interface Begun { battle: Battle; start: BattleStart; savedGame: KeptBattle | null }
 
 const KEY = 'ebfd_room_';
 /** ms */

@@ -2,7 +2,7 @@
  * What is to be done now in a mission, under its clock. A press on a line leads there. On a phone one line stands for all
  * of them: a press opens the others, and the next one leads to a place and closes them again.
  */
-import { spotOf } from '../campaign/goals/Look';
+import { placeOf } from '../campaign/goals/Look';
 import type { GoalLine, GoalMark, Worth } from '../campaign/goals/MissionGoals';
 import type { Deed } from '../campaign/goals/StoryGoals';
 import type { GameContext } from '../core/GameContext';
@@ -52,7 +52,7 @@ export function watchGoals(ctx: GameContext): void {
     element.addEventListener('animationend', () => element.classList.remove('fresh'));
     return { element, sign, text, count, shown: '' };
   };
-  const fill = (row: Row, { deed, text, worth, state, count }: GoalLine): void => {
+  const fill = (row: Row, { deed, text, worth, state, count, warns }: GoalLine): void => {
     const shown = `${deed}${state}${text}${/left/.test(count ?? '') ? '' : count}`;
     setText(row.count, count ?? '');
     if (shown === row.shown) return;
@@ -63,6 +63,7 @@ export function watchGoals(ctx: GameContext): void {
     row.element.classList.toggle('done', state === 'done');
     row.element.classList.toggle('missed', state === 'missed');
     row.element.classList.toggle('extra', worth === 'helps');
+    row.element.classList.toggle('warns', warns === true);
     row.element.classList.add('fresh');
   };
   let lines: readonly GoalLine[] = [];
@@ -71,8 +72,8 @@ export function watchGoals(ctx: GameContext): void {
     if (lines === mission.goals.lines) return;
     lines = mission.goals.lines;
     for (const [id, { element }] of rows) if (!lines.some(line => line.id === id)) { element.remove(); rows.delete(id); }
-    // What has just been decided is what one wants to see, then what not everybody knows, then what has to be done
-    const first = lines.find(({ state }) => state !== 'open') ?? lines.find(({ worth }) => worth === 'danger') ?? lines.find(({ worth }) => worth === 'second')
+    // A warning goes first, then what has just been decided, then what not everybody knows, then what has to be done
+    const first = lines.find(({ warns }) => warns) ?? lines.find(({ state }) => state !== 'open') ?? lines.find(({ worth }) => worth === 'danger') ?? lines.find(({ worth }) => worth === 'second')
       ?? lines.find(({ worth, deed }) => worth === 'main' && deed !== 'protect') ?? lines[0];
     const isNew = lines.some(({ id }) => !rows.has(id));
     lines.forEach((line, i) => {
@@ -88,16 +89,6 @@ export function watchGoals(ctx: GameContext): void {
   draw();
 }
 
-/** World units: the middle of an area in which something lies that the player has not seen yet */
-const AREA = 32;
-
-/** Where a mark stands: a place that is not known is only told by its area. */
-export function placeOf({ terrain }: GameContext, { target, rough }: GoalMark): [x: number, z: number] {
-  const { x, z } = spotOf(target);
-  if (!rough) return [x, z];
-  const within = (at: number, tiles: number): number => Math.min((Math.floor(at / AREA) + 0.5) * AREA, tiles * 2 - 8);
-  return [within(x, terrain.getMapWidth()), within(z, terrain.getMapHeight())];
-}
 
 /** From the middle of the picture. */
 export function nearest(ctx: GameContext, marks: readonly GoalMark[]): GoalMark | undefined {

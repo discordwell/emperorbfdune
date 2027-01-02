@@ -14,8 +14,8 @@ export function updatePopupTurrets(ctx: GameContext, look: boolean): void {
     const isUp = ctx.popupTurrets.get(eid);
     if (isUp !== undefined && !look) continue;
     const reach = (def.viewRange || DEFAULT_VIEW) * TILE_SIZE;
-    const wanted = look && unitQuery(world).some(unit => ctx.diplomacy.isEnemy(Owner.playerId[eid], Owner.playerId[unit]) && Health.current[unit] > 0
-      && (Position.x[unit] - Position.x[eid]) ** 2 + (Position.z[unit] - Position.z[eid]) ** 2 < reach ** 2);
+    const wanted = look && unitQuery(world).some(unit => (Position.x[unit] - Position.x[eid]) ** 2 + (Position.z[unit] - Position.z[eid]) ** 2 < reach ** 2
+      && Health.current[unit] > 0 && ctx.diplomacy.isEnemy(Owner.playerId[eid], Owner.playerId[unit]));
     if (wanted === isUp) continue;
     ctx.popupTurrets.set(eid, wanted);
     ctx.combatSystem.setSuppressed(eid, !wanted);

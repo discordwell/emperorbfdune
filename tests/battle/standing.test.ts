@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { it } from '../withGame';
 import { resolve } from 'node:path';
 
 const root = resolve(__dirname, '../..');

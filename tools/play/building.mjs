@@ -12,7 +12,7 @@ const queued = () => T(() => ctx.productionSystem.getQueue(0, true).length);
 await p.keyboard.press('q'); await wait(60);
 check('the keys of the side bar build', await queued() === 1, await queued());
 // Else it is ready in the middle of what follows
-await T(() => ctx.orders.give({ type: 'cancel', line: 'building', index: 0, name: ctx.productionSystem.getQueue(0, true)[0].typeName }));
+await T(() => ctx.orders.give({ type: 'takeBack', name: ctx.productionSystem.getQueue(0, true)[0].typeName }));
 const had = await count('ATBarracks');
 await T(() => T.finish('ATBarracks')); await wait(60);
 await wait(300);

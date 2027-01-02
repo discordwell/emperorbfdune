@@ -35,7 +35,7 @@ interface Launch { muzzle: THREE.Vector3; nose: THREE.Vector3 }
 interface Tracer { from: THREE.Vector3; to: THREE.Vector3; age: number; life: number; width: number; length: number; color: readonly [number, number, number] }
 interface Beam { eid: number; mark: string; from: THREE.Vector3; to: THREE.Vector3; age: number; life: number; band: Band }
 /** Flame and gas go on for a moment after the trigger. */
-interface Stream { weapon: Weapon; eid: number; mark: number; target: number; x: number; z: number; until: number; range: number }
+interface Stream { weapon: Weapon; eid: number; mark: number; target: number; x: number; z: number; until: number; range: number; /** Outside the picture: only the burnt ground is left of it */ isDistant: boolean }
 
 /** World units a tick of what the rules let arrive at once. */
 const TRACER_SPEED = 9;
@@ -127,7 +127,15 @@ export class Weapons {
     const left = n === 1 ? Combat.salvo2[eid] : Combat.salvo[eid];
     const barrel = n < 0 ? 0 : this.units.fired(eid, n, Math.max(0, gun.salvo - 1 - left));
     const isSeen = this.isSeen(Owner.playerId[eid], attackerX, attackerZ) || this.isSeen(-1, x, z);
-    if (!isSeen || look === 'blade') { if (!instant) this.launches.push(null); return; }
+    const isSpared = this.effects.spares(attackerX, this.ground(attackerX, attackerZ), attackerZ) && this.effects.spares(x, this.ground(x, z), z);
+    if (!isSeen || isSpared || look === 'blade') {
+      if (!instant) this.launches.push(null);
+      // What it leaves on the ground is there when somebody comes
+      if (!isSeen || look === 'blade') return;
+      if (look === 'flame') this.streams.set(eid * 2 + Math.max(0, n), { weapon, eid, mark: barrel, target, x, z, until: this.now + FLAME_TICKS, range: gun.range, isDistant: true });
+      else if (instant && look !== 'tracer' && !(target >= 0 && f.building[target])) this.hit(weapon, this.aim(target, x, z, new THREE.Vector3()));
+      return;
+    }
 
     const from = new THREE.Vector3(), nose = new THREE.Vector3(), to = this.aim(target, x, z, new THREE.Vector3());
     this.muzzle(eid, barrel, from, nose);
@@ -138,8 +146,8 @@ export class Weapons {
     const isShown = this.units.isShown(eid), flash = artMap.get(gun.turret.muzzleFlash)?.xaf;
     if (isShown && flash) this.effects.playAt(flash, aimed(from, way, new THREE.Matrix4()));
     const key = eid * 2 + Math.max(0, n);
-    if (look === 'flame') this.streams.set(key, { weapon, eid, mark: barrel, target, x, z, until: this.now + FLAME_TICKS, range: gun.range });
-    else if (look === 'gas') this.streams.set(key, { weapon, eid, mark: barrel, target, x, z, until: this.now + GAS_TICKS, range: gun.range });
+    if (look === 'flame') this.streams.set(key, { weapon, eid, mark: barrel, target, x, z, until: this.now + FLAME_TICKS, range: gun.range, isDistant: false });
+    else if (look === 'gas') this.streams.set(key, { weapon, eid, mark: barrel, target, x, z, until: this.now + GAS_TICKS, range: gun.range, isDistant: false });
     if (instant) this.strike(weapon, eid, barrel, from, to);
   }
 
@@ -229,7 +237,7 @@ export class Weapons {
     this.clouds = this.clouds.filter(cloud => cloud.until > this.now);
     if (!this.isSeen(owner, x, z) || this.clouds.some(cloud => Math.hypot(cloud.x - x, cloud.z - z) < CLOUD && cloud.until > this.now + steps / 2)) return;
     this.clouds.push({ x, z, until: this.now + steps });
-    this.effects.play('LingerGas', x, this.ground(x, z) + 0.2, z, { clip: 'Move', loop: true, move: (_, age) => age < steps });
+    this.effects.play('LingerGas', x, this.ground(x, z) + 0.2, z, { clip: 'Move', loop: true, stays: steps });
   }
 
   private launch(i: number, launch: Launch | undefined): void {
@@ -303,6 +311,11 @@ export class Weapons {
 
   private hit({ bullet, look, explosion }: Weapon, at: THREE.Vector3): void {
     const { nearby, fighters } = this.ctx.combatSystem;
+    if (this.effects.spares(at.x, at.y, at.z)) {
+      // What it leaves for good is there when somebody comes
+      if (look !== 'tracer' && explosion !== 'DeviateHit' && explosion !== 'BloodSplat' && at.y < this.ground(at.x, at.z) + 3) this.wounds.crater(at.x, at.z, 30);
+      return;
+    }
     const floor = this.ground(at.x, at.z), isInAir = at.y > floor + 3;
     const isBuilding = !isInAir && nearby.buildings.some(eid => fighters.gapTo(at.x, at.z, eid) < 0.4);
     if (isBuilding) at.y = Math.max(at.y, floor + 1.2);
@@ -320,8 +333,15 @@ export class Weapons {
 
   // --- Flame and gas ----------------------------------------------------------
 
-  private pour({ weapon: { look }, eid, mark, target, x, z, until, range }: Stream): void {
+  private pour({ weapon: { look }, eid, mark, target, x, z, until, range, isDistant }: Stream): void {
     if (!this.units.isShown(eid)) return;
+    if (isDistant) {
+      if (until !== this.now) return;
+      const isThere = target >= 0 && Health.current[target] > 0, dx = (isThere ? Position.x[target] : x) - Position.x[eid], dz = (isThere ? Position.z[target] : z) - Position.z[eid];
+      const share = Math.min(1, (range + 1) / (Math.hypot(dx, dz) || 1));
+      this.wounds.burn(Position.x[eid] + dx * share, Position.z[eid] + dz * share, 1.5, 0.5);
+      return;
+    }
     const from = new THREE.Vector3(), to = new THREE.Vector3();
     this.muzzle(eid, mark, from);
     if (target >= 0 && Health.current[target] > 0) this.aim(target, Position.x[target], Position.z[target], to); else this.aim(-1, x, z, to);
@@ -367,25 +387,39 @@ export class Weapons {
     this.beams = this.beams.filter(beam => ++beam.age < beam.life);
   }
 
-  draw(alpha: number): void {
+  /** As it is after this step, and where it goes until the next. */
+  draw(): void {
     for (const { points, isOver, most, look } of this.trails) {
       if (isOver) look.along[1] = 0.06 + (1 - points.length / 3 / most) * 0.9;
       this.ribbons.add(points, look);
     }
     for (const { from, to, age, life, width, length, color } of this.tracers) {
-      const far = from.distanceTo(to), head = Math.min(far, (age - 1 + alpha) / life * far), tail = Math.max(0, (age - 1 + alpha) / life * far - length);
-      if (tail >= far) continue;
+      const far = from.distanceTo(to);
+      if (Math.max(0, (age - 1) / life * far - length) >= far) continue;
       way.subVectors(to, from).divideScalar(far || 1);
-      const line = [from.x + way.x * tail, from.y + way.y * tail, from.z + way.z * tail, from.x + way.x * head, from.y + way.y * head, from.z + way.z * head];
-      this.ribbons.add(line, { band: 'tracer', width: width * 0.5, endWidth: width, along: [1, 0.12], color, alpha: [0.25, 1] });
+      const line = (time: number): number[] => {
+        const gone = time / life * far, head = Math.min(far, gone), tail = Math.min(far, Math.max(0, gone - length));
+        return [from.x + way.x * tail, from.y + way.y * tail, from.z + way.z * tail, from.x + way.x * head, from.y + way.y * head, from.z + way.z * head];
+      };
+      // It runs along itself: where it has just left the barrel the way from its end to its head is not seen yet
+      this.ribbons.add(age > 1 ? line(age - 1) : line(0.02), { band: 'tracer', width: width * 0.5, endWidth: width, along: [1, 0.12], color, alpha: [0.25, 1], next: line(age) });
     }
     for (const beam of this.beams) {
-      if (beam.age < 0) continue;
-      const strength = Math.max(0, 1 - (beam.age + alpha) / beam.life);
+      if (beam.age < 0 || beam.band === 'blueLightning') continue;
+      const strength = Math.max(0, 1 - beam.age / beam.life), later = Math.max(0, 1 - (beam.age + 1) / beam.life);
       if (beam.mark && Health.current[beam.eid] > 0 && this.units.nodeAt(beam.eid, beam.mark, place)) beam.from.setFromMatrixPosition(place);
-      const line = beam.band === 'blueLightning' ? jagged(beam.from, beam.to) : [beam.from.x, beam.from.y, beam.from.z, beam.to.x, beam.to.y, beam.to.z];
-      this.ribbons.add(line, { band: beam.band, width: 0.16 + 0.1 * strength, alpha: [Math.min(1, strength * 1.6), Math.min(1, strength * 1.6)] });
-      if (beam.band !== 'blueLightning') this.ribbons.add(line, { band: beam.band, width: 0.55, alpha: [strength * 0.35, strength * 0.35] });
+      const line = [beam.from.x, beam.from.y, beam.from.z, beam.to.x, beam.to.y, beam.to.z], bright = Math.min(1, strength * 1.6);
+      this.ribbons.add(line, { band: beam.band, width: 0.16 + 0.1 * strength, alpha: [bright, bright], fades: Math.min(1, later * 1.6) / (bright || 1) });
+      this.ribbons.add(line, { band: beam.band, width: 0.55, alpha: [strength * 0.35, strength * 0.35], fades: later / (strength || 1) });
+    }
+  }
+
+  /** Lightning is another one in each picture. */
+  flicker(ribbons: Ribbons, alpha: number): void {
+    for (const { band, age, life, from, to } of this.beams) {
+      if (age < 0 || band !== 'blueLightning') continue;
+      const strength = Math.max(0, 1 - (age + alpha) / life), seen = Math.min(1, strength * 1.6);
+      ribbons.add(jagged(from, to), { band, width: 0.16 + 0.1 * strength, alpha: [seen, seen] });
     }
   }
 }

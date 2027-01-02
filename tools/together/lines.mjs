@@ -72,7 +72,7 @@ export async function lines(count, line = {}, { net = 77, noDirect = false } = {
     child.once('exit', code => fail(new Error(`${args[0]} ended with ${code}`)));
   });
   const [, ...browsers] = await Promise.all([
-    start(server, [`PORT=${PORT}`, 'STUN_PORT=3478'], 'esbuild.config.js'),
+    start(server, [`PORT=${PORT}`, 'HOST=0.0.0.0', 'STUN_PORT=3478'], 'esbuild.config.js'),
     ...Array.from({ length: count }, async (_, i) => chromium.connect(await start(i, [], fileURLToPath(import.meta.url), 'browser', `10.${net + 100}.${i}.2`, '9300', site))),
   ]);
   return {

@@ -4,6 +4,8 @@ import { boxOf } from './helpers/boxOf';
 /** Mouse and keys in one battle, as a player uses them: panel, side bar, radar. */
 let page: Page;
 const inGame = <R>(f: (ctx: any) => R) => page.evaluate(`(${f})(window.ctx)`) as Promise<R>;
+/** Runs where the rules are. What it changes there the page hears with the next step. */
+const inRules = <R>(f: (rules: any) => R) => page.evaluate(`window.inRules(${f})`) as Promise<R>;
 const queue = () => inGame(ctx => ctx.productionSystem.getQueue(0, true).map((q: any) => q.typeName));
 const money = () => inGame(ctx => ctx.harvestSystem.getSolaris(0));
 /** ms in which Esc opens no menu after something was let go */
@@ -71,7 +73,7 @@ test('a right click on the side bar takes back what is being built, then what is
   const tile = page.locator('#sidebar .tile[data-type="ATSmWindtrap"]');
   await tile.click({ button: 'right' });
   await expect.poll(queue).toHaveLength(0);
-  await inGame(ctx => { (window as any)._eventBus.emit('production:complete', { unitType: 'ATSmWindtrap', owner: 0, buildingId: 0, isBuilding: true }); });
+  await page.evaluate(() => (window as any).inRules(({ events }: any) => { events.emit('production:complete', { unitType: 'ATSmWindtrap', owner: 0, buildingId: 0, isBuilding: true }); }));
   await expect(tile).toContainText('PLACE');
   const before = await money();
   await tile.click({ button: 'right' });
@@ -103,6 +105,8 @@ test('a building that is taken with its key hangs under the pointer at once, and
 
 test('a click that comes with the jump of the mouse places the building as soon as it is seen there', async () => {
   await page.mouse.move(640, 200);
+  await inRules(({ ctx }) => { (ctx.finishedBuildings[0] ??= []).push('ATBarracks'); });
+  await expect.poll(() => inGame(ctx => ctx.finishedBuildings[0]?.length)).toBe(1);
   await inGame(ctx => {
     const { buildingQuery, Owner, Position } = (window as any)._ecsRefs;
     const yard = [...buildingQuery(ctx.game.getWorld())].find(e => Owner.playerId[e] === 0 && ctx.commands.isYard(e));
@@ -114,7 +118,6 @@ test('a click that comes with the jump of the mouse places the building as soon 
   await drawn();
   const spot = await inGame(ctx => {
     const { buildingPlacement: hand } = ctx;
-    (ctx.finishedBuildings[0] ??= []).push('ATBarracks');
     hand.take('ATBarracks');
     // Not quite where it has room, but beside it
     let found = null;
@@ -209,28 +212,31 @@ test('a box takes no buildings, and says whom it left out of an army', async () 
   await box();
   const kinds = () => inGame(ctx => ctx.selectionManager.getSelectedEntities().map((e: number) => ctx.commands.buildingDef(e)?.name ?? ctx.commands.unitDef(e)?.name));
   expect((await kinds()).filter((name: string) => /Windtrap/.test(name))).toEqual([]);
-  const told = await inGame(ctx => {
-    const lines: string[] = [], say = ctx.selectionPanel.addMessage.bind(ctx.selectionPanel);
+  const men: number[] = await inRules(({ ctx }) => ['ATInfantry', 'ATEngineer', 'ATEngineer'].map(name => ctx.spawnUnit(ctx.game.getWorld(), name, 0, 40, 40)));
+  await expect.poll(() => page.evaluate(men => men.every(eid => (window as any)._ecsRefs.Health.current[eid] > 0), men)).toBe(true);
+  const told = await page.evaluate(([taken, ...left]) => {
+    const { ctx } = window as any, lines: string[] = [], say = ctx.selectionPanel.addMessage.bind(ctx.selectionPanel);
     ctx.selectionPanel.addMessage = (text: string, color?: string) => { lines.push(text); say(text, color); };
-    const spawn = (name: string) => ctx.spawnUnit(ctx.game.getWorld(), name, 0, 40, 40);
-    ctx.selectionManager.selectBox({ army: [spawn('ATInfantry')], others: [spawn('ATEngineer'), spawn('ATEngineer')] });
+    ctx.selectionManager.selectBox({ army: [taken], others: left });
     return lines;
-  });
+  }, men);
   expect(told).toEqual(['Without 2 Engineers: click them to take them']);
   await inGame(ctx => ctx.selectionManager.clear());
 });
 
 test('a Shift box adds the engineer who is not chosen yet to the tank and the engineers who are', async () => {
-  const sizes = await inGame(ctx => {
-    const spawn = (name: string) => ctx.spawnUnit(ctx.game.getWorld(), name, 0, 40, 40), { selectionManager: selection } = ctx, size = () => selection.getSelectedEntities().length;
-    const army = [spawn('ATMongoose')], others = [spawn('ATEngineer'), spawn('ATEngineer'), spawn('ATEngineer')], lines: string[] = [], say = ctx.selectionPanel.addMessage.bind(ctx.selectionPanel);
+  const units: number[] = await inRules(({ ctx }) => ['ATMongoose', 'ATEngineer', 'ATEngineer', 'ATEngineer'].map(name => ctx.spawnUnit(ctx.game.getWorld(), name, 0, 40, 40)));
+  await expect.poll(() => page.evaluate(units => units.every(eid => (window as any)._ecsRefs.Health.current[eid] > 0), units)).toBe(true);
+  const sizes = await page.evaluate(([tank, ...others]) => {
+    const { ctx } = window as any, { selectionManager: selection } = ctx, size = () => selection.getSelectedEntities().length;
+    const army = [tank], lines: string[] = [], say = ctx.selectionPanel.addMessage.bind(ctx.selectionPanel);
     ctx.selectionPanel.addMessage = (text: string, color?: string) => { lines.push(text); say(text, color); };
     selection.select([...army, ...others.slice(0, 2)]);
     selection.selectBox({ army, others }, true);
     const added = size();
     selection.selectBox({ army, others }, true); // all of them are chosen: they go out
     return [added, size(), ...lines];
-  });
+  }, units);
   expect(sizes).toEqual([4, 0]);
 });
 
@@ -240,7 +246,7 @@ test('a place where a building cannot stand is refused with the reason among the
     ctx.selectionPanel.addMessage = (text: string, color?: string) => { lines.push(text); say(text, color); };
     (ctx.finishedBuildings[0] ??= []).push('ATBarracks');
     hand.takeNext();
-    scene.screenToWorld = () => ({ x: 144, y: 0, z: 144 }); // the middle of the map
+    scene.screenToWorld = () => ({ x: ctx.terrain.getMapWidth() * 2 - 6, y: 0, z: ctx.terrain.getMapHeight() * 2 - 6 });
     hand.press(5, 5);
     scene.screenToWorld = real;
     const isHeld = hand.isActive();

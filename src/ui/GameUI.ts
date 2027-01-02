@@ -3,12 +3,14 @@ import type { GameContext } from '../core/GameContext';
 import { PLAYER, WATCHES } from '../core/Me';
 import { EventBus } from '../core/EventBus';
 import { getShortName } from '../config/DisplayNames';
-import { Health } from '../core/ECS';
+import { count } from '../config/Words';
+import { Health, Owner, unitQuery } from '../core/ECS';
 import { ATTACK_ON_THE_WAY, ROUTE, type Mode, type Tool } from '../input/Intent';
 import { button, el, setHouseTint, setText, shake } from './dom';
 import { guideFirstBattle } from './FirstSteps';
 import { glyph } from './glyphs';
 import { byFinger } from './hand';
+import { isCompact } from './layout';
 import { palaceButton } from './PalaceWeapon';
 import { pauseSign } from './Pause';
 import { fillScreen } from './phone';
@@ -25,12 +27,27 @@ export function setupGameUI(ctx: GameContext, openMenu: () => void): void {
   document.body.classList.toggle('observing', WATCHES || ctx.house.gameMode === 'observer');
   fillScreen();
 
-  const updates = [commandRow(ctx, openMenu), purse(ctx), powerRing(ctx), groups(ctx), modeLine(ctx), placeBar(ctx), palaceButton(ctx), guideFirstBattle(ctx), pauseSign(ctx)];
+  const updates = [commandRow(ctx, openMenu), purse(ctx), powerRing(ctx), groups(ctx), modeLine(ctx), placeBar(ctx), palaceButton(ctx), guideFirstBattle(ctx), pauseSign(ctx), fightInPicture(ctx)];
   // In one go with the groups: the same units have the same number on both
   updates.push(() => ctx.selectionPanel.refresh());
   guardPresses(byId('ui-overlay'));
   setInterval(() => { for (const update of updates) update(); }, 100);
   setInterval(() => ctx.sidebar.refresh(), 200);
+}
+
+/** ms after the last shot in which a phone still keeps the picture free */
+const CALM = 3000;
+
+/** On a phone one saw the fight through a slit: hints and goals give way while the player's fighters in the picture have somebody to shoot at, see hud.css. */
+function fightInPicture({ game, commands, combatSystem, picker, selectionPanel }: GameContext): () => void {
+  let looks = 0, last = -Infinity;
+  const fights = (eid: number): boolean => Owner.playerId[eid] === PLAYER && Health.current[eid] > 0 && combatSystem.targetOf(eid) >= 0 && commands.relationOf(PLAYER, combatSystem.targetOf(eid)) === 'enemy' && picker.isOnScreen(eid);
+  return () => {
+    if (++looks % 4 !== 0) return;
+    if (isCompact() && [...unitQuery(game.getWorld())].some(fights)) last = performance.now();
+    const isOn = performance.now() - last < CALM;
+    if (isOn !== document.body.classList.contains('fight')) selectionPanel.feed.keepPlaces(() => document.body.classList.toggle('fight', isOn));
+  };
 }
 
 function hasUnits({ selectionManager, commands }: GameContext): boolean {
@@ -215,7 +232,7 @@ function modeLine(ctx: GameContext): () => void {
     const hand = ctx.buildingPlacement.describe();
     const mode = ctx.commandManager.getMode(), target = ctx.commandManager.getTarget();
     const text = !hand ? (mode?.kind === 'aim' && target && mode.says ? mode.says(target) : mode?.label) ?? ''
-      : hand.line !== null ? `Wall: ${hand.line} pieces, $${hand.line * hand.cost}. ${hand.note || 'Choose the end'}`
+      : hand.line !== null ? `Wall: ${count(hand.line, 'piece')}, $${hand.line * hand.cost}. ${hand.note || 'Choose the end'}`
       : hand.hasNoRoom ? hand.problem
       // A mouse has it at the pointer
       : byFinger() && (hand.problem || hand.note) ? `${getShortName(hand.typeName)}: ${(hand.problem || hand.note).toLowerCase()}`

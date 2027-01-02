@@ -7,13 +7,13 @@ import { EventBus } from '../core/EventBus';
 import { canPayUpgrade, orderUpgrade, whyNoUpgrade } from '../input/BaseControls';
 import { ATTACK_ON_THE_WAY, ROUTE } from '../input/Intent';
 import { sellPrice } from '../simulation/Deaths';
-import { HarvesterState } from '../simulation/HarvestSystem';
+import { HarvesterState, MENDED } from '../simulation/HarvestSystem';
 import { MessageFeed, weightOf } from './MessageFeed';
-import { actsOf, gunsOf, isFatal, statusOf } from './acts';
+import { actsOf, gunsOf, isFatal, statusOf, takenOf, waitOf } from './acts';
 import { button, el } from './dom';
 import { glyph, type GlyphName } from './glyphs';
 import { byFinger } from './hand';
-import { isCompact } from './layout';
+import { isCompact, isUpright } from './layout';
 import { explain, keyLine, tooltip } from './Tooltip';
 
 const RANKS = ['', 'Veteran', 'Elite', 'Heroic'];
@@ -30,8 +30,8 @@ const SURE = 3000;
 const FIRST = ['stop', 'attack', 'repair', 'sell'];
 /** Every fighter has these: for a mouse their sign is enough */
 const BRIEF = ['patrol', 'escort', 'scatter'];
-/** On a phone so many orders stand in the row, the rest behind "More" */
-const IN_ROW = 4;
+/** On a phone so many orders stand in the row, the rest behind "More"; upright the army stands beside them */
+const IN_ROW = 4, IN_ROW_UPRIGHT = 3;
 /** So many pictures of who is aboard, or what is in work */
 const INSIDE = 6;
 
@@ -86,16 +86,16 @@ export class SelectionPanel {
     const actions = hasComponent(world, BuildingType, alive[0]) ? this.buildingActions(alive) : this.unitActions(alive);
     const kinds = new Map<string, number[]>();
     for (const eid of alive) {
-      const type = this.typeOf(eid);
-      kinds.set(type, [...(kinds.get(type) ?? []), eid]);
+      const type = this.typeOf(eid), list = kinds.get(type);
+      if (list) list.push(eid); else kinds.set(type, [eid]);
     }
     actions.sort((a, b) => placeOf(a) - placeOf(b));
     if (!isCompact() && byFinger()) actions.unshift(this.letGo());
-    const lines = alive.length === 1 ? this.lines(alive[0]) : { note: '', detail: [isCompact() ? String(alive.length) : `${alive.length} selected`, isCompact() ? '' : gunsOf(this.ctx, alive)].filter(Boolean).join(', ') };
+    const lines = alive.length === 1 ? this.lines(alive[0]) : { note: '', detail: [isCompact() ? String(alive.length) : `${alive.length.toLocaleString('en')} selected`, ...isCompact() ? [] : [gunsOf(this.ctx, alive), waitOf(this.ctx, alive)], takenOf(this.ctx, alive)].filter(Boolean).join(', ') };
     // Buttons that are rebuilt under a finger swallow the press, so only what differs is drawn anew
     const inside = alive.length === 1 ? this.inside(alive[0]) : [];
     const signature = [...kinds].map(([type, list]) => `${type}${list.length}`).join() + JSON.stringify(actions.map(({ run: _, ...a }) => a)) + lines.note
-      + inside.map(({ type }) => type).join() + isCompact() + this.isUnfolded;
+      + inside.map(({ type }) => type).join() + isCompact() + isUpright() + this.isUnfolded;
     if (signature !== this.signature) {
       this.signature = signature;
       tooltip.get().hide(this.container);
@@ -105,15 +105,15 @@ export class SelectionPanel {
     this.container.querySelectorAll<HTMLElement>('.sel-inside .done').forEach((clock, i) => clock.style.setProperty('--done', `${Math.round((inside[i]?.progress ?? 1) * 100)}%`));
     this.meters(alive.length === 1 ? [[alive[0]]] : [...kinds.values()].sort((a, b) => b.length - a.length));
     // Beside an open list and many orders there may be room for a sliver only
-    const kindsRow = this.container.querySelector<HTMLElement>('.kinds');
-    if (kindsRow) kindsRow.style.visibility = kindsRow.closest('.sel-who')!.getBoundingClientRect().right - kindsRow.getBoundingClientRect().left < kindsRow.offsetHeight ? 'hidden' : '';
+    const shown = this.container.querySelector<HTMLElement>('.kinds, .sel-one');
+    if (shown) shown.style.visibility = shown.closest('.sel-who')!.getBoundingClientRect().right - shown.getBoundingClientRect().left < shown.offsetHeight ? 'hidden' : '';
     const detail = this.container.querySelector<HTMLElement>('.sel-line');
     if (detail && detail.textContent !== lines.detail) detail.textContent = lines.detail;
   }
 
   /** On a phone everything stands in one row at the thumb, and what is seldom used opens over it. What cannot be done now keeps its place: none may come under the finger that means another. */
   private inRow(who: (HTMLElement | false)[], actions: Action[]): HTMLElement[] {
-    const firm = actions.filter(({ id }) => FIRST.includes(id)), others = actions.filter(({ id }) => !FIRST.includes(id)), room = IN_ROW - firm.length;
+    const firm = actions.filter(({ id }) => FIRST.includes(id)), others = actions.filter(({ id }) => !FIRST.includes(id)), room = (isUpright() ? IN_ROW_UPRIGHT : IN_ROW) - firm.length;
     const shown = others.length <= room + 1 ? others : others.filter(({ isRare }) => !isRare).slice(0, room), rest = others.filter((action) => !shown.includes(action));
     const more: Action = { id: 'more', label: 'More', icon: 'more', on: this.isUnfolded, run: () => { click(); this.isUnfolded = !this.isUnfolded; } };
     // These stand in the same place whoever is chosen: the thumb finds them without looking
@@ -189,7 +189,7 @@ export class SelectionPanel {
     const tiles = [...kinds].sort((a, b) => b[1].length - a[1].length).slice(0, 8).map(([type, list]) => {
       const tile: HTMLButtonElement = button('kind', `<span class="who">${getShortName(type)}</span><span class="n lift">${list.length}</span><div class="meter"><i></i></div>`, (e) => {
         if (byFinger()) shield(tile.parentElement!);
-        selectionManager.select(e.shiftKey || e.ctrlKey || e.metaKey ? this.selected.filter((eid) => !list.includes(eid)) : list);
+        selectionManager.select(e.shiftKey || e.ctrlKey || e.metaKey ? this.selected.filter((eid) => this.typeOf(eid) !== type) : list);
       });
       tile.setAttribute('aria-label', `${list.length} ${getShortName(type)}`);
       explain(tile, () => `<b>${getShortName(type)}</b><div class="row"><span>${byFinger() ? 'Tap: only these' : 'Click: only these. Shift: without these'}</span></div>`, 'above');
@@ -206,7 +206,8 @@ export class SelectionPanel {
     if (hasComponent(world, Shield, eid) && Shield.max[eid] > 0) parts.push(`Shield ${Math.ceil(Shield.current[eid])}`);
     if (hasComponent(world, Harvester, eid)) {
       const load = Harvester.maxCapacity[eid] > 0 ? Harvester.spiceCarried[eid] / Harvester.maxCapacity[eid] : 0;
-      parts.push(`${AT_WORK[Harvester.state[eid]] ?? ''}, ${Math.round(load * 100)}% full`);
+      const waits = Harvester.state[eid] === HarvesterState.Mending && Health.current[eid] >= Health.max[eid] * MENDED;
+      parts.push(`${waits ? 'Waits, enemies at its field' : AT_WORK[Harvester.state[eid]] ?? ''}, ${Math.round(load * 100)}% full`);
     }
     const status = unit ? statusOf(this.ctx, eid) : '';
     if (status) parts.push(status);
@@ -216,7 +217,7 @@ export class SelectionPanel {
     if (building?.powerGenerated) parts.push(`Power +${building.powerGenerated}`);
     if (building?.powerUsed) parts.push(`Power -${building.powerUsed}`);
     const upgrade = building && productionSystem.getUpgradeProgress(PLAYER, building.name);
-    if (upgrade) parts.push(`Upgrading ${Math.round(upgrade.progress * 100)}%`);
+    if (upgrade) parts.push(upgrade.behind ? `Upgrade waits for the ${getShortName(upgrade.behind)}` : `Upgrading ${Math.round(upgrade.progress * 100)}%`);
     const rank = hasComponent(world, Veterancy, eid) ? Veterancy.rank[eid] : 0;
     return { note: RANKS[rank] || (building && productionSystem.isUpgraded(PLAYER, building.name) ? 'Upgraded' : ''), detail: parts.join(', ') };
   }

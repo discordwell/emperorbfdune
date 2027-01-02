@@ -78,7 +78,7 @@ export class MatesPointing implements RenderSystem {
   }
 
   private show({ id, name, colour, relation }: Mate, x: number, z: number): void {
-    const now = performance.now(), mark: Mark = { x, z, name: relation === 'me' ? '' : name, colour, rough: false, arrow: relation === 'me' ? null : 'leads', calls: { x, z, side: null, until: Infinity } };
+    const now = performance.now(), mark: Mark = { x, z, name: relation === 'me' ? '' : name, colour, rough: false, rests: false, arrow: relation === 'me' ? null : 'leads', calls: { x, z, side: null, until: Infinity } };
     this.shown.set(id, { mark, began: now, until: now + SHOWN });
     this.ctx.audioManager.playSfx('shown');
     this.tellMarks();

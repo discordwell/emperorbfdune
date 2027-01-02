@@ -1,7 +1,7 @@
 import type { GameRules } from '../../config/RulesParser';
 import type { UnitDef } from '../../config/UnitDefs';
 import type { BuildingDef } from '../../config/BuildingDefs';
-import { classifyImpactType, type BulletDef, type ImpactType, type TurretDef } from '../../config/WeaponDefs';
+import { classifyImpactType, createDefaultTurretDef, type BulletDef, type ImpactType, type TurretDef } from '../../config/WeaponDefs';
 import { MODEL_SCALE, TILE_SIZE } from '../../utils/MathUtils';
 import { CORRECTIONS, PACE, RANKS } from './Damage';
 
@@ -109,7 +109,7 @@ export const streamWidth = (gun: Gun) => gun.blast > 0 ? gun.blast : LEAST_WIDTH
 /** Radius of an ordinary body, a little wider than a man. */
 const BODY = 1;
 /** rules.txt gives streams their damage per step: for so many steps one lies on a body while it passes. */
-const streamSteps = (gun: Gun) => 2 * (streamWidth(gun) + BODY) / gun.speed;
+export const streamSteps = (gun: Gun) => 2 * (streamWidth(gun) + BODY) / gun.speed;
 
 export const perSalvo = (gun: Gun) => gun.damage * gun.salvo * (gun.flight === Flight.Stream ? streamSteps(gun) : 1);
 
@@ -253,7 +253,7 @@ export class Arsenal {
   }
 }
 
-const NO_TURRET = { name: '', reloadCount: 1, yRotationAngle: 0, minYRotation: 0, maxYRotation: 0, acceptableAim: 180 } as TurretDef;
+const NO_TURRET: TurretDef = { ...createDefaultTurretDef(''), reloadCount: 1, minYRotation: 0, maxYRotation: 0, acceptableAim: 180 };
 
 function ranksOf(unit: UnitDef | null): Rank[] {
   let rank: Rank = {

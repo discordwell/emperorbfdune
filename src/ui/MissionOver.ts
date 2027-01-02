@@ -4,6 +4,7 @@ import type { GameContext } from '../core/GameContext';
 import { load, restart, toMainMenu } from '../core/KeepBattle';
 import { el } from './dom';
 import { menuButton, openPage } from './menuScreen';
+import { controlsButton } from './Options';
 import { playedTime } from './playedTime';
 import { showSaves } from './SavePage';
 
@@ -21,7 +22,7 @@ export function showMissionOver(ctx: GameContext, { won, why }: BattleResult): v
   const page = openPage(el('div', 'screen over result', [el('div', `glass sheet ${won ? 'won' : 'lost'}`, [
     el('header', '', [el('div', '', [el('h2', '', title), el('p', 'label', playedTime(game.getTickCount()))])]),
     word && el('p', '', word),
-    el('div', 'row', won ? [menu, again] : [again, lesson ? null : menuButton('btn', 'Load game', () => void showSaves({ onLoad: load })), menu]),
+    el('div', 'row', won ? [menu, lesson ? controlsButton() : null, again] : [again, lesson ? null : menuButton('btn', 'Load game', () => void showSaves({ onLoad: load })), menu]),
   ])]));
   page.element.dataset.page = 'result';
 }

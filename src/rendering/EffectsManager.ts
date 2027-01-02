@@ -2,7 +2,7 @@ import type { UnitDef } from '../config/UnitDefs';
 import { worldOf, type World } from '../config/Worlds';
 import type { EventMap } from '../core/EventBus';
 import type { Ground, Rules } from '../core/GameContext';
-import { Body, Position, buildingQuery, unitQuery } from '../core/ECS';
+import { Body, Position } from '../core/ECS';
 import type { Superweapon } from '../simulation/SuperweaponSystem';
 import { later } from '../utils/Later';
 import { TILE_SIZE } from '../utils/MathUtils';
@@ -38,7 +38,9 @@ export class EffectsManager {
   readonly worms: Worms;
   readonly storm: Storm;
   readonly orders: Orders;
-  private readonly ribbons = new Ribbons();
+  /** What a step leaves as it is until the next, and what is another one in each picture. */
+  private readonly ribbons: Ribbons;
+  private readonly lively: Ribbons;
   private readonly marks: Marks;
   /** Tracks come so fast that they would push the craters out of a common ring. */
   private readonly tracks: Marks;
@@ -58,18 +60,20 @@ export class EffectsManager {
     const world = (): World => worldOf(ctx.activeMapId);
     this.scene = scene;
     effects.particles.groundAt = ground;
+    this.ribbons = new Ribbons(scene.stage.time);
+    this.lively = new Ribbons(scene.stage.time);
     this.marks = new Marks(ground, 1500);
     this.tracks = new Marks(ground, 2500);
     this.wounds = new Wounds(effects, this.ribbons, this.marks, units, ground, isSand, world);
     this.weapons = new Weapons(ctx, effects, this.ribbons, units, this.wounds, fog, ground);
-    this.dust = new Dust(effects, this.tracks, units, ground, isSand, world, () => scene.getCameraTarget());
+    this.dust = new Dust(effects, this.tracks, units, ground, isSand, world, () => ({ ...scene.getCameraTarget(), distance: scene.getZoom() }));
     this.worms = new Worms(ctx, scene, effects, this.marks, units, fog, ground);
     this.storm = new Storm(ctx, scene, effects, units, ground);
     this.palace = new Palace(scene, effects, this.marks, this.wounds, ground);
     this.finds = new Finds(scene, effects, this.marks, this.dust, ground);
     this.ships = new GuildShips(ctx, effects, this.dust, fog);
-    this.orders = new Orders(this.ribbons, ground, ctx.commands);
-    scene.scene.add(this.marks.mesh, this.tracks.mesh, this.ribbons.mesh);
+    this.orders = new Orders(this.lively, ground, ctx.commands);
+    scene.scene.add(this.marks.mesh, this.tracks.mesh, this.ribbons.mesh, this.lively.mesh);
     scene.onFrame(alpha => this.frame(alpha));
   }
 
@@ -84,25 +88,26 @@ export class EffectsManager {
     later(() => this.ships.load());
   }
 
-  private readonly defOf = (eid: number): UnitDef | null => this.ctx.gameRules.units.get(this.units.nameOf(eid)) ?? null;
+  private readonly defOf = (eid: number): UnitDef | null => {
+    const { combatSystem: { fighters: f }, gameRules } = this.ctx;
+    return f.loadout[eid] >= 0 ? f.of(eid).unit : gameRules.units.get(this.units.nameOf(eid)) ?? null;
+  };
 
   /** After each step and before the units: what flies has its new places. */
   follow(): void { this.weapons.follow(); }
 
   /** After each step, when the units have their new places. */
   tick(): void {
-    const { game, combatSystem: { fighters }, repairingBuildings } = this.ctx, world = game.getWorld();
+    const { combatSystem: { fighters }, repairingBuildings } = this.ctx, units = this.units.nearby;
     this.seconds += 0.04;
     this.ticks++;
-    const units = unitQuery(world);
     this.weapons.tick();
     this.wounds.tick();
     if (this.ticks % 5 === 0) {
       this.wounds.watch(units, this.defOf, eid => fighters.berserkFor[eid] > 0);
-      for (const eid of units) this.weapons.meet(this.units.nameOf(eid));
-      for (const eid of buildingQuery(world)) this.weapons.meet(this.units.nameOf(eid));
+      for (const name of this.units.newcomers.splice(0)) this.weapons.meet(name);
     }
-    this.dust.tick(units, this.defOf);
+    this.dust.tick(units, this.units.distant, this.defOf, fighters.infantry);
     if (this.ticks % 3 === 0) for (const eid of this.units.rising()) this.buildingWork(eid);
     if (this.ticks % 7 === 0) for (const eid of repairingBuildings) this.sparkle(eid);
     this.worms.tick();
@@ -110,6 +115,7 @@ export class EffectsManager {
     this.finds.tick();
     this.ships.tick();
     this.orders.tick();
+    this.scene.stage.touch();
   }
 
   private frame(alpha: number): void {
@@ -118,11 +124,17 @@ export class EffectsManager {
     this.worms.frame(alpha);
     this.storm.frame(alpha);
     this.ships.frame(alpha);
-    this.ribbons.begin(this.scene.camera);
-    this.weapons.draw(alpha);
-    this.wounds.draw();
+    const { stage } = this.scene;
+    if (stage.isFresh) {
+      this.ribbons.begin(stage.sight);
+      this.weapons.draw();
+      this.wounds.draw();
+      this.ribbons.end();
+    }
+    this.lively.begin(stage.sight);
+    this.weapons.flicker(this.lively, alpha);
     this.orders.frame(alpha);
-    this.ribbons.end();
+    this.lively.end();
   }
 
   // --- Fights ----------------------------------------------------------------

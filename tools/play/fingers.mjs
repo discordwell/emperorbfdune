@@ -132,6 +132,8 @@ const stances = () => T(() => [...new Set(ctx.selectionManager.getSelectedEntiti
 const stance = await stances(), many = (await T(() => T.sel())).length;
 await press('More'); await p.locator('#selection-info [data-act="stance"]').tap(); await wait(200);
 check('a tap on the stance gives all of them the next one', await stances() === String((Number(stance) + 1) % 3) && (await T(() => T.sel())).length === many, [stance, await stances()]);
+// The button of the whole army leaves out who is on Hold Position
+await T(() => { for (const e of T.mine()) ctx.combatSystem.setStance(e, 1); });
 // Beside the small pictures: a tap next to one would count for it
 const chosen = await T(() => [...ctx.selectionManager.getSelectedEntities()]), text = await p.locator('#selection-info .sel-line').boundingBox(); await tap(text.x + text.width / 2, text.y + text.height / 2);
 // Who has fallen meanwhile does not count
@@ -175,8 +177,12 @@ check('a tap on the tab closes the list, and opens it again', closed && await is
 await T(() => { ctx.scene.snapTo(HOME.x, HOME.z); ctx.selectionPanel.feed.tell({ text: 'Units under attack', weight: 'loss', go: () => ctx.scene.panTo(HOME.x + 40, HOME.z) }); }); await wait(100);
 await p.locator('#messages .msg.live', { hasText: 'Units under attack' }).tap(); await wait(900);
 check('a tap on a message looks there', Math.abs((await view()).x - await T(() => HOME.x + 40)) < 4, (await view()).x);
+await T(() => { ctx.scene.snapTo(HOME.x, HOME.z); ctx.selectionPanel.feed.tell({ text: 'A line over the map', weight: 'loss', go: () => ctx.scene.panTo(HOME.x + 40, HOME.z) }); }); await wait(100);
+const words = await p.locator('#messages .msg.live', { hasText: 'A line over the map' }).boundingBox(), start = await view();
+await drag([words.x + 20, words.y + 10], [words.x + 80, words.y + 90]); await wait(700);
+check('a push that begins on a line moves the map, and the line does nothing', (await view()).x < start.x - 2 && Math.abs((await view()).x - await T(() => HOME.x + 40)) > 10, [start.x, (await view()).x]);
 await press('The whole army'); await wait(200);
-const small = await T(() => [...document.querySelectorAll('#ui-overlay button')].filter(b => b.checkVisibility() && !b.disabled).map(b => { const r = b.getBoundingClientRect(); return [b.getAttribute('aria-label') ?? b.textContent, Math.round(r.width), Math.round(r.height)]; }).filter(([, w, h]) => w < 44 || h < 44));
+const small = await T(() => [...document.querySelectorAll('#ui-overlay button')].filter(b => b.checkVisibility() && !b.disabled).map(b => { const r = b.getBoundingClientRect(), a = getComputedStyle(b, '::after'), more = (x, y) => a.position === 'absolute' ? Math.max(0, -parseFloat(a[x])) + Math.max(0, -parseFloat(a[y])) : 0; return [b.getAttribute('aria-label') ?? b.textContent, Math.round(r.width + more('left', 'right')), Math.round(r.height + more('top', 'bottom'))]; }).filter(([, w, h]) => w < 44 || h < 44));
 check('every button is as large as a finger', small.length === 0, small);
 // Pictures that find no room in the row of the chosen are left out on purpose
 const outside = await T(() => [...document.querySelectorAll('#ui-overlay button')].filter(b => b.checkVisibility() && !b.closest('#grid, .kinds'))
@@ -190,7 +196,7 @@ const covered = await T(() => { const r = document.getElementById('palace-weapon
 check('the weapon of the palace is free in a fight', covered.join() === 'palace-weapon', covered);
 await shot(p, `${name}-palace`);
 await T(() => { _ecsRefs.Health.current[PALACE] = 0; const { feed } = ctx.selectionPanel; for (const line of [...feed.lines]) feed.drop(line); });
-await press('Let go'); await T(() => { for (let i = ctx.productionSystem.getQueue(0, true).length; i-- > 0;) ctx.orders.give({ type: 'cancel', line: 'building', index: i, name: 'ATBarracks' }); });
+await press('Let go'); await T(() => { for (let i = ctx.productionSystem.getQueue(0, true).length; i-- > 0;) ctx.orders.give({ type: 'takeBack', name: 'ATBarracks' }); });
 
 await T(() => { T.finish('ATSmWindtrap'); ctx.scene.snapTo(HOME.x, HOME.z); }); await wait(100);
 await wait(300); await p.locator('#sidebar .tile.ready').tap(); await wait(200); await shot(p, `${name}-place`);
@@ -225,7 +231,9 @@ const orders = await T(() => window.gave);
 check('two taps on Place place it and order nothing else', orders.join() === 'place', orders);
 await T(() => { ctx.game.paused = false; }); await wait(300);
 // The side bar: a tap is one more wherever it hits, a rest explains and can take back
-await T(() => { ctx.game.paused = true; ctx.harvestSystem.addSolaris(0, 9000); ctx.sidebar.openTab('Units'); }); await wait(300);
+await T(() => { ctx.game.paused = true; ctx.harvestSystem.addSolaris(0, 9000); ctx.sidebar.openTab('Units'); });
+// The list opens where Place was pressed: until one can have seen that a press there does not count, see PressedPlace.ts
+await wait(900);
 const trike = p.locator('#sidebar .tile[data-type="ATTrike"]'), line = () => T(() => ctx.productionSystem.getQueue(0, false, 'vehicle').length);
 const money = () => T(() => Math.round(ctx.harvestSystem.getSolaris(0)));
 q = await trike.boundingBox();

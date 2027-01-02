@@ -1,6 +1,6 @@
 /** What a battle of the campaign is about, to be read again while it runs: the task, what was said, and whose the colours on the radar are. */
-import { HOUSE_NAMES } from '../campaign/Arrakis';
 import type { CampaignBattle } from '../campaign/Battle';
+import { conquestOf } from '../campaign/BattleEnd';
 import { battleTitle } from '../campaign/battleTitle';
 import { storyOf } from '../campaign/goals/MissionGoals';
 import { secondTaskOf } from '../campaign/goals/SecondTasks';
@@ -40,7 +40,7 @@ export function taskOf(ctx: GameContext, battle: CampaignBattle): string[] {
   if (story) return [story.win, story.lose];
   if (!enemy) return [];
   return [
-    `${special ? '' : playerAttacks ? 'Attack. ' : 'Defend: this land is yours. '}To win, destroy all structures and the MCV of House ${HOUSE_NAMES[enemy.house]}.`,
+    `${special ? '' : playerAttacks ? 'Attack. ' : 'Defend: this land is yours. '}To win: ${conquestOf(enemy.house)}.`,
     'You lose when you have neither a structure nor an MCV.',
     ...bonusOf(ctx, battle),
   ];

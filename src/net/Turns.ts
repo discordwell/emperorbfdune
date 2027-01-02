@@ -32,6 +32,12 @@ export class Turns {
   /** The number of the last order of this person that has its turn. */
   lastOf(person: PersonId): number { return this.taken.get(person) ?? 0; }
   get takenOfAll(): [PersonId, number][] { return [...this.taken]; }
+  /** The same as it was after this step, for a state of then */
+  takenUpTo(turn: number): [PersonId, number][] {
+    const taken = new Map(this.before);
+    for (const entry of this.entries) if (entry.turn <= turn && entry.number > 0) taken.set(entry.person, Math.max(entry.number, taken.get(entry.person) ?? 0));
+    return [...taken];
+  }
 
   /** Whoever leads makes the next turn. */
   add(entries: Omit<Entry, 'turn'>[]): void {

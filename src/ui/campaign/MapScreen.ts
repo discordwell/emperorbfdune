@@ -8,7 +8,7 @@ import { storyText } from '../../campaign/StoryTexts';
 import type { CampaignStage, Guest } from './CampaignStage';
 import { newNames } from './NewUnits';
 import { el, HOUSE_TINT } from '../dom';
-import { click, menuButton } from '../menuScreen';
+import { click, menuButton, tellMore } from '../menuScreen';
 import { crest, picture, texture, wait } from './theme';
 
 type EnemyBattle = Extract<CampaignStep, { kind: 'enemy-battle' }>;
@@ -29,6 +29,7 @@ class WarPanels {
       el('header', 'commander glass', [el('div', 'seal', [picture(texture('logoring'), 'runes'), this.seal]), el('div', '', [this.heading, this.line, this.state])]),
       el('div', 'order glass', [this.text, this.actions]),
       guest ? menuButton('fe-btn menu', 'Leave', guest.leave) : menuButton('fe-btn menu', 'Menu', leave)]);
+    tellMore(this.element);
     this.showState(view);
   }
 
@@ -206,7 +207,7 @@ function gives({ owner, buildings, attackable, jumpPointOf, friendsGained, frien
   const names = (friends: SideHouse[]) => friends.map(friend => PEOPLE[friend]).join(' and the ');
   if (owner === view.house) {
     if (buildings) lines.push(`${count(buildings, 'building still stands', 'buildings still stand')} here: you defend with ${buildings === 1 ? 'it' : 'them'}.`);
-    lines.push('It sends you reinforcements in battles next to it.');
+    lines.push('This territory sends you reinforcements in battles next to it.');
   } else if (!jumpPointOf) {
     lines.push('Taking it brings you reinforcements in battles next to it.');
     const news = attackable ? newNames(view.house, view.tech, view.techAfterCapture) : [];
@@ -299,7 +300,7 @@ export function askDefence(stage: CampaignStage, rules: CampaignRules, first: Ba
     const ask = () => {
       asked = true;
       tell();
-      panels.buttons(menuButton('fe-btn', 'Give up', sure), menuButton('btn go', 'Defend', () => finish({ plan })));
+      panels.buttons(menuButton('fe-btn', 'Give up territory', sure), menuButton('btn go', 'Defend', () => finish({ plan })));
       void stage.turn({ escape: undefined });
       map.setArmies(new Map(view.territories.filter(t => t.army).map(t => [t.id, plan.armies.find(a => a.id === t.army!.id)?.committed ? 'joins' : 'held'])));
       map.mark({ target, from: plan.from, attacker: plan.attacker, extra: plan.armies.filter(a => !a.bound).map(a => a.at) });

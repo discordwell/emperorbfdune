@@ -56,7 +56,7 @@
 .cg .war .map-slot { grid-area: 1 / 2 / 3 / 3; margin: 0 14px 14px 34px; }
 .cg .war .planet-slot { grid-area: 2 / 1 / 4 / 2; margin: 6% 12% 4%; }
 /* The names of the map must not shine through behind the words */
-.cg .war .order, .cg .war .commander { --glass-tint: #06213ff4; }
+.cg .war .order, .cg .war .commander { --pane: linear-gradient(#0a3560, #051a33); }
 .cg .war .order { grid-area: 3 / 1 / 4 / 3; min-height: 124px; margin-left: 214px; display: flex; gap: 24px; align-items: center; justify-content: space-between; }
 .cg .war .menu { grid-area: 3 / 1; align-self: end; justify-self: start; }
 .cg .commander { display: flex; gap: 18px; align-items: center; }
@@ -118,6 +118,8 @@
 .cg .units button.on { color: var(--amber); }
 .cg .new h2 { margin-bottom: 8px; font-size: 17px; color: #a9c4e2; }
 .cg .new p { margin-top: 10px; }
+/* Empty until somebody presses a unit */
+.cg .new p:empty { display: none; }
 
 .cg .talk .verdict { font-size: 44px; text-transform: uppercase; letter-spacing: .04em; }
 .cg .talk .verdict.won { color: #ffdf7a; text-shadow: 0 0 26px rgba(255, 170, 40, .7); }

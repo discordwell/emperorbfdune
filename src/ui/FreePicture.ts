@@ -2,7 +2,7 @@
 export interface Box { left: number; top: number; right: number; bottom: number }
 export interface Spot { x: number; y: number }
 
-const PANELS = ['clock', 'purse', 'minimap-container', 'power-status', 'palace-weapon', 'commands', 'sidebar', 'feed', 'command-mode', 'pip-viewport', 'lower', 'mates'];
+const PANELS = ['clock', 'purse', 'minimap-container', 'power-status', 'palace-weapon', 'commands', 'sidebar', 'feed', 'alerts', 'command-mode', 'pip-viewport', 'lower', 'mates'];
 
 export function panelsNow(): Box[] {
   return PANELS.map(id => document.getElementById(id)?.getBoundingClientRect()).filter(box => box !== undefined && box.width > 0 && box.height > 0) as Box[];
@@ -18,11 +18,17 @@ const meets = (a: Box, b: Box): boolean => a.left < b.right && b.left < a.right 
 
 export const boxAt = ({ x, y }: Spot, halfWidth: number, halfHeight: number): Box => ({ left: x - halfWidth, top: y - halfHeight, right: x + halfWidth, bottom: y + halfHeight });
 
-/** The first of these that covers neither a panel nor what has its place already; without one the first that at least leaves the others alone. */
-export function firstWithRoom<T extends { boxes: Box[] }>(choices: T[], taken: readonly Box[], panels: readonly Box[]): T {
+/** The first of these that covers neither a panel nor what has its place already; without one the first that at least leaves the others alone, or the very first. */
+export function firstWithRoom<T extends { boxes: Box[] }>(choices: Iterable<T>, taken: readonly Box[], panels: readonly Box[]): T | undefined {
   const isClear = ({ boxes }: T, of: readonly Box[]): boolean => !boxes.some(box => of.some(other => meets(box, other)));
-  const apart = choices.filter(choice => isClear(choice, taken));
-  return apart.find(choice => isClear(choice, panels)) ?? apart[0] ?? choices[0];
+  let first: T | undefined, apart: T | undefined;
+  for (const choice of choices) {
+    first ??= choice;
+    if (!isClear(choice, taken)) continue;
+    if (isClear(choice, panels)) return choice;
+    apart ??= choice;
+  }
+  return apart ?? first;
 }
 
 export const isFree = (spot: Spot, picture: Box, panels: readonly Box[]): boolean => isIn(spot, picture) && !panels.some(box => isIn(spot, box));
@@ -54,4 +60,44 @@ export function edgeOfFree(from: Spot, angle: number, room: number, picture: Box
     if (enters < Math.min(x1, y1) && Math.min(x1, y1) > 0) far = Math.min(far, enters);
   }
   return { x: from.x + dx * Math.max(0, far), y: from.y + dy * Math.max(0, far) };
+}
+
+/** The panels beside the right or the lower side fill it from this share of its length on, and reach no further into the picture than this share */
+const FILLED = 0.6, COLUMN = 0.45;
+/** So many pixels from the side is still beside it */
+const BESIDE = 14;
+
+/** The picture without the side bar and the radar, which fill its right side, or its lower one on an upright phone. Lines of text are no edge. */
+export function rimOf(picture: Box, panels: readonly Box[]): Box {
+  /** How deep the panels at one side reach in, as spans along it, or 0 when they leave much of it free */
+  const depthOf = (spans: { deep: number; from: number; to: number }[], across: number, along: number): number => {
+    const column = spans.filter(({ deep }) => deep < across * COLUMN).sort((a, b) => a.from - b.from);
+    let filled = 0, end = -Infinity;
+    for (const { from, to } of column) { filled += Math.max(0, to - Math.max(end, from)); end = Math.max(end, to); }
+    return filled >= along * FILLED ? Math.max(...column.map(({ deep }) => deep)) : 0;
+  };
+  const { left, top, right, bottom } = picture, width = right - left, height = bottom - top;
+  return {
+    left, top,
+    right: right - depthOf(panels.filter(box => box.right > right - BESIDE).map(box => ({ deep: right - box.left, from: box.top, to: box.bottom })), width, height),
+    bottom: bottom - depthOf(panels.filter(box => box.bottom > bottom - BESIDE).map(box => ({ deep: bottom - box.top, from: box.left, to: box.right })), height, width),
+  };
+}
+
+/** Pixels from the edge, beside the room it needs itself, at which something still stands at the edge: below a line of text there */
+const DEPTH = 40;
+/** Radians from one place at the edge to the next */
+const STEP = 0.07;
+
+/**
+ * Places at the edge of the picture, the one in this direction first and then the nearest to either side of it. Under a long
+ * list of messages an arrow stood in the middle of the fight and took the orders there: it goes round the list now.
+ */
+export function* spotsAtEdge(from: Spot, angle: number, room: number, picture: Box, panels: readonly Box[]): Generator<Spot & { turn: number }> {
+  const rim = rimOf(picture, panels), straight = edgeOfFree(from, angle, room, picture, panels);
+  for (let i = 0; i <= 2 * Math.PI / STEP; i++) {
+    const turn = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * STEP, { x, y } = edgeOfFree(from, angle + turn, room, picture, panels);
+    if (Math.min(x - rim.left, rim.right - x, y - rim.top, rim.bottom - y) <= room + DEPTH) yield { x, y, turn };
+  }
+  yield { ...straight, turn: 0 };
 }

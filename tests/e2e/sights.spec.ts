@@ -4,7 +4,7 @@ import { waitForGameReady } from './helpers/game-navigation.js';
 /** What a player must be able to tell apart on the screen of a dark map, read from the picture itself. */
 async function night(page: Page): Promise<void> {
   test.setTimeout(240_000);
-  await page.goto('/?skirmish=OR,T22,AT&seed=3');
+  await page.goto('/?skirmish=OR,T22,AT&seed=3&engine=page');
   await waitForGameReady(page);
   await page.evaluate(() => {
     const view = window as any, { ctx } = view, { scene } = ctx, draw = scene.render.bind(scene);

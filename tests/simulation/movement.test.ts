@@ -18,7 +18,7 @@ function setUp(rows: string[] = []) {
     getMapWidth: () => MAP, getMapHeight: () => MAP,
     getHeightAt: (x: number, z: number) => at(Math.floor(x / 2), Math.floor(z / 2)) === '^' ? 8 : 0,
     getTerrainType: (tx: number, tz: number) => at(tx, tz) === '#' ? TerrainType.Cliff : TerrainType.Sand,
-    isPassable: (tx: number, tz: number) => at(tx, tz) !== '#',
+    isPassable: (tx: number, tz: number) => at(tx, tz) !== '#', isSand: (tx: number, tz: number) => at(tx, tz) !== '#',
     isPassableVehicle: (tx: number, tz: number) => at(tx, tz) !== '#' && at(tx, tz) !== 'o',
   };
   const buildings = { version: 0, isSolid: (tx: number, tz: number) => solid.has(tz * MAP + tx) };

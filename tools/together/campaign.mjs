@@ -2,9 +2,11 @@
  * Two people play some missions of one campaign one after the other, from its map: the first has the campaign and answers
  * its screens, the second came with the link, and both give orders to the one army.
  *   PORT=8080 node tools/together/campaign.mjs [--house=AT] [--seed=5] [--difficulty=easy] [--missions=3] [--speed=3] [--minutes=25]
- *     [--steps=3000] [--bad] [--guest] [--owner] [--shots=FOLDER]
+ *     [--steps=3000] [--bad] [--guest] [--owner] [--stuck] [--repairs] [--shots=FOLDER]
  * --steps: after so many steps an order of this tool wins the battle; left out, the two play it to its end.
  * --bad: 200 ms there and back, one packet in twenty lost (Linux, sudo). --guest, --owner: he loads his page anew in the middle of each mission.
+ * --stuck: both pages do nothing for up to seven seconds again and again, so that the lead changes hands; it says who asked for which state.
+ * --repairs: whoever follows takes the state of the other every three seconds, as if he had been too late.
  */
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -17,16 +19,18 @@ const t0 = Date.now(), since = () => (Date.now() - t0) / 1000, say = (...words) 
 
 /** The page with the robot of tools/missions in it, which must work on the same modules */
 const root = fileURLToPath(new URL('../..', import.meta.url));
-const bundle = async contents => (await esbuild.build({ stdin: { contents, resolveDir: root, loader: 'ts' }, bundle: true, write: false, outdir: 'out', format: 'esm', target: 'es2022', define: { 'process.env.NODE_ENV': '"development"', BUILT: '1' } })).outputFiles.find(({ path }) => path.endsWith('.js')).text;
+const bundle = async contents => (await esbuild.build({ stdin: { contents, resolveDir: root, loader: 'ts' }, bundle: true, write: false, outdir: 'out', format: 'esm', target: 'es2022', loader: { '.wasm': 'binary' }, define: { 'process.env.NODE_ENV': '"development"', BUILT: '1' } })).outputFiles.find(({ path }) => path.endsWith('.js')).text;
 const game = await bundle(`
   import './src/index'; import { Robot } from './tools/missions/robot'; import { EventBus } from './src/core/EventBus';
   // It thinks in each 25th step, and the page tells of several steps at once
   Object.assign(window, { playWell: () => {
     let now = 0; const clock = Object.create(ctx.game, { getTickCount: { value: () => now } }), robot = new Robot(Object.create(ctx, { game: { value: clock } }));
     EventBus.on('game:tick', ({ tick }) => { if (tick - now >= 25 && !ctx.mission.end.decided) { now = tick - tick % 25; robot.think(); } });
-    // An order that only this tool knows: --steps
-    const kind = Object.getPrototypeOf(ctx.commands), { execute } = kind;
-    kind.execute = function (order) { if (order.type === 'win') ctx.mission.end.win(ctx); else execute.call(this, order); };
+    // An order that only this tool knows: --steps. The rules run in their worker
+    void window.inRules(({ ctx }) => {
+      const kind = Object.getPrototypeOf(ctx.commands), { execute } = kind;
+      kind.execute = function (order) { if (order.type === 'win') ctx.mission.end.win(ctx); else execute.call(this, order); };
+    });
   } });`);
 const begin = await bundle(`import { startCampaign } from './src/campaign/CampaignFlow'; window.begin = startCampaign;`);
 
@@ -73,6 +77,19 @@ async function toBattle(anna, ben, seconds = 180) {
   throw new Error('No battle begins');
 }
 
+/** In the page: it stands still now and then, and writes down what became of states and of the lead. */
+function stick(seed) {
+  const battle = window.room.battle, notes = window.notes = [];
+  for (const name of ['wantState', 'putState', 'giveState', 'leaderChanged']) {
+    const method = battle[name];
+    battle[name] = function (what) { notes.push(`${name} ${typeof what === 'object' ? what?.step : what ?? ''} at ${ctx.game.given}/${battle.turns.known} led by ${battle.leader}`); return method.call(this, what); };
+  }
+  let chance = seed * 7919;
+  const next = () => { chance = (chance * 48271) % 2147483647; return chance / 2147483647; };
+  const stop = () => { for (const until = performance.now() + 1000 + next() * 8000; performance.now() < until;); setTimeout(stop, 1500 + next() * 4000); };
+  setTimeout(stop, 2000 + next() * 4000);
+}
+
 let met;
 try {
   met = await meet({ code, prepare, ...nets ? { browsers: nets.browsers, address: nets.site } : {} });
@@ -80,15 +97,23 @@ try {
   for (let mission = 1; mission <= missions; mission++) {
     await toBattle(anna, ben);
     const checks = [new Map(), new Map()], began = since();
-    const gather = () => Promise.all([anna, ben].map(async ({ page }, i) => { for (const [step, hash] of await page.evaluate(() => window.ctx?.checks.slice(-200) ?? []).catch(() => [])) checks[i].set(step, hash); }));
+    const gather = () => Promise.all([anna, ben].map(async ({ page }, i) => {
+      const now = await page.evaluate(() => window.ctx?.checks ?? []).catch(() => []);
+      // Turns that did not count are gone from his list again
+      if (now.length) for (const step of [...checks[i].keys()]) if (step >= now[0][0]) checks[i].delete(step);
+      for (const [step, hash] of now) checks[i].set(step, hash);
+    }));
     const play = async ({ page }) => page.evaluate(() => window.playWell());
     say(`mission ${mission}:`, await anna.page.evaluate(() => `${ctx.setup.battle.script} on ${ctx.setup.mapId}, seats ${JSON.stringify(room.battle.seats)}, sides ${ctx.sides.length}`));
     if (nets) for (const i of [0, 1]) nets.set(i, BAD);
     for (const one of [anna, ben]) await play(one);
-    let hasReloaded = false, told = 0, isWon = false;
+    if (flag('stuck', false)) for (const { page, i } of [anna, ben]) await page.evaluate(stick, 1 + i);
+    let hasReloaded = false, told = 0, isWon = false, looks = 0;
     for (;;) {
       await wait(1500);
       await gather();
+      for (const { page, i } of [anna, ben]) for (const note of await page.evaluate(() => window.notes?.splice(0) ?? []).catch(() => [])) say(i, note);
+      if (flag('repairs', false) && ++looks % 2 === 0) for (const { page } of [anna, ben]) await page.evaluate(() => { const { battle } = window.room; if (!battle.leads && !battle.isOver) { battle.stateAskedAt = -Infinity; battle.wantState('behind'); } }).catch(() => {});
       // A scene begins at the usual speed and gives back the one before it
       await ben.page.evaluate(speed => { if (window.ctx && ctx.game.getSpeed() !== speed) ctx.game.setSpeed(speed); }, speed).catch(() => {});
       const isOver = await Promise.all([anna, ben].map(({ page }) => page.evaluate(() => !window.ctx || !!window.room?.battle?.isOver).catch(() => true)));

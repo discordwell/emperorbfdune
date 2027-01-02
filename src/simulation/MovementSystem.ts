@@ -6,6 +6,7 @@ import {
 } from '../core/ECS';
 import type { UnitDef } from '../config/UnitDefs';
 import type { TerrainRenderer } from '../rendering/TerrainRenderer';
+import { EventBus } from '../core/EventBus';
 import { HarvesterState } from './HarvestSystem';
 import { stepAngle, TILE_SIZE } from '../utils/MathUtils';
 import { Navigation, INFANTRY, VEHICLE, HOVERER, OPEN, WALL, type Field, type Mover, type Road } from './Navigation';
@@ -14,7 +15,7 @@ import { DESERT } from './Diplomacy';
 
 const STEP = 1 / 25;
 /** Tiles of new ways per step */
-const NAVIGATION_BUDGET = 4000;
+const NAVIGATION_BUDGET = 20000;
 /** So near to its landing pad an aircraft no longer flies in curves. */
 const STRAIGHT_DOWN = 9;
 /** Aircraft fly at `HeightOffset` of rules.txt over the ground, over the roofs, but not higher than this: the camera stands there. */
@@ -61,11 +62,25 @@ const NOSE = 0.3;
 const HIT = 1.6;
 /** How far ahead one looks for a whirlwind or a worm, and the reluctance to drive into it */
 const PERIL_AHEAD = 10, PERIL = 3;
+/** So much farther from a whirlwind everybody turns away from it: within its haze a man is slower than it. */
+const SHY = 4;
 /** Seconds before a collision at which a unit slows down */
 const CLOSE = 0.35;
 
-/** On an attack order the faster wait for the slower, but not for those who are so far behind the middle of the group. */
-const LEFT_BEHIND = 60;
+/**
+ * Who is ahead waits for the others, but not for those who need more seconds than these to come up to the first third of the group, or
+ * who have more than so many times as far to go as that: whoever stands before the enemy does not wait for men who have just left home.
+ */
+const LEFT_BEHIND = 25, FARTHER = 2;
+/** He does not wait either when somebody of the group fights before him, or no farther behind him than this, in world units. */
+const BESIDE = 20;
+/** Steps without getting on after which nobody waits for somebody. */
+const STUCK = 75;
+/**
+ * Share of his speed that is left to who is far ahead. He lingers only for some who come after him on an attack order, and only when he
+ * is farther ahead than a column of them is long, so much for each: on a narrow road he would stand in the way of those close behind.
+ */
+const SAUNTER = 0.35, LINGER = 0.1, COLUMN = 1;
 
 /** This near to the group's goal a unit takes the foremost place that is left. */
 const CHOOSE_PLACE = 40;
@@ -73,7 +88,7 @@ const CHOOSE_PLACE = 40;
 const BOTH_SIDES = [1, -1];
 const OTHER_SIDE_FIRST = [-1, 1];
 
-const mean = (list: number[]) => list.reduce((sum, n) => sum + n, 0) / list.length;
+const mean = (list: number[]) => list.reduce((sum, n) => sum + n, 0) / Math.max(1, list.length);
 
 const CELL = 4;
 const GROUPS = 1024;
@@ -83,6 +98,16 @@ const noticeOf = (eid: number) => 0.05 + ((eid * 0.618) % 1) * 0.6;
 
 /** A place that everybody who may drives round: a whirlwind, or a worm, which only concerns who is on sand and does not fight */
 export interface Peril { x: number; z: number; room: number; isWorm: boolean }
+/** It goes on in the direction (toX, toZ). */
+export interface Whirlwind extends Peril { isWorm: false; toX: number; toZ: number }
+
+/** Away from it, and where it comes straight at somebody, out of its path: it is as fast as a tank. */
+function wayFrom({ x, z, toX, toZ }: Whirlwind, px: number, pz: number): { x: number; z: number } {
+  const offX = px - x, offZ = pz - z, off = Math.hypot(offX, offZ) || 1, ahead = offX * toX + offZ * toZ;
+  if (ahead <= 0) return { x: offX / off, z: offZ / off };
+  const side = offX * toZ - offZ * toX >= 0 ? 1 : -1, wayX = toZ * side + offX / off * 0.5, wayZ = -toX * side + offZ / off * 0.5, way = Math.hypot(wayX, wayZ) || 1;
+  return { x: wayX / way, z: wayZ / way };
+}
 
 /** What those who fight want to know about where they stand */
 export interface Fighters {
@@ -92,6 +117,10 @@ export interface Fighters {
   targetOf(eid: number): number;
   /** Goes somewhere and fights what it meets on the way, perhaps now. */
   isAttackMove(eid: number): boolean;
+  /** The same, or goes to the target that it was sent at. */
+  attacks(eid: number): boolean;
+  /** Has fired or was hit a moment ago. */
+  isInAFight(eid: number): boolean;
   mayStepAside(eid: number): boolean;
   /** Goes without looking for a fight, and was hit a moment ago. */
   flees(eid: number): boolean;
@@ -107,7 +136,7 @@ export interface Fighters {
 export class MovementSystem implements GameSystem {
   /** Functions of others, and the lists that every step makes anew */
   static readonly transient = [
-    'rootedFn', 'speedModifierFn', 'padHeight', 'perilsNow', 'perils',
+    'rootedFn', 'speedModifierFn', 'padHeight', 'perilsNow', 'perils', 'storm',
     'ids', 'x', 'z', 'newX', 'newZ', 'radius', 'vx', 'vz', 'pushX', 'pushZ', 'next', 'count', 'cellsX', 'cellsZ', 'heads',
     'road', 'near', 'nearX', 'nearZ', 'nearRoom', 'nearVx', 'nearVz', 'nearWeight', 'nearGap',
   ];
@@ -162,6 +191,8 @@ export class MovementSystem implements GameSystem {
   /** Where the group looks, and steps left to turn there after arriving */
   private face = new Float32Array(0);
   private facing = new Uint8Array(0);
+  /** Far ahead of slower ones on his way to a fight, and slow himself for that */
+  private lingers = new Uint8Array(0);
   private fieldSerial = new Int32Array(0);
   private fields: (Field | null)[] = [];
 
@@ -193,10 +224,11 @@ export class MovementSystem implements GameSystem {
   private nearGap = new Float64Array(MOST_NEIGHBOURS);
 
   private lastGroup = 0;
-  /** For each group the speeds in it, the slowest first, and how far those have to go for whom somebody of that speed waits. */
-  private groupSpeeds: { speed: number; toGo: number }[][] = [];
+  /** For each group the speeds in it, the slowest first, how far those have to go for whom somebody of that speed waits, and if they are on their way to a fight. */
+  private groupSpeeds: { speed: number; toGo: number; come: boolean }[][] = [];
   private groupCount = new Int32Array(GROUPS);
-  private groupFlees = new Uint8Array(GROUPS);
+  /** How far the foremost who is in a fight has to go, -1 when they only run from one. */
+  private groupFight = new Float32Array(GROUPS);
   private groupRoad: (Road | null)[] = [];
 
   constructor(nav: Navigation = new Navigation(null)) {
@@ -217,12 +249,12 @@ export class MovementSystem implements GameSystem {
       this.ensure(eid);
       if (Speed.max[eid] > 0) (this.kind[eid] & FLIES ? flyers : walkers).push(eid);
     }
-    const places = walkers.length > 0 ? placesAround(world, this.nav, walkers, eid => this.moverOf(eid), x, z) : [];
+    const places = walkers.length > 0 ? placesAround(world, this.nav, walkers, eid => this.moverOf(eid), x, z, (tx, tz) => this.terrain?.isSand(tx, tz) === true) : [];
     flyers.forEach((eid, i) => {
       const ring = Math.sqrt(i) * (2 * (Body.radius[eid] || 2) + 2), turn = i * 2.4;
       places.push({ eid, x: x + Math.cos(turn) * ring, z: z + Math.sin(turn) * ring, lane: 0, rank: -1 });
     });
-    const group = this.lastGroup = this.lastGroup % (GROUPS - 1) + 1;
+    const group = this.nextGroup();
     let fromX = 0, fromZ = 0;
     for (const { eid } of places) { fromX += Position.x[eid] / places.length; fromZ += Position.z[eid] / places.length; }
     this.groupRoad[group] = walkers.length > 0 && this.fighters?.isLed(walkers[0]) !== false ? this.roadFor(walkers, x, z) : null;
@@ -246,6 +278,27 @@ export class MovementSystem implements GameSystem {
     }
   }
 
+  /** Those who were sent at a target go there each by himself: this way they take one road and wait for the slower. */
+  marchTogether(eids: readonly number[], x: number, z: number): void {
+    const walkers = eids.filter(eid => !this.isFlyer(eid) && Speed.max[eid] > 0);
+    if (walkers.length < 2 || this.fighters?.isLed(walkers[0]) === false) return;
+    this.nav.refresh();
+    const group = this.nextGroup();
+    this.groupRoad[group] = this.roadFor(walkers, x, z);
+    walkers.forEach((eid, i) => {
+      this.ensure(eid);
+      this.group[eid] = group;
+      this.placeX[eid] = this.anchorX[eid] = x;
+      this.placeZ[eid] = this.anchorZ[eid] = z;
+      this.lane[eid] = ((i * 0.618) % 1) * 1.4 - 0.7;
+      this.rank[eid] = -1;
+      this.returns[eid] = this.facing[eid] = this.underway[eid] = 0;
+      this.toGo[eid] = Math.hypot(x - Position.x[eid], z - Position.z[eid]);
+    });
+  }
+
+  private nextGroup(): number { return this.lastGroup = this.lastGroup % (GROUPS - 1) + 1; }
+
   /** One way for men and tanks: from the one in the middle, where vehicles can go if there are any. */
   private roadFor(eids: readonly number[], x: number, z: number): Road | null {
     if (eids.length < 2) return null;
@@ -260,11 +313,16 @@ export class MovementSystem implements GameSystem {
   /** Halt where they are. */
   orderStop(eids: readonly number[]): void {
     for (const eid of eids) {
-      this.ensure(eid);
-      this.returns[eid] = this.facing[eid] = 0;
-      MoveTarget.active[eid] = 0;
+      this.stay(eid);
       AttackTarget.active[eid] = 0;
     }
+  }
+
+  /** It is where it should be now and does not go on to its place in the group. */
+  stay(eid: number): void {
+    this.ensure(eid);
+    this.returns[eid] = this.facing[eid] = 0;
+    MoveTarget.active[eid] = 0;
   }
 
   /** Infantry, vehicle or hoverer: what `canReach` and `travelDistance` want to know */
@@ -279,11 +337,14 @@ export class MovementSystem implements GameSystem {
     return this.nav.canReach(mover, fromX, fromZ, toX, toZ);
   }
 
-  /** Length of the way in world units, about; Infinity if there is none. */
-  travelDistance(fromX: number, fromZ: number, toX: number, toZ: number, mover: Mover = VEHICLE): number {
+  /** Length of the way in world units, about; Infinity if there is none, or none as short as `most`. */
+  travelDistance(fromX: number, fromZ: number, toX: number, toZ: number, mover: Mover = VEHICLE, most = Infinity): number {
     this.nav.refresh();
-    return this.nav.travelDistance(mover, fromX, fromZ, toX, toZ);
+    return this.nav.travelDistance(mover, fromX, fromZ, toX, toZ, most);
   }
+
+  /** Another one whenever something was built or fell, so that others can keep what they have asked `isBlocked`. */
+  get groundVersion(): number { this.nav.refresh(); return this.nav.version; }
 
   /** Is this spot a wall, a cliff, a building or too narrow for such a unit? */
   isBlocked(x: number, z: number, mover: Mover = VEHICLE): boolean {
@@ -307,6 +368,9 @@ export class MovementSystem implements GameSystem {
   setPerils(fn: () => Peril[]): void { this.perilsNow = fn; }
   private perilsNow: (() => Peril[]) | null = null;
   private perils: Peril[] = [];
+  private storm: Whirlwind | undefined;
+  /** Whose units wait for the present whirlwind */
+  private stormHolds = new Set<number>();
 
   setMapBounds(maxX: number, maxZ: number): void {
     this.mapMaxX = maxX;
@@ -359,7 +423,7 @@ export class MovementSystem implements GameSystem {
     };
     for (const name of [
       'kind', 'altitude', 'goalX', 'goalZ', 'anchorX', 'anchorZ', 'placeX', 'placeZ', 'returns', 'rank', 'group', 'lane', 'underway', 'lookIn', 'wayX', 'wayZ', 'wayIsGoal',
-      'remaining', 'toGo', 'best', 'stall', 'turn', 'dirX', 'dirZ', 'pace', 'aside', 'squeeze', 'asideX', 'asideZ', 'face', 'facing', 'fieldSerial',
+      'remaining', 'toGo', 'best', 'stall', 'turn', 'dirX', 'dirZ', 'pace', 'aside', 'squeeze', 'asideX', 'asideZ', 'face', 'facing', 'lingers', 'fieldSerial',
     ] as const) (this as any)[name] = grow(this[name]);
     while (this.fields.length < size) this.fields.push(null);
   }
@@ -372,6 +436,8 @@ export class MovementSystem implements GameSystem {
     this.nav.refresh();
     this.nav.work(NAVIGATION_BUDGET);
     this.perils = this.perilsNow?.() ?? [];
+    this.storm = this.perils.find((peril): peril is Whirlwind => !peril.isWorm);
+    if (!this.storm) this.stormHolds.clear();
     this.collect(world, false);
     if (this.tick % 10 === 0) this.measureGroups();
     for (let i = 0; i < this.count; i++) {
@@ -438,46 +504,58 @@ export class MovementSystem implements GameSystem {
   /** How far does each group still have to go? Those who have stopped to fight count as well. */
   private measureGroups(): void {
     this.groupCount.fill(0);
-    this.groupFlees.fill(0);
-    const groups = new Map<number, { toGo: number[]; attacks: boolean; bySpeed: Map<number, number[]> }>();
+    this.groupFight.fill(Infinity);
+    const groups = new Map<number, { toGo: number[]; attacks: boolean; bySpeed: Map<number, { ways: number[]; fighting: number }> }>();
     for (let i = 0; i < this.count; i++) {
       const eid = this.ids[i], group = this.group[eid];
       if (group === 0) continue;
-      const attacks = this.fighters?.isAttackMove(eid) === true;
-      if (this.goesToPlace(eid) && this.underway[eid] === 2) this.toGo[eid] = this.remaining[eid];
+      const attacks = this.fighters?.attacks(eid) === true, comes = this.goesToPlace(eid) && this.underway[eid] === 2;
+      if (comes) this.toGo[eid] = this.remaining[eid];
       else if (!attacks) continue;
       let all = groups.get(group);
       if (!all) groups.set(group, all = { toGo: [], attacks: false, bySpeed: new Map() });
       all.toGo.push(this.toGo[eid]);
       all.attacks ||= attacks;
-      const same = all.bySpeed.get(Speed.max[eid]);
-      if (same) same.push(this.toGo[eid]); else all.bySpeed.set(Speed.max[eid], [this.toGo[eid]]);
-      if (this.fighters?.flees(eid)) this.groupFlees[group] = 1;
+      if (this.fighters?.flees(eid)) this.groupFight[group] = -1;
+      else if (attacks && this.fighters?.isInAFight(eid)) this.groupFight[group] = Math.min(this.groupFight[group], this.toGo[eid]);
+      if (attacks && comes && this.stall[eid] > STUCK) continue;
+      let same = all.bySpeed.get(Speed.max[eid]);
+      if (!same) all.bySpeed.set(Speed.max[eid], same = { ways: [], fighting: 0 });
+      same.ways.push(this.toGo[eid]);
+      if (!comes) same.fighting++;
     }
     for (const [group, { toGo, attacks, bySpeed }] of groups) {
-      const kinds = [...bySpeed].map(([speed, ways]) => ({ speed, toGo: mean(ways) })).sort((a, b) => a.speed - b.speed);
-      const all = mean(toGo), middle = toGo.sort((a, b) => a - b)[toGo.length >> 1];
-      let last = all;
-      for (const kind of kinds) {
-        if (attacks && kind.toGo < middle + LEFT_BEHIND) last = Math.max(last, kind.toGo);
-        kind.toGo = last;
-      }
+      const front = mean(toGo.sort((a, b) => a - b).slice(0, Math.ceil(toGo.length / 3)));
+      const kinds = [...bySpeed].sort(([a], [b]) => a - b).map(([speed, { ways, fighting }]) => {
+        const limit = Math.min(front * FARTHER, front + LEFT_BEHIND * speed);
+        return { speed, ways: ways.filter(way => way <= limit), come: fighting * 2 <= ways.length };
+      });
+      let last = mean(kinds.flatMap(({ ways }) => ways)), theyCome = false;
+      this.groupSpeeds[group] = kinds.map(({ speed, ways, come }) => {
+        const way = mean(ways);
+        if (attacks && way > last) { last = way; theyCome = come; }
+        return { speed, toGo: last, come: theyCome };
+      });
       this.groupCount[group] = toGo.length;
-      this.groupSpeeds[group] = kinds;
     }
   }
 
   /** Those ahead of the others wait for them, so that a group arrives together. Under fire each runs as fast as he can. */
   private groupPace(eid: number): number {
     const group = this.group[eid], remaining = this.remaining[eid], own = Speed.max[eid];
-    if (group === 0 || remaining < 24 || !this.goesToPlace(eid) || this.groupCount[group] < 2 || this.groupFlees[group]) return 1;
+    if (group === 0 || remaining < 24 || !this.goesToPlace(eid) || this.groupCount[group] < 2 || this.groupFight[group] <= remaining + BESIDE) return 1;
     const speeds = this.groupSpeeds[group];
-    let toGo = 0;
-    for (const kind of speeds) if (kind.speed <= own) toGo = kind.toGo;
+    let slower = null;
+    for (const kind of speeds) if (kind.speed <= own) slower = kind;
+    if (!slower) return 1;
     // A large crowd takes more room, a very large one goes in a long column
-    const ahead = toGo - remaining - Math.max(6, 1.2 * Math.sqrt(this.groupCount[group]), 0.15 * this.groupCount[group]);
-    return ahead < 0 ? 1 : Math.max(Math.min(0.35, 0.8 * speeds[0].speed / own), 1 - ahead * 0.05);
+    const count = this.groupCount[group], before = slower.toGo - remaining, ahead = before - Math.max(6, 1.2 * Math.sqrt(count), 0.15 * count);
+    if (ahead < 0) return 1;
+    return Math.max(slower.come && before > count * COLUMN ? LINGER : Math.min(SAUNTER, 0.8 * speeds[0].speed / own), 1 - ahead * 0.05);
   }
+
+  /** On its way to a fight, far ahead of slower ones who come after it. */
+  waits(eid: number): boolean { return MoveTarget.active[eid] === 1 && this.lingers[eid] === 1; }
 
   // --- Those who go ---
 
@@ -518,6 +596,23 @@ export class MovementSystem implements GameSystem {
     wx /= far;
     wz /= far;
 
+    const storm = this.storm;
+    if (storm && !hasComponent(this.world!, Harvester, eid)) {
+      if (Math.hypot(px - storm.x, pz - storm.z) < storm.room + SHY) {
+        // Away from it first
+        const away = wayFrom(storm, px, pz), into = Math.min(0, wx * away.x + wz * away.z);
+        wx += (1 - into) * away.x;
+        wz += (1 - into) * away.z;
+        const length = Math.hypot(wx, wz) || 1;
+        wx /= length;
+        wz /= length;
+      } else if (leadsInto(storm, px, pz, wx, wz) && !this.leadsRound(eid, storm, px, pz)) {
+        this.brake(eid);
+        this.tellOfWaiting(Owner.playerId[eid], px, pz);
+        return;
+      }
+    }
+
     const remaining = this.remaining[eid];
     if (remaining < this.best[eid] - 0.3) { this.best[eid] = remaining; this.stall[eid] = 0; }
     else if (this.stall[eid] < 60000) {
@@ -532,13 +627,31 @@ export class MovementSystem implements GameSystem {
     if (stall > 10 && far < 1 + r + stall * 0.03 && this.wayIsGoal[eid]) { this.halt(i, eid); return; }
     if (stall > 10 && stall % 5 === 0 && remaining < 60 && this.meetsComrade(i, eid)) { this.halt(i, eid); return; }
 
-    let speed = Speed.max[eid] * this.groupPace(eid);
+    const share = this.groupPace(eid);
+    this.lingers[eid] = share < 0.5 && this.fighters?.attacks(eid) ? 1 : 0;
+    let speed = Speed.max[eid] * share;
     if (this.speedModifierFn) speed *= this.speedModifierFn(eid);
     const rise = Speed.acceleration[eid] || speed, brake = rise * 2;
     if (this.wayIsGoal[eid]) speed = Math.min(speed, Math.max(0.6, Math.sqrt(2 * brake * 25 * far)));
 
     if (this.pace[eid] < 0 || (this.tick + eid) % STEER_EVERY === 0) this.steer(i, eid, wx, wz, speed, far);
     this.drive(i, eid, this.dirX[eid], this.dirZ[eid], Math.min(speed, this.pace[eid]), false);
+  }
+
+  /** Is there open ground on one side of the whirlwind? If not, it stands in a gap, and they wait until it has gone on. */
+  private leadsRound(eid: number, storm: Peril, x: number, z: number): boolean {
+    const { nav } = this, mover = this.moverOf(eid), toX = storm.x - x, toZ = storm.z - z, far = Math.hypot(toX, toZ) || 1, wide = storm.room + SHY;
+    return BOTH_SIDES.some(side => {
+      const besideX = storm.x + toZ / far * wide * side, besideZ = storm.z - toX / far * wide * side;
+      return nav.cellAt(mover, besideX, besideZ) >= OPEN && nav.clear(mover, x, z, besideX, besideZ, OPEN);
+    });
+  }
+
+  /** Once for each whirlwind */
+  private tellOfWaiting(owner: number, x: number, z: number): void {
+    if (this.stormHolds.has(owner)) return;
+    this.stormHolds.add(owner);
+    EventBus.emit('storm:holds', { owner, x, z });
   }
 
   /** Where to next? False when it is there, or when there is no way. */
@@ -902,7 +1015,7 @@ export class MovementSystem implements GameSystem {
 
   private stand(i: number, eid: number): void {
     this.underway[eid] = this.squeeze[eid] = 0;
-    for (const peril of this.perils) if (!peril.isWorm) this.leaveStorm(i, eid, peril);
+    if (this.storm) this.leaveStorm(i, eid, this.storm);
     if (this.aside[eid] > 0) {
       this.aside[eid]--;
       this.drive(i, eid, this.asideX[eid], this.asideZ[eid], Speed.max[eid] * 0.8, true);
@@ -935,11 +1048,11 @@ export class MovementSystem implements GameSystem {
   }
 
   /** Who stands and may leave his place makes way for a whirlwind. */
-  private leaveStorm(i: number, eid: number, storm: Peril): void {
-    const awayX = this.x[i] - storm.x, awayZ = this.z[i] - storm.z, d = Math.hypot(awayX, awayZ) || 1;
-    if (d > storm.room || this.fighters?.mayStepAside(eid) !== true || this.anchored(eid)) return;
-    this.asideX[eid] = awayX / d;
-    this.asideZ[eid] = awayZ / d;
+  private leaveStorm(i: number, eid: number, storm: Whirlwind): void {
+    if (Math.hypot(this.x[i] - storm.x, this.z[i] - storm.z) > storm.room + SHY || this.fighters?.mayStepAside(eid) !== true || this.anchored(eid)) return;
+    const away = wayFrom(storm, this.x[i], this.z[i]);
+    this.asideX[eid] = away.x;
+    this.asideZ[eid] = away.z;
     this.aside[eid] = Math.max(this.aside[eid], 12);
   }
 

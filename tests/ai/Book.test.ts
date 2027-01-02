@@ -1,4 +1,5 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, expect } from 'vitest';
+import { describe, it } from '../withGame';
 import { resolve } from 'node:path';
 import { MEASURED_ODDS, MEASURED_TYPES } from '../../src/ai/Odds';
 

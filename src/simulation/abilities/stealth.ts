@@ -11,6 +11,11 @@ const SNEAKS = 2 * TILE_SIZE;
 /** From how near units without `UnstealthRange` find somebody. */
 const FOUND_BY_MEN = 2.5 * TILE_SIZE, FOUND_BY_OTHERS = 1.5 * TILE_SIZE;
 const LOOK_EVERY = 6;
+/**
+ * After a shot. In rules.txt it is 10 steps: one Fremen then shot a whole platoon that stood still, man by man, and nobody could answer.
+ * Three seconds are enough for those around to hit back, and for him to get away when nobody is near.
+ */
+const SEEN_AFTER_SHOT = 75;
 
 /** Who can hide: some always, some when they stand still, Dust Scouts in the bowls of dust, snipers of the third rank. */
 function hides(ctx: GameContext, f: Fighters, eid: number): 'always' | 'still' | null {
@@ -36,7 +41,7 @@ export function updateStealth(ctx: GameContext, tick: number): void {
     if (!at) specials.stillness.set(eid, at = { x: Position.x[eid], z: Position.z[eid], still: 0 });
     const strayed = Math.hypot(Position.x[eid] - at.x, Position.z[eid] - at.z);
     if (strayed > (f.hidden[eid] ? SNEAKS : 0.3)) { at.x = Position.x[eid]; at.z = Position.z[eid]; at.still = 0; } else at.still++;
-    const quiet = tick - combat.firedAt[eid] > GameConstants.STEALTH_DELAY_AFTER_FIRING;
+    const quiet = tick - combat.firedAt[eid] > SEEN_AFTER_SHOT;
     const hidden = quiet && !specials.exposed.has(eid) && !f.replica[eid] && (how === 'always' || at.still >= (f.hidden[eid] ? 1 : GameConstants.STEALTH_DELAY));
     if (hidden && !f.hidden[eid]) { f.hidden[eid] = 1; f.foundBy[eid] = 0; at.x = Position.x[eid]; at.z = Position.z[eid]; tell('hidden', eid); }
     else if (!hidden && f.hidden[eid]) show(ctx, eid);

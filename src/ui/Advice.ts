@@ -34,13 +34,15 @@ export function readiness(fighters: number, odds: number): number {
 
 interface Place { x: number; z: number }
 const NEAR = 20;
-const median = (list: number[]): number => list.sort((a, b) => a - b)[list.length >> 1];
+const median = (list: Float64Array): number => list.sort()[list.length >> 1];
 const away = (a: Place, b: Place): number => Math.hypot(a.x - b.x, a.z - b.z);
 
 /** Where most of them are: the place of one of them, so that one can stand there. */
 export function middleOf<T extends Place>(army: readonly T[]): T | undefined {
-  const middle = { x: median(army.map(({ x }) => x)), z: median(army.map(({ z }) => z)) };
-  return [...army].sort((a, b) => away(a, middle) - away(b, middle))[0];
+  const middle = { x: median(Float64Array.from(army, ({ x }) => x)), z: median(Float64Array.from(army, ({ z }) => z)) };
+  let nearest: T | undefined, gap = Infinity;
+  for (const one of army) { const far = away(one, middle); if (far < gap) { gap = far; nearest = one; } }
+  return nearest;
 }
 
 /** Who comes one after the other dies one after the other. */

@@ -26,11 +26,14 @@ export class Performer {
   isOver = false;
   readonly lights: NodeLight[] = [];
   onSound: ((sound: string) => void) | null = null;
+  /** It goes from frame to frame without anything between. */
+  isStepped = false;
   private running: Running[] = [];
   /** Which stretch of the movement is played, and for the how manieth time. */
   private stretch = 0;
   private round = 0;
-  private isFresh = true;
+  /** It has begun since the last tick. */
+  isFresh = true;
   /** The figure is gone; nothing may follow it. */
   private isGone = false;
 
@@ -42,12 +45,23 @@ export class Performer {
     if (clip === this.clip && !restart) { this.speed = speed; this.isLooping = loop; return; }
     this.clip = clip;
     this.time = this.stretch = this.round = 0;
+    this.at = Performer.step;
     this.speed = speed;
     this.isLooping = loop;
     this.isOver = false;
     this.isFresh = true;
     this.stopAll();
     this.lights.length = 0;
+  }
+
+  /** On to this part of the movement, 0 to 1, with all that would burn and smoke by then. */
+  skip(part: number): void {
+    if (!this.clip) return;
+    const { start, end } = this.range(this.clip), time = Math.floor((end - start) * part);
+    if (time < 1) return;
+    this.isFresh = false;
+    this.events(start, start + time, false);
+    this.time = time;
   }
 
   private stopAll(): void {
@@ -66,9 +80,21 @@ export class Performer {
     return this.isLooping;
   }
 
-  /** One tick of the game. isSeen false spares the effects of what nobody sees. */
+  /** Of the battle: whoever shows one counts on */
+  static step = 0;
+  /** In a crowd each has its turn only every second time or less. All others have it in each step. */
+  hasTurns = false;
+  /** The step of its last tick */
+  private at = Performer.step;
+  /** Steps that have gone by since then */
+  private get lag(): number { return this.hasTurns ? Performer.step - this.at : 0; }
+
+  /** One tick of the game, with those before it that were left out. isSeen false spares the effects of what nobody sees. */
   tick(isSeen = true): void {
-    if (!this.clip) return;
+    const steps = Math.max(1, this.lag);
+    this.at = Performer.step;
+    // Who lies dead has nothing more to do
+    if (!this.clip || this.isOver && !this.running.length) return;
     const { start, end } = this.range(this.clip);
     const length = end - start;
     if (this.isFresh) {
@@ -76,7 +102,7 @@ export class Performer {
       this.events(start, start, isSeen);
     } else if (!this.isOver) {
       const before = this.time;
-      this.time += this.speed;
+      this.time += this.speed * steps;
       if (this.time > length) {
         if (this.clip.stretches ? this.goesOn(this.clip.stretches) : this.isLooping && length > 0) {
           this.events(start + Math.floor(before) + 1, end, isSeen);
@@ -93,11 +119,13 @@ export class Performer {
     }
     if (!isSeen) return;
     for (const run of this.running) {
-      if (--run.wait >= 0) continue;
+      if ((run.wait -= steps) >= 0) continue;
       const emitter = this.figure.model.fx.emitters[run.emitter], isOnlyOne = emitter.wait === ONCE || isLamp(emitter);
       run.wait = isOnlyOne ? Infinity : emitter.wait;
+      const soft = this.particles.ofModel(emitter);
+      if (!this.particles.takes(soft)) continue;
       // A lamp goes out when it stops: the next movement lights it again
-      this.particles.burst(emitter, this.nodePlace(run.node, place), out => !(isOnlyOne && run.isGone) && this.nodePoint(run.node, out), this.figure.house);
+      this.particles.set(soft, this.nodePlace(run.node, place), out => !(isOnlyOne && run.isGone) && this.nodePoint(run.node, out), this.figure.house);
     }
     let kept = 0;
     for (const run of this.running) if (!(run.isGone = run.isStopping)) this.running[kept++] = run;
@@ -108,6 +136,7 @@ export class Performer {
     if (to < from) return;
     const { model } = this.figure;
     const { events } = model.fx;
+    if (!events.length) return;
     for (let i = model.firstEvent(from); i < events.length && events[i].frame <= to; i++) {
       const event = events[i];
       if (event.chance < 1 && Math.random() > event.chance) continue;
@@ -137,12 +166,25 @@ export class Performer {
     if (!clip) { figure.frame = figure.nextFrame = 0; figure.blend = 0; return; }
     const { start, end } = this.range(clip);
     const length = end - start;
-    let time = this.time + (this.isOver || this.isFresh ? 0 : alpha * this.speed);
+    let time = this.time + (this.isOver || this.isFresh ? 0 : (alpha + this.lag) * this.speed);
     if (time >= length) time = this.isLooping && length > 0 ? time % length : length;
+    else if (time < 0) time = this.isLooping ? time + length : 0;
     const whole = Math.floor(time);
     figure.frame = Math.min(start + whole, figure.model.frameCount - 1);
     figure.nextFrame = Math.min(figure.frame + 1, figure.model.frameCount - 1, end);
     figure.blend = time - whole;
+  }
+
+  /** The same for the graphics card, which then finds the frames of each picture by itself: see ROW in Stage.ts. */
+  tell(out: Float32Array, at: number): void {
+    const { clip } = this;
+    if (!clip) { out[at] = out[at + 1] = out[at + 2] = out[at + 3] = 0; return; }
+    const { start, end } = this.range(clip), length = end - start;
+    out[at] = start;
+    out[at + 1] = this.isLooping && length > 0 ? -1 - length : length;
+    const pace = this.isOver || this.isFresh || this.isStepped ? 0 : this.speed;
+    out[at + 2] = this.time + this.lag * pace;
+    out[at + 3] = pace;
   }
 
   /** The angles by which a node is turned with its turrets, each round a joint; the inner one first. */
@@ -160,6 +202,7 @@ export class Performer {
   /** A node of the model in the world, with the model's scale. */
   nodePlace(node: number, out: THREE.Matrix4): THREE.Matrix4 {
     const { figure } = this, { model } = figure;
+    figure.settle();
     model.nodeMatrix(node, figure.frame, out);
     for (let i = 0, count = this.turns(model.nodes[node]); i < count; i++) {
       const { x, y, z } = model.nodeSpot(bends[i].joint, figure.frame, joint);
@@ -171,6 +214,7 @@ export class Performer {
   nodePoint(node: number, out: THREE.Vector3): boolean {
     const { figure } = this;
     if (this.isGone || !figure.visible) return false;
+    figure.settle();
     const { model, frame } = figure;
     model.nodeSpot(node, frame, out);
     for (let i = 0, count = this.turns(model.nodes[node]); i < count; i++) {

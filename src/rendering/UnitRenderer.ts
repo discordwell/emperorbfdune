@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import type { DeathType } from '../core/EventBus';
+import { EventBus, type DeathType } from '../core/EventBus';
+import { TICK_MS } from '../core/Game';
 import type { GameContext, Ground, Rules } from '../core/GameContext';
 import { PLAYER } from '../core/Me';
 import {
-  Body, BuildingType, Combat, Harvester, Health, MoveTarget, Owner, Position, Rotation, Selectable, Shield, TurretRotation, UnitType, Veterancy, ViewRange,
+  Body, BuildingType, Combat, Harvester, Health, MoveTarget, Owner, Position, Rotation, Selectable, Shield, TurretRotation, UnitType, Velocity, Veterancy, ViewRange,
   buildingQuery, hasComponent, renderEnter, renderExit, renderQuery, unitQuery, type World,
 } from '../core/ECS';
 import { worldOf } from '../config/Worlds';
@@ -22,7 +23,8 @@ import { Performer } from './Performer';
 import type { SceneManager } from './SceneManager';
 import { sidePaint } from './SideColors';
 import type { Sprites } from './Sprites';
-import { Figure, setCloak } from './Stage';
+import { Seen } from './Sight';
+import { Figure, setCloak, SLACK, WAY } from './Stage';
 import { gunsOf } from './battle/Shapes';
 
 /** Shows every unit and building with its original model, moving as its makers meant it. */
@@ -83,19 +85,47 @@ const SINKS = 50;
 
 /** Half the width of the rings' pictures: of a soldier, and of the others as a share of how broad they are. */
 const RING_OF_MEN = 0.8, RING = 0.58, WIDEST_RING = 2, MOST_OF_A_SIGN = 1;
+/** Seconds; `Velocity` is in world units a second */
+const STEP = TICK_MS / 1000;
 /** Radians a step, as the original has it */
 const HALO_TURNS = -0.005;
 /** World units */
 const AT_POST = 2;
 
-/** World units in one tick that no unit can drive or fly. */
+/** With more units than this those far from the picture sleep. With fewer one hears their steps and engines from beside it. */
+const CROWD = 500;
+/** With more than this in the picture each moves its limbs on only in every second step, two steps at once, and with twice as many in every third; the card draws what lies between as ever. */
+const THRONG = 600, LONGEST_TURN = 4;
+/** Steps from one look at its paint to the next */
+const PAINTS = 5;
+/** World units beside the picture in which nobody sleeps: as far as the view moves before all is written anew (SLACK), and a large tank. */
+const BESIDE = SLACK + 4;
+/** World units from the middle of a large machine to its edge */
+const BROAD = 3;
+
+/** So little further, in world units and radians, a vehicle still leans as before. */
+const SAME_GROUND = 0.3, SAME_TURN = 0.1;
+
 /** So much of a building stands at once when it is placed in a pause: nothing at all would look like a lost order */
 const SCAFFOLD = 0.3;
+/** World units in one tick that no unit can drive or fly. */
 const LEAP = 3;
 /** A circle of range leaves out what rises so much from one of its points to the next. */
 const STEEP = 3;
 
-interface Pose3 { x: number; y: number; z: number; turn: number; /** Of its guns, against the hull */ turret: number; turret2: number }
+/**
+ * Where somebody was one step ago and is now: numbers in `Stage.ways`, from `Actor.at` on. They lie side by side, for they are touched in
+ * each step for everybody in sight, and as objects that took most of the time.
+ */
+const enum Way { FromX, FromY, FromZ, FromTurn, X, Y, Z, Turn, UpX, UpY, UpZ, /** How high the ground is there */ Ground, FromTurret, Turret, FromTurret2, Turret2 }
+/** The way up of the ground under a vehicle, where that was measured, and for how many steps it has not moved, by the number of its way */
+const enum Slope { X, Y, Z, AtX, AtZ, AtTurn, Still, Count }
+/** How somebody goes: a vehicle lies as the ground does, an aircraft leans into its turns */
+const enum Gait { Plain, Vehicle, Aircraft, Building }
+const GAITS: Partial<Record<Kind, Gait>> = { vehicle: Gait.Vehicle, aircraft: Gait.Aircraft, building: Gait.Building };
+/** Which of its guns turn by themselves */
+const enum Turning { First = 1, HasSecond = 2, Second = 4 }
+const ROUND = 2 * Math.PI;
 
 interface Actor {
   eid: number;
@@ -105,28 +135,28 @@ interface Actor {
   performer: Performer | null;
   /** What the figure is now; a building also has damaged, rising and collapsing shapes. */
   variant: string;
-  before: Pose3;
-  now: Pose3;
-  up: THREE.Vector3;
+  /** See Way */
+  at: number;
   pose: Pose;
   queue: string[][];
   isFiring: boolean;
   opacity: number;
   /** Ticks since it fell, or -1. */
   dead: number;
+  /** So many ticks the dead one lies still, and nothing burns or smokes on it. */
+  rests: number;
   isPowered: boolean;
-  /** Ticks since it moved. */
-  still: number;
   /** Nobody sees it yet: its model has time. */
   isLate: boolean;
   /** Somebody else has its figure now. */
   isLent: boolean;
+  /** In a crowd, and far from the picture: nothing is done for it until the view comes near. UnitRenderer.sleepers says the same. */
+  isAsleep: boolean;
   /** Being built or sold: 0 to 1, and for a sale what each tick adds. */
   work: { kind: 'build' | 'sell'; progress: number; step: number; onEnd?: () => void } | null;
 }
 
-const UP = new THREE.Vector3(0, 1, 0);
-const tmp = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), m: new THREE.Matrix4(), q: new THREE.Quaternion(), p: new THREE.Vector3(), s: new THREE.Vector3() };
+const tmp = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), m: new THREE.Matrix4(), p: new THREE.Vector3(), s: new THREE.Vector3() };
 /** Of a vehicle that fights for somebody else */
 const MIND_GLOW = new THREE.Color(0.13, 0, 0.2);
 const NO_GLOW = new THREE.Color(0, 0, 0);
@@ -135,6 +165,30 @@ const TURN_GLOW = new THREE.Color(0.45, 0.05, 0), TURNS_SOON = 125;
 
 export class UnitRenderer {
   private readonly actors = new Map<number, Actor>();
+  /** The same by their numbers: in each step it is read for everybody */
+  private readonly seats: (Actor | undefined)[] = [];
+  /**
+   * By the number of the unit, so that the actors of thousands need not be looked at: 1 for each that sleeps; its place in the ways; how it goes; 1 for each
+   * with whom nothing has to be done until it has its turn; 1 for such a one with lights.
+   */
+  private readonly sleepers = new Uint8Array(Position.x.length);
+  private readonly places = new Int32Array(Position.x.length);
+  private readonly gaits = new Uint8Array(Position.x.length);
+  private readonly calm = new Uint8Array(Position.x.length);
+  private readonly shines = new Uint8Array(Position.x.length);
+  /** See Turning, by the number of the loadout */
+  private readonly turning: Uint8Array;
+  private slopes = new Float32Array(512 * Slope.Count);
+  /** In this step, without those who sleep. */
+  private readonly awake: Actor[] = [];
+  /** In the how manieth step each has his turn */
+  private turns = 1;
+  /** The numbers of the units among them. */
+  readonly nearby: number[] = [];
+  /** Of those who sleep a quarter, each in every fourth step: for the tracks that they leave all the same. */
+  readonly distant: number[] = [];
+  /** Names of all who came since somebody asked the last time. */
+  readonly newcomers: string[] = [];
   /** Dead or gone from the game, still on the battlefield. */
   private readonly leaving = new Set<Actor>();
   private readonly memories: RememberedFigures;
@@ -146,13 +200,14 @@ export class UnitRenderer {
   private isRangeShown = true;
   private readonly ranges: THREE.LineSegments;
   private readonly missing = new Set<string>();
-  /** Who has lights in this picture. */
+  /** Who has lights. */
   private readonly lit: Performer[] = [];
 
   constructor(private readonly ctx: Rules & Ground, private readonly effects: Effects, private readonly fog: FogOfWar, private readonly remembered: Remembered) {
     const { scene, terrain, artMap } = ctx;
     this.scene = scene;
     this.files = artMap;
+    this.turning = Uint8Array.from(ctx.combatSystem.fighters.loadouts, ({ guns: [first, second] }) => (first?.turns ? Turning.First : 0) | (second ? Turning.HasSecond : 0) | (second?.turns ? Turning.Second : 0));
     this.ground = (x, z) => terrain.getHeightAt(x, z);
     this.memories = new RememberedFigures(remembered, scene.stage, artMap);
     this.ranges = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x6a5cff, transparent: true, opacity: 0.7, depthWrite: false }));
@@ -161,6 +216,9 @@ export class UnitRenderer {
     scene.scene.add(this.ranges);
     scene.onFrame(alpha => this.frame(alpha));
     effects.onDraw(sprites => this.drawMarks(sprites));
+    // The rings of the chosen come and go at once, and not with the next step
+    EventBus.on('unit:selected', () => scene.stage.touch());
+    EventBus.on('unit:deselected', () => scene.stage.touch());
   }
 
   // --- What it is ------------------------------------------------------------
@@ -198,6 +256,7 @@ export class UnitRenderer {
     }
     await Promise.all(seen);
     for (const actor of this.actors.values()) this.appear(actor);
+    this.scene.stage.touch();
     await this.scene.warmUp();
   }
 
@@ -205,6 +264,7 @@ export class UnitRenderer {
   async beginAgain(world: World): Promise<void> {
     const before = [...this.actors.values(), ...this.leaving];
     this.actors.clear();
+    this.seats.length = 0;
     this.leaving.clear();
     this.mended.clear();
     await Promise.all(renderEnter(world).map(eid => this.enter(eid)));
@@ -265,7 +325,8 @@ export class UnitRenderer {
   private async cast(actor: Actor): Promise<void> {
     const { eid, xaf, variant } = actor;
     const model = await this.model(xaf, variant) ?? await this.model(xaf, 'h0');
-    if (model && this.actors.get(eid) === actor && !actor.figure && actor.xaf === xaf) this.dress(actor, model);
+    // Who fell before his model had come gets none: he would stand there, and never be gone
+    if (model && this.actors.get(eid) === actor && !actor.figure && actor.xaf === xaf && actor.dead < 0) this.dress(actor, model);
   }
 
   private dress(actor: Actor, model: OriginalModel): void {
@@ -274,11 +335,17 @@ export class UnitRenderer {
     if (actor.figure) this.scene.stage.recast(actor.figure, model);
     else {
       actor.figure = new Figure(model);
-      actor.figure.visible = false;
-      this.scene.stage.add(actor.figure);
+      actor.figure.visible = actor.figure.isLive = false;
+      actor.figure.way = actor.at / WAY;
+      actor.figure.stage = this.scene.stage;
+      if (!actor.isAsleep) this.scene.stage.add(actor.figure);
     }
-    actor.performer = new Performer(actor.figure, this.effects.particles);
-    actor.performer.onSound = sound => this.effects.onSound?.(sound, actor.now.x, actor.now.z);
+    actor.figure.performer = actor.performer = new Performer(actor.figure, this.effects.particles);
+    actor.performer.hasTurns = true;
+    this.calm[actor.eid] = 0;
+    this.paint(actor, actor.figure);
+    this.tell(actor);
+    actor.performer.onSound = sound => { const { ways } = this.scene.stage; this.effects.onSound?.(sound, ways[actor.at + Way.X], ways[actor.at + Way.Z]); };
     actor.queue = [];
     actor.isFiring = false;
   }
@@ -294,8 +361,13 @@ export class UnitRenderer {
 
   // --- Ticks -----------------------------------------------------------------
 
-  /** After each step of the rules. */
-  update(world: World): void {
+  /** After each step of the rules. `seen`: how much of the one before the last picture has shown, see Game.setOnlooker. */
+  update(world: World, seen = 1): void {
+    const { stage } = this.scene;
+    // What a unit leaves behind in this step, it leaves where it is now
+    stage.at(1);
+    stage.touch();
+    this.lit.length = 0;
     this.remembered.update(world);
     this.memories.update();
     // First who is gone: his number may have been given to somebody new in the same step
@@ -303,46 +375,67 @@ export class UnitRenderer {
     for (const eid of renderEnter(world)) this.enter(eid);
     if (this.ctx.game.getTickCount() % 25 === 0) this.lookAtPower();
 
+    const isCrowd = this.actors.size > CROWD, tick = this.ctx.game.getTickCount(), { awake } = this, turns = this.turns = Math.min(LONGEST_TURN, 1 + Math.floor(awake.length / THRONG));
+    const { sleepers, places, gaits, calm, shines, seats, nearby, distant, lit } = this, { larvae, deviated } = this.ctx.specials;
+    const { sight } = stage;
+    awake.length = nearby.length = distant.length = 0;
+    Performer.step++;
     for (const eid of renderQuery(world)) {
-      const actor = this.actors.get(eid);
+      const isAsleep = sleepers[eid] === 1;
+      // Who sleeps is looked at in every second step: nobody is so fast that he would be in the picture by then
+      if (isCrowd && isAsleep && ((eid + tick) % 2 !== 0 || !this.isInReach(eid))) { if ((eid + tick) % 4 === 0) distant.push(eid); continue; }
+      const actor = seats[eid];
       if (!actor) continue;
-      const old = actor.before;
-      actor.before = actor.now;
-      actor.now = this.poseOf(eid, actor.kind, old);
-      // Who folds space does not fly there
-      if (Math.hypot(actor.now.x - actor.before.x, actor.now.z - actor.before.z) > LEAP) Object.assign(actor.before, actor.now);
-      this.lean(actor);
-      const { figure, performer } = actor;
+      const gait = gaits[eid];
+      if (isAsleep) this.wake(actor, world);
+      else if (isCrowd && gait !== Gait.Building && !this.isInReach(eid) && !this.staysAwake(actor)) { this.sleep(actor); continue; }
+      awake.push(actor);
+      if (gait !== Gait.Building) nearby.push(eid);
+      this.step(eid, places[eid], gait, 1 - seen);
+      // In a large crowd most are only moved. Whoever stands beside the picture has his turn seldom
+      if (calm[eid] === 1 && (tick + eid) % (isCrowd && !sight.has(Position.x[eid], Position.y[eid], Position.z[eid], BROAD) ? LONGEST_TURN : turns)) {
+        if (shines[eid] === 1) lit.push(actor.performer!);
+        continue;
+      }
+      const { kind, figure, performer } = actor;
       if (!figure || !performer) {
         if (actor.isLate && this.isSeen(actor)) { actor.isLate = false; void this.cast(actor); }
         continue;
       }
       if (actor.dead >= 0) actor.dead++;
       else {
-        if (actor.kind === 'building') this.keepBuilding(actor);
-        else figure.hasLarva = this.ctx.specials.larvae.has(eid);
+        if (kind === 'building') this.keepBuilding(actor);
+        else figure.hasLarva = larvae.size > 0 && larvae.has(eid);
         if (!actor.work) {
-          actor.opacity += THREE.MathUtils.clamp(this.opacityOf(eid) - actor.opacity, -0.07, 0.07);
+          const opacity = this.opacityOf(eid);
+          if (opacity !== actor.opacity) actor.opacity += THREE.MathUtils.clamp(opacity - actor.opacity, -0.07, 0.07);
           this.choose(actor, world);
         }
-        figure.house.copy(sidePaint(Owner.playerId[eid]));
-        if (actor.kind !== 'building') figure.edge = this.isOnRock(actor.now) ? actor.kind === 'infantry' ? EDGE_OF_MEN : EDGE : 0;
-        const gas = this.ctx.specials.deviated.get(eid), left = gas ? gas.until - this.ctx.game.getTickCount() : 0;
-        figure.glow.copy(!gas ? NO_GLOW : left < TURNS_SOON && left % 12 < 5 ? TURN_GLOW : MIND_GLOW);
+        // Whose it is and on what it stands may be seen some steps later, but not that it is about to turn back
+        if ((tick + eid) % (PAINTS * turns) === 0 || deviated.size > 0 && deviated.has(eid)) this.paint(actor, figure);
       }
       figure.visible = this.isSeen(actor) && actor.opacity > 0;
-      // Its smoke leaves it where it is now, also when a slow picture has several steps to show
-      if (figure.visible && performer.smokes && (actor.now.x !== actor.before.x || actor.now.z !== actor.before.z)) this.stand(actor, 1);
+      this.tell(actor);
       performer.tick(figure.visible);
+      const isLit = figure.visible && performer.lights.length > 0;
+      if (isLit) lit.push(performer);
+      calm[eid] = actor.dead < 0 && kind !== 'building' && performer.clip !== null ? 1 : 0;
+      shines[eid] = isLit ? 1 : 0;
     }
 
     for (const actor of this.leaving) {
-      actor.before = { ...actor.now };
-      actor.dead++;
-      actor.performer?.tick(true);
       const isVehicle = actor.kind !== 'infantry';
       const end = isVehicle ? 0 : LIES;
-      if (actor.dead > end) actor.now = { ...actor.now, y: actor.now.y - 1.2 / SINKS };
+      actor.dead++;
+      // Of hundreds who lie there most only wait
+      if (actor.rests > 1 && actor.dead <= end) continue;
+      const { ways } = stage, { at } = actor;
+      const { performer } = actor, isNear = stage.sight.has(ways[at + Way.X], ways[at + Way.Y], ways[at + Way.Z], BESIDE);
+      if (isNear || actor.rests > 0) { this.stay(at); this.tell(actor); }
+      performer?.tick(isNear);
+      if (isNear && performer?.lights.length) this.lit.push(performer);
+      actor.rests = performer?.isOver && !performer.smokes && performer.lights.length === 0 ? actor.rests + 1 : 0;
+      if (actor.dead > end) ways[at + Way.Y] -= 1.2 / SINKS;
       if (!actor.figure || (actor.performer?.isOver ?? true) && actor.dead > end + (isVehicle ? 0 : SINKS)) {
         this.leaving.delete(actor);
         this.drop(actor);
@@ -355,39 +448,176 @@ export class UnitRenderer {
   updateStill(world: World): void {
     for (const eid of renderExit(world)) this.exit(eid);
     for (const eid of renderEnter(world)) this.enter(eid);
+    const { awake } = this, known = new Set(awake);
+    let count = 0;
+    for (const actor of awake) if (this.actors.get(actor.eid) === actor) awake[count++] = actor;
+    awake.length = count;
     for (const actor of this.actors.values()) {
-      if (!actor.figure || actor.dead >= 0) continue;
+      if (actor.isAsleep) continue;
+      // Who has come in the pause
+      if (!known.has(actor)) awake.push(actor);
+      const { figure } = actor;
+      if (!figure || actor.dead >= 0) continue;
       if (this.ctx.rising.has(actor.eid)) this.keepBuilding(actor, SCAFFOLD);
-      actor.figure.house.copy(sidePaint(Owner.playerId[actor.eid]));
-      actor.figure.visible = this.isSeen(actor) && actor.opacity > 0;
+      this.paint(actor, figure);
+      figure.visible = this.isSeen(actor) && actor.opacity > 0;
+      this.tell(actor);
     }
     this.drawRanges(world);
   }
 
-  private isOnRock({ x, z }: Pose3): boolean { return !this.ctx.terrain.isSand(Math.floor(x / TILE_SIZE), Math.floor(z / TILE_SIZE)); }
+  /** The dead and who is in a worm never sleep, no more than buildings: they are few. */
+  private staysAwake({ dead, isLent }: Actor): boolean { return dead >= 0 || isLent; }
 
-  private poseOf(eid: number, kind: Kind, out: Pose3): Pose3 {
-    const x = Position.x[eid], z = Position.z[eid];
-    out.x = x; out.y = Math.max(Position.y[eid], this.ground(x, z)); out.z = z;
-    // Models look ahead, and the rules have the door of a building behind it
-    out.turn = Rotation.y[eid];
-    const { fighters: f } = this.ctx.combatSystem;
-    if (f.loadout[eid] < 0) return out; // the dead keep their guns where they were
-    const [first, second] = f.of(eid).guns;
-    out.turret = first?.turns ? TurretRotation.y[eid] - out.turn : 0;
-    out.turret2 = second ? second.turns ? TurretRotation.y2[eid] - out.turn : 0 : out.turret;
-    return out;
+  /** In the picture or beside it. What flies throws its shadow far. */
+  private isInReach(eid: number): boolean {
+    const { sight } = this.scene.stage, x = Position.x[eid], y = Position.y[eid], z = Position.z[eid];
+    return this.ctx.combatSystem.fighters.flies[eid] ? sight.of(x, y, z, BESIDE) !== Seen.No : sight.has(x, y, z, BESIDE);
+  }
+
+  private sleep(actor: Actor): void {
+    const { figure, performer } = actor;
+    actor.isAsleep = true;
+    this.sleepers[actor.eid] = 1;
+    this.calm[actor.eid] = 0;
+    actor.isFiring = false;
+    actor.queue = [];
+    if (figure) {
+      figure.visible = false;
+      // Of thousands who sleep the stage need not know
+      this.scene.stage.remove(figure);
+    }
+    performer?.play(null, { restart: true });
+  }
+
+  /** As if it had gone on all the time. */
+  private wake(actor: Actor, world: World): void {
+    const { eid, at, figure, performer } = actor;
+    actor.isAsleep = false;
+    this.sleepers[eid] = 0;
+    this.slopes[at / WAY * Slope.Count + Slope.Still] = 0;
+    actor.opacity = this.opacityOf(eid);
+    this.poseOf(eid, at);
+    this.stay(at);
+    const { ways } = this.scene.stage, dx = Velocity.x[eid] * STEP, dz = Velocity.z[eid] * STEP;
+    if (Math.hypot(dx, dz) < LEAP) { ways[at + Way.FromX] -= dx; ways[at + Way.FromZ] -= dz; }
+    this.lean(at, this.gaits[eid], 1);
+    if (!figure || !performer) return;
+    this.scene.stage.add(figure);
+    actor.pose = this.poseFor(actor, world);
+    this.next(actor);
+    performer.skip(Math.random());
+    this.paint(actor, figure);
+    figure.visible = this.isSeen(actor) && actor.opacity > 0;
+    this.tell(actor);
+  }
+
+  /** The view has gone where they sleep: they are there in this very picture. */
+  private wakeAll(): void {
+    const world = this.ctx.game.getWorld(), { sleepers } = this;
+    for (const eid of renderQuery(world)) {
+      if (!sleepers[eid] || !this.isInReach(eid)) continue;
+      const actor = this.actors.get(eid)!;
+      this.wake(actor, world);
+      this.awake.push(actor);
+    }
+  }
+
+  /** Somebody asks where it is, though it sleeps. */
+  private find(actor: Actor): void {
+    const { figure } = actor;
+    if (!actor.isAsleep || !figure) return;
+    this.poseOf(actor.eid, actor.at);
+    this.stay(actor.at);
+    this.scene.stage.stand(figure);
+  }
+
+  /** What may change of its looks from one step to the next. */
+  private paint({ eid, kind, at }: Actor, figure: Figure): void {
+    const paint = sidePaint(Owner.playerId[eid]), { deviated } = this.ctx.specials;
+    if (figure.house.r !== paint.r || figure.house.g !== paint.g || figure.house.b !== paint.b) figure.house.copy(paint);
+    if (kind !== 'building') figure.edge = this.isOnRock(this.scene.stage.ways[at + Way.X], this.scene.stage.ways[at + Way.Z]) ? kind === 'infantry' ? EDGE_OF_MEN : EDGE : 0;
+    if (!deviated.size && !figure.glow.r) return;
+    const gas = deviated.get(eid), left = gas ? gas.until - this.ctx.game.getTickCount() : 0;
+    figure.glow.copy(!gas ? NO_GLOW : left < TURNS_SOON && left % 12 < 5 ? TURN_GLOW : MIND_GLOW);
+  }
+
+  private isOnRock(x: number, z: number): boolean { return !this.ctx.terrain.isSand(Math.floor(x / TILE_SIZE), Math.floor(z / TILE_SIZE)); }
+
+  /** What is now was before. */
+  private stay(at: number): void {
+    const { ways } = this.scene.stage, turn = ways[at + Way.Turn], turret = ways[at + Way.Turret], turret2 = ways[at + Way.Turret2];
+    // Who turns round and round does not count his turns
+    if (turn > ROUND || turn < -ROUND) ways[at + Way.Turn] = turn % ROUND;
+    if (turret >= ROUND || turret <= -ROUND) ways[at + Way.Turret] = turret % ROUND;
+    if (turret2 >= ROUND || turret2 <= -ROUND) ways[at + Way.Turret2] = turret2 % ROUND;
+    ways[at + Way.FromX] = ways[at + Way.X]; ways[at + Way.FromY] = ways[at + Way.Y]; ways[at + Way.FromZ] = ways[at + Way.Z];
+    ways[at + Way.FromTurn] = ways[at + Way.Turn];
+    ways[at + Way.FromTurret] = ways[at + Way.Turret];
+    ways[at + Way.FromTurret2] = ways[at + Way.Turret2];
+  }
+
+  /** One step further. `left`: so much of its way was not seen yet, when this step comes before its time. Then it goes straight on from where it was seen last. */
+  private step(eid: number, at: number, gait: Gait, left: number): void {
+    const { ways } = this.scene.stage, x = ways[at + Way.X], z = ways[at + Way.Z];
+    if (left > 0) this.between(at, Way.X, Way.FromX, left);
+    this.stay(at);
+    this.poseOf(eid, at);
+    const dx = ways[at + Way.X] - x, dz = ways[at + Way.Z] - z;
+    // Who folds space does not fly there
+    if (dx * dx + dz * dz > LEAP * LEAP) this.stay(at);
+    // The time begins at -left: from there through the place where it was seen
+    else if (left > 0) this.between(at, Way.FromX, Way.X, left / (1 + left));
+    if (gait === Gait.Vehicle || gait === Gait.Aircraft) this.lean(at, gait);
+  }
+
+  /** Moves the one end of its way, X for where it is or FromX for where it was, by this share towards the other. */
+  private between(at: number, end: Way.X | Way.FromX, other: Way.X | Way.FromX, share: number): void {
+    const { ways } = this.scene.stage;
+    for (let i = 0; i < 4; i++) ways[at + end + i] += (ways[at + other + i] - ways[at + end + i]) * share;
+    const turret = end === Way.X ? Way.Turret : Way.FromTurret, before = end === Way.X ? Way.FromTurret : Way.Turret;
+    for (const i of [0, 2]) ways[at + turret + i] += (ways[at + before + i] - ways[at + turret + i]) * share;
+  }
+
+  /** Where the rules have it now. */
+  private poseOf(eid: number, at: number): void {
+    const { ways } = this.scene.stage, x = Position.x[eid], z = Position.z[eid], turn = Rotation.y[eid];
+    if (x !== ways[at + Way.X] || z !== ways[at + Way.Z]) { ways[at + Way.X] = x; ways[at + Way.Z] = z; ways[at + Way.Ground] = this.ground(x, z); }
+    ways[at + Way.Y] = Math.max(Position.y[eid], ways[at + Way.Ground]);
+    ways[at + Way.Turn] = turnFrom(ways[at + Way.FromTurn], turn);
+    const loadout = this.ctx.combatSystem.fighters.loadout[eid];
+    if (loadout < 0) return; // the dead keep their guns where they were
+    const turning = this.turning[loadout], turret = turning & Turning.First ? TurretRotation.y[eid] - turn : 0;
+    const turret2 = !(turning & Turning.HasSecond) ? turret : turning & Turning.Second ? TurretRotation.y2[eid] - turn : 0;
+    ways[at + Way.Turret] = turnFrom(ways[at + Way.FromTurret], turret);
+    ways[at + Way.Turret2] = turnFrom(ways[at + Way.FromTurret2], turret2);
   }
 
   /** Resolves when it has its model. Without need its model waits for a better moment. */
   private enter(eid: number, isNeeded: (actor: Actor) => boolean = () => true): Promise<void> | null {
     if (this.actors.has(eid) || !hasComponent(this.ctx.game.getWorld(), Position, eid)) return null;
-    const kind = this.kindOf(eid), now = this.poseOf(eid, kind, { x: 0, y: 0, z: 0, turn: 0, turret: 0, turret2: 0 });
+    const { stage } = this.scene, kind = this.kindOf(eid), at = stage.takeWay() * WAY;
+    stage.ways.fill(0, at, at + WAY);
+    stage.ways[at + Way.UpY] = 1;
+    // Nobody stands there yet
+    stage.ways[at + Way.X] = NaN;
+    this.places[eid] = at;
+    this.gaits[eid] = GAITS[kind] ?? Gait.Plain;
+    this.sleepers[eid] = this.calm[eid] = 0;
+    const slope = at / WAY * Slope.Count;
+    if (slope + Slope.Count > this.slopes.length) { const old = this.slopes; this.slopes = new Float32Array(old.length * 2); this.slopes.set(old); }
+    this.slopes.fill(NaN, slope, slope + Slope.Count);
+    this.slopes[slope + Slope.Still] = 0;
     const actor: Actor = {
-      eid, kind, xaf: kind === 'worm' ? '' : this.fileOf(eid), figure: null, performer: null, variant: kind === 'building' ? this.shapeOf(eid) : 'h0', before: { ...now }, now,
-      up: UP.clone(), pose: 'idle', queue: [], isFiring: false, opacity: this.opacityOf(eid), dead: -1, isPowered: true, still: 0, isLate: false, isLent: false, work: null,
+      eid, kind, xaf: kind === 'worm' ? '' : this.fileOf(eid), figure: null, performer: null, variant: kind === 'building' ? this.shapeOf(eid) : 'h0', at,
+      pose: 'idle', queue: [], isFiring: false, opacity: this.opacityOf(eid), dead: -1, rests: 0, isPowered: true, isLate: false, isLent: false, isAsleep: false, work: null,
     };
+    this.poseOf(eid, at);
+    this.stay(at);
     this.actors.set(eid, actor);
+    while (this.seats.length < eid) this.seats.push(undefined);
+    this.seats[eid] = actor;
+    this.newcomers.push(this.nameOf(eid));
     // A loaded game may hold somebody who was just dying
     if (!actor.xaf || Health.current[eid] <= 0) return null;
     if (isNeeded(actor)) return this.cast(actor);
@@ -399,7 +629,9 @@ export class UnitRenderer {
   private exit(eid: number): void {
     const actor = this.actors.get(eid);
     this.actors.delete(eid);
+    this.seats[eid] = undefined;
     this.mended.delete(eid);
+    this.sleepers[eid] = this.calm[eid] = 0;
     if (!actor) return;
     if (actor.dead >= 0 && actor.figure) this.leaving.add(actor);
     else this.drop(actor);
@@ -408,16 +640,21 @@ export class UnitRenderer {
   private drop(actor: Actor): void {
     actor.performer?.end();
     if (actor.figure && !actor.isLent) this.scene.stage.remove(actor.figure);
+    this.scene.stage.giveWayBack(actor.at / WAY);
   }
 
   /** From now on somebody else moves its figure: the worm that has swallowed it, or the storm that carries it off. */
   handOver(eid: number): Figure | null {
     const actor = this.actors.get(eid);
     if (!actor?.figure || actor.isLent) return null;
+    if (actor.isAsleep) this.wake(actor, this.ctx.game.getWorld());
     const { figure } = actor;
+    figure.settle();
+    this.scene.stage.release(figure);
     actor.performer?.end();
     actor.figure = actor.performer = null;
     actor.xaf = '';
+    this.calm[eid] = 0;
     return figure;
   }
 
@@ -436,7 +673,7 @@ export class UnitRenderer {
   /** The other way round: this figure stands for the unit, but is moved and removed by whoever lends it. */
   lend(eid: number, figure: Figure | null): void {
     const actor = this.actors.get(eid);
-    if (actor) { actor.figure = figure; actor.isLent = true; }
+    if (actor) { actor.figure = figure; actor.isLent = true; this.calm[eid] = 0; }
   }
 
   private isSeen({ eid, kind }: Actor): boolean {
@@ -458,39 +695,58 @@ export class UnitRenderer {
   }
 
   /** Vehicles lie on the ground as it slopes, aircraft lean into a turn. */
-  private lean(actor: Actor): void {
-    const { x, z, turn } = actor.now;
-    if (actor.kind === 'aircraft') {
-      const bank = THREE.MathUtils.clamp(turnBetween(0, turn - actor.before.turn, 1) * 7, -0.6, 0.6);
-      actor.up.lerp(tmp.a.set(Math.cos(turn) * bank, 1, -Math.sin(turn) * bank).normalize(), 0.15).normalize();
+  private lean(at: number, gait: Gait, part = 0.25): void {
+    if (gait !== Gait.Vehicle && gait !== Gait.Aircraft) return;
+    const { ways } = this.scene.stage, x = ways[at + Way.X], z = ways[at + Way.Z], turn = ways[at + Way.Turn], turned = turn - ways[at + Way.FromTurn];
+    if (gait === Gait.Aircraft) {
+      const bank = THREE.MathUtils.clamp(turned * 7, -0.6, 0.6);
+      this.leanTo(at, Math.cos(turn) * bank, 1, -Math.sin(turn) * bank, 0.15);
+      return;
     }
-    if (actor.kind !== 'vehicle') return;
     // Who stands still lies as the ground does, after so many ticks
-    actor.still = x === actor.before.x && z === actor.before.z && turn === actor.before.turn ? actor.still + 1 : 0;
-    if (actor.still > 30) return;
+    const { slopes } = this, slope = at / WAY * Slope.Count;
+    const still = slopes[slope + Slope.Still] = x === ways[at + Way.FromX] && z === ways[at + Way.FromZ] && turned === 0 ? slopes[slope + Slope.Still] + 1 : 0;
+    if (still > 30) return;
     // On a rope it hangs straight
-    if (actor.now.y > this.ground(x, z) + 1) { actor.up.lerp(UP, 0.15).normalize(); return; }
+    if (ways[at + Way.Y] > ways[at + Way.Ground] + 1) { this.leanTo(at, 0, 1, 0, 0.15); return; }
+    // The ground is not another one after a hand's breadth
+    if (!(Math.abs(x - slopes[slope + Slope.AtX]) + Math.abs(z - slopes[slope + Slope.AtZ]) < SAME_GROUND && Math.abs(turn - slopes[slope + Slope.AtTurn]) < SAME_TURN)) this.measure(slope, x, z, turn);
+    this.leanTo(at, slopes[slope + Slope.X], slopes[slope + Slope.Y], slopes[slope + Slope.Z], part);
+  }
+
+  /** So much of the way from how it stands to this way up. */
+  private leanTo(at: number, x: number, y: number, z: number, part: number): void {
+    const { ways } = this.scene.stage, rest = (1 - part) * Math.sqrt(x * x + y * y + z * z);
+    x = x * part + ways[at + Way.UpX] * rest; y = y * part + ways[at + Way.UpY] * rest; z = z * part + ways[at + Way.UpZ] * rest;
+    const length = Math.sqrt(x * x + y * y + z * z) || 1;
+    ways[at + Way.UpX] = x / length; ways[at + Way.UpY] = y / length; ways[at + Way.UpZ] = z / length;
+  }
+
+  /** How the ground lies under its tracks. */
+  private measure(slope: number, x: number, z: number, turn: number): void {
     const s = Math.sin(turn) * 1.6, c = Math.cos(turn) * 1.6;
     const front = this.ground(x + s, z + c), back = this.ground(x - s, z - c);
     const left = this.ground(x + c * 0.6, z - s * 0.6), right = this.ground(x - c * 0.6, z + s * 0.6);
     tmp.a.set(2 * s, front - back, 2 * c);
     tmp.b.set(1.2 * c, left - right, -1.2 * s);
-    actor.up.lerp(tmp.a.cross(tmp.b).normalize(), 0.25).normalize();
+    const up = tmp.a.cross(tmp.b).normalize(), { slopes } = this;
+    slopes[slope + Slope.X] = up.x; slopes[slope + Slope.Y] = up.y; slopes[slope + Slope.Z] = up.z;
+    slopes[slope + Slope.AtX] = x; slopes[slope + Slope.AtZ] = z; slopes[slope + Slope.AtTurn] = turn;
   }
 
   private poseFor(actor: Actor, world: World): Pose {
-    const { eid, kind, now, before, figure } = actor;
+    const { eid, kind, at, figure } = actor;
     const { combatSystem: { fighters: f }, specials, popupTurrets, game } = this.ctx;
     if (kind === 'building') return popupTurrets.get(eid) ? 'deployed' : this.isAtWork(eid) ? 'works' : 'idle';
-    const isMoving = Math.hypot(now.x - before.x, now.z - before.z) > 0.004 && hasComponent(world, MoveTarget, eid);
+    const { ways } = this.scene.stage, x = ways[at + Way.X], z = ways[at + Way.Z], dx = x - ways[at + Way.FromX], dz = z - ways[at + Way.FromZ], isMoving = dx * dx + dz * dz > 0.004 ** 2 && hasComponent(world, MoveTarget, eid);
     if (kind === 'aircraft') {
       if (this.ctx.harvestSystem.carryalls.grips(eid)) return 'grips';
       if (isMoving) return 'fly';
-      const floor = padHeightAt(this.ctx as GameContext, now.x, now.z) || this.ground(now.x, now.z);
-      return now.y < floor + 0.7 ? 'landed' : 'hover';
+      const floor = padHeightAt(this.ctx as GameContext, x, z) || this.ground(x, z);
+      return ways[at + Way.Y] < floor + 0.7 ? 'landed' : 'hover';
     }
-    if (specials.calling.has(eid)) return 'deployed';
-    if (specials.asleep.has(eid)) return 'asleep';
+    if (specials.calling.size && specials.calling.has(eid)) return 'deployed';
+    if (specials.asleep.size && specials.asleep.has(eid)) return 'asleep';
     if ((specials.settingUp.get(eid)?.to ?? f.deployed[eid]) === 1) return 'deployed';
     if (f.crawlsFor[eid] > 0 && kind === 'infantry') return isMoving ? 'crawl' : 'lie';
     if (isMoving) return 'move';
@@ -527,7 +783,7 @@ export class UnitRenderer {
     if (!performer || !figure) return;
     let pose = this.poseFor(actor, world);
     if (pose === 'idle' && actor.kind === 'vehicle') {
-      const turned = turnBetween(actor.before.turn, actor.now.turn, 1) - actor.before.turn;
+      const { ways } = this.scene.stage, turned = ways[actor.at + Way.Turn] - ways[actor.at + Way.FromTurn];
       const way = turned > 0.01 ? 'left' : turned < -0.01 ? 'right' : pose;
       if (way !== pose && lasts(figure.model, POSES[way].hold)) pose = way;
     }
@@ -566,15 +822,22 @@ export class UnitRenderer {
   perform(eid: number, ...names: string[]): void {
     const actor = this.actors.get(eid);
     if (!actor?.figure || !actor.performer || actor.dead >= 0) return;
+    this.calm[eid] = 0;
     actor.isFiring = false;
     actor.queue = names.map(name => [name]).filter(each => actor.figure!.model.clip(...each));
     if (actor.queue.length) this.next(actor);
   }
 
   /** How it shoots with its gun n as it stands now. */
-  private firing(actor: Actor, n: number): { clip: NonNullable<Performer['clip']>; guns: { gun: number; wait: number }[] } | null {
-    const clip = actor.figure?.model.clip(...POSES[actor.pose].fire ?? [], `Fire ${n}`, 'Fire 0');
-    return clip ? { clip, guns: gunsOf(actor.figure!.model, clip) } : null;
+  private firing({ figure, pose }: Actor, n: number): Firing | null {
+    if (!figure) return null;
+    // Everybody who aims asks in each step
+    let known = firings.get(figure.model);
+    if (!known) firings.set(figure.model, known = [{}, {}]);
+    const firing = known[n ? 1 : 0][pose];
+    if (firing !== undefined) return firing;
+    const clip = figure.model.clip(...POSES[pose].fire ?? [], `Fire ${n}`, 'Fire 0');
+    return known[n ? 1 : 0][pose] = clip ? { clip, guns: gunsOf(figure.model, clip) } : null;
   }
 
   /** The movement for a shot begins before it, so that the barrel goes off when the rules fire. */
@@ -583,7 +846,8 @@ export class UnitRenderer {
     if (ON_THE_WAY.has(actor.pose) || combatSystem.targetOf(eid) < 0) return false;
     const n = combatSystem.fighters.deployed[eid], left = n ? Combat.fireTimer2[eid] : Combat.fireTimer[eid];
     const firing = left > 0 ? this.firing(actor, n) : null;
-    if (!firing || firing.clip.stretches || firing.guns[0].wait !== left) return false;
+    // Who does not have his turn in each step begins a little sooner rather than not at all
+    if (!firing || firing.clip.stretches || left < firing.guns[0].wait || left >= firing.guns[0].wait + this.turns) return false;
     actor.isFiring = true;
     actor.performer!.play(firing.clip, { loop: false, restart: true });
     return true;
@@ -592,13 +856,14 @@ export class UnitRenderer {
   /** The unit has just shot with its gun n, for the how manieth time in this salvo. Returns the number of the barrel. */
   fired(eid: number, n: number, shot: number): number {
     const actor = this.actors.get(eid), performer = actor?.performer;
-    if (!actor || !performer || actor.dead >= 0) return n;
+    if (!actor || !performer || actor.dead >= 0 || actor.isAsleep) return n;
     const firing = this.firing(actor, n);
     if (!firing) return n;
     const { clip, guns } = firing, { gun, wait } = guns[shot % guns.length];
     if (actor.work || ON_THE_WAY.has(actor.pose)) return gun;
     const isInIt = performer.clip === clip && !performer.isOver && (!!clip.stretches || Math.abs(performer.time - wait) < 5);
     if (!isInIt) {
+      this.calm[eid] = 0;
       performer.play(clip, { loop: false, restart: true });
       if (!clip.stretches) performer.time = wait;
     }
@@ -611,10 +876,13 @@ export class UnitRenderer {
   die(eid: number, kind: DeathKind): void {
     const actor = this.actors.get(eid);
     if (!actor || actor.isLent) return;
+    if (actor.isAsleep) this.wake(actor, this.ctx.game.getWorld());
     const { figure, performer } = actor;
+    this.calm[eid] = 0;
     actor.dead = 0;
     actor.opacity = 1;
     if (!figure || !performer) return;
+    figure.isFalling = true;
     figure.hasLarva = false;
     const clip = figure.model.clip(...actor.pose === 'deployed' && kind !== 'explode' && kind !== 'crush' ? ['Deployed Death 1'] : [], ...DEATHS[kind]);
     performer.play(clip ?? { name: 'Rest', start: figure.frame, end: figure.frame }, { loop: false, restart: true });
@@ -709,38 +977,25 @@ export class UnitRenderer {
     const model = await this.model(actor.xaf, 'h3');
     if (!model || !(this.actors.get(eid) === actor || this.leaving.has(actor))) return;
     this.dress(actor, model);
+    actor.figure!.isFalling = true;
     actor.performer!.play(model.clip('Explode') ?? { name: 'All', start: 0, end: model.frameCount - 1 }, { loop: false, restart: true });
   }
 
   // --- Pictures --------------------------------------------------------------
 
   private frame(alpha: number): void {
-    const performers = this.lit;
-    performers.length = 0;
-    for (const actor of this.actors.values()) this.place(actor, alpha, performers);
-    for (const actor of this.leaving) this.place(actor, alpha, performers);
-    this.effects.frame(alpha, performers);
+    if (this.scene.stage.isFresh) this.wakeAll();
+    this.effects.frame(alpha, this.lit);
+    // While the battle stands still, no step brings what the player changes
+    if (this.ctx.game.isPaused()) this.scene.stage.touch();
   }
 
-  private place(actor: Actor, alpha: number, performers: Performer[]): void {
-    const { figure, performer } = actor;
-    if (!figure || !performer) return;
-    performer.show(alpha);
-    if (!figure.visible) return;
-    this.stand(actor, alpha);
-    if (performer.lights.length) performers.push(performer);
-  }
-
-  /** Puts the figure where it is between the last two steps. */
-  private stand({ figure, before, now, opacity, isPowered, up }: Actor, alpha: number): void {
+  /** Writes down for the card how it looks. */
+  private tell({ figure, opacity, isPowered }: Actor): void {
     if (!figure) return;
-    figure.opacity = opacity;
-    figure.paint = isPowered ? 1 : 0.55;
-    figure.turret = turnBetween(before.turret, now.turret, alpha);
-    figure.turret2 = turnBetween(before.turret2, now.turret2, alpha);
-    tmp.p.set(mix(before.x, now.x, alpha), mix(before.y, now.y, alpha), mix(before.z, now.z, alpha));
-    tmp.q.setFromUnitVectors(UP, up).multiply(turnQuaternion.setFromAxisAngle(UP, turnBetween(before.turn, now.turn, alpha)));
-    figure.place.compose(tmp.p, tmp.q, tmp.s.set(1, 1, 1));
+    if (figure.opacity !== opacity) figure.opacity = opacity;
+    const paint = isPowered ? 1 : 0.55;
+    if (figure.paint !== paint) figure.paint = paint;
   }
 
   /**
@@ -750,18 +1005,22 @@ export class UnitRenderer {
    */
   private drawMarks(sprites: Sprites): void {
     const world = this.ctx.game.getWorld(), ticks = this.ctx.game.getTickCount();
-    for (const actor of this.actors.values()) {
-      const { eid, figure } = actor;
+    for (const actor of this.awake) {
+      const { eid } = actor;
+      // Most are neither chosen nor promoted
+      if (Selectable.selected[eid] !== 1 && Veterancy.rank[eid] === 0) continue;
+      const { figure } = actor;
       if (!figure?.visible || actor.dead >= 0) continue;
       const isSelected = hasComponent(world, Selectable, eid) && Selectable.selected[eid] === 1 && Health.max[eid] > 0;
       const rank = hasComponent(world, Veterancy, eid) ? Veterancy.rank[eid] : 0;
       if (!isSelected && rank <= 0) continue;
-      const e = figure.place.elements, { box } = figure.model, x = e[12], z = e[14];
+      const { ways } = this.scene.stage, { at } = actor, { box } = figure.model, x = ways[at + Way.FromX], z = ways[at + Way.FromZ], low = ways[at + Way.FromY];
+      const way = tmp.a.set(ways[at + Way.X] - x, ways[at + Way.Y] - low, ways[at + Way.Z] - z);
       const size = actor.kind === 'infantry' ? RING_OF_MEN
         : actor.kind === 'building' ? RING * 2 * Math.min(Body.halfX[eid], Body.halfZ[eid])
         : THREE.MathUtils.clamp(RING * Math.min(box.max.x - box.min.x, box.max.z - box.min.z) * MODEL_SCALE, 1.3, WIDEST_RING);
-      const y = e[13] + Math.min(box.max.y * MODEL_SCALE, actor.kind === 'building' ? size * 1.6 : Infinity);
-      const above = y + size * 1.3, sign = Math.min(MOST_OF_A_SIGN, size * 0.5), upright = { aboveShroud: true };
+      const y = low + Math.min(box.max.y * MODEL_SCALE, actor.kind === 'building' ? size * 1.6 : Infinity);
+      const above = y + size * 1.3, sign = Math.min(MOST_OF_A_SIGN, size * 0.5), upright = { aboveShroud: true, way };
       if (isSelected && this.holdsPost(eid)) {
         const guard = sprites.picture('!Guard');
         if (guard) sprites.add(x, above, z, sign, 1, 1, 1, 1, guard, 0, upright);
@@ -773,7 +1032,7 @@ export class UnitRenderer {
       if (!isSelected) continue;
       const ring = (name: string, share = 1, turn = 0): void => {
         const picture = sprites.picture(name);
-        if (picture) sprites.add(x, y, z, size, 1, 1, 1, 1, picture, 0, { isFlat: true, aboveShroud: true, share, turn });
+        if (picture) sprites.add(x, y, z, size, 1, 1, 1, 1, picture, 0, { isFlat: true, aboveShroud: true, share, turn, way });
       };
       ring('!Halo', 1, ticks * HALO_TURNS);
       const health = Health.current[eid] / Health.max[eid];
@@ -805,7 +1064,7 @@ export class UnitRenderer {
   private drawRanges(world: World): void {
     const points: number[] = [];
     if (this.isRangeShown) {
-      const selected = [...this.actors.values()].filter(({ eid, dead }) => dead < 0 && hasComponent(world, Combat, eid) && Selectable.selected[eid] === 1 && Combat.attackRange[eid] > 0);
+      const selected = this.awake.filter(({ eid, dead }) => Selectable.selected[eid] === 1 && dead < 0 && hasComponent(world, Combat, eid) && Combat.attackRange[eid] > 0);
       if (selected.length <= 4) for (const { eid } of selected) {
         const range = Combat.attackRange[eid], x = Position.x[eid], z = Position.z[eid];
         // Between the decks of a ship there is nothing
@@ -827,12 +1086,17 @@ export class UnitRenderer {
   }
 
   /** Drawn at the moment, so not under the shroud and not cloaked. */
-  isShown(eid: number): boolean { return this.actors.get(eid)?.figure?.visible ?? false; }
+  isShown(eid: number): boolean {
+    const actor = this.seats[eid];
+    return !!actor?.figure && (actor.isAsleep ? this.isSeen(actor) && !this.ctx.combatSystem.fighters.aboard[eid] : actor.figure.visible);
+  }
 
   /** Where its model stands now, and the room that takes in world units, seen from there. */
   roomOf(eid: number, room: THREE.Box3): THREE.Matrix4 | null {
-    const figure = this.actors.get(eid)?.figure;
-    if (!figure) return null;
+    const actor = this.actors.get(eid), figure = actor?.figure;
+    if (!actor || !figure) return null;
+    this.find(actor);
+    figure.settle();
     const { min, max } = figure.model.box;
     room.min.set(min.x, min.y, -max.z).multiplyScalar(MODEL_SCALE);
     room.max.set(max.x, max.y, -min.z).multiplyScalar(MODEL_SCALE);
@@ -844,7 +1108,8 @@ export class UnitRenderer {
 
   /** Where a part of a unit's model is, by a mark in its name: '>>0' is the first muzzle. */
   nodeAt(eid: number, mark: string, out: THREE.Matrix4): boolean {
-    const performer = this.actors.get(eid)?.performer;
+    const actor = this.actors.get(eid), performer = actor?.performer;
+    if (actor) this.find(actor);
     const node = performer?.figure.model.marked(mark)[0];
     if (!performer || node === undefined) return false;
     performer.nodePlace(node, out);
@@ -864,8 +1129,8 @@ export class UnitRenderer {
 }
 
 const baseOf = (xaf: string): string => xaf.replace(/\.x[ab]f$/i, '');
-/** Not every model has the finest shape. */
-const filesOf = (xaf: string, variant: string): string[] =>
+/** The files of a model, the best first: not every model has the finest shape. 'h0': whole; see shapesOf for the others */
+export const filesOf = (xaf: string, variant: string): string[] =>
   (variant === 'h0' ? ['_h0', '_m0', '_l0', '_h1', ''] : ['h', 'm'].map(size => `_${size}${variant.slice(1)}`)).map(end => `${baseOf(xaf)}${end}.xbf`);
 
 /** How far along the ray the figure is, or Infinity. */
@@ -892,10 +1157,13 @@ function lasts(model: OriginalModel, names: string[]): boolean {
   return !!clip && clip.end > clip.start;
 }
 
+interface Firing { clip: NonNullable<Performer['clip']>; guns: { gun: number; wait: number }[] }
+/** Of each model, how it fires its first gun and its second one in each pose */
+const firings = new WeakMap<OriginalModel, [Partial<Record<Pose, Firing | null>>, Partial<Record<Pose, Firing | null>>]>();
+
 const wholes = new WeakMap<OriginalModel, { name: string; start: number; end: number }>();
-const turnQuaternion = new THREE.Quaternion();
-const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
-function turnBetween(a: number, b: number, t: number): number {
-  const way = ((b - a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
-  return a + way * t;
+/** The turn nearest to `a` that looks as `b` does. */
+function turnFrom(a: number, b: number): number {
+  const way = b - a;
+  return a + (way >= -Math.PI && way < Math.PI ? way : ((way + Math.PI) % ROUND + ROUND) % ROUND - Math.PI);
 }

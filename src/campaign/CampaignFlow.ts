@@ -4,6 +4,7 @@
  * left. A battle is not played here: `playCampaign` ends with it, and
  * `finishCampaignBattle` brings its result back, on this page or the next.
  */
+import { expectBattle } from '../core/Ahead';
 import { playFilms } from '../ui/FilmPlayer';
 import type { House } from './Arrakis';
 import type { BattleResult, CampaignBattle } from './Battle';
@@ -140,8 +141,11 @@ function fight(game: CampaignGame, progress: Progress, plan: BattlePlan): Campai
 
 /** Shows one step and answers it. A plan: to battle with it. */
 async function show(stage: CampaignStage, game: CampaignGame, progress: Progress, step: CampaignStep, tell: (look: Look) => void): Promise<BattlePlan | 'menu' | 'end' | null> {
-  const consult = (plan: BattlePlan, back: boolean, defeats = 0): Promise<BriefingAnswer> =>
-    brief(stage, game.view(), plan, { back, defeats, knownTech: progress.knownTech });
+  const consult = (plan: BattlePlan, back: boolean, defeats = 0): Promise<BriefingAnswer> => {
+    // While he reads, the ground comes
+    expectBattle({ mapId: game.mapOf(plan), houses: [] });
+    return brief(stage, game.view(), plan, { back, defeats, knownTech: progress.knownTech });
+  };
   switch (step.kind) {
     case 'films':
       await showFilms(stage, step.films);

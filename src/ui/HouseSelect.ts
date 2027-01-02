@@ -1,6 +1,7 @@
 import type { FrontEndScene } from './FrontEndScene';
 import type { MenuStage } from './MenuStage';
 import { HOUSES, HOUSE_IDS, type HouseId } from '../config/skirmish';
+import type { BattleSize } from '../config/LargeBattle';
 import { el, HOUSE_TINT, setHouseTint } from './dom';
 import { menuButton, openPage } from './menuScreen';
 import { emblem } from './emblem';
@@ -13,6 +14,8 @@ export interface SkirmishOptions {
   startingCredits: number;
   unitCap: number;
   victoryCondition: 'annihilate' | 'conyard';
+  /** 'usual' when left out */
+  size?: BattleSize;
 }
 
 /** What a side has where several people fight; a battle of one person alone leaves it all out. */

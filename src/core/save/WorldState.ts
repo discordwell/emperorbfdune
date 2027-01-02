@@ -20,7 +20,8 @@ interface WorldState {
 const TABLE = Object.entries(COMPONENTS);
 if (TABLE.length > 32) throw new Error('More components than bits in WorldState.components');
 
-const COLUMNS = TABLE.flatMap(([name, store]) =>
+/** Asked anew each time: they move when the engine in Rust takes over (ECS.moveColumns). */
+const columnsNow = (): (readonly [string, Column])[] => TABLE.flatMap(([name, store]) =>
   Object.entries(store).map(([field, column]) => [`${name}.${field}`, column as unknown as Column] as const));
 
 export function captureWorld(world: World): WorldState {
@@ -28,7 +29,7 @@ export function captureWorld(world: World): WorldState {
   const free = new Set(freed);
   const living = Uint32Array.from({ length: count }, (_, eid) => eid).filter(eid => !free.has(eid));
   const columns: Record<string, Column> = {};
-  for (const [name, column] of COLUMNS) {
+  for (const [name, column] of columnsNow()) {
     const used = column.subarray(0, count);
     if (new Uint8Array(used.buffer, used.byteOffset, used.byteLength).some(byte => byte !== 0)) columns[name] = used;
   }
@@ -49,7 +50,7 @@ export function restoreWorld(world: World, state: WorldState): void {
   state.living.forEach((eid, i) => {
     TABLE.forEach(([, store], bit) => { if (state.components[i] & (1 << bit)) addComponent(world, store, eid); });
   });
-  for (const [name, column] of COLUMNS) if (state.columns[name]) column.set(state.columns[name]);
+  for (const [name, column] of columnsNow()) if (state.columns[name]) column.set(state.columns[name]);
   for (const [name, query] of Object.entries(QUERIES)) {
     const place = new Map(Array.from(state.queries[name], (eid, i) => [eid, i] as const));
     query(world).sort((a, b) => place.get(a)! - place.get(b)!);

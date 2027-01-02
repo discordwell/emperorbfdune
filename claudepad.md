@@ -2,6 +2,39 @@
 
 ## Session Summaries
 
+### 2027-01-02T01:10UTC - Three rebuilds become one game (branch love-join)
+- `in-love` (look, sound, menus, the player's own discs), `in-battle` (rules of the fight, computer players, mouse and fingers) and `in-campaign` (missions, map, saving) are one game. Who decided: the rules and everything that one does in a battle from battle; how it looks and sounds, side bar, menus from love; scripts, campaign, saving from campaign.
+- **One way into a battle:** `src/core/Session.ts startSession()`, for the page, `tools/battle` and `tools/missions`. `src/core/SystemInit.ts` builds the rules, then the picture (`src/rendering/createView.ts`), then side bar and input (`src/ui/createControls.ts`). `GameContext` is `Rules & Ground & View & Controls`.
+- **The rules ask nothing of the picture.** `src/core/Step.ts`, `src/simulation` and `src/ai` tell it by events (`showBattle.ts` draws them, `tellBattle.ts` says them). A person's orders go through `ctx.orders`, those of a mission script through `ctx.sideOrders`. Work for later is data (`src/core/Deferred.ts`), so that it can be saved.
+- **Proof that the fight stayed battle's:** the same battles in both checkouts, position, health and money of everybody every 1,500 steps, equal over 15,000 steps, heights left out. Three things differ on purpose: where crates land, attack runs of aircraft, how the Guild unloads.
+- **Saving:** each new field of a system has to be named in its `static state` or `static transient`, a new system in `FIELDS` of `src/core/save/GameState.ts`; raise `SAVE_VERSION` when an old save would be read wrongly. `node tools/battle/same.mjs --saved 15` proves it (less than ten minutes prove nothing).
+- **Testing by playing:** `tools/play/table.mjs` lets the battle stand still while the player thinks and answers in text. What only playing found: two Heighliners that went white (light-adding smoke ignores alpha), black opening films (scripts that forget to lift the shroud), an end page hidden by a running film, ink vine that looked like a torch.
+- **Measure before you believe a change of the rules:** `tools/battle/newcomer.mjs` (54 battles of a player who gives an order every four seconds) and `tools/missions/table.ts` (228 missions, a robot). On 2 January: Easy 54 won, Normal about 37 won, 13 open, 4 lost; missions on Normal 223 won, 1 lost. One battle alone says nothing: five starts each. All strengths of the computer stand in one table, `SKILLS` in `src/ai/Skill.ts`; what is different in the campaign stands there as `campaign`.
+- **A robot that never sleeps wins where people lose:** the three final battles were 6 of 9 for the robot and lost by every tester on Normal. They have terms of their own now (`finalBattle`).
+- **What testers say is the symptom:** "my men shot my yard" was a transport full of explosives, "the hints are broken" was that they end after a victory without a word, "the army stands still" was one enemy scout.
+- **The pause is an order mode** (F9 or the clock, `src/ui/Pause.ts`). `table.mjs` holds the battle with it, so the sign is hidden there.
+- **Drawn maps:** `src/rendering/drawnShape.ts` makes heights, edges and cliffs out of kinds of ground; a saved battle carries its drawn map.
+- Speed with 500 units and four computers: about 2.3 ms a step without a picture (1.0 in the first joined state: armies look farther and find ways round). First step 1.7 s after the address.
+
+### 2027-01-02T00:35UTC - The fast engine for everybody, also together (branch love-fast)
+- **in-main is in** (cc123724: playing together, the campaign for two, the pace of 2001), its changed rules in Rust too: `eyes` of `Diplomacy` in the common memory, guns that nobody runs ahead of, how aircraft turn. `SAVE_VERSION` 11.
+- **With others the rules run in the worker as well.** The line, the turns and the clock stay on the page (a worker has no WebRTC): `Battle.ts` hands each turn over when it is due (`Feed.hand`), its number comes back with the packet, a state goes out and in through the worker (`TwinFeed.replace` fills the same twin anew). `Game.given` is the last step handed over, `over` the last that came back, `getTickCount()` what the picture shows. `docs/WORKER.md`, "Played together".
+- **Two faults of the line found by stuck pages**, both older than this: after a repair the old number was compared again, and the state was sent four times (`putChecks`); and turns that the new leader had never heard of were given up only if his lead began at a higher turn than the last one (`ledBy`).
+- **How they were found**: `tools/together/campaign.mjs --bad --stuck` (pages that do nothing for up to nine seconds, so that the lead changes hands) and `--repairs`, several at once. `repair.mjs` spoils one battle on purpose.
+- **The engine had too little room**: each goal that somebody walks to takes 7 KB, and in a fight of 5,000 nearly everybody has his own. 64 MB were full after 40 s, when a save was written. Now 160 MB, and the image of a save lies at the other end (`rust/src/heap.rs`). In a trap of WebAssembly (`unreachable`) think of memory first.
+- **The first battle** begins 0.3 s after "Start" (4 s before, first visit over 20 Mbit/s), by an address after 4.1 (5.6): `src/core/Ahead.ts`, `docs/LOADING.md`, `tools/play/loading.mjs`. **A click**: the step comes to the order, a unit moves after 20 ms (40 to 100 before), `tools/play/click.mjs`. **After a step** nothing is done before a picture any more but after it: 5,000 units 14 ms to 1.4 for that picture, though the work itself is still 7.5 (aim 4), `tools/play/after.mjs`.
+- **A stranger who played for an hour** found what 1,000 tests had not: one waited a minute for who had left for good (only when he had led), and for who was beaten.
+- Learned: letters to a worker are a queue, but what the worker does with one may take a while: what comes meanwhile has to wait or be dropped by a rule. A packet that nobody shall see still teaches names (`Unpacker.skip`).
+
+### 2027-01-01T23:20UTC - An engine that does not get slow (branch love-rust)
+- **The rules of every battle run in a worker** (`src/twin`, `docs/WORKER.md`); the page has a twin of the battle that a packet fills after each step. However long a step takes, pictures, mouse and side bar go on. `?engine=page`: on the page, for tools that step by hand; `?engine=old`: all in TypeScript.
+- **Movement, ways and combat are in Rust** (`rust/`, `src/engine`, `docs/ENGINE.md`), over the same columns that bitecs has, number for number as in TypeScript. **Whoever changes one of these rules changes both**, builds `rust/build.sh`, and asks the judge: `node tools/battle/judge.mjs melee:600 200`, `zoo:300`, `0` to `7`, a mission's name. What the page reads anew of the rules goes into `src/twin/told.ts` or `columns.ts`; `node tools/battle/twin.mjs 5 0 7 ATP1M1FR` says what was forgotten.
+- Melee of 5,000 with four computers, calm rented machine: 9 ms a step (TypeScript 48), of 1,000: 2.2 (7). One thread, no shared memory, no headers. All rules in Rust was tried: 1 ms more, for 9,900 lines written twice.
+- **The card moves the units** between two steps (`Stage.ts`): a third fewer triangles by coarser shapes, but 60 to 100 % more calls. Work of the page after a step with 5,000: 7 to 9 ms, aimed at 4. Nothing of it was ever seen on a real graphics card: `tools/play/measure.mjs` says what one needs.
+- **Large battle** in the skirmish menu (`src/config/LargeBattle.ts`, `src/ai/GreatArmy.ts`): up to 1,000 a side, seen from twice as far. At most two of four sides reach it together.
+- in-join up to d5bb3edd is in, its rules in Rust as well. `SAVE_VERSION` 10; older saves are shown as such and trap nobody.
+- Learned: measure by the time of the processor, never by the clock of a busy machine; Playwright's Firefox runs WebAssembly four times too slowly in an ordinary worker; compare pictures only between versions with the same rules; a stranger who plays for an evening finds what 1,000 tests do not.
+
 ### 2027-01-02T00:30UTC - One Wi-Fi, and the way out (branch love-link)
 - **Play on this Wi-Fi**: `server/introduce.js` tells those who come from one public address of each other's rooms (`show`, `look`, `near`); `src/net/Nearby.ts` and `Introducer.ts` stand on one `Wire.ts`. `RoomState.host` makes a room one of these: the host alone chooses the map and begins, and may send somebody away (`out`). Page: `src/ui/WifiPage.ts`.
 - **The Escape menu**: `src/ui/MenuPause.ts` pauses for all where everybody fights the computer. `exitGame` in `core/KeepBattle.ts` closes the tab, or marks it and loads it anew: `src/import/closed.ts` shows the quiet page before the game is loaded. A second entry in the browser's history makes every browser refuse, so a desk's fresh tab gets none (`followBackButton`).
@@ -23,11 +56,13 @@
 
 ### 2027-01-01T18:10UTC - The view of 2001, and the first hour of a newcomer (branch love-view)
 - **Half a turn.** Models and maps are mirrored alike (z), but every building got an extra half turn and a footprint to match. Now the front of a building looks towards **+z at turn 0** (`BuildingGrid.IN_RULES`), the usual camera stands at 0.25 pi, and every map, the radar and the shadows lie as in the original (checked at the same places of T9, T22, T23). `Footprint` has `body` and `apron` as rectangles; `wayOutOf(eid)` says where a door leads. Maps and scripts count their turns from a front that looks away from the view: `turnsFrom = 2 - clockwise` (89 fronts on 16 maps; painted plates on the Atreides homeworld).
-- **Saves:** version 6. `src/core/save/older.ts` brings skirmishes of version 4 and everything of version 5 up to date. A saved class that gets a new field needs a line there, or old battles stop at the first use of it. The small picture of a save is waited for, and added later on a slow machine.
-- **The original's models know more than we play.** `npx tsx` a few lines over `readXbf` and `readFxData` list a model's clips and events. Barracks, factories and palaces had "Move Start / Move / Move Stop": the building at work, with its lamps; that is the pose `works` in UnitRenderer. ArtIni.txt names the model of each type: the Carryall is the Guild's.
-- **Line for beginners** (`src/ui/FirstSteps.ts`): first of all enemies in the base, then the last buildings of an enemy, then the yard; scouts go to the map's other starting places with one press; the army gathers on rock; the reason is which building stands idle. It also speaks in missions with a base, of the base only. `node tools/battle/newcomer.mjs --say 1` shows what it says to somebody who does nothing else (13 of 13 won on Easy, 9 to 15 minutes).
-- **Measure Easy by hand:** fresh players through `tools/play/table.mjs`. Two won in 9 and 12 minutes and lost no building. Players who aim with the tool's text are quicker than people.
-- Eight test runs at once take all 16 GB of a machine; five side by side need about 70 s.
+- **Saves:** on love-view `src/core/save/older.ts` brought old saves up to date. The joined game (love-join) has no such file and refuses saves of another version.
+- **The original's models know more than we play.** `npx tsx` a few lines over `readXbf` and `readFxData` list a model's clips and events. Barracks, factories and palaces had "Move Start / Move / Move Stop": the building at work, with its lamps; that is the pose `works` in UnitRenderer. ArtIni.txt names the model of each type: the Carryall is the Guild's. A picture with an `@` in its name covers by its alpha, also beside a `!` (GAME.EXE 0x54BA82).
+- **Line for beginners** (`src/ui/FirstSteps.ts`): first of all enemies in the base, then the last buildings of an enemy, then the yard; scouts go to the map's other starting places with one press; the army gathers once; the reason is which building stands idle. It also speaks in missions with a base, of the base only. `node tools/battle/newcomer.mjs --pace 12 --say 1` shows what it says to somebody who does nothing else, and where it goes round in circles: an army of 45 was told to gather for ten minutes.
+- **Easy, measured by hand** by fresh players through `tools/play/table.mjs`: won in 9 and 12 minutes, and by one who gives an order every six seconds in 11 and a half, no building lost. The simulated newcomer with one press in twelve seconds wins 18 of 18. The table holds the clock itself, so its players never see the sign of the pause.
+- **Who stands and looks on:** a fighter sees a building by its nearest wall, not by its middle (`CombatSystem.isInSight`); who is ahead of his group waits six looks and then helps (`foeOfComrades`). To see such things let forty men attack in `tools/battle` and count every ten seconds who has a target.
+- Two branches mended burnt marks, the worm's ring and the glass in the same hours. Before mending a fault of the picture read what the others have joined since.
+- Eight test runs at once take all 16 GB of a machine; four side by side need about 80 s.
 
 ### 2027-01-01T12:45UTC - The picture, the phone and the sound, second round (branch love-look)
 - **What the original does was read from its files and its program (GAME.EXE), not guessed:** camera (`UI0001/CAMERA.INI`), the painted ground (`test.CPT`), light of blasts, particles, flying ruins, rings, craters, loudness. Each place in the code says what is the original's and what is ours.
@@ -38,15 +73,6 @@
 - **Neither types nor tests see a broken shader.** After each merge run a real fight and read the console; two lines of GLSL met without a conflict and the ground was gone.
 - **Pictures of effects only from a battle that runs and is drawn:** steps without drawing start particles at old places.
 - Six fresh players tried it, all would go on. Firefox and WebKit play a battle. Not proven: a real graphics card, a real phone, Safari itself; nobody has listened to the sound.
-
-### 2027-01-01T07:30UTC - Three rebuilds become one game (branch love-join)
-- `in-love` (look, sound, menus, the player's own discs), `in-battle` (rules of the fight, computer players, mouse and fingers) and `in-campaign` (missions, map, saving) are one game. Who decided: the rules and everything that one does in a battle from battle; how it looks and sounds, side bar, menus from love; scripts, campaign, saving from campaign.
-- **One way into a battle:** `src/core/Session.ts startSession()`, for the page, `tools/battle` and `tools/missions`. `src/core/SystemInit.ts` builds the rules, then the picture (`src/rendering/createView.ts`), then side bar and input (`src/ui/createControls.ts`). `GameContext` is `Rules & Ground & View & Controls`.
-- **The rules ask nothing of the picture.** `src/core/Step.ts`, `src/simulation` and `src/ai` tell it by events (`showBattle.ts` draws them, `tellBattle.ts` says them). A person's orders go through `ctx.orders`, those of a mission script through `ctx.sideOrders`. Work for later is data (`src/core/Deferred.ts`), so that it can be saved.
-- **Proof that the fight stayed battle's:** the same battles in both checkouts, position, health and money of everybody every 1,500 steps, equal over 15,000 steps, heights left out. Three things differ on purpose: where crates land, attack runs of aircraft, how the Guild unloads.
-- **Saving:** each new field of a system has to be named in its `static state` or `static transient`, a new system in `FIELDS` of `src/core/save/GameState.ts`; raise `SAVE_VERSION` when an old save would be read wrongly. `node tools/battle/same.mjs --saved 15` proves it (less than ten minutes prove nothing).
-- **Testing by playing:** `tools/play/table.mjs` lets the battle stand still while the player thinks and answers in text. What only playing found: two Heighliners that went white (light-adding smoke ignores alpha), black opening films (scripts that forget to lift the shroud), an end page hidden by a running film, ink vine that looked like a torch.
-- Speed with 500 units and four computers: 1.0 ms a step without a picture, 2.9 ms with everything but the drawing. First step 1.7 s after the address.
 
 ### 2027-01-01T05:30UTC - The campaign works: scripts, map, saving, missions (branch love-campaign)
 - **Mission scripts were misread since the beginning** (names and messages with 7 bits instead of 14, clock started at 1, relations between sides ignored, AiSpecial taken for "campaign only"). Now: `src/campaign/scripting/tok/*`, all 162 functions, by the original's rules. `tools/tok_scripts.py` writes the name tables and `decompiled_missions/`.
@@ -192,26 +218,6 @@
   - Title menu buttons resist ALL synthetic input methods — DInput, Win32 API, QMP keyboard, QMP mouse
 - **GDB injection from title screen**: Created `title-to-campaign-inject.ts` — gets to game context, writes stubs, calls selectFn(1) for Campaign entry. HW breakpoint on crash handler fires but GDB register read fails. **Needs fix**: 2-step navigation (selectFn(1)→Campaign, then selectFn(3)→Atreides) and proper GDB error handling
 - **Architecture conclusion**: GDB injection required for menu navigation (title→house-select→campaign). TCP hook handles in-game control (clicks, keys, observation)
-
-### 2026-03-18T04:07UTC - GdbClient Module Extraction + readDword Null Safety
-- Extracted `GdbClient` class from `house-select-inject.ts` into standalone `tools/visual-oracle/qemu/GdbClient.ts`
-- `readDword` now returns `number | null` (was `number` returning -1 on error)
-- All callers in `house-select-inject.ts` updated: `readDwordOrThrow()` helper for critical reads, null checks for loop iterations
-- Made `QemuController.qmpCommand` public for external script access
-- 19 new unit tests for GdbClient (mock TCP socket), all passing
-- 77 total visual-oracle tests passing (5 files)
-
-### 2026-03-17T10:00UTC - QEMU GDB Injection: House Select → Campaign Map WORKING
-- **BREAKTHROUGH**: Navigated Emperor past house-select screen to campaign map in QEMU VM using GDB stub injection
-- Technique: selectFn (vtable[0x3C] entry=3) → HW breakpoint on crash handler (0x5b44fc) → redirect EIP to campaign shellcode
-- v42/v43 failures: "process dead" was (a) reading breadcrumbs from wrong process context (QEMU GDB uses virtual addresses via current page table), (b) `mov esp, 0x16F000` in uncommitted stack guard pages causing nested exception
-- v44 FIX: SW breakpoint at shellcode guarantees game context; single-step confirms breadcrumbs DEADBEEF+CAFEBABE
-- v45 FIX: `sub esp, 0x200` from crash handler's ESP (committed stack region); full shellcode (prepScreen → openScreen → commitScreen → flushScreenQueue) completes successfully
-- Campaign map renders: golden elliptical planet view with territory boundaries visible in QMP screendump
-- Snapshot `campaign-v45` saved — Atreides selected, campaign map screen active
-- Key insight: Crash handler at 0x5b44fc is game code — no process filtering needed (unlike ExitProcess at 0x75a5214f which fires for all processes)
-- Key insight: QEMU GDB IAT patches get evicted (dirty bit bypass) — only HW breakpoints + code-address BPs survive
-- Reference script: `/tmp/qemu-gdb-callfn45.ts`
 
 ## Key Findings
 

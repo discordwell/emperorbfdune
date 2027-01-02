@@ -111,6 +111,8 @@ Health=2000
 TechLevel=2
 PrimaryBuilding=ATConYard
 SecondaryBuilding=ATBarracks
+UpgradeCost=400
+UpgradeTechLevel=4
 
 [ATHanger]
 House=Atreides
@@ -386,6 +388,17 @@ describe('ProductionSystem', () => {
       expect(production.isUpgraded(0, 'ATBarracks')).toBe(true);
     });
 
+    it('run one after another, and who waits says behind whom', () => {
+      production.addPlayerBuilding(0, 'ATFactory');
+      production.startUpgrade(0, 'ATFactory');
+      production.startUpgrade(0, 'ATBarracks');
+      for (let i = 0; i < 150; i++) production.update();
+      expect(production.getUpgradeProgress(0, 'ATFactory')).toEqual({ progress: 0.5, behind: null });
+      expect(production.getUpgradeProgress(0, 'ATBarracks')).toEqual({ progress: 0, behind: 'ATFactory' });
+      for (let i = 0; i < 250; i++) production.update();
+      expect(production.getUpgradeProgress(0, 'ATBarracks')).toEqual({ progress: 0.5, behind: null });
+    });
+
     it('cannot upgrade already upgraded building', () => {
       production.startUpgrade(0, 'ATBarracks');
       for (let i = 0; i < 100; i++) production.update();
@@ -443,20 +456,26 @@ describe('ProductionSystem', () => {
     });
   });
 
-  describe('cancelQueueItem', () => {
+  describe('a right click takes back', () => {
     it('gives back in full what was paid, also for what is half done', () => {
       production.startProduction(0, 'ATLightInf', false);
       production.startProduction(0, 'ATLightInf', false);
       for (let i = 0; i < 50; i++) production.update();
       expect(harvest.getSolaris(0)).toBe(9950);
-      production.cancelQueueItem(0, false, 1, 'infantry');
+      production.takeBack(0, 'ATLightInf');
       expect(harvest.getSolaris(0)).toBe(9950);
-      production.cancelQueueItem(0, false, 0, 'infantry');
+      production.takeBack(0, 'ATLightInf');
       expect(harvest.getSolaris(0)).toBe(10000);
+      expect(production.takeBack(0, 'ATLightInf')).toBe(false);
     });
 
-    it('returns false for invalid index', () => {
-      expect(production.cancelQueueItem(0, false, 0, 'infantry')).toBe(false);
+    it('first the building again and again, then one with each click, all of them from the same picture', () => {
+      production.toggleRepeat(0, 'ATLightInf');
+      for (let i = 0; i < 6; i++) production.startProduction(0, 'ATLightInf', false);
+      production.takeBack(0, 'ATLightInf', 5);
+      expect([production.isOnRepeat(0, 'ATLightInf'), production.getQueue(0, false).length]).toEqual([false, 6]);
+      for (let i = 0; i < 6; i++) production.takeBack(0, 'ATLightInf', 5);
+      expect(production.getQueue(0, false)).toHaveLength(0);
     });
   });
 
@@ -494,15 +513,6 @@ describe('ProductionSystem', () => {
       liveUnits = 1;
       for (let i = 0; i < 600; i++) production.update();
       expect(liveUnits).toBe(3);
-    });
-
-    it('ends when the last one is taken back', () => {
-      production.toggleRepeat(0, 'ATLightInf');
-      production.startProduction(0, 'ATLightInf', false);
-      production.cancelQueueItem(0, false, 0, 'infantry');
-      expect(production.isOnRepeat(0, 'ATLightInf')).toBe(false);
-      for (let i = 0; i < 50; i++) production.update();
-      expect(production.getQueue(0, false, 'infantry')).toHaveLength(0);
     });
   });
 

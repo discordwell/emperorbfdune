@@ -82,6 +82,14 @@ export class Remembered {
       this.fog.isTileExplored(Math.floor(x / TILE_SIZE), Math.floor(z / TILE_SIZE)) && !this.sees(type, x, z, turn),
     ).map(([place, seen]) => ({ seen, eid: this.standing.get(place) ?? null }));
   }
+
+  /** Of those the ones that a circle touches. */
+  within(x: number, z: number, radius: number): SeenBuilding[] {
+    return this.outOfSight().map(({ seen }) => seen).filter(seen => {
+      const print = footprintOf(this.rules.buildings.get(seen.type)!, Math.round(seen.turn / (Math.PI / 2)) & 3);
+      return Math.hypot(Math.max(0, Math.abs(seen.x - x) - print.w * TILE_SIZE / 2), Math.max(0, Math.abs(seen.z - z) - print.h * TILE_SIZE / 2)) <= radius;
+    });
+  }
 }
 
 /** Shows them where they stood, still, in the half light of the shroud. */
@@ -111,6 +119,7 @@ export class RememberedFigures {
     void loadModel(...[...shapesOf(seen.health), '_m0', '_l0', ''].map(end => `${base}${end}.xbf`)).then(model => {
       if (!model || this.shown.get(placeOf(seen)) !== entry) return;
       const figure = entry.figure = new Figure(model);
+      figure.isLive = false;
       figure.frame = figure.nextFrame = model.clip('Stationary')?.start ?? 0;
       figure.house.copy(sidePaint(seen.owner));
       figure.paint = 1.35; // The shroud takes more than half of the light, and the house's colour must still be read

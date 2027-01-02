@@ -132,17 +132,17 @@ function unloadAt({ world, commands }: Field, units: number[], under: number, qu
 
 /** Engineers go in, the others shoot, repair vehicles follow those; who can do nothing of this stays where it is. */
 function against(commands: Commands, units: number[], target: number, queue?: boolean): Intent {
-  const enter = units.filter(eid => commands.canEnter(eid, target));
-  const shoot = units.filter(eid => !enter.includes(eid) && commands.canAttack(eid, target));
+  const enter = units.filter(eid => commands.canEnter(eid, target)), enters = new Set(enter);
+  const shoot = units.filter(eid => !enters.has(eid) && commands.canAttack(eid, target)), shoots = new Set(shoot);
   const orders: UnitOrder[] = [];
   if (enter.length > 0) orders.push({ type: 'enter', eids: enter, target, queue });
   if (shoot.length > 0) orders.push({ type: 'attack', eids: shoot, target, queue });
-  const menders = units.filter(eid => !enter.includes(eid) && commands.unitDef(eid)?.repair);
+  const menders = units.filter(eid => !enters.has(eid) && commands.unitDef(eid)?.repair);
   // Behind the slowest vehicle, not behind a scout that runs ahead
   const [patient] = shoot.filter(eid => commands.unitDef(eid)?.infantry === false).sort((a, b) => commands.unitDef(a)!.speed - commands.unitDef(b)!.speed);
   if (menders.length > 0 && patient !== undefined) orders.push({ type: 'escort', eids: menders, target: patient, queue });
   // The Eye in the Sky has no gun, and a building is what it is sent to
-  const flyers = units.filter(eid => !enter.includes(eid) && !shoot.includes(eid) && commands.unitDef(eid)?.eyeInTheSky);
+  const flyers = units.filter(eid => !enters.has(eid) && !shoots.has(eid) && commands.unitDef(eid)?.eyeInTheSky);
   if (flyers.length > 0) orders.push({ type: 'move', eids: flyers, x: Position.x[target], z: Position.z[target], queue });
   return { cursor: shoot.length > 0 ? 'attack' : enter.length > 0 ? 'capture' : flyers.length > 0 ? 'move' : 'cantAttack', orders };
 }
@@ -158,15 +158,16 @@ function forced(commands: Commands, units: number[], under: number | null, groun
 }
 
 function ofBuildings(field: Field, selected: number[], look: Look, mode: Mode | null): Intent {
-  const { commands, player } = field;
-  if (look.under !== null && commands.relationOf(player, look.under) === 'enemy') {
-    const guns = selected.filter(eid => commands.canAttack(eid, look.under!));
-    if (guns.length > 0) return { cursor: 'attack', orders: [{ type: 'attack', eids: guns, target: look.under }] };
+  const { commands, player } = field, { under, ground } = look;
+  if (under !== null && commands.relationOf(player, under) === 'enemy') {
+    const guns = selected.filter(eid => commands.canAttack(eid, under));
+    if (guns.length > 0) return { cursor: 'attack', orders: [{ type: 'attack', eids: guns, target: under }] };
   }
   const makers = selected.filter(eid => commands.makesUnits(eid));
-  if (makers.length > 0 && look.ground && (look.under === null || mode)) {
-    if (!field.canGo(makers, look.ground)) return { cursor: 'cantMove', orders: [] };
-    return { cursor: 'rally', orders: [{ type: 'rally', eids: makers, ...look.ground }] };
+  if (makers.length > 0 && ground && (under === null || Owner.playerId[under] === player || mode)) {
+    const place = commands.gatheringPlace(makers, ground);
+    if (!place || !field.canGo(makers, place)) return { cursor: 'cantMove', orders: [] };
+    return { cursor: 'rally', orders: [{ type: 'rally', eids: makers, ...place }] };
   }
   return NOTHING;
 }

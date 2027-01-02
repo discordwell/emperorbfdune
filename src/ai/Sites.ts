@@ -76,17 +76,30 @@ export function siteFor(ctx: GameContext, def: BuildingDef, wish: Point, home: P
   const far = Math.hypot(wish.x - home.x, wish.z - home.z) / TILE_SIZE, part = Math.min(1, 30 / Math.max(1, far));
   const cx = Math.round((home.x + (wish.x - home.x) * part) / TILE_SIZE), cz = Math.round((home.z + (wish.z - home.z) * part) / TILE_SIZE);
   const x0 = cx - REACH, z0 = cz - REACH, side = 2 * REACH;
-  const count = (has: (x: number, z: number) => boolean) => new Counts(x0, z0, side, side, has);
+  // Only near what stands already: further out nothing may be built, and to look there took most of the time
+  let left = side, right = -1, top = side, bottom = -1;
+  const own = new Counts(x0, z0, side, side, (x, z) => {
+    if (grid.ownerAt(x, z) !== player) return false;
+    left = Math.min(left, x - x0); right = Math.max(right, x - x0);
+    top = Math.min(top, z - z0); bottom = Math.max(bottom, z - z0);
+    return true;
+  });
+  if (right < 0) return null;
+  const x1 = Math.max(1, left - near - fp.w), x2 = Math.min(side - fp.w - 1, right + near), z1 = Math.max(1, top - near - fp.h), z2 = Math.min(side - fp.h - 1, bottom + near);
+  // With the lanes and the allies around it, but not beyond the ground that is searched
+  const cx1 = Math.max(0, x1 - AWAY), cz1 = Math.max(0, z1 - AWAY), cw = Math.min(side, x2 + fp.w + AWAY) - cx1, ch = Math.min(side, z2 + fp.h + AWAY) - cz1;
+  if (cw <= 0 || ch <= 0) return null;
+  const count = (has: (x: number, z: number) => boolean) => new Counts(x0 + cx1, z0 + cz1, cw, ch, has);
   const unfit = count((x, z) => !grid.tileFits(def, SOLID, x, z));
   const blocked = count((x, z) => !grid.tileFits(def, APRON, x, z));
   const solid = count((x, z) => grid.isSolid(x, z));
-  const own = count((x, z) => grid.ownerAt(x, z) === player), allies = count((x, z) => ctx.diplomacy.isAlly(player, grid.ownerAt(x, z)));
+  const allies = count((x, z) => ctx.diplomacy.isAlly(player, grid.ownerAt(x, z)));
   const at = originOf(fp, wish.x, wish.z), { body, apron } = fp;
   const on = (counts: Counts, tx: number, tz: number, plot: Plot): number => counts.in(tx + plot.x, tz + plot.z, plot.w, plot.h);
 
   let best = -1, bestDist = Infinity;
-  for (let z = 1; z < side - fp.h; z++) {
-    for (let x = 1; x < side - fp.w; x++) {
+  for (let z = z1; z <= z2; z++) {
+    for (let x = x1; x <= x2; x++) {
       const tx = x0 + x, tz = z0 + z;
       let dist = Math.hypot(tx - at.tx, tz - at.tz);
       if (dist >= bestDist || on(unfit, tx, tz, body) > 0 || on(blocked, tx, tz, apron) > 0) continue;

@@ -33,7 +33,7 @@ vi.mock('../../src/core/save/SaveFile', () => {
   return {
     captureBattle: (ctx: GameContext) => ({ orders: [...ctx.orders.record], info: { name: '', time: Date.now(), house: 'Atreides', place: 'Koth Crater', tick: ctx.game.getTickCount() } }),
     packBattle: async (saved: unknown) => pack(saved), packAtOnce: pack,
-    unpackBattle: async (file: Uint8Array) => JSON.parse(new TextDecoder().decode(file)), restoreCampaign: () => {}, undoesCampaign: () => false,
+    openBattleFile: async (file: Uint8Array) => JSON.parse(new TextDecoder().decode(file)), undoesCampaign: () => false, canOpen: ({ version }: { version?: string }) => version !== 'older',
   };
 });
 /** The graphics card never gets round to it. */
@@ -58,7 +58,7 @@ async function freshPage() {
 function battleAt(tick: number) {
   const now = { tick, outcome: 'playing', draw: () => {} };
   const ctx = {
-    game: { getTickCount: () => now.tick, addRenderSystem: ({ render }: { render: () => void }) => { now.draw = render; } }, victorySystem: { getOutcome: () => now.outcome }, mission: null, orders: { record: [] },
+    game: { getTickCount: () => now.tick, get done() { return now.tick; }, addRenderSystem: ({ render }: { render: () => void }) => { now.draw = render; } }, victorySystem: { getOutcome: () => now.outcome }, mission: null, orders: { record: [], pending: [] },
     scene: { render: () => {} }, setup: { mapId: 'M1' }, selectionPanel: { addMessage: () => {} },
   } as unknown as GameContext;
   return { ctx, now };
@@ -98,10 +98,10 @@ describe('a battle when its page goes', () => {
     newTab();
     expect(await goesOn()).toBeNull();
     const menu = await freshPage();
-    expect(menu.lastOpenBattle()?.note).toBe('Atreides, Koth Crater, 3:20');
+    expect((await menu.battleToGoBackTo())?.note).toBe('Atreides, Koth Crater, 3:20');
 
     // Who goes back goes on with the same battle, and the menu does not offer its past
-    menu.loadOnRestart(menu.lastOpenBattle()!.slot);
+    menu.loadOnRestart((await menu.battleToGoBackTo())!.slot);
     expect(await goesOn()).toBe(5000);
     await playTo(6000);
     leave();
@@ -113,11 +113,30 @@ describe('a battle when its page goes', () => {
     await playTo(5000);
     leave();
     newTab();
-    expect((await freshPage()).lastOpenBattle()).not.toBeNull();
+    expect(await (await freshPage()).battleToGoBackTo()).not.toBeNull();
     newTab();
     await playTo(8000, 'victory');
     leave();
-    expect((await freshPage()).lastOpenBattle()).toBeNull();
+    expect(await (await freshPage()).battleToGoBackTo()).toBeNull();
+  });
+
+  // The top button of the title led to a message again and again: the page still belonged to the battle that it could not open
+  it('of an older version is not offered, and a page that cannot open it belongs to the title', async () => {
+    await playTo(5000);
+    leave();
+    newTab();
+    await new Promise(done => setTimeout(done, 5)); // a battle is named after the millisecond in which it began
+    await playTo(7000);
+    leave();
+    const [older, last] = [...saves.values()].map(({ save }) => save);
+    Object.assign(last.info, { version: 'older' });
+    const page = await freshPage();
+    expect((await page.battleToGoBackTo())?.slot).toBe(older.slot);
+
+    expect(page.battleOfThisPage()).toBe(last.slot);
+    page.leaveRefusedBattle();
+    expect(await goesOn()).toBeNull();
+    expect(saves.size).toBe(2); // nothing of the player's is deleted
   });
 
   it('gives its place in the history to the main menu, which has the same address in the campaign', async () => {
@@ -153,7 +172,7 @@ describe('a battle when its page goes', () => {
     await playTo(8000, 'victory');
     leave();
     expect(await goesOn()).toBeNull();
-    expect((await freshPage()).lastOpenBattle()).toBeNull();
+    expect(await (await freshPage()).battleToGoBackTo()).toBeNull();
     expect(saves.size).toBe(2); // but both stay in the list of saved games
   });
 

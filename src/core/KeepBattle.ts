@@ -1,10 +1,12 @@
 import { beginWithPicture, lastPicture, smallPicture } from '../rendering/smallPicture';
 import { CLOSED } from '../import/closed';
 import { showNotice } from '../ui/Notice';
+import { editorAddress, keepMap, ownMap } from '../config/ownMaps';
+import { takeAtOnce, takeBattle, twinOf } from '../twin/twin';
 import type { GameContext } from './GameContext';
 import type { BattleSetup } from './Session';
 import { closeBattle, earlierSlot, endBattle, isAutosave, isOpen, newAutosave, openBattle, slotOfThisPage } from './save/OpenBattles';
-import { captureBattle, packAtOnce, packBattle, undoesCampaign, type SavedBattle } from './save/SaveFile';
+import { canOpen, captureBattle, packAtOnce, packBattle, undoesCampaign, type KeptBattle } from './save/SaveFile';
 import { QUICK_SLOT, SAVE_SAYS, describeSave, hasSave, isOver, loadOnRestart, maySave, saveBattle, saveUnderway, storedAs, whyNot } from './save/SaveGames';
 import { deleteSave, leaveSave, listSaves, writeSave, type StoredSave } from './save/SaveStore';
 
@@ -17,11 +19,12 @@ const EARLIER_EVERY = 3;
 
 /** The battle that is under way in this page */
 let battle: { ctx: GameContext; slot: string } | null = null;
+const ordersOf = ({ orders }: GameContext): number => orders.record.length + orders.pending.length;
 /** Step of the last look at it, and of the last that was written */
 let takenAt = 0, writtenAt = 0;
 /** Orders that the last written state holds: in a pause they become more while the step stays the same */
 let writtenOrders = 0;
-let kept = 0, lastKept: { saved: SavedBattle; file: Uint8Array<ArrayBuffer> } | null = null;
+let kept = 0, lastKept: { saved: KeptBattle; file: Uint8Array<ArrayBuffer> } | null = null;
 
 /**
  * Keeps the battle from now on: every two minutes, and when the page is left, loaded again or put away, as a phone does
@@ -29,13 +32,13 @@ let kept = 0, lastKept: { saved: SavedBattle; file: Uint8Array<ArrayBuffer> } | 
  */
 export function keepBattle(ctx: GameContext): void {
   battle = { ctx, slot: slotOfThisPage() };
-  takenAt = writtenAt = ctx.game.getTickCount();
-  writtenOrders = ctx.orders.record.length;
+  takenAt = writtenAt = ctx.game.done;
+  writtenOrders = ordersOf(ctx);
   kept = 0;
   lastKept = null;
   void tidyUp(battle.slot).catch(error => console.error('Battles cannot be kept here:', error));
   // The first look at the state takes longer than all others: have it before the battle begins
-  try { captureBattle(ctx, ''); } catch (error) { console.error('This battle cannot be saved:', error); }
+  try { if (!twinOf(ctx)) captureBattle(ctx, ''); } catch (error) { console.error('This battle cannot be saved:', error); }
 
   let isBusy = false, picturedAt = -Infinity;
   // After each picture of the game
@@ -59,10 +62,10 @@ export function keepBattle(ctx: GameContext): void {
 
 async function keepWhilePlaying(ctx: GameContext, slot: string): Promise<void> {
   try {
-    const saved = take(ctx), file = await packBattle(saved);
+    const orders = ordersOf(ctx), saved = await take(ctx), file = await packBattle(saved);
     // Meanwhile the page may have been put away and have kept a later moment, or the battle is over
     if (battle?.slot !== slot || writtenAt > saved.info.tick) return;
-    await write(slot, saved, file);
+    await write(slot, saved, file, orders);
     ctx.selectionPanel.addMessage('Autosaved', '#888');
     if (++kept % EARLIER_EVERY === 0 && lastKept) await writeSave(storedAs(earlierSlot(slot), lastKept.saved.info, lastKept.file), lastKept.file);
     lastKept = { saved, file };
@@ -76,41 +79,46 @@ function keepAtOnce(): void {
   if (!battle) return;
   const { ctx, slot } = battle;
   if (isOver(ctx)) { ended(); return; }
-  if (ctx.game.getTickCount() === writtenAt && ctx.orders.record.length === writtenOrders) return;
+  const orders = ordersOf(ctx);
+  if (ctx.game.done === writtenAt && orders === writtenOrders) return;
   try {
-    const saved = take(ctx), file = packAtOnce(saved), save = storedAs(slot, saved.info, file);
+    takenAt = ctx.game.done;
+    const saved = takeAtOnce(ctx, lastPicture());
+    if (!saved) return;
+    const file = packAtOnce(saved), save = storedAs(slot, saved.info, file);
     try {
       leaveSave(save, file);
-      nowOpen(save, saved);
+      nowOpen(save, orders);
     } catch {
       // No room there: the database may still be quick enough
-      write(slot, saved, file).catch(whyNot);
+      write(slot, saved, file, orders).catch(whyNot);
     }
   } catch (error) {
     whyNot(error);
   }
 }
 
-function take(ctx: GameContext): SavedBattle {
-  takenAt = ctx.game.getTickCount();
-  return captureBattle(ctx, '', lastPicture());
+function take(ctx: GameContext): Promise<KeptBattle> {
+  takenAt = ctx.game.done;
+  return takeBattle(ctx, '', lastPicture());
 }
 
-async function write(slot: string, saved: SavedBattle, file: Uint8Array<ArrayBuffer>): Promise<void> {
-  const save = storedAs(slot, saved.info, file);
+async function write(slot: string, { info }: KeptBattle, file: Uint8Array<ArrayBuffer>, orders: number): Promise<void> {
+  const save = storedAs(slot, info, file);
   await writeSave(save, file);
-  if (battle?.slot === slot) nowOpen(save, saved); // and not over by now
+  if (battle?.slot === slot) nowOpen(save, orders); // and not over by now
 }
 
 /** From now on the main menu and this page's place in the browser's history lead back to it. */
-function nowOpen(save: StoredSave, { orders }: SavedBattle): void {
+function nowOpen(save: StoredSave, orders: number): void {
   writtenAt = save.info.tick;
-  writtenOrders = orders.length;
+  writtenOrders = orders;
   openBattle(save.slot, describeSave(save).note, battle ? nameOf(battle.ctx) : '');
 }
 
 async function tidyUp(own: string): Promise<void> {
-  const kept = (await listSaves()).filter(save => isAutosave(save.slot));
+  // Those of another version are the player's to delete: here nobody can look what they are
+  const kept = (await listSaves()).filter(save => isAutosave(save.slot) && canOpen(save.info));
   beginWithPicture(kept.find(save => save.slot === own)?.info.picture);
   const others = kept.filter(save => save.slot !== own), open = others.filter(save => isOpen(save.slot)), closed = others.filter(save => !isOpen(save.slot));
   for (const { slot } of [...open.slice(MOST_OPEN), ...closed.slice(MOST_CLOSED)]) {
@@ -146,6 +154,7 @@ export async function quickLoad(ctx: GameContext): Promise<void> {
   const underway = saveUnderway();
   if (underway && await underway !== 'saved') return;
   const quick = (await listSaves()).find(({ slot }) => slot === QUICK_SLOT);
+  if (quick && !canOpen(quick.info)) { ctx.selectionPanel.addMessage('The quick save is from an older version', 'var(--warn)'); return; }
   if (quick && undoesCampaign(quick.info)) { ctx.selectionPanel.addMessage('The quick save is from an earlier battle: load it from the menu', 'var(--warn)'); return; }
   if (await hasSave(QUICK_SLOT)) load(QUICK_SLOT);
   else ctx.selectionPanel.addMessage('There is no quick save', 'var(--bad)');
@@ -174,8 +183,8 @@ async function keepForLater(): Promise<boolean> {
   if (battle && !isOver(battle.ctx) && !isWarned) {
     const { ctx, slot } = battle;
     try {
-      const saved = take(ctx);
-      await write(slot, saved, await packBattle(saved));
+      const orders = ordersOf(ctx), saved = await take(ctx);
+      await write(slot, saved, await packBattle(saved), orders);
     } catch (error) {
       isWarned = true;
       await showNotice(`This battle cannot be kept. ${SAVE_SAYS[whyNot(error)]}.`);
@@ -186,12 +195,19 @@ async function keepForLater(): Promise<boolean> {
   return true;
 }
 
-/** The main menu offers the way back. This page's place in the browser's history becomes the menu's. */
-export async function toMainMenu(): Promise<void> {
+export const toMainMenu = (): Promise<void> => leaveFor('/');
+/** To the map of this battle. Was it deleted meanwhile, or never here, the battle still has it. */
+export function toEditor({ setup: { mapId, drawn } }: GameContext): Promise<void> {
+  if (drawn && !ownMap(mapId)) try { keepMap(drawn); } catch (error) { whyNot(error); }
+  return leaveFor(editorAddress(mapId));
+}
+
+/** The main menu offers the way back. This page's place in the browser's history becomes that of the page to which it goes. */
+async function leaveFor(address: string): Promise<void> {
   if (!await keepForLater()) return;
   // A battle of the campaign has the menu's address: with its mark the page would come back to the battle
   history.replaceState(null, '');
-  window.location.replace('/');
+  window.location.replace(address);
 }
 
 /** ms in which a browser closes the tab, if it does */

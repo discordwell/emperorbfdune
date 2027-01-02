@@ -15,13 +15,7 @@ const RULES: Rules = {
   repeat: (ctx, player, { name }) => { ctx.productionSystem.toggleRepeat(player, name); },
   upgrade: (ctx, player, { name }) => { ctx.productionSystem.startUpgrade(player, name); },
   starport: (ctx, player, { name }) => { ctx.productionSystem.buyFromStarport(player, name); },
-  cancel: (ctx, player, { name, index, line }) => {
-    const isBuilding = line === 'building', units = isBuilding ? undefined : line;
-    // The queue may have moved up since the click
-    const queue = ctx.productionSystem.getQueue(player, isBuilding, units);
-    const at = queue[index]?.typeName === name ? index : queue.findIndex(item => item.typeName === name);
-    ctx.productionSystem.cancelQueueItem(player, isBuilding, at, units);
-  },
+  takeBack: (ctx, player, { name, index }) => { if (!ctx.productionSystem.takeBack(player, name, index)) giveBack(ctx, player, name); },
   place: (ctx, player, { name, x, z }) => {
     const def = ctx.gameRules.buildings.get(name), { buildingGrid } = ctx;
     if (!def || !takeFinished(ctx, player, name)) return;
@@ -41,9 +35,7 @@ const RULES: Rules = {
     const paid = takeFinished(ctx, player, name);
     if (raiseWall(ctx, def, player, free, paid) < free.length) EventBus.emit('money:short', { owner: player });
   },
-  giveBack: (ctx, player, { name }) => {
-    if (takeFinished(ctx, player, name)) ctx.harvestSystem.addSolaris(player, ctx.productionSystem.getAdjustedCost(player, name, true));
-  },
+  giveBack: (ctx, player, { name }) => giveBack(ctx, player, name),
   sell: (ctx, _player, { eids }) => { for (const eid of eids) ctx.sellBuilding(eid); },
   repair: (ctx, _player, { eids }) => { for (const eid of eids) toggleRepair(ctx, eid); },
   primary: (ctx, _player, { eids }) => { if (ctx.commands.makesUnits(eids[0])) ctx.commands.togglePrimary(eids[0]); },
@@ -63,6 +55,10 @@ export function carryOutBaseOrder(ctx: GameContext, player: number, order: BaseO
 export function waitForPlace(ctx: GameContext, player: number, name: string): void {
   (ctx.finishedBuildings[player] ??= []).push(name);
   EventBus.emit('building:waits', { owner: player, typeName: name });
+}
+
+function giveBack(ctx: GameContext, player: number, name: string): void {
+  if (takeFinished(ctx, player, name)) ctx.harvestSystem.addSolaris(player, ctx.productionSystem.getAdjustedCost(player, name, true));
 }
 
 function takeFinished(ctx: GameContext, player: number, name: string): boolean {

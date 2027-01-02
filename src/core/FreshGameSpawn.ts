@@ -2,6 +2,7 @@ import type { GameContext } from './GameContext';
 import { createSeededRng, getSpawnPositions } from '../utils/GameHelpers';
 import { simRng } from '../utils/DeterministicRNG';
 import { TILE_SIZE } from '../utils/MathUtils';
+import type { GameRules } from '../config/RulesParser';
 import { isForSale, type UnitDef } from '../config/UnitDefs';
 import type { MapPoint } from '../config/MapLoader';
 import { freeSpot, spawnCarryall } from '../simulation/Doors';
@@ -54,6 +55,18 @@ function placesFor(sides: readonly SideSetup[], points: readonly MapPoint[]): Ma
   return chosen.map(place => points[(place || free.splice(simRng.int(0, free.length - 1), 1)[0]) - 1]);
 }
 
+/** The first soldiers and vehicles of a house */
+function startingUnits({ units }: GameRules, prefix: string): { soldiers: UnitDef[]; vehicles: UnitDef[] } {
+  const starters = [...units.values()].filter(def => def.name.startsWith(prefix) && isForSale(def) && !def.canFly && def.techLevel <= 2);
+  return { soldiers: starters.filter(def => def.infantry).slice(0, 3), vehicles: starters.filter(def => !def.infantry).slice(0, 4) };
+}
+
+/** The types of all who stand there when a house begins, so that their models can come before the battle */
+export function typesAtStart(rules: GameRules, prefix: string): string[] {
+  const { soldiers, vehicles } = startingUnits(rules, prefix);
+  return [...['ConYard', 'Refinery', 'Factory', 'Barracks', 'SmWindtrap'].map(type => prefix + type), ...[...soldiers, ...vehicles].map(({ name }) => name), 'Harvester', 'Carryall'];
+}
+
 /** Yard, power, refinery, barracks and factory around the start point, and a few units before their doors. */
 function placeStartBase(ctx: GameContext, prefix: string, owner: number, start: MapPoint): void {
   const { gameRules, buildingGrid } = ctx;
@@ -78,15 +91,14 @@ function placeStartBase(ctx: GameContext, prefix: string, owner: number, start: 
   build('SmWindtrap', yard.x + 3, behind); // in the usual view beside the yard and not hidden by it
   if (!ctx.leaders.isPerson(owner)) build('SmWindtrap', yard.x - 3, behind);
 
-  const starters = [...gameRules.units.values()].filter(def =>
-    def.name.startsWith(prefix) && isForSale(def) && !def.canFly && def.techLevel <= 2);
+  const { soldiers, vehicles } = startingUnits(gameRules, prefix);
   const spawn = (def: UnitDef, x: number, z: number) => {
     const at = freeSpot(ctx, x, z, def.infantry, def.size * TILE_SIZE);
     ctx.spawnUnit(world, def.name, owner, at.x, at.z);
   };
   const front = factory.z + 22;
-  starters.filter(def => def.infantry).slice(0, 3).forEach((def, i) => spawn(def, yard.x - 4 + i * 4, front));
-  starters.filter(def => !def.infantry).slice(0, 4).forEach((def, i) => spawn(def, yard.x - 8 + i * 5, front + 5));
+  soldiers.forEach((def, i) => spawn(def, yard.x - 4 + i * 4, front));
+  vehicles.forEach((def, i) => spawn(def, yard.x - 8 + i * 5, front + 5));
   if (!refinery) return;
   spawn(gameRules.units.get('Harvester')!, refinery.x, refinery.z + 20);
   spawnCarryall(ctx, owner, refinery);

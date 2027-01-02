@@ -163,6 +163,8 @@ export interface CampaignRules {
   commitArmy(plan: BattlePlan, armyId: number, committed: boolean): BattlePlan;
   /** `from` defaults to one of the player's neighbours of the target */
   planAttack(territory: number, from?: number): BattlePlan;
+  /** The map on which it would be fought */
+  mapOf(plan: BattlePlan): string;
   /** The battle to hand to the battlefield */
   battle(plan: BattlePlan): CampaignBattle;
   finish(result: BattleResult): void;
@@ -372,6 +374,8 @@ export class CampaignGame implements CampaignRules {
     if (!neighboursOf(this.state, territory, this.state.house).includes(from)) throw new Error(`No attack on territory ${territory} can start from ${from}`);
     return attackPlan(this.state, territory, from, held);
   }
+
+  mapOf({ territory }: BattlePlan): string { return territory === null ? currentStoryMission(this.state).map : `T${territory}`; }
 
   /** Can be asked again for the same plan: that is how a lost battle is replayed. */
   battle(plan: BattlePlan): CampaignBattle {

@@ -426,7 +426,8 @@ export const LESSON_STEPS: Step[] = [
       // Men come out of every building that falls: counted with the buildings there were more to destroy the more one destroyed
       const count: [number, number, string] | undefined = houses.length ? [BASE.length - houses.length, BASE.length, 'buildings destroyed'] : undefined;
       const rest = `The buildings are gone. ${men.length === 1 ? '1 man is' : `${men.length} men are`} left. `;
-      const [next] = [...houses, ...men].sort((a, b) => nearest(fighters, a) - nearest(fighters, b));
+      // On a man the arrow led them astray: sent against him they stood still when he fell, far from the base
+      const [next] = [...houses.length > 0 ? houses : men].sort((a, b) => nearest(fighters, a) - nearest(fighters, b));
       const there = next === undefined ? room.point(8) : placeOf(next);
       // Also who shoots without an order, and the others while one alone is sent somewhere; but not when three shoot and eighteen look on
       const atWork = fighters.filter(eid => combatSystem.targetOf(eid) >= 0 || (room.order && combatSystem.isAttackMove(eid))).length;
@@ -436,8 +437,8 @@ export const LESSON_STEPS: Step[] = [
       const selected = room.selected(fighters).length;
       if (selected < fighters.length * ALL) {
         const how = `Select everybody: ${wordsOfHand().all}.`;
-        return hasBegun ? { text: `${count ? '' : rest}${how} Then ${wordsOfHand().attack}, and ${wordsOfHand().click} under the arrow${count ? ': that is what is left' : ''}.`, count, mark: middle(fighters)! }
-          : { text: `Your last task: destroy the enemy base in the ${wayTo(room, room.point(8))}. Six Trikes have come to help. ${how}`, count: [selected, fighters.length], mark: middle(room.units(PLAYER, BIKE)) ?? middle(fighters)! };
+        return hasBegun ? { text: `${count ? '' : rest}${how} Then ${wordsOfHand().attack}, and ${wordsOfHand().click} under the arrow${count ? ': that is what is left' : ''}.`, count, mark: there }
+          : { text: `Your last task: destroy the enemy base in the ${wayTo(room, room.point(8))}. Six Sand Bikes have come to help. ${how}`, count: [selected, fighters.length], mark: there };
       }
       return { text: hasBegun ? `${count ? '' : rest}${atWork ? 'Most of them' : 'They'} wait for orders. Again ${wordsOfHand().attack}, then ${wordsOfHand().click} under the arrow.` : `Now ${wordsOfHand().attack}, then ${wordsOfHand().click} under the arrow: that is the enemy base. Its mark on the radar will do as well.`, count, mark: there };
     },

@@ -3,6 +3,7 @@ import { PLAYER } from '../core/Me';
 import type { GameRules } from '../config/RulesParser';
 import { EventBus } from '../core/EventBus';
 import { Owner } from '../core/ECS';
+import { getShortName } from '../config/DisplayNames';
 import { count, list } from '../config/Words';
 import { superweaponOf, type Superweapon } from '../simulation/SuperweaponSystem';
 import { button, el, setText } from './dom';
@@ -29,18 +30,21 @@ export function aimPalaceWeapon(ctx: GameContext): void {
   const { name, does } = SUPERWEAPONS[palace.type];
   if (!palace.ready) { selectionPanel.addMessage(`${name} ready in ${clock(palace.seconds)}`, 'var(--warn)'); return; }
   commandManager.aim({
-    label: `${name}: ${does}`, cursor: 'aim', radius: palace.radius, says: at => `${name}: ${inCircle(ctx, palace.type, at)}`,
+    label: `${name}: ${does}`, cursor: 'aim', radius: palace.radius, says: at => `${name}: ${inCircle(ctx, palace.type, at, palace.radius)}`,
     act: ({ x, z }) => orders.give({ type: 'palace', x, z }),
   });
 }
 
 /** Whom it would meet there, as far as the player can see */
-function inCircle({ superweaponSystem, unitRenderer, commands }: GameContext, weapon: Superweapon, { x, z }: { x: number; z: number }): string {
+function inCircle({ superweaponSystem, unitRenderer, commands, remembered, gameRules }: GameContext, weapon: Superweapon, { x, z }: { x: number; z: number }, radius: number): string {
   const met = superweaponSystem.within(weapon, PLAYER, x, z).filter(eid => unitRenderer.isShown(eid)), own = met.filter(eid => Owner.playerId[eid] === PLAYER).length;
   const buildings = met.filter(eid => Owner.playerId[eid] !== PLAYER && commands.buildingDef(eid)).length, units = met.length - own - buildings;
   const names = [...buildings > 0 ? [count(buildings, 'enemy building')] : [], ...units > 0 ? [count(units, 'enemy unit')] : [], ...own > 0 ? [`${own} of your own`] : []];
-  if (names.length > 0) return `${list(names)} in the circle`;
-  return weapon === 'DeathHand' ? 'nobody in sight there' : 'no enemy units in sight there';
+  // His yard stood in the circle, seen before and out of sight now, and the line said that nobody was there
+  const known = weapon === 'DeathHand' ? remembered.within(x, z, radius).filter(({ type }) => !gameRules.buildings.get(type)?.wall) : [], kinds = [...new Set(known.map(({ type }) => getShortName(type)))];
+  const seenBefore = kinds.length > 3 ? count(known.length, 'building') : list(kinds);
+  const parts = [...names.length > 0 ? [`${list(names)} in the circle`] : [], ...known.length > 0 ? [`${seenBefore} seen there before`] : []];
+  return parts.join(', ') || (weapon === 'DeathHand' ? 'nobody in sight there' : 'no enemy units in sight there');
 }
 
 /** The button for the weapon of the palace, under the side bar whichever tab is open: how far it is loaded, and the way to aim it. */

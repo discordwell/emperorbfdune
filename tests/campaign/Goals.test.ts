@@ -62,18 +62,32 @@ describe.skipIf(!existsSync(resolve(root, 'extracted/MISSIONS0001')))('the goals
   }, 60_000);
 
   // He had cleared a landing, and then looked for three and a half minutes for a small square in the corner
-  it('show the last buildings of an enemy who was met', async () => {
+  // Arrows led to the edge of the map and did not say who had come: the script says whose enemies they are only after it has pointed at them
+  it('an arrow names enemies whom the script declares as such a moment later', async () => {
+    const { ctx, step, ecs } = await start('HKP1M1FR'), world = ctx.game.getWorld();
+    step(30);
+    const spot = { x: 200, z: 200 }, eid = ctx.spawnUnit(world, 'ORKobra', 9, spot.x, spot.z), place = { ...spot, side: null, until: ctx.game.getTickCount() + 90 * 25 };
+    expect(code.placesNow(ctx, [place])).toEqual([{ ...place, who: undefined }]);
+    ctx.diplomacy.set(0, 9, 'enemy');
+    expect(ctx.diplomacy.isEnemy(0, ecs.Owner.playerId[eid])).toBe(true);
+    expect(code.placesNow(ctx, [place])).toEqual([{ ...place, who: 'Enemies' }]);
+    // Who passes there much later has nothing to do with it
+    expect(code.placesNow(ctx, [{ ...place, until: place.until - 30 }])).toEqual([{ ...place, until: place.until - 30 }]);
+  }, 60_000);
+
+  // While any of his buildings was in sight, be it one turret far away, his base had no mark, and a press on the goal did nothing
+  it('show the base of an enemy whom one sees, and then his last buildings', async () => {
     const { ctx, step, ecs, goals, nameOf, buildings, fall, lines } = await start('HKP1M1FR');
     step(30);
     expect(lines()).toEqual([['enemy', null, false]]);
-    expect(goals.marks).toEqual([]);
+    expect(goals.marks.map(({ target, rests }) => [nameOf(target as number), rests])).toEqual([['ATConYard', true]]);
     ctx.fogOfWar.revealAll();
     const theirs = buildings(eid => ecs.Owner.playerId[eid] === 1), last = theirs.find(eid => nameOf(eid).endsWith('Barracks')) ?? theirs[0];
     for (const eid of theirs) if (eid !== last) fall(eid);
     for (const eid of [...ecs.unitQuery(ctx.game.getWorld())]) if (ecs.Owner.playerId[eid] === 1 && ctx.typeRegistry.unitTypeNames[ecs.UnitType.id[eid]] === 'MCV') fall(eid);
     step(50);
     expect(lines()).toEqual([['enemy', '1 left', false]]);
-    expect(goals.marks).toMatchObject([{ target: last, rough: false }]);
+    expect(goals.marks).toMatchObject([{ target: last, rough: false, rests: false }]);
   }, 60_000);
 
   // Three alarms in the first three minutes said that it was lost, and then the script made it whole. Later it fell while a clock promised fifteen minutes more

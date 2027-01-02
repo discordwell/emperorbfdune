@@ -11,14 +11,15 @@ function circleOf(me: number) {
 
 /** As much of a running battle as the line needs to know */
 function battleOf(circle: ReturnType<typeof circleOf>) {
-  const game = { tick: 0, getTickCount() { return this.tick; }, conduct() {}, beat() {} };
+  const game = { tick: 0, getTickCount() { return this.tick; }, get given() { return this.tick; }, get over() { return this.tick; }, conduct() {}, beat() {} };
   let line!: OrderLine;
   const carriedOut: string[] = [];
-  const ctx = { game, checks: [], orders: { connect(to: OrderLine) { line = to; } }, hashTracker: { getHash: (): number | null => 1 } };
+  const beaten = new Set<number>();
+  const ctx = { game, checks: [], victorySystem: { isBeaten: (side: number) => beaten.has(side) }, orders: { connect(to: OrderLine) { line = to; } }, hashTracker: { getHash: (): number | null => 1 } };
   const battle = new Battle({ id: 'b', setup: {}, seats: [[1, 0], [2, 1]], names: [] } as never, circle as never, true);
   battle.take(ctx as never);
   const play = () => battle.advance(40, () => { game.tick++; carriedOut.push(...line.due(game.tick).map(({ order }) => order.type)); });
-  return { battle, play, game, carriedOut, order: (type: string) => line.send({ type } as never) };
+  return { battle, play, game, beaten, carriedOut, order: (type: string) => line.send({ type } as never) };
 }
 
 const lead = (to: number, check: [number, number] | null = null) => ({ battle: 'b', from: 1, to, head: to, orders: [], got: 0, check, since: 0, halt: { paused: 0, waits: [], replaced: [], speed: 1 } });
@@ -97,18 +98,56 @@ it('whoever leads after his turns were cut goes on from the step that he has pla
   battle.stop();
 });
 
-// Who led left for good, by 'Leave' or 'Exit game': the one who led after him forgot that and waited a minute for him
-it('nobody waits for somebody who has left for good, also when he led', () => {
+// A page that was stuck again and again had led from turn 20 on, and the other one from turn 10: it kept turns that nobody else had, and the battles differed
+it('turns that the one who leads now has never heard of are given up, also when my own lead began later than his', () => {
   const circle = circleOf(1), { battle, play, game } = battleOf(circle);
-  battle.hearQuick(2, lead(50));
-  while (game.tick < 50) play();
-  battle.hearSure(2, { battle: 'b', say: 'leave' });
+  battle.hearQuick(2, lead(20));
+  while (game.tick < 20) play();
   circle.leader = 1;
   battle.leaderChanged();
-  circle.isHere = () => false;
+  battle.hearQuick(2, { battle: 'b', known: 10, done: 10, asks: [], isReady: true, loaded: 1 });
+  vi.advanceTimersByTime(2000);
+  while (game.tick < 40) play();
+  circle.sure.mockClear();
+  circle.leader = 2;
+  battle.leaderChanged();
+  battle.hearQuick(2, { ...lead(0), from: 11, head: 50, since: 10 });
+  expect(circle.sure).toHaveBeenCalledWith(2, expect.objectContaining({ say: 'state?', why: 'behind' }));
+  battle.stop();
+});
+
+// Who led had pressed Leave, and the other one read "Waiting 0:58"
+it('nobody waits for whoever has led and gone for good', () => {
+  const circle = circleOf(1), { battle, play, game } = battleOf(circle);
+  battle.hearQuick(2, lead(20));
+  while (game.tick < 20) play();
+  battle.hearSure(2, { battle: 'b', say: 'leave' });
+  circle.leader = 1;
   circle.others = [];
-  for (let i = 0; i < 40; i++) { vi.advanceTimersByTime(100); play(); }
+  circle.isHere = () => false;
+  battle.leaderChanged();
+  vi.advanceTimersByTime(2500);
   expect(battle.standing.waits).toEqual([]);
-  expect(game.tick).toBeGreaterThan(60);
+  expect(battle.standing.replaced).toEqual([2]);
+  play();
+  expect(game.tick).toBe(21);
+  battle.stop();
+});
+
+// A friend who was beaten had closed his page, and the other one's battle stood still for a minute
+it('nobody waits for whoever is beaten', () => {
+  const circle = circleOf(1);
+  circle.leader = 1;
+  const { battle, play, game, beaten } = battleOf(circle), here = { battle: 'b', known: 0, done: 0, asks: [], isReady: true, loaded: 1 };
+  battle.hearQuick(2, here);
+  vi.advanceTimersByTime(300);
+  while (game.tick < 20) { play(); battle.hearQuick(2, { ...here, known: game.tick, done: game.tick }); }
+  beaten.add(1);
+  circle.others = [];
+  circle.isHere = () => false;
+  vi.advanceTimersByTime(3000);
+  expect(battle.standing.waits).toEqual([]);
+  play();
+  expect(game.tick).toBe(21);
   battle.stop();
 });

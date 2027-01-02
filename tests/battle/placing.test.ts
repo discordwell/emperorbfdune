@@ -1,4 +1,5 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, expect } from 'vitest';
+import { describe, it } from '../withGame';
 import { resolve } from 'node:path';
 
 const root = resolve(__dirname, '../..');
@@ -116,3 +117,15 @@ it('a second refinery and then a wall warn where they would take the last place 
     return isShut;
   })).toEqual(warned);
 }, 60_000);
+
+it('a right click on the yard while the barracks are chosen sets the gathering point free beside the yard, where men can go', () => {
+  const site = ctx.buildingGrid.findSite(ctx.gameRules.buildings.get('ATBarracks')!, yard.x + 30, yard.z, 0)!;
+  spawn('ATBarracks', site.x, site.z);
+  const { Owner, buildingQuery } = code, own = [...buildingQuery(ctx.game.getWorld())].filter(eid => Owner.playerId[eid] === 0);
+  const barracks = own.find(eid => ctx.commands.makesUnits(eid))!, under = own.find(eid => ctx.commands.isYard(eid))!;
+  const field = { world: ctx.game.getWorld(), commands: ctx.commands, player: 0, canGo: (eids: number[], at: { x: number; z: number }) => ctx.commands.canReach(eids, at), hasSpice: () => false };
+  const { orders: [order] } = code.intentOf(field, [barracks], { under, ground: yard }, null);
+  if (order?.type !== 'rally') throw new Error('no gathering point');
+  expect(ctx.buildingGrid.cellAt(Math.floor(order.x / 2), Math.floor(order.z / 2))).toBe(0);
+  expect(Math.hypot(order.x - yard.x, order.z - yard.z)).toBeLessThan(28);
+});

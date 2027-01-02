@@ -4,7 +4,7 @@ import type { UnitDef } from '../config/UnitDefs';
 import { EventBus } from '../core/EventBus';
 import { TILE_SIZE } from '../utils/MathUtils';
 import { BuildingType, Harvester, Health, Owner, Position, Veterancy, hasComponent } from '../core/ECS';
-import { clearGround, doorFor, freeSpot, isHeldByEnemy, portOf, spawnFreeUnit, type Door } from './Doors';
+import { clearGround, doorFor, freeSpot, isHeldByEnemy, parkingSpot, portOf, spawnFreeUnit, type Door } from './Doors';
 import { footprintOf, positionOf, wayOutOf } from './BuildingGrid';
 import { waitForPlace } from './BaseOrders';
 import { takeDown } from './Deaths';
@@ -44,12 +44,14 @@ export function registerArrivals(ctx: GameContext): void {
   EventBus.on('starport:ordered', ({ owner, price }) => gameStats.recordCreditsSpent(owner, price));
   EventBus.on('starport:letOut', ({ owner, unit }) => {
     const port = portOf(ctx, owner), eid = port ? stepOut(ctx, gameRules.units.get(unit)!, owner, port, 0) : -1;
-    if (eid >= 0) EventBus.emit('unit:delivered', { entityId: eid, owner });
+    if (eid < 0) return;
+    ctx.sandwormSystem.hasLanded(eid);
+    EventBus.emit('unit:delivered', { entityId: eid, owner });
   });
 }
 
 function stepOut(ctx: GameContext, def: UnitDef, owner: number, door: Door, rank: number): number {
-  const spot = freeSpot(ctx, door.x, door.z, def.infantry, def.size * TILE_SIZE * 0.5);
+  const spot = freeSpot(ctx, door.x, door.z, def.infantry, def.size * TILE_SIZE * (def.infantry ? 0.5 : 1));
   const eid = ctx.spawnUnit(ctx.game.getWorld(), def.name, owner, spot.x, spot.z);
   if (eid < 0) return -1;
   if (def.countsForStats !== false) ctx.gameStats.recordUnitBuilt(owner);
@@ -64,7 +66,7 @@ function leaveDoor(ctx: GameContext, eid: number, def: UnitDef, door: Door): voi
   const isCalled = def.canFly && !def.eyeInTheSky && !def.airborneMine;
   if (commands.sendToRally(eid, door.eid) || isCalled || hasComponent(ctx.game.getWorld(), Harvester, eid)) return;
   // A tank is half as long again as it is wide: three of them stood in one lump before the factory
-  const way = wayOutOf(door.eid), on = WALK_ON * TILE_SIZE, out = freeSpot(ctx, door.x + way.x * on, door.z + way.z * on, def.infantry, def.size * TILE_SIZE * (def.infantry ? 0.5 : 2));
+  const way = wayOutOf(door.eid), on = WALK_ON * TILE_SIZE, out = parkingSpot(ctx, door, door.x + way.x * on, door.z + way.z * on, def.infantry, def.size * TILE_SIZE * (def.infantry ? 0.5 : 1.5));
   if (commands.canReach([eid], out)) commands.execute({ type: 'move', eids: [eid], ...out });
 }
 

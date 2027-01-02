@@ -35,8 +35,8 @@ export class MinimapControls {
       if (e.button === 2 && command.getMode()) command.setMode(null);
       else if (!map.isRadarActive()) withoutRadar(e);
       else if (e.button === 2) order(e);
-      else if (e.pointerType === 'touch' && command.pointAt(map.worldAt(e.clientX, e.clientY))) return;
-      else if (e.button === 0 && command.getMode()) order(e);
+      // A finger only moves the circle of what is aimed, and the view goes along: the circle was set where nobody saw it
+      else if (e.button === 0 && command.getMode() && !(e.pointerType === 'touch' && command.pointAt(map.worldAt(e.clientX, e.clientY)))) order(e);
       else if (e.button === 0) {
         looking = true;
         canvas.setPointerCapture(e.pointerId);

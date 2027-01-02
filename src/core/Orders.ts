@@ -61,8 +61,11 @@ export class Orders {
     this.waiting = [];
   }
 
+  /** With others: what is carried out in this step. */
+  due(tick: number): GivenOrder[] { return this.line?.due(tick) ?? []; }
+
   /** Called at the start of every step. */
-  run(ctx: GameContext, tick: number, orders = this.line ? this.line.due(tick) : this.replay ? this.due(this.replay, tick) : this.take()): void {
+  run(ctx: GameContext, tick: number, orders = this.line ? this.line.due(tick) : this.replay ? this.played(this.replay, tick) : this.take()): void {
     for (const { player, order, isOfOther = false } of orders) {
       this.record.push({ tick, player, order });
       this.isOfOther = isOfOther;
@@ -71,7 +74,7 @@ export class Orders {
     this.isOfOther = false;
   }
 
-  private due(replay: RecordedOrder[], tick: number): RecordedOrder[] {
+  private played(replay: RecordedOrder[], tick: number): RecordedOrder[] {
     const from = this.next;
     while (this.next < replay.length && replay[this.next].tick <= tick) this.next++;
     return replay.slice(from, this.next);

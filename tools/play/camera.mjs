@@ -20,7 +20,7 @@ check('so does the right one when it is held', now.x > home.x + 3, now.x - home.
 await back(); await p.mouse.down(); await p.mouse.down({ button: 'right' }); await p.mouse.move(760, 360, { steps: 4 }); await p.mouse.up({ button: 'right' }); await p.mouse.up(); now = await view();
 check('both buttons turn it', Math.abs(now.turn) > 0.3, now.turn);
 await p.keyboard.press('Home'); await wait(50); now = await view();
-check('Home sets it straight', Math.abs(now.turn - Math.PI * 0.25) < 0.01 && now.zoom > 80 && now.zoom < 81);
+check('Home goes back to the view of the beginning', Math.abs(now.turn - Math.PI * 0.25) < 0.01 && Math.abs(now.zoom - await T(() => ctx.scene.firstDistance)) < 1, now.zoom);
 
 /** The view is where it was sent, however slow the machine draws. */
 const arrived = async () => { await wait(300); await p.waitForFunction(() => !ctx.scene.isPanning()); };

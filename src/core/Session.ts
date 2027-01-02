@@ -6,6 +6,7 @@ import type { TypeRegistry } from './TypeRegistry';
 import type { AudioManager } from '../audio/AudioManager';
 import type { HouseChoice } from '../ui/HouseSelect';
 import type { CampaignBattle } from '../campaign/Battle';
+import { mapDataOf, metadataOf, unpackMap, type DrawnMap } from '../config/DrawnMap';
 import { loadMap, loadMapManifest, getMapMetadata } from '../config/MapLoader';
 import { isLesson } from '../campaign/Lesson';
 import { isOnArrakis } from '../config/Worlds';
@@ -21,6 +22,7 @@ import { spawnFreshGame } from './FreshGameSpawn';
 import { initializeSystems } from './SystemInit';
 import { startRules, startSystems } from './Start';
 import { restoreBattle, type SavedBattle } from './save/SaveFile';
+import { openEngine, type EngineChoice } from '../engine/Engine';
 
 /** The game's data and the page it runs in: the same for every battle. */
 export interface SessionResources {
@@ -29,6 +31,8 @@ export interface SessionResources {
   typeRegistry: TypeRegistry;
   audioManager: AudioManager;
   renderer: THREE.WebGLRenderer;
+  /** 'old': all rules in TypeScript, as they are still the judge of those in Rust */
+  engine?: EngineChoice;
 }
 
 /** One battle: who fights where, and what the mission wants. Plain data: a save keeps it. */
@@ -38,6 +42,8 @@ export interface BattleSetup {
   seed: number;
   /** The campaign battle, or null for a skirmish */
   battle: CampaignBattle | null;
+  /** The map itself when it is none of the game's: a save and a replay keep it, whatever the editor makes of it since */
+  drawn?: DrawnMap;
 }
 
 export interface SessionSetup extends BattleSetup {
@@ -48,6 +54,26 @@ export interface SessionSetup extends BattleSetup {
 }
 
 export type Progress = (percent: number, text: string) => void;
+
+/** The map, and what it says about its places and its light. */
+export async function loadGround(ctx: GameContext, { mapId, drawn }: Pick<BattleSetup, 'mapId' | 'drawn'>): Promise<void> {
+  if (drawn) {
+    const map = unpackMap(drawn);
+    await ctx.terrain.loadFromMapData(mapDataOf(map));
+    await ctx.terrain.layGround();
+    ctx.mapMetadata = metadataOf(map);
+    return;
+  }
+  const manifestLoading = loadMapManifest();
+  const mapData = await loadMap(mapId);
+  if (!mapData) throw new Error(`Failed to load map: ${mapId}`);
+  await ctx.terrain.loadFromMapData(mapData);
+  await ctx.terrain.loadTerrainMesh(mapId);
+  const entry = (await manifestLoading)[mapId];
+  if (!entry) return;
+  ctx.mapMetadata = getMapMetadata(entry);
+  if (entry.lighting) ctx.scene.setMapLighting(entry.lighting);
+}
 
 /**
  * Sets a battle up to the point where its clock can start: systems, ground, script, bases or the saved state. The browser
@@ -62,21 +88,13 @@ export async function startSession(
 
   progress(4, 'Setting up');
   simRng.reseed(setup.seed);
-  const ctx = initializeSystems({ gameRules, artMap, typeRegistry, audioManager, sharedRenderer: renderer, setup });
+  const engine = resources.engine === 'rust' ? await openEngine() : null;
+  const ctx = initializeSystems({ gameRules, artMap, typeRegistry, audioManager, sharedRenderer: renderer, setup, engine });
   if (battle) setUpSides(ctx, battle);
   startSystems(ctx, start === 'empty' ? [] : ctx.aiPlayers);
 
   progress(22, 'Ground');
-  const manifestLoading = loadMapManifest();
-  const mapData = await loadMap(setup.mapId);
-  if (!mapData) throw new Error(`Failed to load map: ${setup.mapId}`);
-  await ctx.terrain.loadFromMapData(mapData);
-  await ctx.terrain.loadTerrainMesh(setup.mapId);
-  const entry = (await manifestLoading)[setup.mapId];
-  if (entry) {
-    ctx.mapMetadata = getMapMetadata(entry);
-    if (entry.lighting) ctx.scene.setMapLighting(entry.lighting);
-  }
+  await loadGround(ctx, setup);
   ctx.sandwormSystem.wild = isOnArrakis(setup.mapId) && !isLesson(battle);
 
   progress(50, 'Bases');

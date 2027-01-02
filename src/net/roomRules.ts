@@ -116,7 +116,7 @@ export function change(state: RoomState, by: PersonId, wanted: unknown, maps: Sk
     case 'rules': {
       if (!isObject(asked.to)) return state;
       const { money = state.money, units = state.units, win = state.win } = asked.to;
-      if (!MONEY.includes(money) || !UNIT_LIMITS.includes(units) || !WINS.includes(win)) return state;
+      if (!MONEY.usual.includes(money) || !UNIT_LIMITS.usual.includes(units) || !WINS.includes(win)) return state;
       if (money === state.money && units === state.units && win === state.win) return state;
       const usualMoney = money === state.money ? state.usualMoney : asked.isForMap === true ? state.usualMoney ?? state.money : undefined;
       return next(state, { money, units, win, usualMoney });

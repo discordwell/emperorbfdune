@@ -18,6 +18,8 @@ async function start(mission: string) {
     things: (query: 'units' | 'buildings', side: number) => [...(query === 'units' ? unitQuery : buildingQuery)(world)].filter(eid => Owner.playerId[eid] === side && Health.current[eid] > 0),
     fall: (eid: number) => { Health.current[eid] = 0; code.EventBus.emit('unit:died', { entityId: eid, killerEntity: -1 }); },
     put: (eid: number, x: number, z: number) => { Position.x[eid] = x; Position.z[eid] = z; },
+    /** Without that of the enemy's base */
+    marks: () => goals.marks.filter(({ goal }) => goal !== 'enemy'),
     task: () => goals.lines.filter(({ worth }) => worth === 'second').map(({ text, state }) => `${state}: ${text}`),
   };
 }
@@ -35,11 +37,11 @@ describe('the second tasks', () => {
 
 describe.skipIf(!existsSync(resolve(root, 'extracted/MISSIONS0001')))('a second task', () => {
   it('goes on from step to step, and can be lost after all', async () => {
-    const { ctx, step, goals, end, script, Position, things, put, fall, task } = await start('ATP1M9GN');
+    const { ctx, step, marks, end, script, Position, things, put, fall, task } = await start('ATP1M9GN');
     step(30);
     const man = script.objectIn(ctx, 21);
     expect(task()).toEqual(['open: Rescue the commander: send somebody to him']);
-    expect(goals.marks).toMatchObject([{ target: man, label: 'Commander', aside: false }]);
+    expect(marks()).toMatchObject([{ target: man, label: 'Commander', aside: false }]);
     const [helper] = things('units', 0);
     put(helper, Position.x[man] + 4, Position.z[man]);
     step(30);
@@ -53,15 +55,15 @@ describe.skipIf(!existsSync(resolve(root, 'extracted/MISSIONS0001')))('a second 
     fall(man);
     step(50);
     expect(task()).toEqual(['missed: Rescue the commander']);
-    expect(goals.marks).toEqual([]);
+    expect(marks()).toEqual([]);
   }, 60_000);
 
   // A nameless arrow stayed where the convoy had come in
   it('marks the stolen harvester wherever it drives, and then the bomb in it', async () => {
-    const { ctx, step, goals, script, Position, things, fall, task } = await start('HKP2M12SM');
+    const { ctx, step, goals, marks, script, Position, things, fall, task } = await start('HKP2M12SM');
     step(5600);
     const fake = script.objectIn(ctx, 3), from = Position.x[fake] + Position.z[fake];
-    expect(goals.marks).toMatchObject([{ target: fake, label: 'Stolen harvester' }]);
+    expect(marks()).toMatchObject([{ target: fake, label: 'Stolen harvester' }]);
     step(400);
     expect(Math.abs(Position.x[fake] + Position.z[fake] - from)).toBeGreaterThan(10);
     for (const guard of things('units', script.variable(7) as number)) fall(guard);
@@ -69,7 +71,7 @@ describe.skipIf(!existsSync(resolve(root, 'extracted/MISSIONS0001')))('a second 
     expect(task()).toEqual(['done: Bring back the stolen harvester']);
     step(1500);
     expect(goals.lines.map(({ worth }) => worth)).toContain('danger');
-    expect(goals.marks).toMatchObject([{ target: script.objectIn(ctx, 3), label: 'Bomb' }]);
+    expect(marks()).toMatchObject([{ target: script.objectIn(ctx, 3), label: 'Bomb' }]);
   }, 60_000);
 
   it('to protect somebody is open until the last moment, and the result says so', async () => {
@@ -93,13 +95,13 @@ describe.skipIf(!existsSync(resolve(root, 'extracted/MISSIONS0001')))('a second 
 
   // His escort fell first, he turned into a beast, and nobody could kill "him" any more
   it('is to kill the envoy, also after he has changed', async () => {
-    const { ctx, step, goals, script, things, fall, names, task } = await start('ATP3M5TL');
+    const { ctx, step, marks, script, things, fall, names, task } = await start('ATP3M5TL');
     step(6100);
     for (const guard of things('units', script.variable(21) as number)) fall(guard);
     step(30);
     const beast = script.objectIn(ctx, 6);
     expect(names(beast)).toBe('TLContaminator');
-    expect(goals.marks.map(({ target }) => target)).toEqual([beast]);
+    expect(marks().map(({ target }) => target)).toEqual([beast]);
     fall(beast);
     step(50);
     expect(task()).toEqual(['done: Kill the Tleilaxu envoy']);

@@ -14,7 +14,7 @@
  * and the systems are written as their name or path, never copied.
  */
 
-type Numbers = Int8Array | Uint8Array | Uint8ClampedArray | Int16Array | Uint16Array | Int32Array | Uint32Array | Float32Array | Float64Array;
+export type Numbers = Int8Array | Uint8Array | Uint8ClampedArray | Int16Array | Uint16Array | Int32Array | Uint32Array | Float32Array | Float64Array;
 type Primitive = number | string | boolean | null;
 /** A primitive, or a list that starts with its kind (see `Writer.composite`). */
 export type Node = Primitive | NodeList;
@@ -37,21 +37,21 @@ export interface Scope {
   classes: Readonly<Record<string, Constructor>>;
 }
 
-const NUMBERS: Record<string, new (length: number) => Numbers> = {
+export const NUMBERS: Record<string, new (length: number) => Numbers> = {
   Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array,
 };
 
 /** The save does not fit this version of the game. */
 export class SaveMismatch extends Error {}
 
-function isPlain(value: object): boolean {
+export function isPlain(value: object): boolean {
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 }
 
 // --- The game's data -------------------------------------------------------
 
-type PathKey = string | number;
+export type PathKey = string | number;
 
 /** Finds the path of every object inside the game's data, and the object of every path. */
 export class DataPaths {
@@ -95,19 +95,19 @@ export class DataPaths {
 interface Declarations { transient?: readonly string[]; state?: readonly string[] }
 
 /** The own fields of an object that belong to the state. */
-function fieldsOf(value: object, hidden: readonly string[]): string[] {
+export function fieldsOf(value: object, hidden: readonly string[]): string[] {
   const { state } = value.constructor as Declarations;
   return state ? [...state] : Object.keys(value).filter(key => !hidden.includes(key));
 }
 
-function hiddenOf(value: object): readonly string[] {
+export function hiddenOf(value: object): readonly string[] {
   return (value.constructor as Declarations).transient ?? NOTHING;
 }
 
 const NOTHING: readonly string[] = [];
 
 /** 'dying[].mesh' seen from inside the field `dying` is '[].mesh', and from inside its elements 'mesh'. */
-function inside(hidden: readonly string[], prefix: string): readonly string[] {
+export function inside(hidden: readonly string[], prefix: string): readonly string[] {
   if (hidden.length === 0) return NOTHING;
   return hidden.filter(entry => entry.startsWith(prefix) && entry.length > prefix.length)
     .map(entry => entry.slice(prefix.length).replace(/^\./, ''));
@@ -222,6 +222,8 @@ export function writeState(scope: Scope, parts: ReadonlyMap<string, object>): St
 
 // --- Reading ---------------------------------------------------------------
 
+const NOT_WANTED = {};
+
 class Reader {
   private objects: object[] = [];
   private taken = new Set<object>();
@@ -233,6 +235,13 @@ class Reader {
 
   part(name: string, node: Node, live: object): void {
     if (this.composite(node, live, true, name) !== live) throw new SaveMismatch(`${name} is of another kind`);
+  }
+
+  /** Passes over what is not wanted: the objects in it count all the same. */
+  skip(node: Node): void {
+    if (!Array.isArray(node) || ['number', 'undefined', 'part', 'data', 'same', 'hole'].includes(node[0] as string)) return;
+    this.objects.push(NOT_WANTED);
+    for (const inner of node.slice(1)) this.skip(inner);
   }
 
   private value(node: Node, live: unknown, where: string): unknown {
@@ -331,14 +340,15 @@ class Reader {
   }
 }
 
-/** Puts the state back into the parts of a freshly started game. */
-export function readState(scope: Scope, parts: ReadonlyMap<string, object>, image: StateImage): void {
+/** Puts the state back into the parts of a freshly started game. `isPartial`: what else is in the image belongs to somebody else. */
+export function readState(scope: Scope, parts: ReadonlyMap<string, object>, image: StateImage, isPartial = false): void {
   const reader = new Reader(scope, image.blobs);
   for (const name of parts.keys()) if (!(name in image.parts)) throw new SaveMismatch(`The save does not know ${name}`);
   for (const [name, node] of Object.entries(image.parts)) {
     const live = parts.get(name);
-    if (!live) throw new SaveMismatch(`The game has no ${name}`);
-    reader.part(name, node, live);
+    if (live) reader.part(name, node, live);
+    else if (isPartial) reader.skip(node);
+    else throw new SaveMismatch(`The game has no ${name}`);
   }
 }
 

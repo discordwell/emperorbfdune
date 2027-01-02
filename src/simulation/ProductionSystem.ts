@@ -1,6 +1,7 @@
 import type { GameRules } from '../config/RulesParser';
 import { isForSale, type UnitDef } from '../config/UnitDefs';
 import type { BuildingDef } from '../config/BuildingDefs';
+import { SCALES, type Scale } from '../config/LargeBattle';
 import type { HarvestSystem } from './HarvestSystem';
 import { EventBus } from '../core/EventBus';
 import { GameConstants } from '../utils/Constants';
@@ -10,8 +11,6 @@ type Difficulty = 'easy' | 'normal' | 'hard';
 
 const HIGHEST_TECH_LEVEL = 8;
 
-/** So many may stand in one line. */
-const QUEUE_LENGTH = 30;
 /** Hangar, landing pad, starport and palace. On Easy the person gets units and the first buildings cheaper, but these and upgrades cost him what they cost everybody. */
 const LATE_FROM = 5;
 /** They take so many times their BuildTime. Every battle begins with a whole base and money for all of them, so the palace would stand after two minutes. */
@@ -52,6 +51,9 @@ export interface Queued {
 
 export interface BuildBlock { reason: 'never' | 'prereq' | 'upgrade' | 'tech' | 'cap' | 'queue'; detail: string }
 
+/** An upgrade that is paid. They run one after another: `behind` is the building whose turn it is before. */
+export interface Underway { progress: number; behind: string | null }
+
 /** Who among those that have waited longer does not let this one go before him */
 function keeper(waiting: QueueItem[], item: QueueItem): QueueItem | undefined {
   return waiting.find(dear => dear.passed + item.cost > dear.cost * MAY_GO_BEFORE);
@@ -76,6 +78,7 @@ export class ProductionSystem {
   // Unit count callback for population cap
   private unitCountCallback: ((playerId: number) => number) | null = null;
   private maxUnits = 50;
+  private scale: Scale = SCALES.usual;
   // Upgraded buildings: playerId -> Set of building type names that have been upgraded
   private upgradedBuildings = new Map<number, Set<string>>();
   /** With which rank a kind of soldier leaves the barracks, where instructors have raised it: player -> kind -> rank. */
@@ -119,7 +122,8 @@ export class ProductionSystem {
 
   /** Steps that one factory, barracks or yard takes for it with full power. */
   getBuildTime(playerId: number, def: UnitDef | BuildingDef): number {
-    return Math.round(def.buildTime * (this.isLate(def) ? LATE_TAKES : 1) * this.easing(this.timeMultipliers, playerId, def));
+    const size = this.rules.buildings.get(def.name) === def ? this.scale.buildingTime : this.scale.unitTime;
+    return Math.round(def.buildTime * size * (this.isLate(def) ? LATE_TAKES : 1) * this.easing(this.timeMultipliers, playerId, def));
   }
 
   private isLate(def: UnitDef | BuildingDef): boolean { return def.techLevel >= LATE_FROM && this.rules.buildings.get(def.name) === def; }
@@ -130,7 +134,7 @@ export class ProductionSystem {
 
   /** As long as the building itself took. A yard comes out of an MCV. */
   private getUpgradeTime(def: BuildingDef): number {
-    return def.buildTime || ([...this.rules.units.values()].find(unit => unit.mcv)?.buildTime ?? 0);
+    return Math.round((def.buildTime || ([...this.rules.units.values()].find(unit => unit.mcv)?.buildTime ?? 0)) * this.scale.buildingTime);
   }
 
   getUpgradeCost(buildingType: string): number { return this.rules.buildings.get(buildingType)?.upgradeCost ?? 0; }
@@ -176,6 +180,10 @@ export class ProductionSystem {
   setMaxUnits(max: number): void {
     this.maxUnits = max;
   }
+
+  setScale(scale: Scale): void { this.scale = scale; }
+  /** So many units one click orders. */
+  get unitsPerClick(): number { return this.scale.click; }
 
   toggleRepeat(playerId: number, typeName: string): boolean {
     if (!this.repeatUnits.has(playerId)) {
@@ -372,8 +380,8 @@ export class ProductionSystem {
       return { reason: 'tech', detail: `Tech ${def.techLevel}` };
     }
     if (!isBuilding && this.hasTooManyUnits(playerId)) return { reason: 'cap', detail: `Max ${this.maxUnits} units` };
-    if ((this.queues[this.lineOf(typeName, isBuilding)].get(playerId)?.length ?? 0) >= QUEUE_LENGTH) {
-      return { reason: 'queue', detail: `No more than ${QUEUE_LENGTH} at a time` };
+    if ((this.queues[this.lineOf(typeName, isBuilding)].get(playerId)?.length ?? 0) >= this.scale.line) {
+      return { reason: 'queue', detail: `No more than ${this.scale.line} at a time` };
     }
     return null;
   }
@@ -494,17 +502,12 @@ export class ProductionSystem {
     }
   }
 
-  /** Get upgrade queue progress for a specific building type (or first in queue if no type specified) */
-  getUpgradeProgress(playerId: number, buildingType?: string): { typeName: string; progress: number } | null {
-    const queue = this.upgradeQueues.get(playerId);
-    if (!queue || queue.length === 0) return null;
-    if (buildingType) {
-      const item = queue.find(q => q.typeName === buildingType);
-      if (!item) return null;
-      return { typeName: item.typeName, progress: item.totalTime > 0 ? Math.min(1, item.elapsed / item.totalTime) : 1 };
-    }
-    const item = queue[0];
-    return { typeName: item.typeName, progress: item.totalTime > 0 ? Math.min(1, item.elapsed / item.totalTime) : 1 };
+  /** The building whose upgrade runs now */
+  upgradingNow(playerId: number): string | null { return this.upgradeQueues.get(playerId)?.[0]?.typeName ?? null; }
+
+  getUpgradeProgress(playerId: number, buildingType: string): Underway | null {
+    const item = this.upgradeQueues.get(playerId)?.find(q => q.typeName === buildingType), now = this.upgradingNow(playerId);
+    return item ? { progress: item.totalTime > 0 ? Math.min(1, item.elapsed / item.totalTime) : 1, behind: now === buildingType ? null : now } : null;
   }
 
   /** What is being built in a line, or waits for money to begin; of both unit lines the men first. */
@@ -572,14 +575,17 @@ export class ProductionSystem {
 
   // --- Save/Load ---
 
-  /** Takes an item out of its line again. What was paid for it comes back in full. */
-  cancelQueueItem(playerId: number, isBuilding: boolean, index: number, unitType: 'infantry' | 'vehicle' = 'vehicle'): boolean {
-    const queue = this.queues[isBuilding ? 'building' : unitType].get(playerId), item = queue?.[index];
-    if (!queue || !item) return false;
+  /**
+   * What is built again and again is so no longer; otherwise one is taken out of its line, and what was paid for it comes back in full:
+   * the one at `index`, or the one before it if the line has moved up since the click, or else the last. False when there is none.
+   */
+  takeBack(playerId: number, typeName: string, index = -1): boolean {
+    if (this.repeatUnits.get(playerId)?.delete(typeName)) return true;
+    const queue = this.queues[this.lineOf(typeName, this.rules.buildings.has(typeName))].get(playerId) ?? [], names = queue.map(item => item.typeName);
+    const near = index < 0 ? -1 : names.lastIndexOf(typeName, index), at = near < 0 ? names.lastIndexOf(typeName) : near;
+    if (at < 0) return false;
+    const [item] = queue.splice(at, 1);
     if (item.paid) this.harvestSystem.addSolaris(playerId, item.cost);
-    queue.splice(index, 1);
-    // Who takes the last one back wants no more of them
-    if (!queue.some(({ typeName }) => typeName === item.typeName)) this.repeatUnits.get(playerId)?.delete(item.typeName);
     return true;
   }
 }

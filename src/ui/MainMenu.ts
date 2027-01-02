@@ -6,10 +6,11 @@ import { runCampaign } from '../campaign/CampaignStart';
 import { HOUSE_FILM, INTRO_FILMS } from '../campaign/Films';
 import { forgetRoom, mayBeHost } from '../campaign/Host';
 import { LESSON } from '../campaign/Lesson';
-import { HOUSES, STRENGTHS, skirmishSetup } from '../config/skirmish';
+import { HOUSES, STRENGTHS, lastSkirmish, skirmishSetup } from '../config/skirmish';
+import { expectSoon, likelySkirmish } from '../core/Ahead';
 import type { BattleSetup } from '../core/Session';
-import { askForSave } from '../core/save/SaveGames';
-import { lastOpenBattle, openedAt } from '../core/save/OpenBattles';
+import { askForSave, battleToGoBackTo } from '../core/save/SaveGames';
+import { openedAt } from '../core/save/OpenBattles';
 import { copying, hasOwnCopy, onArrived, onCopying, showFiles } from '../import/ownCopy';
 import { whatIsMissing } from '../import/recognise';
 import { look } from '../import/storage';
@@ -58,7 +59,7 @@ type Way = 'continue' | 'campaign' | 'training' | 'together' | 'skirmish' | Wifi
 export class MainMenu {
   private readonly stage: MenuStage;
   /** The menu's last picture, for the loading screen to stand on. */
-  lastPicture: string | null = null;
+  lastPicture: HTMLCanvasElement | null = null;
 
   constructor(
     private readonly audio: AudioManager,
@@ -133,32 +134,44 @@ export class MainMenu {
 
   private async title(): Promise<Way | 'saved'> {
     setHouseTint('');
-    let [files] = await Promise.all([
+    let [files, battle] = await Promise.all([
       lookAtFiles(),
+      battleToGoBackTo(),
       this.showTitle(),
     ]);
-    const running = campaignNote(), alone = lastOpenBattle(), together = leftBattleOfOthers();
-    const battle = together && (!alone || together.time > openedAt(alone.slot)) ? null : alone;
+    const running = campaignNote(), together = leftBattleOfOthers();
     return new Promise(resolve => {
       const closed = new AbortController();
       const go = (next: Way | 'saved') => () => { closed.abort(); page.close(); resolve(next); };
       // In this page: loading it anew would end the copying of the player's discs
       const load = (slot: string): void => { askForSave(slot); go('saved')(); };
-      const main: (Entry | Entry[])[] = [
-        ...(!battle && together ? [{ label: 'Back to the battle', note: together.note, run: () => { forgetLeftBattle(); location.assign(`/?room=${together.room}`); } }] : []),
-        ...(battle ? [{ label: 'Back to the battle', note: battle.note, run: () => load(battle.slot) }] : []),
-        ...(running ? [{ label: 'Continue campaign', note: running, run: go('continue') }] : []),
-        { label: 'New campaign', note: 'Alone or with a friend', run: go('campaign') },
-        { label: 'Training', run: go('training') },
-        [
-          { label: 'Play together', note: 'A battle with friends', run: go('together') },
-          { label: 'Play on this Wi-Fi', note: 'Games near you', run: () => showWifi(choice => go(choice)()) },
-        ],
-        { label: 'Skirmish', run: go('skirmish') },
-        { label: 'Load game', run: () => void showSaves({ onLoad: load }) },
-      ];
+      const main = (): (Entry | Entry[])[] => {
+        const withOthers = together && (!battle || together.time > openedAt(battle.slot)) ? together : null, alone = withOthers ? null : battle;
+        return [
+          ...(withOthers ? [{ label: 'Back to the battle', note: withOthers.note, run: () => { forgetLeftBattle(); location.assign(`/?room=${withOthers.room}`); } }] : []),
+          ...(alone ? [{ label: 'Back to the battle', note: alone.note, run: () => load(alone.slot) }] : []),
+          ...(running ? [{ label: 'Continue campaign', note: running, run: go('continue') }] : []),
+          { label: 'New campaign', note: 'Alone or with a friend', run: go('campaign') },
+          { label: 'Training', run: go('training') },
+          [
+            { label: 'Play together', note: 'A battle with friends', run: go('together') },
+            { label: 'Play on this Wi-Fi', note: 'Games near you', run: () => showWifi(choice => go(choice)()) },
+          ],
+          { label: 'Skirmish', run: go('skirmish') },
+          { label: 'Load game', run: () => void showSaves({ onLoad: load }).then(lookForBattle) },
+        ];
+      };
       const entry = ({ label, note, run }: Entry, className = 'fe-btn'): HTMLElement =>
-        menuButton(className, [el('span', '', label), note ? el('small', '', note) : null], run);
+        menuButton(className, [el('span', '', label), note ? el('small', '', [note]) : null], run);
+      const rows = (): HTMLElement[] => main().map(one => Array.isArray(one) ? el('div', 'fe-pair', one.map(each => entry(each))) : entry(one));
+      const list = el('nav', 'home-list', rows());
+      /** He may have deleted it in the list of saved games. */
+      const lookForBattle = async (): Promise<void> => {
+        const now = await battleToGoBackTo();
+        if (now?.slot === battle?.slot) return;
+        battle = now;
+        list.replaceChildren(...rows());
+      };
       const left = el('div', 'corner-left corner-stack'), filesNote = el('small');
       // Hundreds of times while two gigabytes come in: the buttons stay, and only this text changes
       const tellCopying = (): void => {
@@ -198,11 +211,14 @@ export class MainMenu {
       }), closed.signal);
       const page = openPage(el('div', `screen home${this.stage.isScenic ? ' scenic' : ''}`, [
         wordmark(),
-        el('nav', 'home-list', main.map(one => Array.isArray(one) ? el('div', 'fe-pair', one.map(each => entry(each))) : entry(one))),
+        list,
         left,
         entry({ label: 'Options', run: () => void showOptions(this.audio) }, 'fe-btn corner-right'),
       ]));
       page.element.dataset.page = 'home';
+      // Many fight the same one again, and its files are in the browser already
+      const last = lastSkirmish();
+      if (last) expectSoon(likelySkirmish(last));
     });
   }
 

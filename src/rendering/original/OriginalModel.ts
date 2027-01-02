@@ -18,7 +18,7 @@ import { handOver, shelve, type ArrayUniform, type Shelved } from './Shelf';
 /** Model units (left-handed, front at -z) to world units (right-handed, units drive to +z at rotation 0). */
 export const MODEL_SCALE = 2 / 32;
 
-/** Texels of the movement texture for each part and frame: three rows of the matrix, shapes, picture, joint; one more for a gun that stands on a turret. */
+/** Texels of the movement texture for each part and frame: three rows of the matrix, shapes, picture, joint with the flags of the part; one more for a gun that stands on a turret. */
 const TEXELS_PER_PART = 6;
 export const DATA_WIDTH = 1024;
 
@@ -31,6 +31,8 @@ export const FLAG_PAD = 8;
 export const FLAG_PAD_2 = 16;
 /** The larva that sits on a vehicle, seen only when one does. */
 export const FLAG_LARVA = 32;
+/** It adds its light. */
+export const FLAG_GLOWS = 64;
 
 /** How a part turns with a gun. */
 export enum Turn { None, First, Second, SecondOnFirst }
@@ -51,15 +53,25 @@ export interface ModelNode {
 }
 
 type Blend = 'solid' | 'clear' | 'glow';
+/**
+ * How the triangles of a model lie in its index, one kind after the other, so that each way to draw takes one piece of them: without
+ * holes those that throw no shadow and those that do, with holes the other way round; what is see-through; what glows, and of that what is
+ * seldom seen, as the flash of a gun; and the larva, which is see-through and seldom there.
+ */
+const KINDS = ['quiet', 'whole', 'holed', 'holedQuiet', 'clear', 'glow', 'flash', 'larva'] as const;
+type Kind = typeof KINDS[number];
+export interface Range { start: number; count: number }
+/** What glows in less than this share of all frames is a flash. */
+const SELDOM = 0.5;
 
 export class OriginalModel {
   readonly fx: FxData;
   readonly nodes: ModelNode[] = [];
   readonly geometry = new THREE.BufferGeometry();
-  /** Index ranges of the geometry, by the way they are drawn. */
-  readonly ranges: Record<Blend, { start: number; count: number }>;
-  /** Triangles that throw a shadow come first among the solid ones. */
-  shadowCount = 0;
+  /** Pieces of the index of the geometry, known when it wears its pictures. */
+  private ranges: Record<Kind, Range> | null = null;
+  /** In these frames something is seen of what flashes. */
+  flashes: Uint8Array | null = null;
   /** With those of other models. */
   pictures!: ArrayUniform;
   readonly movement: THREE.DataTexture;
@@ -81,6 +93,8 @@ export class OriginalModel {
   private readonly layers = new Map<string, number>();
   private shelf: readonly number[] | null = null;
   private readonly places = new Map<number, Float32Array>();
+  /** Three corners of each, until they are in order */
+  private triangles: Record<Blend | 'quiet', number[]> | null;
   private eventStarts: Uint16Array | null = null;
 
   constructor(readonly name: string, xbf: Xbf, textures: string[], frames = Infinity) {
@@ -130,57 +144,65 @@ export class OriginalModel {
     }
     for (const event of this.fx.events) if (event.kind === 'texture') layer(event.texture);
 
-    const positions: number[] = [], normals: number[] = [], uvs: number[] = [], parts: number[] = [];
+    // At most three for each triangle: corners that are alike are one
+    const most = drawn.reduce((sum, { source }) => sum + source.faceCount * 3, 0);
+    const places = new Float32Array(most * 3), directions = new Float32Array(most * 3), onPicture = new Float32Array(most * 2), about = new Float32Array(most * 4);
+    /** The corner before with the same point of the file, or -1 */
+    const alike = new Int32Array(most);
+    let corners = 0;
     const indices: Record<Blend | 'quiet', number[]> = { solid: [], quiet: [], clear: [], glow: [] };
-    const shapes: number[] = [];
+    const looks = textures.map(texture => texture && {
+      layer: this.layers.get(texture.toLowerCase())!, blend: blendOf(texture),
+      flags: (texture.includes('=') ? FLAG_HOUSE : 0) | (/^[^a-z0-9]*[%!]/i.test(texture) ? FLAG_SELF_LIT : 0) | (isGhost(texture) ? FLAG_SELF_LIT | FLAG_COVERS : 0),
+    });
+    let shapeSize = 0;
+    for (const { source: { shape } } of drawn) if (shape) shapeSize += shape.shapes.length;
+    const shapes = new Int16Array(shapeSize);
     const shapeStart = new Map<ModelNode, number>();
+    shapeSize = 0;
     for (const node of drawn) {
-      const { vertices, faces, uvs: corners, faceCount, shape } = node.source;
+      const { vertices, faces, uvs, faceCount, shape } = node.source;
       if (shape) {
-        shapeStart.set(node, shapes.length / 4);
-        for (const number of shape.shapes) shapes.push(number);
+        shapeStart.set(node, shapeSize / 4);
+        shapes.set(shape.shapes, shapeSize);
+        shapeSize += shape.shapes.length;
       }
-      const known = new Map<string, number>();
+      const last = new Int32Array(vertices.length / 6).fill(-1), isQuiet = node.name.startsWith('?') || (node.flags & FLAG_LARVA) !== 0;
       for (let i = 0; i < faceCount; i++) {
-        const texture = textures[faces[i * 5 + 3]];
-        if (!texture) continue;
-        const index = layer(texture);
-        const flags = (texture.includes('=') ? FLAG_HOUSE : 0) | (/^[^a-z0-9]*[%!]/i.test(texture) ? FLAG_SELF_LIT : 0) | (isGhost(texture) ? FLAG_SELF_LIT | FLAG_COVERS : 0) | node.flags;
-        const triangle: number[] = [];
+        const look = looks[faces[i * 5 + 3]];
+        if (!look) continue;
+        const triangle = [0, 0, 0];
         for (let j = 0; j < 3; j++) {
           const vertex = faces[i * 5 + j];
           // v runs down from the upper edge of the picture, as in Direct3D
-          const u = corners[i * 6 + j * 2], v = corners[i * 6 + j * 2 + 1];
-          const key = `${vertex} ${u} ${v} ${index}`;
-          let at = known.get(key);
-          if (at === undefined) {
-            known.set(key, at = positions.length / 3);
-            for (let k = 0; k < 3; k++) { positions.push(vertices[vertex * 6 + k]); normals.push(vertices[vertex * 6 + 3 + k]); }
-            uvs.push(u, v);
-            parts.push(node.part, index, vertex, flags);
+          const u = uvs[i * 6 + j * 2], v = uvs[i * 6 + j * 2 + 1];
+          let at = last[vertex];
+          while (at >= 0 && !(isSame(onPicture[at * 2], u) && isSame(onPicture[at * 2 + 1], v) && about[at * 4 + 1] === look.layer)) at = alike[at];
+          if (at < 0) {
+            at = corners++;
+            alike[at] = last[vertex];
+            last[vertex] = at;
+            for (let k = 0; k < 3; k++) { places[at * 3 + k] = vertices[vertex * 6 + k]; directions[at * 3 + k] = vertices[vertex * 6 + 3 + k]; }
+            onPicture[at * 2] = u;
+            onPicture[at * 2 + 1] = v;
+            about[at * 4] = node.part;
+            about[at * 4 + 1] = look.layer;
+            about[at * 4 + 2] = vertex;
+            about[at * 4 + 3] = look.flags | node.flags | (look.blend === 'glow' ? FLAG_GLOWS : 0);
           }
-          triangle.push(at);
+          triangle[j] = at;
         }
-        const blend = blendOf(texture);
-        const quiet = blend === 'solid' && (node.name.startsWith('?') || (node.flags & FLAG_LARVA) !== 0);
         // Direct3D's front faces run clockwise on the screen, ours counter-clockwise.
-        indices[quiet ? 'quiet' : blend].push(triangle[0], triangle[2], triangle[1]);
+        indices[look.blend === 'solid' && isQuiet ? 'quiet' : look.blend].push(triangle[0], triangle[2], triangle[1]);
       }
     }
-    const all = [...indices.solid, ...indices.quiet, ...indices.clear, ...indices.glow];
-    this.shadowCount = indices.solid.length;
-    const solid = indices.solid.length + indices.quiet.length;
-    this.ranges = {
-      solid: { start: 0, count: solid },
-      clear: { start: solid, count: indices.clear.length },
-      glow: { start: solid + indices.clear.length, count: indices.glow.length },
-    };
+    const positions = places.slice(0, corners * 3), parts = about.slice(0, corners * 4);
+    this.triangles = indices;
     const g = this.geometry;
-    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    g.setAttribute('part', new THREE.Float32BufferAttribute(parts, 4));
-    g.setIndex(all);
+    g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(directions.slice(0, corners * 3), 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(onPicture.slice(0, corners * 2), 2));
+    g.setAttribute('part', new THREE.BufferAttribute(parts, 4));
 
     this.shapes = shapes.length ? shapeTexture(shapes) : null;
     this.movement = new THREE.DataTexture(null, DATA_WIDTH, 1, THREE.RGBAFormat, THREE.FloatType);
@@ -216,9 +238,13 @@ export class OriginalModel {
   baseOf(node: ModelNode): number { return node.turn === Turn.SecondOnFirst ? this.nodes[this.nodes[node.joint].parent].joint : -1; }
 
   /** Nodes whose name holds this mark, e.g. '>>0' for the first muzzle. */
-  marked(mark: string): number[] {
-    return this.nodes.flatMap((node, index) => node.name.includes(mark) ? [index] : []);
+  marked(mark: string): readonly number[] {
+    let found = this.marks.get(mark);
+    if (!found) this.marks.set(mark, found = this.nodes.flatMap((node, index) => node.name.includes(mark) ? [index] : []));
+    return found;
   }
+  /** Every shot asks for its muzzle. */
+  private readonly marks = new Map<string, readonly number[]>();
 
   /** Where a node is at a frame, in model units. Kept, because lamps and smoke ask for it all the time. */
   nodeMatrix(index: number, frame: number, out: THREE.Matrix4): THREE.Matrix4 {
@@ -259,9 +285,49 @@ export class OriginalModel {
     return out;
   }
 
+  /** All triangles of the kinds from one to another. */
+  range(from: Kind, to: Kind = from): Range {
+    const { start } = this.ranges![from], last = this.ranges![to];
+    return { start, count: last.start + last.count - start };
+  }
+
+  /** Puts the triangles in order, see KINDS. */
+  private sort(holes: readonly boolean[]): void {
+    const part = this.geometry.getAttribute('part'), { solid, quiet, clear, glow } = this.triangles!;
+    // A part whose picture changes may get one with holes
+    const holed = new Set<number>();
+    for (const event of this.fx.events) if (event.kind === 'texture' && holes[this.layers.get(event.texture.toLowerCase())!]) holed.add(this.nodes[this.node(event.node)]?.part ?? -1);
+    const flashing = this.findFlashes(new Set(glow.map(corner => part.getX(corner))));
+    const isHoled = (corner: number): boolean => holes[part.getY(corner)] || holed.has(part.getX(corner));
+    const pick = (corners: readonly number[], isWanted: (corner: number) => boolean): number[] => corners.filter((_, i) => isWanted(corners[i - i % 3]));
+    const isLarva = (corner: number): boolean => (part.getW(corner) & FLAG_LARVA) !== 0, isFlash = (corner: number): boolean => flashing.has(part.getX(corner));
+    const sorted: Record<Kind, number[]> = {
+      quiet: pick(quiet, corner => !isHoled(corner)), whole: pick(solid, corner => !isHoled(corner)), holed: pick(solid, isHoled), holedQuiet: pick(quiet, isHoled),
+      clear: pick(clear, corner => !isLarva(corner)), larva: pick(clear, isLarva), glow: pick(glow, corner => !isFlash(corner)), flash: pick(glow, isFlash),
+    };
+    let start = 0;
+    this.ranges = Object.fromEntries(KINDS.map(kind => { const count = sorted[kind].length; start += count; return [kind, { start: start - count, count }]; })) as Record<Kind, Range>;
+    this.geometry.setIndex(KINDS.flatMap(kind => sorted[kind]));
+    this.triangles = null;
+  }
+
+  /** Which of these parts are seldom seen, and in which frames one of them is. */
+  private findFlashes(glowing: ReadonlySet<number>): Set<number> {
+    const data = this.movement.image.data as unknown as Float32Array, seen = (frame: number, part: number): boolean => data[(frame * this.partCount + part) * this.texels * 4 + 15] > 0;
+    const seldom = new Set<number>();
+    for (const part of glowing) {
+      let count = 0;
+      for (let frame = 0; frame < this.frameCount; frame++) if (seen(frame, part)) count++;
+      if (count < this.frameCount * SELDOM) seldom.add(part);
+    }
+    if (seldom.size) this.flashes = Uint8Array.from({ length: this.frameCount }, (_, frame) => [...seldom].some(part => seen(frame, part)) ? 1 : 0);
+    return seldom;
+  }
+
   /** Puts the numbers of its pictures in the common array in the place of its own. Then it can be drawn. */
-  wear({ pictures, layers }: Shelved): void {
+  wear({ pictures, layers, holes }: Shelved): void {
     this.pictures = pictures;
+    this.sort(holes);
     const part = this.geometry.getAttribute('part');
     for (let i = 0; i < part.count; i++) part.setY(i, layers[part.getY(i)]);
     const data = this.movement.image.data as unknown as Float32Array;
@@ -286,6 +352,9 @@ export class OriginalModel {
     const matrices = this.nodes.map(() => new THREE.Matrix4());
     const places = drawn.map(node => this.nodes.indexOf(node));
     const local = new THREE.Matrix4();
+    // What has no movement, nor anything above it, is in each frame where it was in the first
+    const isStill: boolean[] = [];
+    for (const { source: { way }, parent } of this.nodes) isStill.push((way?.matrixCount ?? 0) <= 1 && (parent < 0 || isStill[parent]));
     const state = drawn.map(() => ({ visible: 1, layer: -1, u: 0, v: 0, uStep: 0, vStep: 0 }));
     const events = new Map<number, FxData['events']>();
     for (const event of this.fx.events) {
@@ -323,6 +392,7 @@ export class OriginalModel {
         else if (event.kind === 'scrollStop') { s.uStep = 0; s.vStep = 0; }
       }
       this.nodes.forEach((node, index) => {
+        if (frame > 0 && isStill[index]) return;
         localMatrix(node.source, frame, local);
         if (node.parent < 0) matrices[index].copy(local);
         else matrices[index].multiplyMatrices(matrices[node.parent], local);
@@ -348,7 +418,7 @@ export class OriginalModel {
         data[at++] = node.turn;
         for (const joint of this.texels > TEXELS_PER_PART ? [node.joint, this.baseOf(node)] : [node.joint]) {
           const j = joint >= 0 ? matrices[joint].elements : null;
-          data[at++] = j ? j[12] : 0; data[at++] = j ? j[13] : 0; data[at++] = j ? j[14] : 0; data[at++] = 0;
+          data[at++] = j ? j[12] : 0; data[at++] = j ? j[13] : 0; data[at++] = j ? j[14] : 0; data[at++] = node.flags;
         }
       }
     }
@@ -386,7 +456,7 @@ export class OriginalModel {
   /** Of each part, in its own room; kept, because the shapes are given away once the graphics card has them */
   private middles: THREE.Vector3[] | null = null;
 
-  private measure(drawn: ModelNode[], positions: number[], parts: number[]): void {
+  private measure(drawn: ModelNode[], positions: Float32Array, parts: Float32Array): void {
     const matrices = drawn.map(node => this.findNode(this.nodes.indexOf(node), this.clip('Stationary', 'Idle 0')?.start ?? 0, new THREE.Matrix4()));
     const point = new THREE.Vector3();
     for (let i = 0; i < positions.length / 3; i++) {
@@ -397,13 +467,22 @@ export class OriginalModel {
     if (this.box.isEmpty()) this.box.set(new THREE.Vector3(-16, 0, -16), new THREE.Vector3(16, 16, 16));
   }
 
-  /** How high it is over this spot of its ground, as it stands there at first; model units. */
+  private readonly roofs = new Map<string, number>();
+
+  /** How high it is over this spot of its ground, as it stands there at first; model units. Everybody who catches fire asks for the same few spots. */
   roofAt(x: number, z: number): number {
+    const key = `${x} ${z}`, known = this.roofs.get(key) ?? this.findRoof(x, z);
+    this.roofs.set(key, known);
+    return known;
+  }
+
+  private findRoof(x: number, z: number): number {
     const { position, part } = this.geometry.attributes, index = this.geometry.getIndex()!, frame = this.clip('Stationary', 'Idle 0')?.start ?? 0;
     const places = this.nodes.flatMap((node, i) => node.part >= 0 ? [this.findNode(i, frame, new THREE.Matrix4())] : []);
     const ray = new THREE.Ray(new THREE.Vector3(x, 1e4, z), new THREE.Vector3(0, -1, 0)), corners = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] as const, hit = new THREE.Vector3();
+    const { start, count } = this.range('whole', 'holed');
     let roof = 0;
-    for (let i = 0; i < this.shadowCount; i += 3) {
+    for (let i = start; i < start + count; i += 3) {
       corners.forEach((corner, k) => { const at = index.getX(i + k); corner.fromBufferAttribute(position, at).applyMatrix4(places[part.getX(at)]); });
       if (ray.intersectTriangle(...corners, false, hit)) roof = Math.max(roof, hit.y);
     }
@@ -461,6 +540,9 @@ function localMatrix(node: XbfNode, frame: number, out: THREE.Matrix4): THREE.Ma
   return out;
 }
 
+/** Three files of the original have NaN as a place on a picture. */
+const isSame = (a: number, b: number): boolean => a === b || (a !== a && b !== b);
+
 /** '#' marks helpers: places for smoke and lamps. Only birds on strings are both helper and picture. */
 function isDrawn(node: XbfNode, textures: string[]): boolean {
   if (!node.faceCount || node.name.startsWith('SLCT') || (node.name.includes('{') && !flagOf(node.name))) return false;
@@ -485,7 +567,7 @@ function blendOf(texture: string): Blend {
   return marks.includes('@') ? 'clear' : marks.includes('!') ? 'glow' : 'solid';
 }
 
-function shapeTexture(numbers: number[]): THREE.DataTexture {
+function shapeTexture(numbers: Int16Array): THREE.DataTexture {
   const data = new Int16Array(DATA_WIDTH * Math.ceil(numbers.length / 4 / DATA_WIDTH) * 4);
   data.set(numbers);
   const texture = new THREE.DataTexture(data, DATA_WIDTH, data.length / 4 / DATA_WIDTH, THREE.RGBAIntegerFormat, THREE.ShortType);

@@ -51,7 +51,8 @@ function transact<T>(db: IDBDatabase, mode: IDBTransactionMode, work: (stores: S
 /** All saves, the newest first. */
 export async function listSaves(): Promise<StoredSave[]> {
   const saves = await transact<StoredSave[]>(await openStore(), 'readonly', ({ list }) => list.getAll());
-  return saves.sort((a, b) => b.info.time - a.info.time);
+  const left = leftSaves().filter(({ slot }) => !saves.some(save => save.slot === slot));
+  return [...saves, ...left].sort((a, b) => b.info.time - a.info.time);
 }
 
 export async function writeSave(save: StoredSave, file: File): Promise<void> {
@@ -74,6 +75,8 @@ export async function deleteSave(slot: string): Promise<void> {
     battles.delete(slot);
     return list.delete(slot);
   });
+  localStorage.removeItem(LEFT + slot);
+  localStorage.removeItem(LEFT_BATTLE + slot);
 }
 
 // --- A page that goes away -------------------------------------------------
@@ -90,14 +93,16 @@ export function leaveSave(save: StoredSave, file: File): void {
   localStorage.setItem(LEFT + save.slot, JSON.stringify(save));
 }
 
+const leftSaves = (): StoredSave[] => Object.keys(localStorage).filter(key => key.startsWith(LEFT)).map(key => JSON.parse(localStorage.getItem(key)!));
+
 function leftFile(slot: string): File | undefined {
   const text = localStorage.getItem(LEFT_BATTLE + slot);
   return text === null ? undefined : Uint8Array.from(atob(text), letter => letter.charCodeAt(0));
 }
 
 async function takeOver(db: IDBDatabase): Promise<void> {
-  for (const key of Object.keys(localStorage).filter(key => key.startsWith(LEFT))) {
-    const save: StoredSave = JSON.parse(localStorage.getItem(key)!), file = leftFile(save.slot);
+  for (const save of leftSaves()) {
+    const file = leftFile(save.slot);
     const known = await transact<StoredSave | undefined>(db, 'readonly', ({ list }) => list.get(save.slot));
     try {
       if (file && !(known && known.info.time > save.info.time)) await put(db, save, file);
@@ -105,7 +110,7 @@ async function takeOver(db: IDBDatabase): Promise<void> {
       console.error('No room for the battle of the last page, it stays where it is:', error);
       continue;
     }
-    localStorage.removeItem(key);
+    localStorage.removeItem(LEFT + save.slot);
     localStorage.removeItem(LEFT_BATTLE + save.slot);
   }
 }

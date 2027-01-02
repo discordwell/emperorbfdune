@@ -26,6 +26,8 @@ export interface Mound { tx: number; tz: number; ticksLeft: number; totalLife: n
 
 /** The spice on the ground: how much lies where, how it grows back, and the mounds that burst. 1 = SpiceValue credits. */
 export class Spice {
+  /** What it brings, against the usual price */
+  worth = 1;
   private w = 0;
   private h = 0;
   private cols = 0;
@@ -245,8 +247,8 @@ export class Spice {
         + Math.floor(simRng.random() * (GameConstants.CASH_NO_SPICE_FREQ_MAX - GameConstants.CASH_NO_SPICE_FREQ_MIN));
     }
     if (++this.noSpiceTimer < this.noSpiceDelivery) return;
-    const amount = GameConstants.CASH_NO_SPICE_AMOUNT_MIN
-      + Math.floor(simRng.random() * (GameConstants.CASH_NO_SPICE_AMOUNT_MAX - GameConstants.CASH_NO_SPICE_AMOUNT_MIN));
+    const amount = this.worth * (GameConstants.CASH_NO_SPICE_AMOUNT_MIN
+      + Math.floor(simRng.random() * (GameConstants.CASH_NO_SPICE_AMOUNT_MAX - GameConstants.CASH_NO_SPICE_AMOUNT_MIN)));
     deliver(amount);
     EventBus.emit('spice:cashFallback', { amount });
     this.noSpiceTimer = 0;

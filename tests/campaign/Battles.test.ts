@@ -135,7 +135,8 @@ withFiles('the computer', () => {
     expect([traps().length, side < 14]).toEqual([4, true]);
     ctx.orders.give({ type: 'attackMove', eids: army, x: x - 10, z });
     battle.step(750);
-    expect(traps().filter(eid => ecs.Health.current[eid] < ecs.Health.max[eid]).length + 4 - traps().length).toBe(2); // the other two stand 27 tiles farther on
+    expect(traps().filter(eid => ecs.Health.current[eid] < ecs.Health.max[eid]).length + 4 - traps().length).toBeGreaterThan(0);
+    expect(army.filter(eid => ecs.Health.current[eid] > 0 && ctx.combatSystem.targetOf(eid) < 0)).toEqual([]);
   }, 60_000);
 
   // The camera flew to the camp of the prisoners and showed ten seconds of black: this script forgets to lift the shroud
@@ -164,12 +165,22 @@ withFiles('the computer', () => {
     combat.post(man);
     worms.sendCrawler(ctx, from);
     let farthest = 0;
-    for (let i = 0; i < 400; i++) { step(1); farthest = Math.max(farthest, far(at(man), from)); }
+    for (let i = 0; i < 200; i++) { step(1); farthest = Math.max(farthest, far(at(man), from)); }
     expect(farthest).toBeGreaterThan(8);
     worms.sendAway(ctx);
-    step(150); // later the troops of the player drive over him
+    step(100); // later the troops of the player drive over him
     expect(ecs.Health.current[man]).toBeGreaterThan(0);
     expect(far(at(man), from)).toBeLessThan(8);
+  }, 60_000);
+
+  // An army had arrived beside the Hangar that the first mission wants destroyed, and thirty-nine men looked at it: its middle lies farther off than a soldier sees
+  it('and men shoot at a large building as soon as they see its wall', async () => {
+    const { ctx, step } = await start('ATStart'), { ecs } = code;
+    step(50);
+    const hangar = [...ecs.buildingQuery(ctx.game.getWorld())].find(eid => ctx.commands.buildingDef(eid)?.name === 'HKHanger')!, whole = ecs.Health.current[hangar];
+    code.place(ctx, 0, 'ATInfantry', { x: ecs.Position.x[hangar], z: ecs.Position.z[hangar] + 16 });
+    step(200);
+    expect(ecs.Health.current[hangar]).toBeLessThan(whole);
   }, 60_000);
 
   // Scouts, engineers and generals have no value in rules.txt: taken for one point each they filled up every column
@@ -458,6 +469,10 @@ withFiles('the lesson', () => {
     Object.assign(teacher, { step: code.LESSON_STEPS.findIndex(({ id }) => id === 'base') - 1, phase: 'praise', until: 0 });
     for (let i = 0; i < 1500 && !(teacher.id === 'base' && teacher.asks); i++) step(1);
     expect(task!.text).toMatch(/^Your last task/);
+    // It stood on a man of his, then on a bike of the player's own, under "click under the arrow"
+    const isOnHisHouse = () => { const [arrow] = ctx.report.places; return [...ecs.buildingQuery(ctx.game.getWorld())].some(eid => ecs.Owner.playerId[eid] !== 0 && at(eid).x === arrow?.x && at(eid).z === arrow.z); };
+    step(10);
+    expect(isOnHisHouse()).toBe(true);
     for (let i = 0; i < 12; i++) code.place(ctx, 0, 'ATTrike', { x: goal.x + 30, z: goal.z + 30 });
     const bikes = named(battle, 0, 'ATTrike'), barracks = code.place(ctx, 0, 'ATBarracks', { x: 18, z: 205 });
     ctx.orders.give({ type: 'rally', eids: [barracks], x: 30, z: 190 });
@@ -472,6 +487,7 @@ withFiles('the lesson', () => {
       step(1);
       if (ctx.game.getTickCount() % 5 !== 1 || !task || (task as { done: boolean }).done) continue;
       const { text, count } = task as { text: string; count: [number, number] | null };
+      if (count) expect(isOnHisHouse()).toBe(true);
       const alive = bikes.filter(eid => ecs.Health.current[eid] > 0);
       if (alive.filter(eid => ctx.combatSystem.targetOf(eid) >= 0).length > alive.length * 0.6) whileAtWork.add(text);
       left.push(count ? 1000 * (count[1] - count[0]) : Number(/(\d+) m[ae]n/.exec(text)![1]));

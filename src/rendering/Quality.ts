@@ -6,12 +6,15 @@ import { laterCount } from '../utils/Later';
  */
 export type Graphics = 'auto' | 'best' | 'fast';
 
-/** Share of the screen's own pixels, and points of the shadow map along each side. */
+/**
+ * Share of the screen's own pixels, points of the shadow map along each side, whether the rim of a shadow is soft (four looks at the map
+ * for each point of the ground, or one), and how many clouds may lie over each other (Particles.most): at the finest all of them, else the smoke of a blast seen from near is gone.
+ */
 export const LEVELS = [
-  { pixels: 1, shadow: 2048 },
-  { pixels: 0.8, shadow: 2048 },
-  { pixels: 0.7, shadow: 1024 },
-  { pixels: 0.55, shadow: 1024 },
+  { pixels: 1, shadow: 2048, isSoft: true, clouds: Infinity },
+  { pixels: 0.8, shadow: 2048, isSoft: true, clouds: 5 },
+  { pixels: 0.7, shadow: 1024, isSoft: false, clouds: 3.5 },
+  { pixels: 0.55, shadow: 1024, isSoft: false, clouds: 2 },
 ];
 const FAST = 2;
 /** So many frames are looked at together; on a very slow machine fewer, after this many seconds. */
@@ -61,7 +64,7 @@ export class Quality {
   private mode = readGraphics();
   private skipsNext = true;
 
-  constructor(private readonly apply: (pixelRatio: number, shadowSize: number) => void, private readonly isLoading: () => boolean = () => laterCount() > 0) {
+  constructor(private readonly apply: (pixelRatio: number, shadowSize: number, isSoft: boolean) => void, private readonly isLoading: () => boolean = () => laterCount() > 0) {
     // Else each battle on a weak card would stutter again until the level is found
     this.use(this.mode === 'fast' ? FAST : this.mode === 'auto' ? levelFound() : 0);
     // In a hidden tab no frames are drawn: the first one afterwards seems to have taken minutes.
@@ -69,6 +72,8 @@ export class Quality {
   }
 
   get now(): number { return this.level; }
+  /** How many clouds may lie over each other */
+  get clouds(): number { return LEVELS[this.level].clouds; }
   /** There is time for what only makes edges soft. */
   get isFine(): boolean { return this.level < FAST; }
 
@@ -83,7 +88,7 @@ export class Quality {
   private use(level: number): void {
     this.level = level;
     this.restart();
-    this.apply(Math.min(window.devicePixelRatio, 2) * LEVELS[level].pixels, LEVELS[level].shadow);
+    this.apply(Math.min(window.devicePixelRatio, 2) * LEVELS[level].pixels, LEVELS[level].shadow, LEVELS[level].isSoft);
   }
 
   private restart(): void {

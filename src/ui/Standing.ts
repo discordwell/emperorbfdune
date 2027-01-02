@@ -10,18 +10,21 @@ import { worldToTile } from '../utils/MathUtils';
 import type { Message } from './MessageFeed';
 import { hintedButton } from './FirstSteps';
 import { byFinger } from './hand';
-import { placesOf } from './Places';
-import { enemiesOf, ownSide, sideName } from './Sides';
+import { buildingToFall, enemiesOf, ownSide, sideName } from './Sides';
 
 /** World units round the flying sand in which one should get out of its way */
 const STORM_COMES = HAZE + 16;
 /** Steps after which a harvester without work is a matter for the player */
 const IDLE = 150;
 const SECOND = 25;
+/** World units: no unit is wider from its middle on. */
+const LARGEST = 8;
 /** Steps after which one who stands in poison does not leave it by himself */
 const STAYS = 2 * SECOND;
 /** Steps after which a finished building, or money, has been forgotten */
 const FORGOTTEN = 30 * SECOND;
+/** So long an arrow stands over what is left of the enemy after a press */
+const POINTED = 20 * SECOND;
 /** So much money is more than one needs, but not in the first minutes */
 const SPARE = 4000, EARLY = 180 * SECOND;
 
@@ -35,15 +38,29 @@ export function isSpiceKnown(terrain: Pick<GameContext['terrain'], 'getMapWidth'
 
 /** Whom of the player's units the ground hurts where they are now: as far as the rules reach, from the edge of the body on. */
 export function inPoison(ctx: GameContext, units: number[]): number[] {
-  const { commands, combatSystem: { damage } } = ctx, pools = ctx.groundSplats.filter(({ type, ownerPlayerId }) => type === 'fallout' || ownerPlayerId !== PLAYER);
-  const suffers = (eid: number, type: string): boolean => !commands.unitDef(eid)?.canFly && (type === 'fallout' || commands.unitDef(eid)?.infantry === true);
-  return pools.length === 0 ? [] : units.filter(eid => pools.some(({ x, z, type }) => suffers(eid, type) && damage.blastGap(x, z, eid) < poolRadius(ctx, type)));
+  const { commands, combatSystem: { damage } } = ctx;
+  const pools = ctx.groundSplats.filter(({ type, ownerPlayerId }) => type === 'fallout' || ownerPlayerId !== PLAYER).map(({ x, z, type }) => ({ x, z, isFallout: type === 'fallout', radius: poolRadius(ctx, type) }));
+  if (pools.length === 0) return [];
+  // A thousand units and hundreds of pools: each looks only at those in the cells round it
+  const wide = Math.max(...pools.map(({ radius }) => radius)) + LARGEST, cells = new Map<number, typeof pools>();
+  const cellOf = (x: number, z: number): number => Math.floor(z / wide) * CELLS + Math.floor(x / wide);
+  for (const pool of pools) { const at = cellOf(pool.x, pool.z), there = cells.get(at); if (there) there.push(pool); else cells.set(at, [pool]); }
+  return units.filter(eid => {
+    const def = commands.unitDef(eid), x = Position.x[eid], z = Position.z[eid], middle = cellOf(x, z);
+    if (!def || def.canFly) return false;
+    for (let row = -CELLS; row <= CELLS; row += CELLS) for (let at = middle + row - 1; at <= middle + row + 1; at++) {
+      if (cells.get(at)?.some(pool => (pool.isFallout || def.infantry) && damage.blastGap(pool.x, pool.z, eid) < pool.radius)) return true;
+    }
+    return false;
+  });
 }
+/** More than there are beside each other on any map */
+const CELLS = 4096;
 
 /** How the player stands: lines that stay as long as something is wrong, each with what helps. A press on one leads there. */
 export function showStanding(ctx: GameContext): void {
   const { game, terrain, fogOfWar, scene, harvestSystem, productionSystem, selectionManager, gameRules, commands, sidebar, minimapRenderer, repairingBuildings, combatSystem } = ctx, house = ownSide(ctx);
-  const { feed } = ctx.selectionPanel, { lookAt } = placesOf(ctx);
+  const { feed } = ctx.selectionPanel;
   const own = (suffix: string): string => house.prefix + suffix;
   const nameOf = (eid: number): string => getShortName(commands.unitDef(eid)?.name ?? '');
   const namesOf = (eids: number[]): string => eids.length === 1 ? nameOf(eids[0]) : `${eids.length} units`;
@@ -177,17 +194,28 @@ export function showStanding(ctx: GameContext): void {
   const end = (): Message | null => {
     const rest = [...minimapRenderer.alwaysShown], isBuildings = rest.some(eid => !hasComponent(game.getWorld(), UnitType, eid));
     if (rest.length === 0) return null;
-    const sides = new Set(rest.map(eid => Owner.playerId[eid])), thing = `${isBuildings ? 'building' : 'unit'}${rest.length > 1 ? 's' : ''} left`;
+    const sides = new Set(rest.map(eid => Owner.playerId[eid])), thing = `${isBuildings ? buildingToFall(ctx) : 'unit'}${rest.length > 1 ? 's' : ''} left`;
     // Another enemy may still have his whole base
     const what = enemiesOf(ctx).length > 1 && sides.size === 1 ? `${sideName(ctx, [...sides][0])}: ${rest.length} ${thing}` : `${rest.length} enemy ${thing}`;
     return {
       text: `${what}${minimapRenderer.isRadarActive() ? ', shown on the radar' : ''}`, weight: 'warning',
-      go: () => { const eid = rest[looked++ % rest.length]; (lookAt({ x: Position.x[eid], z: Position.z[eid] }) ?? (() => minimapRenderer.flashPing(Position.x[eid], Position.z[eid], '#ff7a5c')))(); },
+      // Also where nobody has been yet: an arrow stands there in the dark, or the press seems to do nothing
+      go: () => {
+        const eid = rest[looked++ % rest.length], x = Position.x[eid], z = Position.z[eid];
+        scene.panTo(x, z);
+        minimapRenderer.flashPing(x, z, '#ff7a5c');
+        ctx.report.pointAt({ x, z, side: null, who: 'Enemies', until: game.getTickCount() + POINTED });
+      },
     };
   };
 
   EventBus.on('game:tick', ({ tick, steps }) => {
     if (tick % SECOND >= steps) return;
+    // Who is out has nothing to do any more
+    if (ctx.victorySystem.isBeaten(PLAYER)) {
+      for (const key of ['storm', 'power', 'idle', 'no harvester', 'money', 'poison', 'place', 'left']) feed.hold(key, null);
+      return;
+    }
     const units = unitQuery(game.getWorld()).filter(mine), harvesters = units.filter(eid => hasComponent(game.getWorld(), Harvester, eid) && gameRules.units.get(commands.unitDef(eid)?.name ?? '')?.harvester);
     feed.hold('storm', storm(units));
     feed.hold('power', power());

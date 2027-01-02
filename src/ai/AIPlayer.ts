@@ -3,10 +3,12 @@ import type { GameSystem } from '../core/Game';
 import type { GameContext } from '../core/GameContext';
 import type { World } from '../core/ECS';
 import type { BuildingDef } from '../config/BuildingDefs';
+import { isLarge } from '../config/LargeBattle';
 import { EventBus } from '../core/EventBus';
 import { TILE_SIZE } from '../utils/MathUtils';
 import { Army, type Matter, type Mood } from './Army';
 import { bookOf, type Book } from './Book';
+import { GreatArmy } from './GreatArmy';
 import { Economy } from './Economy';
 import { Ways, groundOf, type Ground, type Point } from './Ground';
 import { Hands } from './Hands';
@@ -16,7 +18,8 @@ import { Roster } from './Roster';
 import { Settlers } from './Settlers';
 import { Sight } from './Sight';
 import { Specials } from './Specials';
-import { MINUTE, SKILLS, campaignSkill, tempered, type Skill, type Strength } from './Skill';
+import { MINUTE, SKILLS, campaignSkill, enlarged, tempered, type Skill, type Strength } from './Skill';
+import { Surrender } from './Surrender';
 
 export interface AISetup {
   player: number;
@@ -53,14 +56,16 @@ export class AIPlayer implements GameSystem {
   constructor(private ctx: GameContext, private setup: AISetup) {
     this.playerId = setup.player;
     const skill = ctx.setup.battle ? campaignSkill(setup.strength) : SKILLS[setup.strength];
-    this.skill = setup.temper ? tempered(skill, setup.temper, setup.tech ?? 1, setup.attacks === true) : skill;
+    const usual = setup.temper ? tempered(skill, setup.temper, setup.tech ?? 1, setup.attacks === true) : skill;
+    this.skill = isLarge(ctx.house) ? enlarged(usual, setup.strength, ctx.house.skirmishOptions!.unitCap) : usual;
+  }
+
+  init(_world: World): void {
     EventBus.on('combat:hit', ({ entityId, targetOwner, attackerOwner, attackerEntity, x, z }) => {
       if (targetOwner === this.playerId && attackerOwner !== targetOwner) this.mind?.hitAt(entityId, x, z, attackerEntity);
     });
     EventBus.on('building:destroyed', ({ owner }) => { if (owner === this.playerId) this.mind?.economy.lost(); });
   }
-
-  init(_world: World): void {}
 
   /** What a mission script tells it; 'normal' gives it back its own judgement. */
   setBehaviour(mood: Mood): void { this.mood = mood; }
@@ -115,6 +120,7 @@ export class Mind {
   private ways: Ways;
   readonly economy: Economy;
   private specials: Specials;
+  private surrender: Surrender;
   private settlers: Settlers;
   private waysStep = -Infinity;
   private waysBusy = false;
@@ -131,9 +137,10 @@ export class Mind {
     this.ways = new Ways(this.ground);
     const hands = this.hands = new Hands(ctx);
     this.settlers = new Settlers(ctx, setup.player, setup.house, this.book, this.roster, this.sight, this.ways, hands, note);
-    this.army = new Army(ctx, setup.player, skill, opening, this.book, this.roster, this.sight, this.ways, hands, note);
+    this.army = new (isLarge(ctx.house) ? GreatArmy : Army)(ctx, setup.player, skill, opening, this.book, this.roster, this.sight, this.ways, hands, note);
     this.specials = new Specials(ctx, setup.player, setup.house, setup.subhouse, skill, this.book, this.roster, this.sight, this.ways, this.army, hands, note);
     this.economy = new Economy(ctx, setup.player, setup.house, setup.subhouse, skill, opening, this.book, this.roster, this.sight, this.settlers, this.specials);
+    this.surrender = new Surrender(ctx, setup.player, setup.house, this.book, this.roster, this.army, note);
     this.army.home = this.army.front = base;
     this.roster.read();
     this.findHome();
@@ -142,12 +149,15 @@ export class Mind {
   update(step: number): void {
     if (step % 12 === 0) { this.roster.read(); this.sight.look(step, 0); }
     if (step % 12 === 6) this.sight.look(step, 1);
+    if (this.surrender.think(step)) return;
     this.findWays(step);
     if (this.skill.orders < Infinity) { this.oneByOne(step); return; }
     if (step % this.skill.economyEvery === 1) { this.roster.read(); this.economy.think(step, this.army.inDanger); }
     if (step % 25 === 9) this.specials.think(step);
-    if (step % 50 === 21) this.settlers.think(step, this.army.home);
+    // In two seconds an MCV drives six tiles towards enemies
+    if (step % 25 === 21) this.settlers.think(step, this.army.home);
     if (step % this.skill.armyEvery === 3) { this.roster.read(); this.army.think(step); }
+    this.army.goOn(step);
   }
 
   /** The battle is lost: everybody to the place from where they get away. */

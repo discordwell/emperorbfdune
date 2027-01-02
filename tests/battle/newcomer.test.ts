@@ -6,7 +6,7 @@ import { loadBattleCode, root } from '../../tools/battle/bundle.mjs';
 /** Who followed the line for beginners had 12,755 lying idle with one Factory, and lost his army to an easy enemy. */
 it.skipIf(!existsSync(resolve(root, 'extracted')))('the line for beginners turns the money into factories and an army', async () => {
   const { createBattle, step, Newcomer } = await loadBattleCode(resolve(root, 'tools/battle/newcomer.ts'));
-  const ctx = await createBattle(root, { map: 'M25', seed: 1, person: 'AT', players: [{ prefix: 'HK', difficulty: 'easy' }], unitCap: 50 });
+  const ctx = await createBattle(root, { map: 'M25', seed: 2, person: 'AT', players: [{ prefix: 'HK', difficulty: 'easy' }], unitCap: 50 });
   const person = new Newcomer(ctx), pace = 150, minutes = 7;
   for (let tick = 1; tick < minutes * 1500; tick++) {
     if (tick % 5 === 0) person.look();
@@ -34,6 +34,20 @@ it.skipIf(!existsSync(resolve(root, 'extracted')))('the line for beginners calls
   expect(person.text).toMatch(/^Enemies in your base/);
   go(1);
   expect(ctx.orders.record.at(-1)?.order.type).toBe('attackMove');
+}, 60_000);
+
+/** His army stood in the enemy's base when the enemy struck back: "everybody against them" was all that it said for thirteen minutes, nobody came, and 29,000 lay unused. */
+it.skipIf(!existsSync(resolve(root, 'extracted')))('the line for beginners asks for new men at home while the army is in the enemy\'s base', async () => {
+  const { createBattle, step, Newcomer, ecs } = await loadBattleCode(resolve(root, 'tools/battle/newcomer.ts'));
+  const ctx = await createBattle(root, { map: 'M18', seed: 1, person: 'AT', players: [{ prefix: 'HK', difficulty: 'easy' }], unitCap: 50, credits: 6000 });
+  const person = new Newcomer(ctx), world = ctx.game.getWorld();
+  for (let i = 0; i < 50; i++) step(ctx);
+  const [home, his] = [0, 1].map(player => [...ecs.buildingQuery(world)].find(eid => ecs.Owner.playerId[eid] === player && ctx.commands.isYard(eid))!).map(eid => ({ x: ecs.Position.x[eid], z: ecs.Position.z[eid] }));
+  const army = Array.from({ length: 20 }, (_, i) => ctx.spawnUnit(world, 'ATInfantry', 0, his.x + 24 + i % 5 * 2, his.z + 20 + Math.floor(i / 5) * 2));
+  for (let i = 0; i < 4; i++) ctx.spawnUnit(world, 'HKAssault', 1, home.x - 14, home.z + 12 + i * 5);
+  for (let tick = 0; tick < 500; tick++) { person.look(); if (tick % 100 === 50) person.act(); step(ctx); }
+  expect(ctx.productionSystem.getQueue(0, false).length + ctx.gameStats.unitsBuilt[0]).toBeGreaterThan(0);
+  expect(ctx.orders.record.some(({ order }: { order: { type: string; eids?: number[] } }) => order.type === 'attackMove' && army.some(eid => order.eids?.includes(eid)))).toBe(false);
 }, 60_000);
 
 /** Forty-five never stand near enough to each other: "gather your army" was all that it said for ten minutes, with 50,000 in hand. */

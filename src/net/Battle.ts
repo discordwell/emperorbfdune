@@ -13,10 +13,11 @@ import { sidesOf, teamsOf } from '../config/sides';
 import type { GivenOrder } from '../core/Orders';
 import type { BattleSetup } from '../core/Session';
 import type { Reader } from '../core/save/GameState';
-import { captureForOther, packBattle, replaceBattle, unpackBattle, type SavedBattle } from '../core/save/SaveFile';
+import { openBattleFile, packBattle, type KeptBattle } from '../core/save/SaveFile';
 import { showSaved } from '../rendering/showSaved';
 import { EventBus } from '../core/EventBus';
 import type { Order } from '../simulation/Commands';
+import { replaceState, takeForOther } from '../twin/twin';
 import type { Circle } from './Circle';
 import { Clock } from './Clock';
 import { keepOwnCopy, type OwnCopy } from './ownCopy';
@@ -43,8 +44,8 @@ interface Lead {
   got: number;
   /** The newest number for the whole state, and its step */
   check: [step: number, hash: number] | null;
-  /** The turn with which his lead began */
-  since: number;
+  /** The turn with which his lead began; null as long as he still listens to what the others know */
+  since: number | null;
   halt: Halt;
 }
 /** Of everybody else */
@@ -77,7 +78,8 @@ type Sure =
   /** I go for good: a computer leads for me. */
   | { battle: string; say: 'leave' }
   | { battle: string; say: 'state?'; why: 'differs' | 'behind' | 'new' }
-  | { battle: string; say: 'state'; step: number; taken: [PersonId, number][]; bytes: number }
+  /** `since`: when the lead began in which it was taken */
+  | { battle: string; say: 'state'; step: number; taken: [PersonId, number][]; bytes: number; since: number }
   /** To somebody who has just taken the lead: what I know beyond the last turns */
   | { battle: string; say: 'tail'; known: number; from: number; orders: Entry[] }
   | { battle: string; say: 'differed'; step: number }
@@ -100,6 +102,11 @@ export type BattleNews =
 const STEP = 40;
 /** ms of steps in a row after which the browser may draw a picture; more when far behind and when nobody looks */
 const AT_ONCE = 24, FAR_AT_ONCE = 120, FAR = 250;
+/**
+ * Where the rules run in their worker: so many steps at most are on their way. Who leads makes no new turns while those of so many ms
+ * are, or the battle would run away from the worker.
+ */
+const FAR_UNDERWAY = 30, UNDERWAY = 300;
 /** ms between two messages of who follows, and of who leads while the battle stands still */
 const FOLLOW_EVERY = 90, HALT_EVERY = 200;
 /** ms without a word of him after which he gets less */
@@ -146,17 +153,22 @@ export class Battle implements Conductor {
   private halt: Halt = { paused: 0, waits: [], replaced: [], speed: 1 };
   private passed = 0;
   private share = 0;
+  /** Whose turns these are, as far as I have them, and the turn with which his lead began: mine, or that of whom I follow */
+  private ledBy: PersonId = 0;
   private since = 0;
   /** Until then a new leader listens to what the others know. */
   private gathersUntil = 0;
   private tails = new Set<PersonId>();
   private head = 0;
   private checks: [number, number][] = [];
-  private incoming: { step: number; taken: [PersonId, number][]; bytes: number; pieces: Uint8Array[]; got: number } | null = null;
+  private incoming: { from: PersonId; since: number; step: number; taken: [PersonId, number][]; bytes: number; pieces: Uint8Array[]; got: number } | null = null;
   private stateAskedAt = -Infinity;
   /** Why the state of who leads has to take the place of mine; null: it has not */
   private needs: 'differs' | 'behind' | 'new' | null = null;
-  private firstState: ((saved: SavedBattle) => void) | null = null;
+  private firstState: ((saved: KeptBattle) => void) | null = null;
+  /** A state is being put into the place of the running one. */
+  private isPutting = false;
+  private putting: Promise<void> = Promise.resolve();
   private followedAt = 0;
   private ledAt = 0;
   private tendedAt = performance.now();
@@ -234,7 +246,7 @@ export class Battle implements Conductor {
   // --- Beginning ----------------------------------------------------------------
 
   /** For who comes into a battle that is running: the state of it. */
-  askForState(): Promise<SavedBattle> {
+  askForState(): Promise<KeptBattle> {
     return new Promise(resolve => { this.firstState = resolve; this.wantState('new'); });
   }
 
@@ -303,46 +315,54 @@ export class Battle implements Conductor {
     else this.circle.sure(this.leader, what);
   }
 
-  advance(elapsed: number, step: () => void): number {
+  advance(elapsed: number, step: (late: number | null) => void): number {
     if (!this.ctx || !this.hasState) return 0;
+    if (this.isPutting) return this.share;
+    this.lookAtChecks();
     if (this.leads) this.advanceAsLeader(elapsed, step);
     else this.advanceAsFollower(elapsed, step);
     return this.share;
   }
 
-  private advanceAsLeader(elapsed: number, step: () => void): void {
+  /** May another step be taken before the browser draws? */
+  private mayGoOn(until: number, underway: number): boolean { const { game } = this.ctx!; return performance.now() < until && game.given - game.over < underway; }
+
+  private advanceAsLeader(elapsed: number, step: (late: number | null) => void): void {
     const { game } = this.ctx!, { turns } = this;
     // Who is cut off goes no further: the others may have another one who leads
     if (this.gathersUntil > 0 || this.circle.isCutOff) return;
     // After taking the lead: first what the one before has said
     const end = performance.now() + AT_ONCE;
-    while (game.getTickCount() < turns.known && performance.now() < end) this.run(step);
-    if (game.getTickCount() < turns.known || this.isPaused || this.decidedAt !== null && turns.known >= this.decidedAt + GOES_ON) return;
+    while (game.given < turns.known && this.mayGoOn(end, FAR_UNDERWAY)) this.run(step, null);
+    if (game.given < turns.known || this.isPaused || this.decidedAt !== null && turns.known >= this.decidedAt + GOES_ON) return;
     this.passed += elapsed * this.speed;
-    const before = turns.known;
+    const before = turns.known, underway = 2 + UNDERWAY * this.speed / STEP;
     while (this.passed >= STEP) {
+      if (!this.mayGoOn(end, underway)) { this.passed = STEP * 0.99; break; }
       this.passed -= STEP;
       turns.add(this.waiting.splice(0));
-      this.run(step);
-      if (performance.now() > end) this.passed = Math.min(this.passed, STEP * 0.99);
+      this.run(step, this.passed / this.speed);
     }
     this.share = this.passed / STEP;
     if (turns.known > before) this.lead();
   }
 
-  private advanceAsFollower(elapsed: number, step: () => void): void {
+  private advanceAsFollower(elapsed: number, step: (late: number | null) => void): void {
     const { game } = this.ctx!, { turns, pace } = this;
-    const inHand = turns.known - game.getTickCount();
-    let steps = pace.steps(elapsed, inHand, this.speed);
+    const inHand = turns.known - game.given, due = pace.steps(elapsed, inHand, this.speed), isHurried = due === Infinity;
     const end = performance.now() + (inHand > FAR || document.hidden ? FAR_AT_ONCE : AT_ONCE);
-    for (steps = Math.min(steps, inHand); steps > 0 && performance.now() < end; steps--) this.run(step);
+    for (let steps = Math.min(due, inHand); steps > 0 && this.mayGoOn(end, FAR_UNDERWAY); steps--) this.run(step, isHurried ? null : (steps - 1 + pace.share) * STEP / this.speed);
     this.share = pace.share;
   }
 
-  private run(step: () => void): void {
-    step();
-    const now = this.ctx!.game.getTickCount();
-    while (this.checks.length && this.checks[0][0] <= now) this.compare(this.checks.shift()!);
+  private run(step: (late: number | null) => void, late: number | null): void {
+    step(late);
+    this.lookAtChecks();
+  }
+
+  private lookAtChecks(): void {
+    const { over } = this.ctx!.game;
+    while (this.checks.length && this.checks[0][0] <= over) this.compare(this.checks.shift()!);
   }
 
   /** Is my battle still the same as the one of who leads? */
@@ -380,6 +400,7 @@ export class Battle implements Conductor {
   /** The others have said what they know: from here on I make the turns. */
   private beginLeading(): void {
     this.gathersUntil = 0;
+    this.ledBy = this.me;
     this.since = this.head = this.turns.known;
     this.passed = 0;
     const done = this.turns.lastOf(this.me), side = this.mySide;
@@ -413,7 +434,7 @@ export class Battle implements Conductor {
       if (report) report.sentAt = now;
       const known = isListening ? Math.min(report.known, turns.known) : turns.known, next = turns.after(known, MOST_LETTERS);
       circle.quick(id, {
-        battle: this.id, from: known + 1, to: next?.to ?? 0, head: turns.known, orders: next?.entries ?? [], got: turns.lastOf(id), check, since: this.since, halt: this.halt,
+        battle: this.id, from: known + 1, to: next?.to ?? 0, head: turns.known, orders: next?.entries ?? [], got: turns.lastOf(id), check, since: this.gathersUntil > 0 ? null : this.since, halt: this.halt,
       } satisfies Lead);
     }
   }
@@ -452,21 +473,25 @@ export class Battle implements Conductor {
     this.halt = halt;
     this.head = head;
     if (!this.hasState) return;
-    if (since < this.turns.known && since > this.since) {
-      // The one before had said more than the one who leads now has heard
-      const done = this.ctx?.game.getTickCount() ?? 0;
-      this.turns.cut(since);
-      // Nothing was wrong: what I have played since then never counted
-      if (done > since) this.wantState('behind');
+    // Of one person a later beginning is a new lead. Of another one each is: he may have begun before me
+    if (since !== null && (this.ledBy !== this.leader || since > this.since)) {
+      this.ledBy = this.leader;
+      this.since = since;
+      if (since < this.turns.known) {
+        // The one before had said more than the one who leads now has heard
+        this.turns.cut(since);
+        // Nothing was wrong: what I have played since then never counted
+        if (this.played > since) this.wantState('behind');
+      }
     }
-    this.since = Math.max(this.since, since);
     if (to > 0) this.turns.learn(from, to, orders);
     this.asked = this.asked.filter(({ number }) => number > got);
     this.number = Math.max(this.number, got);
     // He knows nothing of what comes next for me
     if (to === 0 && from === this.turns.known + 1 && head > this.turns.known && !this.needs) this.wantState('behind');
-    if (!check || !this.ctx || this.needs) return;
-    if (check[0] <= this.ctx.game.getTickCount()) this.compare(check);
+    // While another state takes the place of mine, my numbers are still those of before
+    if (!check || !this.ctx || this.needs || this.isPutting) return;
+    if (check[0] <= this.ctx.game.over) this.compare(check);
     else if (this.checks[this.checks.length - 1]?.[0] !== check[0]) this.checks.push(check);
   }
 
@@ -480,7 +505,7 @@ export class Battle implements Conductor {
       case 'goOn': for (const [who] of this.halt.waits) this.members.get(who)!.isWaived = true; return;
       case 'leave': if (member) { member.hasLeft = member.isWaived = true; this.onNews?.({ kind: 'left', who: from }); } return;
       case 'state?': void this.giveState(from).catch(error => console.error('No state for the others:', error)); return;
-      case 'state': if (!this.leads) this.incoming = { ...what, pieces: [], got: 0 }; return;
+      case 'state': if (!this.leads) this.incoming = { ...what, from, pieces: [], got: 0 }; return;
       case 'tail':
         // Later it is too late: my own turns have followed
         if (this.leads && this.gathersUntil > 0) this.turns.learn(what.from, what.known, what.orders);
@@ -521,10 +546,10 @@ export class Battle implements Conductor {
 
   private async giveState(to: PersonId): Promise<void> {
     if (!this.ctx || !this.hasState || !this.leads) return;
-    const step = this.ctx.game.getTickCount(), taken = this.turns.takenOfAll, saved = captureForOther(this.ctx, this.readerFor(to));
+    const saved = await takeForOther(this.ctx, this.readerFor(to)), step = saved.info.tick, taken = this.turns.takenUpTo(step);
     const file = await packBattle(saved);
     this.counts.states++;
-    this.circle.sure(to, { battle: this.id, say: 'state', step, taken, bytes: file.length } satisfies Sure);
+    this.circle.sure(to, { battle: this.id, say: 'state', step, taken, bytes: file.length, since: this.since } satisfies Sure);
     for (let at = 0; at < file.length; at += PIECE) this.circle.sure(to, file.subarray(at, at + PIECE));
   }
 
@@ -535,18 +560,21 @@ export class Battle implements Conductor {
     incoming.got += piece.length;
     if (incoming.got < incoming.bytes) return;
     this.incoming = null;
-    void this.putState(incoming).catch(error => { console.error('The state cannot be used:', error); this.stateAskedAt = -Infinity; });
+    // One after the other: in the worker of the rules it takes a while, and another one may come meanwhile
+    this.putting = this.putting.then(() => this.putState(incoming)).catch(error => { console.error('The state cannot be used:', error); this.stateAskedAt = -Infinity; });
   }
 
-  private async putState({ step, taken, bytes, pieces }: NonNullable<Battle['incoming']>): Promise<void> {
+  private async putState({ from, since, step, taken, bytes, pieces }: NonNullable<Battle['incoming']>): Promise<void> {
     const file = new Uint8Array(bytes);
     let at = 0;
     for (const piece of pieces) { file.set(piece, at); at += piece.length; }
-    const saved = await unpackBattle(file), why = this.needs;
-    // Meanwhile nobody else was there to lead, and my own battle has gone on
-    if (this.leads) return;
+    const saved = await openBattleFile(file), why = this.needs;
+    // Meanwhile nobody else was there to lead, and my own battle has gone on; or I have got one already
+    if (this.leads || !why) return;
     this.needs = null;
     this.turns.begin(step, taken);
+    this.ledBy = from;
+    this.since = since;
     this.number = Math.max(this.number, this.turns.lastOf(this.me));
     this.asked = this.asked.filter(({ number }) => number > this.turns.lastOf(this.me));
     this.checks = [];
@@ -561,7 +589,8 @@ export class Battle implements Conductor {
     if (!ctx) return;
     this.circle.canLead = true;
     const { selectionManager } = ctx, chosen = selectionManager.getSelectedEntities().map(eid => [eid, UnitType.id[eid]]);
-    replaceBattle(ctx, saved);
+    this.isPutting = true;
+    try { await replaceState(ctx, saved); } finally { this.isPutting = false; }
     ctx.effectsManager.finds.clear();
     await ctx.unitRenderer.beginAgain(ctx.game.getWorld());
     // Whom somebody else had chosen is in the state as well
@@ -608,6 +637,8 @@ export class Battle implements Conductor {
         if (!member.isReplaced) continue;
         if (member.back >= STEADY) { this.giveBack(id, member); continue; }
       } else {
+        // Who is beaten has nothing left that anybody would have to lead
+        if (this.ctx!.victorySystem.isBeaten(this.sideOf(id))) continue;
         member.back = 0;
         member.away += passed;
         // Once it has begun, nothing is lost without him where somebody else leads the same side
@@ -681,6 +712,7 @@ export class Battle implements Conductor {
   takeOwnCopy({ saved, gone }: OwnCopy): void {
     this.halt = { ...this.halt, replaced: gone };
     this.turns.begin(saved.info.tick, []);
+    this.ledBy = this.me;
     this.since = this.head = saved.info.tick;
     this.hasState = true;
     this.needs = null;
@@ -688,8 +720,8 @@ export class Battle implements Conductor {
     this.firstState = null;
   }
 
-  /** Steps that I have played */
-  get played(): number { return this.ctx?.game.getTickCount() ?? 0; }
+  /** Steps that I have played, or told the rules to play */
+  get played(): number { return this.ctx?.game.given ?? 0; }
 
   /** I came into a running battle, and nobody has sent me its state yet. */
   get waitsForState(): boolean { return this.firstState !== null; }

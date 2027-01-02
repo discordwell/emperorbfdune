@@ -5,7 +5,7 @@ import { Health, Owner, Position, Rotation } from '../../core/ECS';
 import type { Effects, Playing } from '../Effects';
 import type { Emitter } from '../original/FxData';
 import { MODEL_SCALE } from '../original/OriginalModel';
-import { SCRAP, throwPiece } from '../original/Pieces';
+import { throwScrap } from '../original/Pieces';
 import { sidePaint } from '../SideColors';
 import type { DeathKind, UnitRenderer } from '../UnitRenderer';
 import { Stain, type Marks } from './Marks';
@@ -43,14 +43,14 @@ const matrix = new THREE.Matrix4();
 const room = new THREE.Box3();
 const here = new THREE.Vector3();
 
-interface Smoulder { x: number; y: number; z: number; size: number; age: number; life: number }
+interface Smoulder { x: number; y: number; z: number; smoke: Emitter; age: number; life: number }
 
 export class Wounds {
   private readonly craters = new Map<number, Crater>();
   private readonly burning = new Map<number, Playing>();
   /** Who has lost his mind, with the lightning round him. */
   private readonly mad = new Map<number, Playing>();
-  private smoulders: Smoulder[] = [];
+  private readonly smoulders: Smoulder[] = [];
   private pieces: Piece[] = [];
   private seconds = 0;
 
@@ -91,9 +91,10 @@ export class Wounds {
 
   /** Scraps that fly off in all directions, each with a trail, and are gone before or when they come down. */
   debris(name: string, at: THREE.Vector3, count: number, { force = 1, owner = -1, spread = 0 }: { force?: number; owner?: number; spread?: number } = {}): void {
+    if (this.effects.spares(at.x, at.y, at.z)) return;
     for (let i = 0; i < count; i++) {
       const x = at.x + (Math.random() - 0.5) * spread, y = at.y, z = at.z + (Math.random() - 0.5) * spread;
-      const flight = throwPiece(Math.max(0, y - this.ground(x, z)) / MODEL_SCALE, { ...SCRAP, force });
+      const flight = throwScrap(Math.max(0, y - this.ground(x, z)) / MODEL_SCALE, force);
       const piece: Piece = { points: [x, y, z], look: trailOf(name === 'DebrisSmall' ? 0.1 : 0.17), isOver: false };
       this.pieces.push(piece);
       this.effects.playArt(name, x, y, z, {
@@ -113,7 +114,7 @@ export class Wounds {
 
   /** A thin column of black smoke, for so many ticks. */
   smoulder(x: number, z: number, size: number, ticks: number): void {
-    this.smoulders.push({ x, y: this.ground(x, z) + 0.3, z, size, age: 0, life: ticks });
+    this.smoulders.push({ x, y: this.ground(x, z) + 0.3, z, smoke: { ...SMOKE, size: SMOKE.size * size }, age: 0, life: ticks });
   }
 
   explode(name: string, x: number, y: number, z: number, scale = 1): void {
@@ -145,13 +146,13 @@ export class Wounds {
     for (let i = 0; i < eids.length; i++) {
       const eid = eids[i], health = Health.current[eid] / (Health.max[eid] || 1);
       if (health <= 0) continue;
-      this.keep(this.burning, eid, health < 0.4, () => { const effect = defOf(eid)?.damageEffect; return effect && !/blood/i.test(effect) ? effect : null; }, () => this.hearth(eid));
-      this.keep(this.mad, eid, isMad(eid), () => defOf(eid)?.chaosEffect || null, () => here.set(0, Math.max(0.7, this.units.roomOf(eid, room) ? room.max.y : 0), 0));
+      // Of hundreds nearly all go on as they are
+      if (health < 0.4 !== this.burning.has(eid)) this.keep(this.burning, eid, health < 0.4, () => { const effect = defOf(eid)?.damageEffect; return effect && !/blood/i.test(effect) ? effect : null; }, () => this.hearth(eid));
+      if (isMad(eid) !== this.mad.has(eid)) this.keep(this.mad, eid, isMad(eid), () => defOf(eid)?.chaosEffect || null, () => here.set(0, Math.max(0.7, this.units.roomOf(eid, room) ? room.max.y : 0), 0));
     }
   }
 
   private keep(list: Map<number, Playing>, eid: number, isWanted: boolean, effectOf: () => string | null, spotOf: () => THREE.Vector3): void {
-    if (isWanted === list.has(eid)) return;
     if (!isWanted) { this.stop(list, eid); return; }
     const effect = this.units.isShown(eid) ? effectOf() : null;
     if (effect) list.set(eid, this.follow(effect, eid, spotOf()));
@@ -179,11 +180,14 @@ export class Wounds {
 
   tick(): void {
     this.seconds += 0.04;
-    for (const { x, y, z, size, age, life } of this.smoulders) {
+    let burning = 0;
+    for (const smoulder of this.smoulders) {
+      const { x, y, z, smoke, life } = smoulder, age = smoulder.age++;
       // At the end it comes in puffs
-      if (age % SMOKES === 0 && Math.random() < 2 * (1 - age / life)) this.effects.particles.burst({ ...SMOKE, size: SMOKE.size * size }, aimed(here.set(x, y, z), DOWN, matrix));
+      if (age % SMOKES === 0 && Math.random() < 2 * (1 - age / life) && this.effects.particles.hasRoomAt(x, y, z)) this.effects.particles.burst(smoke, aimed(here.set(x, y, z), DOWN, matrix));
+      if (age + 1 < life) this.smoulders[burning++] = smoulder;
     }
-    this.smoulders = this.smoulders.filter(smoulder => ++smoulder.age < smoulder.life);
+    this.smoulders.length = burning;
     for (const piece of this.pieces) if (piece.isOver) piece.points.splice(0, 3);
     this.pieces = this.pieces.filter(piece => !piece.isOver || piece.points.length >= 6);
   }

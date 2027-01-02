@@ -2,7 +2,7 @@ import type { GameContext } from '../core/GameContext';
 import { PLAYER } from '../core/Me';
 import { isShared } from '../config/sides';
 import { HOUSES, type HouseId } from '../config/skirmish';
-import { exitGame, load, toMainMenu, restart } from '../core/KeepBattle';
+import { exitGame, load, restart, toEditor, toMainMenu } from '../core/KeepBattle';
 import { RETREAT_UNITS } from '../campaign/Retreat';
 import { Health, Owner, buildingQuery } from '../core/ECS';
 import { maySave } from '../core/save/SaveGames';
@@ -16,11 +16,12 @@ import { showMissionNotes } from './MissionNotes';
 import { applySettings, controlsButton, showOptions, type BattleSettings } from './Options';
 import { playedTime } from './playedTime';
 import { showSaves } from './SavePage';
-import { onlyWatches, ownSide } from './Sides';
+import { isForYards, onlyWatches, ownSide } from './Sides';
 
 /** What wins a skirmish, and how much of it is left. */
-function goalOf({ house, commands, game, diplomacy }: GameContext): string {
-  if (house.skirmishOptions?.victoryCondition === 'conyard') return 'To win: destroy the enemy Construction Yards';
+function goalOf(ctx: GameContext): string {
+  const { commands, game, diplomacy } = ctx;
+  if (isForYards(ctx)) return 'To win: destroy the enemy Construction Yards';
   const left = buildingQuery(game.getWorld()).filter(eid => Owner.playerId[eid] < NEUTRAL && !diplomacy.isFriend(PLAYER, Owner.playerId[eid]) && Health.current[eid] > 0 && !commands.buildingDef(eid)?.excludeFromSkirmishLose).length;
   return `To win: destroy everything. Enemy buildings left: ${left}`;
 }
@@ -92,6 +93,7 @@ export class PauseMenu {
     ] : [
       sureButton('btn', 'Restart', 'Restart now?', () => restart(ctx)),
       giveUp,
+      setup.drawn ? menuButton('btn', 'Map editor', () => void toEditor(ctx)) : null,
       menuButton('btn', 'Main menu', toMainMenu),
     ];
     // No question before it: the main menu leads back to every battle that is not over, also to one with others
@@ -116,7 +118,7 @@ export class PauseMenu {
       el('div', 'pause-list', [
         resume,
         setup.battle ? menuButton('btn', 'Task and messages', () => showMissionNotes(ctx, setup.battle!)) : null,
-        mayBeSaved ? menuButton('btn', 'Save', () => void showSaves({ onLoad: load, ctx })) : null,
+        mayBeSaved ? menuButton('btn', 'Save', () => void showSaves({ onLoad: load, ctx, onSaved: () => { this.close(); ctx.selectionPanel.addMessage('Game saved', '#44ff44'); } })) : null,
         together && !mayBeSaved ? null : menuButton('btn', 'Load', () => void showSaves({ onLoad: load })),
         menuButton('btn', 'Options', () => void showOptions(ctx.audioManager, this.settings)),
         controlsButton(),

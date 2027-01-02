@@ -28,7 +28,7 @@ import { getMissionMessage } from '../../CampaignData';
 import { destroyAll, isBeaten, hasMcv } from '../../BattleEnd';
 import { transportLine } from '../../LessonLines';
 import { isCapital } from '../../Planning';
-import { termsOf } from '../../../ai/Skill';
+import { termsOf, type Terms } from '../../../ai/Skill';
 import { vanish } from '../SideOrders';
 import { helpAfter, isOldNews } from '../../MissionHelp';
 import { pointAt } from '../../PointedPlaces';
@@ -93,7 +93,7 @@ function make(call: Call, side: number, name: string, at: TokPos, turns = 0): nu
   const first = side === PLAYER && objectsOf(call.ctx, PLAYER).length === 0;
   const eid = place(call.ctx, side, name, at, turns);
   if (eid < 0) return NO_OBJECT;
-  const share = lastChapter(call.ctx) && side > ENEMY && !call.ctx.diplomacy.isFriend(PLAYER, side) && call.ctx.gameRules.units.has(name) ? termsOf(call.ctx).lastChapter.health : 1;
+  const share = side > ENEMY && !call.ctx.diplomacy.isFriend(PLAYER, side) && call.ctx.gameRules.units.has(name) ? greatTerms(call.ctx)?.health ?? 1 : 1;
   if (share !== 1) Health.current[eid] = Health.max[eid] = Math.round(Health.max[eid] * share);
   // The first thing the player is given is where his view begins
   if (first) call.ctx.scene.snapTo(Position.x[eid], Position.z[eid]);
@@ -108,8 +108,11 @@ function lastChapter(ctx: GameContext): boolean {
   return battle !== undefined && (battle.special ? battle.phase >= 11 : isCapital(battle.territory ?? 0));
 }
 
+/** What a great battle asks of the player on his level; null in every other one */
+const greatTerms = (ctx: GameContext): Terms['lastChapter'] | null => !lastChapter(ctx) ? null : termsOf(ctx)[/^(AT|HK|OR)ENDMission$/i.test(ctx.mission!.battle.script ?? '') ? 'finalBattle' : 'lastChapter'];
+
 /** How long the clocks of the script run, over the original */
-export const clockShare = (ctx: GameContext): number => (lastChapter(ctx) ? termsOf(ctx).lastChapter.clock : 1);
+export const clockShare = (ctx: GameContext): number => greatTerms(ctx)?.clock ?? 1;
 
 /** Another owner: orders are dropped, the colour changes, the enemies look anew. */
 export function changeSide(ctx: GameContext, eid: number, side: number): void {
@@ -234,8 +237,8 @@ export const SCRIPT_FUNCTIONS: Partial<Record<number, ScriptFunction>> = {
   [FUNC.SetSideColor]: call => { call.ctx.sideColours.set(int(call, 0), int(call, 1)); },
   [FUNC.GetSideColor]: call => call.ctx.sideColours.get(int(call, 0)) ?? 6,
   [FUNC.AddSideCash]: call => {
-    const side = int(call, 0), { enemyMoney, playerMoney } = termsOf(call.ctx).lastChapter;
-    const share = !lastChapter(call.ctx) ? 1 : side === PLAYER ? playerMoney : side === ENEMY ? enemyMoney : 1;
+    const side = int(call, 0), terms = greatTerms(call.ctx);
+    const share = (side === PLAYER ? terms?.playerMoney : side === ENEMY ? terms?.enemyMoney : 1) ?? 1;
     call.ctx.harvestSystem.addSolaris(side, int(call, 1) * share);
   },
   [FUNC.GetSideCash]: call => call.ctx.harvestSystem.getSolaris(int(call, 0)),

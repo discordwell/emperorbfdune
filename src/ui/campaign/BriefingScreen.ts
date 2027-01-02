@@ -1,6 +1,7 @@
 /** Before a battle: what the mentat says, who fights whom and where, what the player brings, what is new to build. */
 import { HOUSE_NAMES, JUMP_POINT, type House } from '../../campaign/Arrakis';
 import { SIDE_HOUSE_NAMES, type SideHouse } from '../../campaign/Battle';
+import { conquestOf } from '../../campaign/BattleEnd';
 import type { BattlePlan, CampaignView } from '../../campaign/CampaignGame';
 import { secondTaskOf } from '../../campaign/goals/SecondTasks';
 import { STORIES } from '../../campaign/goals/StoryGoals';
@@ -37,7 +38,7 @@ export function brief(stage: CampaignStage, view: CampaignView, plan: BattlePlan
     const enemy = attacks ? plan.defender : plan.attacker;
     const start = plan.from === null ? null : view.territories[plan.from - 1].name;
     const line = plan.territory === null ? view.chapter === plan.title ? '' : view.chapter
-      : attacks ? `Your attack from ${start}` : `Your territory: defend it. House ${HOUSE_NAMES[plan.attacker]} attacks from ${start}.`;
+      : attacks ? `Your attack from ${start}` : `House ${HOUSE_NAMES[plan.attacker]} attacks your territory from ${start}.`;
 
     const news = newToBuild(newUnits(house, options.knownTech, plan.tech, plan.newFriends), view.commanded, options.knownTech < plan.tech ? newNames(house, options.knownTech, plan.tech) : [], sounds);
     const story = el('div', 'story', [...plan.briefing.map(part => el('p', '', [part.text]))]);
@@ -123,7 +124,7 @@ function facts(view: CampaignView, plan: BattlePlan, enemy: House | null): HTMLE
   if (story) {
     const plain = (line: string): string => line.replace(/^(To win, |You lose )(.)/, (_, _start, first: string) => first.toUpperCase());
     rows.push(['To win', el('dd', '', [plain(story.win)])], ['You lose', el('dd', '', [plain(story.lose)])]);
-  } else if (plan.territory !== null && enemy) rows.push(['To win', el('dd', '', [`Destroy all structures and the MCV of House ${HOUSE_NAMES[enemy]}.`])]);
+  } else if (plan.territory !== null && enemy) rows.push(['To win', el('dd', '', [`${conquestOf(enemy)}.`])]);
   const task = plan.territory === null ? null : secondTaskOf(plan.script);
   if (task) rows.push(['Bonus', el('dd', '', [`${task.text}. You can win without it.`])]);
   if (plan.territory !== null && Object.values(JUMP_POINT).includes(plan.territory) && plan.attacker === view.house) {

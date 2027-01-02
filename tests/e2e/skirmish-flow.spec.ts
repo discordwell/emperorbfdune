@@ -25,11 +25,14 @@ test('two clicks from the title to the battle, set up as the last time', async (
 test('a battle is saved under a name and goes on from there', async ({ page }) => {
   await startSkirmish(page, { strength: 'normal' });
   await page.keyboard.press('Escape');
+  // It stands still now, and goes on as soon as it is saved
+  const tick = await page.evaluate(() => (window as any).game.getTickCount());
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByRole('textbox', { name: 'Name' }).fill('Before the attack');
   await page.getByRole('textbox', { name: 'Name' }).press('Enter');
-  await expect(page.getByText('Before the attack')).toBeVisible({ timeout: 40_000 });
-  const tick = await page.evaluate(() => (window as any).game.getTickCount());
+  // Back in the battle at once, without a press on Back and on Resume
+  await expect(page.getByText('Game saved')).toBeVisible({ timeout: 40_000 });
+  await expect(page.locator('[data-page=pause], [data-page=saves]')).toHaveCount(0);
 
   await page.goto('/');
   await page.evaluate(() => { (window as any).isSamePage = true; });
@@ -56,13 +59,20 @@ test('each save has the picture of its own moment', async ({ page }) => {
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.getByRole('textbox', { name: 'Name' }).fill(name);
     await page.getByRole('textbox', { name: 'Name' }).press('Enter');
-    const card = page.locator('.save-card', { hasText: name }), back = page.getByRole('button', { name: 'Back', exact: true });
-    await expect(card).toBeVisible({ timeout: 40_000 });
+    await expect(page.locator('[data-page=pause], [data-page=saves]')).toHaveCount(0, { timeout: 40_000 });
     // On a slow machine the picture comes some seconds later
-    await expect(async () => { await back.click(); await page.getByRole('button', { name: 'Save', exact: true }).click(); await expect(card.locator('img')).toBeVisible(); }).toPass();
-    const picture = await card.locator('img').getAttribute('src');
-    await back.click();
-    await page.keyboard.press('Escape');
+    let picture: string | null = null;
+    await expect(async () => {
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      const card = page.locator('.save-card', { hasText: name });
+      await expect(card).toBeVisible();
+      picture = await card.locator('img').count() ? await card.locator('img').getAttribute('src') : null;
+      await page.getByRole('button', { name: 'Back', exact: true }).click();
+      await page.keyboard.press('Escape');
+      await expect(page.locator('[data-page=pause], [data-page=saves]')).toHaveCount(0);
+      expect(picture).not.toBeNull();
+    }).toPass();
     return picture;
   };
   // The same place twice, with another between: a picture that is one save late would show it
@@ -75,11 +85,10 @@ test('each save has the picture of its own moment', async ({ page }) => {
 test('a battle that is won shows its result, and can be fought again', async ({ page }) => {
   test.setTimeout(500_000);
   await startSkirmish(page);
-  await page.evaluate(() => {
-    const { ctx, _ecsRefs: { buildingQuery, unitQuery, Health, Owner } } = window as any;
-    const world = ctx.game.getWorld();
+  await page.evaluate(() => (window as any).inRules(({ game, ecs: { buildingQuery, unitQuery, Health, Owner } }: any) => {
+    const world = game.getWorld();
     for (const eid of [...buildingQuery(world), ...unitQuery(world)]) if (Owner.playerId[eid] === 1) Health.current[eid] = 0;
-  });
+  }));
   await expect(page.getByRole('heading', { name: 'Victory' })).toBeVisible({ timeout: 150_000 });
   const address = page.url();
   await page.getByRole('button', { name: 'Play Again' }).click({ timeout: 150_000 });

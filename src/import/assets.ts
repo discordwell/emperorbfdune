@@ -5,10 +5,10 @@
 import type { Source } from './formats/gamefile';
 import { bagListLength, decodeSound, isMp3, readBagList, type BagEntry } from './formats/bag';
 import { writePng } from './formats/png';
-import { readRfh, unpackEntry, type ArchiveEntry } from './formats/rfh';
+import { readRfh, unpackBeside, type ArchiveEntry } from './formats/rfh';
 import { convertHeights, convertTerrain } from './formats/terrain';
 import { readTga } from './formats/tga';
-import { readXbf } from './formats/xbf';
+import { readXbf, type Xbf } from './formats/xbf';
 
 /** The files that the browser keeps or can read from a server, by the names that recognise.ts gives them. */
 export type Kept = ReadonlyMap<string, Source>;
@@ -16,7 +16,7 @@ export type Kept = ReadonlyMap<string, Source>;
 export interface Answer { type: string; body: Uint8Array | Source }
 
 interface Archive {
-  data: Source;
+  data: Pieces;
   /** By the name in small letters. */
   entries: Map<string, ArchiveEntry>;
 }
@@ -33,7 +33,7 @@ const FILMS = 'MOVIES';
 const HOUSES = ['AT', 'HK', 'OR'];
 const BAGS: Record<string, string> = { sfx: 'AUDIO', dialog: 'DIALOG', music: 'MUSIC' };
 
-const read = async (blob: Source, start = 0, end = blob.size): Promise<Uint8Array> => new Uint8Array(await blob.slice(start, end).arrayBuffer());
+const read = async (blob: Source, start = 0, end = blob.size): Promise<Uint8Array<ArrayBuffer>> => new Uint8Array(await blob.slice(start, end).arrayBuffer());
 const text = (value: string, type: string): Answer => ({ type, body: new TextEncoder().encode(value) });
 const json = (value: unknown): Answer => text(JSON.stringify(value), 'application/json');
 const png = (body: Uint8Array): Answer => ({ type: 'image/png', body });
@@ -41,9 +41,45 @@ const glb = (body: Uint8Array): Answer => ({ type: 'model/gltf-binary', body });
 /** How the sounds are named in addresses. */
 const soundName = (name: string): string => name.toLowerCase().replaceAll(' ', '_');
 
+/** Bytes that are read for nothing rather than going once more, to the disc and to a server */
+const NEAR_HERE = 1 << 18, NEAR_THERE = 1 << 14;
+/** So many bytes at most in one go */
+const MOST = 1 << 22;
+interface Wanted { start: number; end: number; give: (piece: Uint8Array<ArrayBuffer>) => void; fail: (error: unknown) => void }
+
+/** Reads many small pieces of one large file. Those that are asked for in one moment and lie close together come in one go: a battle needs hundreds, and each way of its own takes longer than the reading. */
+class Pieces {
+  private wanted: Wanted[] = [];
+  private readonly near: number;
+
+  constructor(private readonly source: Source) { this.near = source instanceof Blob ? NEAR_HERE : NEAR_THERE; }
+
+  read(start: number, end: number): Promise<Uint8Array<ArrayBuffer>> {
+    return new Promise((give, fail) => {
+      if (this.wanted.push({ start, end: Math.min(end, this.source.size), give, fail }) === 1) setTimeout(() => this.go());
+    });
+  }
+
+  private go(): void {
+    const wanted = this.wanted.sort((a, b) => a.start - b.start);
+    this.wanted = [];
+    for (let first = 0, next = 0; first < wanted.length; first = next) {
+      const { start } = wanted[first];
+      let { end } = wanted[first];
+      for (next = first + 1; next < wanted.length && wanted[next].start - end < this.near && wanted[next].end - start < MOST; next++) end = Math.max(end, wanted[next].end);
+      const together = wanted.slice(first, next);
+      this.source.slice(start, end).arrayBuffer().then(
+        bytes => { for (const one of together) one.give(new Uint8Array(bytes, one.start - start, one.end - one.start)); },
+        error => { for (const one of together) one.fail(error); },
+      );
+    }
+  }
+}
+
 export class OwnAssets {
   private readonly archives = new Map<string, Promise<Archive | null>>();
   private readonly bags = new Map<string, Promise<Bag | null>>();
+  private lastMap: { name: string; xbf: Promise<Xbf> } | null = null;
 
   constructor(private readonly kept: Kept) {}
 
@@ -103,7 +139,9 @@ export class OwnAssets {
     const mesh = maps && [...maps.entries.values()].find(({ name }) => name.startsWith(`#${id}`) && /[ _]/.test(name[id.length + 1]) && /\/test\.xbf$/i.test(name));
     if (!mesh) return null;
     const folder = mesh.name.slice(0, mesh.name.lastIndexOf('/') + 1);
-    const xbf = readXbf(await this.unpack(maps, mesh));
+    // The page asks for both parts of it, and the worker of the rules for one
+    if (this.lastMap?.name !== mesh.name) this.lastMap = { name: mesh.name, xbf: this.unpack(maps, mesh).then(readXbf) };
+    const xbf = await this.lastMap.xbf;
     if (kind === 'heights') {
       const body = convertHeights(xbf);
       return body && { type: 'application/octet-stream', body };
@@ -141,7 +179,7 @@ export class OwnAssets {
   }
 
   private async unpack({ data }: Archive, entry: ArchiveEntry): Promise<Uint8Array> {
-    return unpackEntry(entry, await read(data, entry.offset, entry.offset + entry.length));
+    return unpackBeside(entry, await data.read(entry.offset, entry.offset + entry.length));
   }
 
   private archive(name: string): Promise<Archive | null> {
@@ -154,7 +192,7 @@ export class OwnAssets {
     const list = this.kept.get(`${name}.RFH`);
     const data = this.kept.get(`${name}.RFD`);
     if (!list || !data) return null;
-    return { data, entries: new Map(readRfh(await read(list)).map(entry => [entry.name.toLowerCase(), entry])) };
+    return { data: new Pieces(data), entries: new Map(readRfh(await read(list)).map(entry => [entry.name.toLowerCase(), entry])) };
   }
 
   private bag(name: string): Promise<Bag | null> {

@@ -85,6 +85,9 @@ export class Sight {
     return this.step - this.seen[j * this.w + i];
   }
 
+  /** Steps since the last look at this enemy */
+  sinceSeen(known: Sighting): number { return this.step - known.step; }
+
   /** Is this enemy in view now? */
   isVisible(known: Sighting): boolean {
     return this.step - known.step <= FRESH;

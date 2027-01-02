@@ -12,6 +12,8 @@
  *     [W*H bytes] textureIdx — texture palette index 0-255
  */
 
+import { fetchAhead } from '../import/files';
+
 export interface MapData {
   width: number;
   height: number;
@@ -86,28 +88,47 @@ export function getMapMetadata(entry: MapManifestEntry): MapMetadata {
 
 const HEADER_SIZE = 12; // 2 + 2 + 4 + 4 bytes
 
-let cachedManifest: MapManifest | null = null;
-let cachedMap: { id: string; data: MapData } | null = null;
+/** Also while they are still on their way */
+let manifest: Promise<MapManifest> | null = null;
+let lastMap: { id: string; data: Promise<MapData | null> } | null = null;
 
-export async function loadMapManifest(): Promise<MapManifest> {
-  if (cachedManifest) return cachedManifest;
+export function loadMapManifest(): Promise<MapManifest> {
+  return manifest ??= readManifest();
+}
 
+async function readManifest(): Promise<MapManifest> {
   try {
     const response = await fetch('/assets/maps/manifest.json');
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    cachedManifest = await response.json() as MapManifest;
-    console.log(`Map manifest loaded: ${Object.keys(cachedManifest).length} maps`);
-    return cachedManifest;
+    const maps = await response.json() as MapManifest;
+    console.log(`Map manifest loaded: ${Object.keys(maps).length} maps`);
+    return maps;
   } catch (e) {
     console.warn('Failed to load map manifest:', e);
+    manifest = null;
     return {};
   }
 }
 
-export async function loadMap(mapId: string): Promise<MapData | null> {
-  // Return cached if same map
-  if (cachedMap && cachedMap.id === mapId) return cachedMap.data;
+/** The exact heights of a map, beside what loadMap reads */
+export const heightsOf = (mapId: string): string => `/assets/maps/terrain/${mapId}.terrain.heights`;
 
+/** What the rules need of this map begins to come. */
+export function expectMap(mapId: string): void {
+  void loadMapManifest();
+  void loadMap(mapId);
+  void fetchAhead([heightsOf(mapId)]);
+}
+
+export function loadMap(mapId: string): Promise<MapData | null> {
+  if (lastMap?.id !== mapId) {
+    const data = readMap(mapId), now = lastMap = { id: mapId, data };
+    void data.then(read => { if (!read && lastMap === now) lastMap = null; });
+  }
+  return lastMap!.data;
+}
+
+async function readMap(mapId: string): Promise<MapData | null> {
   try {
     const response = await fetch(`/assets/maps/${mapId}.bin`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -139,7 +160,6 @@ export async function loadMap(mapId: string): Promise<MapData | null> {
       textureIndices,
     };
 
-    cachedMap = { id: mapId, data };
     console.log(`Map loaded: ${mapId} (${width}×${height})`);
     return data;
   } catch (e) {

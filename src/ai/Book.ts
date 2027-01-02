@@ -96,7 +96,10 @@ export class Book {
    * the same money, weighted by what each is worth; and then who has more.
    */
   odds(ours: Combatant[], theirs: Combatant[]): number {
-    const a = mixOf(ours), b = mixOf(theirs);
+    return this.oddsOf(new Force(ours), new Force(theirs));
+  }
+
+  oddsOf(a: Force, b: Force): number {
     if (b.worth <= 0) return 99;
     if (a.worth <= 0) return 0;
     let sum = 0;
@@ -106,7 +109,7 @@ export class Book {
 
   /** How well a type is matched against these for the same money, as a logarithm: 0 is even, -0.7 half as good, 0.7 twice as good. */
   matchUp(kind: Kind, theirs: Combatant[]): number {
-    const { worth, parts } = mixOf(theirs);
+    const { worth, parts } = new Force(theirs);
     let sum = 0;
     for (const [other, much] of parts) sum += much * this.advantage(kind, other);
     return worth > 0 ? sum / worth : 0;
@@ -139,17 +142,19 @@ MEASURED_ODDS.forEach((row, i) => row.split(' ').forEach((value, j) => {
   MEASURED.get(b)!.set(a, -Number(value) / 100);
 }));
 
-/** The armed ones by type. Who is hurt fights on with the same gun, but not for as long. */
-function mixOf(side: Combatant[]): { worth: number; parts: Map<Kind, number> } {
-  const parts = new Map<Kind, number>();
-  let worth = 0;
-  for (const { kind, health } of side) {
-    if (!kind.armed) continue;
+/** The armed ones by type, as `oddsOf` counts them. Who is hurt fights on with the same gun, but not for as long. */
+export class Force {
+  worth = 0;
+  readonly parts = new Map<Kind, number>();
+
+  constructor(side: Iterable<Combatant> = []) { for (const one of side) this.add(one); }
+
+  add({ kind, health }: Combatant): void {
+    if (!kind.armed) return;
     const much = kind.cost * Math.sqrt(Math.min(1, health / kind.health));
-    worth += much;
-    parts.set(kind, (parts.get(kind) ?? 0) + much);
+    this.worth += much;
+    this.parts.set(kind, (this.parts.get(kind) ?? 0) + much);
   }
-  return { worth, parts };
 }
 
 /**

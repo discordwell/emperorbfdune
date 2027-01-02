@@ -1,6 +1,6 @@
 import type { GameContext } from '../core/GameContext';
 import { Health, Owner, buildingQuery, unitQuery } from '../core/ECS';
-import { load, restart, toMainMenu } from '../core/KeepBattle';
+import { load, restart, toEditor, toMainMenu } from '../core/KeepBattle';
 import { HOUSES, type HouseId } from '../config/skirmish';
 import { isShared, teamsOf } from '../config/sides';
 import { sideColor } from '../rendering/SideColors';
@@ -11,7 +11,7 @@ import { emblem } from './emblem';
 import { menuButton, openPage } from './menuScreen';
 import { playedTime } from './playedTime';
 import { showSaves } from './SavePage';
-import { ownSide, sideName } from './Sides';
+import { isForYards, ownSide, sideName } from './Sides';
 
 /** ms */
 const FIRST_LOOK = 1200;
@@ -32,6 +32,7 @@ export function showResult(ctx: GameContext, won: boolean): void {
     menuButton('btn go', 'Play again', () => restart(ctx)),
     // Who has lost wants to go back to where it was not lost yet
     won ? null : menuButton('btn', 'Load game', () => void showSaves({ onLoad: load })),
+    ctx.setup.drawn ? menuButton('btn', 'Map editor', () => void toEditor(ctx)) : null,
     menuButton('btn', 'Main menu', toMainMenu),
   ]);
   // The battle ends in the middle of a click or of a word: neither shall press anything here
@@ -53,11 +54,13 @@ export function showResult(ctx: GameContext, won: boolean): void {
 }
 
 /** Four windtraps of his own stood there, and a player did not know why it was over. */
-function whyLost({ game, victorySystem }: GameContext): HTMLElement | null {
+function whyLost(ctx: GameContext): HTMLElement | null {
+  const { game, victorySystem, orders } = ctx;
+  if (orders.record.some(({ player, order }) => player === PLAYER && order.type === 'giveUp')) return null;
   const world = game.getWorld(), { units, buildings } = victorySystem.remainsOf(world, PLAYER);
   if (units.length + buildings.length > 0) return null; // given up, or another rule
   const hasOthers = buildingQuery(world).some(eid => Owner.playerId[eid] === PLAYER && Health.current[eid] > 0);
-  return el('p', 'label', hasOthers ? 'Only Windtraps and walls are left' : 'Nothing is left');
+  return el('p', 'label', isForYards(ctx) ? 'No Construction Yard is left' : hasOthers ? 'Only Windtraps and walls are left' : 'Nothing is left');
 }
 
 interface Standing { units: number[]; buildings: number[] }

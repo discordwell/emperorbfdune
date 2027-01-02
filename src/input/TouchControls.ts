@@ -1,6 +1,7 @@
 import type { BuildingPlacement } from './BuildingPlacement';
 import type { CommandManager } from './CommandManager';
 import type { InputManager } from './InputManager';
+import type { Intent } from './Intent';
 import type { Picker } from './Picker';
 import { SelectionBox } from './SelectionBox';
 import type { SelectionManager } from './SelectionManager';
@@ -12,6 +13,10 @@ const STEADY = 12;
 /** ms until a resting finger draws a box */
 const HOLD = 330;
 const TWICE = 330;
+/** ms in which a second tap on one's own building, to which the army was sent, chooses it after all */
+const AGAIN = 1800;
+/** Lines of text over the map */
+const LINES = '#feed, .report-now';
 /** Pixels around a unit that still hit it */
 const SLACK = 18;
 /** Two fingers must turn so far (radians) before the map turns, and farther while they zoom: fingers that spread always twist a little as well. */
@@ -31,6 +36,8 @@ export function keepTouches(element: HTMLElement): void {
 export class TouchControls {
   private fingers = new Map<number, Finger>();
   private doing: 'nothing' | 'press' | 'pan' | 'box' | 'pinch' | 'carry' = 'nothing';
+  /** The first finger came down on a line of text: a push moves the map, and a tap is for the line */
+  private isOnLine = false;
   private start: Finger & { time: number } = { x: 0, y: 0, time: 0 };
   private hold: ReturnType<typeof setTimeout> | undefined;
   private swing = { x: 0, y: 0, time: 0 };
@@ -39,6 +46,7 @@ export class TouchControls {
   private spread = 0;
   private isTurning = false;
   private lastTap = { eid: -1, time: 0 };
+  private hasSentHome = false;
   private readonly box = new SelectionBox();
 
   constructor(
@@ -49,10 +57,15 @@ export class TouchControls {
     private camera: InputManager,
     private placement: BuildingPlacement,
   ) {
-    canvas.addEventListener('pointerdown', this.onDown);
-    canvas.addEventListener('pointermove', this.onMove);
-    canvas.addEventListener('pointerup', this.onUp);
-    canvas.addEventListener('pointercancel', this.onUp);
+    canvas.addEventListener('pointerdown', e => this.onDown(e, false));
+    // The mentat speaks over a third of a phone's width, and a push that began on his words moved nothing
+    const overlay = document.getElementById('ui-overlay')!;
+    overlay.addEventListener('pointerdown', e => { if ((e.target as Element).closest(LINES)) this.onDown(e, true); });
+    for (const element of [canvas, overlay]) {
+      element.addEventListener('pointermove', this.onMove);
+      element.addEventListener('pointerup', this.onUp);
+      element.addEventListener('pointercancel', this.onUp);
+    }
     keepTouches(canvas);
   }
 
@@ -67,8 +80,9 @@ export class TouchControls {
     this.swing.y *= left;
   }
 
-  private onDown = (e: PointerEvent): void => {
+  private onDown(e: PointerEvent, isOnLine: boolean): void {
     if (e.pointerType !== 'touch') return;
+    if (this.fingers.size === 0) this.isOnLine = isOnLine;
     this.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     clearTimeout(this.hold);
     this.swing = { x: 0, y: 0, time: e.timeStamp };
@@ -85,10 +99,10 @@ export class TouchControls {
     // Moves are handed over once a picture: wait for the next one, or a slow picture turns a swipe into a box
     const { start } = this;
     this.hold = setTimeout(() => requestAnimationFrame(() => { if (this.start === start) this.onHold(); }), HOLD);
-  };
+  }
 
   private onHold(): void {
-    if (this.doing !== 'press' || this.placement.isActive() || this.command.getMode() || !this.selection.isEnabled()) return;
+    if (this.doing !== 'press' || this.isOnLine || this.placement.isActive() || this.command.getMode() || !this.selection.isEnabled()) return;
     this.doing = 'box';
     navigator.vibrate?.(12);
     this.box.show(this.start.x - STEADY, this.start.y - STEADY, this.start.x + STEADY, this.start.y + STEADY);
@@ -154,7 +168,7 @@ export class TouchControls {
     this.doing = 'nothing';
     this.box.hide();
     if (e.type === 'pointercancel') return;
-    if (doing === 'press') this.tap(e.clientX, e.clientY, e.timeStamp);
+    if (doing === 'press' && !this.isOnLine) this.tap(e.clientX, e.clientY, e.timeStamp);
     else if (doing === 'box') this.boxed(e.clientX, e.clientY);
     this.placement.letGo();
     // A finger that rested before it was lifted did not push, and the place for a building should not slip away
@@ -181,6 +195,16 @@ export class TouchControls {
     return foe !== null && this.selection.getSelectedEntities().some(eid => commands.unitDef(eid) && commands.canAttack(eid, foe)) ? foe : under;
   }
 
+  /**
+   * Whoever has an army in hand and taps into his base calls it home, also where a building stands under the finger: it was let go
+   * without a word, and stayed out on the sand.
+   */
+  private isSentTo(own: number, { cursor }: Intent): boolean {
+    const { commands } = this.command;
+    if (!commands.buildingDef(own)) return false;
+    return cursor === 'repair' || this.selection.getSelectedEntities().some(eid => commands.unitDef(eid) && commands.isArmed(eid));
+  }
+
   private tap(x: number, y: number, time: number): void {
     if (this.placement.isActive()) {
       this.placement.tap(x, y);
@@ -194,8 +218,14 @@ export class TouchControls {
       return;
     }
     if (this.selection.canSelect(under) && intent.cursor !== 'enter') {
-      const twice = this.lastTap.eid === under && time - this.lastTap.time < TWICE;
+      const since = this.lastTap.eid === under ? time - this.lastTap.time : Infinity, twice = since < TWICE && !this.command.commands.buildingDef(under);
       this.lastTap = { eid: twice ? -1 : under, time };
+      if (since > AGAIN && this.isSentTo(under, intent)) {
+        this.command.carryOut(intent);
+        if (!this.hasSentHome) this.command.tellOfSecondTap(under);
+        this.hasSentHome = true;
+        return;
+      }
       if (twice) this.selection.selectKind([under], false);
       else this.selection.select([under]);
       return;

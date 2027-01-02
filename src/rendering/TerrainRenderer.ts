@@ -1,8 +1,10 @@
 import { Ground } from './Ground';
+import type { Cover } from './drawnMesh';
+import { cornersOf, OPEN, PLATEAU, shapeOf, WALL, type DrawnGround } from './drawnShape';
 import { openFile } from '../import/files';
 import { TILE_SIZE } from '../utils/MathUtils';
 import type { SceneManager } from './SceneManager';
-import type { MapData } from '../config/MapLoader';
+import { heightsOf, type MapData } from '../config/MapLoader';
 
 // Terrain types matching EBFD
 export enum TerrainType {
@@ -34,6 +36,14 @@ export const MAP_SPICE_BIT = 128;
  */
 const MAP_SPICE_DENSITY = 1.2;
 
+/** How a drawn map stands and looks where it is not sand: see drawnShape.ts and drawnMesh.ts */
+const STANDS: Partial<Record<TerrainType, number>> = { [TerrainType.Rock]: PLATEAU, [TerrainType.NBRock]: PLATEAU, [TerrainType.Cliff]: WALL };
+const SAND: Cover = [0, 0, 0, 0];
+const COVERS: Partial<Record<TerrainType, Cover>> = {
+  [TerrainType.Rock]: [1, 0, 0, 0], [TerrainType.NBRock]: [1, 0, 0.5, 0], [TerrainType.Cliff]: [0, 1, 0, 0],
+  [TerrainType.InfantryRock]: [0, 0, 1, 0], [TerrainType.Dunes]: [0, 0, 0, 1], [TerrainType.Ramp]: [0.5, 0, 0, 0],
+};
+
 export class TerrainRenderer {
   /** All else is the map, which every battle loads anew. */
   static readonly state = ['terrainData', 'spiceAmount'];
@@ -45,7 +55,6 @@ export class TerrainRenderer {
   /** Told of every change of a tile's spice, with what it gained */
   onSpiceChange: ((tx: number, tz: number, gain: number) => void) | null = null;
   private readonly ground: Ground;
-  private hasOriginalMesh = false;
 
   // Variable map dimensions
   private mapWidth = 128;
@@ -207,32 +216,31 @@ export class TerrainRenderer {
       }
     }
 
-    this.hasOriginalMesh = false;
     this.float32Heights = null;
-
-    console.log(`Terrain loaded from map data: ${this.mapWidth}×${this.mapHeight}`);
   }
 
-  /** Draws the spice as it lies now. In the editor also the ground, which changes there. */
-  updateSpiceVisuals(): void {
-    this.ground.setSpice(this.spiceAmount, this.mapWidth, this.mapHeight);
-    if (!this.hasOriginalMesh) void this.layGround();
-  }
+  /** Draws the spice as it lies now. */
+  updateSpiceVisuals(): void { this.ground.setSpice(this.spiceAmount, this.mapWidth, this.mapHeight); }
 
-  private layGround(): Promise<void> {
-    const rock = new Set([TerrainType.Rock, TerrainType.InfantryRock, TerrainType.NBRock, TerrainType.Cliff, TerrainType.ConcreteSlab]);
-    return this.ground.lay(this.mapWidth, this.mapHeight, (x, z) => this.getHeightAt(x, z), (tx, tz) => rock.has(this.getTerrainType(tx, tz)));
+  /** Draws the ground of a map that a player has made, with its spice. */
+  layGround(): Promise<void> {
+    this.updateSpiceVisuals();
+    const { mapWidth: width, mapHeight: height, baseTerrain } = this;
+    const ground: DrawnGround = { width, height, kinds: baseTerrain.map(type => STANDS[type as TerrainType] ?? OPEN), relief: this.heightData! }, shape = shapeOf(ground);
+    this.float32Heights = cornersOf(shape, width, height);
+    this.heightGridW = width;
+    this.heightGridH = height;
+    return this.ground.lay(ground, shape, tile => COVERS[baseTerrain[tile] as TerrainType] ?? SAND);
   }
 
   /** The original ground of a map, with exact heights. */
   async loadTerrainMesh(mapId: string): Promise<void> {
     await Promise.all([this.ground.load(mapId, this.mapWidth, this.mapHeight), this.loadHeights(mapId)]);
-    this.hasOriginalMesh = true;
     this.updateSpiceVisuals();
   }
 
   private async loadHeights(mapId: string): Promise<void> {
-    const file = await openFile(`/assets/maps/terrain/${mapId}.terrain.heights`);
+    const file = await openFile(heightsOf(mapId));
     if (!file) throw new Error(`No heights for map ${mapId}`);
     const view = new DataView(file.buffer);
     this.heightGridW = view.getUint16(0, true);
@@ -246,6 +254,5 @@ export class TerrainRenderer {
   dispose(): void {
     this.ground.dispose();
     this.float32Heights = null;
-    this.hasOriginalMesh = false;
   }
 }

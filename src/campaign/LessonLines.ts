@@ -19,11 +19,22 @@ export function transportLine(): string {
   return `A transport is yours now. Select your men and ${Order.toLowerCase()} it: they get in. Select it and ${unpack}: they get out.`;
 }
 
-export function wordsOfHand(): Words {
+const WORDS = { finger: FINGER, left: MOUSE_OF_2001, right: MOUSE };
+/** What the player's hand is on, and with which button the mouse gives orders */
+export type Hand = keyof typeof WORDS;
+
+export const wordsOfHand = (): Words => WORDS[handNow()];
+
+export function handNow(): Hand {
+  if (toldToWorker) return toldToWorker;
   // Without a page there is no hand: battles in Node
   const isFinger = globalThis.document?.body.classList.contains('touch') === true;
-  return isFinger ? FINGER : ordersByLeft() ? MOUSE_OF_2001 : MOUSE;
+  return isFinger ? 'finger' : ordersByLeft() ? 'left' : 'right';
 }
+
+/** The rules in their worker have no page: it tells them. */
+let toldToWorker: Hand | null = null;
+export const tellHand = (hand: Hand): void => { toldToWorker = hand; };
 
 function ordersByLeft(): boolean {
   try { return JSON.parse(globalThis.localStorage?.getItem('ebfd_settings') ?? '{}').leftClickOrders === true; } catch { return false; }

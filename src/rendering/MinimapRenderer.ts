@@ -57,10 +57,11 @@ const INSIDE = 0.825, REACH = 0.97;
 const BEAM = 1100, CLOSE_IN = 900, PING_STAYS = 3200;
 /** ms in which the beam goes round afterwards, and from one round to the next: it is on half of the pictures of 2001. Part of a circle that it lights, up to the outer ring */
 const SWEEP = 2600, SWEEP_AGAIN = 5200, WEDGE = 0.042, OUTER = 0.98;
-/** So near to a mark of a mission a click on the radar means it; the radar is 176 wide */
-const MARK = 9;
 /** World units within which one alarm is enough while it lasts */
 const NEAR = 24;
+
+/** More units than this are shown anew in every second step only. */
+const MANY = 1000;
 
 /**
  * The round radar. The map turns with the camera, so that up on the radar is always up on the
@@ -182,6 +183,8 @@ export class MinimapRenderer {
       this.radarActive = isOn;
     }
     if (this.updates % 5 === 1) this.renderFog();
+    // Thousands of points move as well when they are drawn anew twelve times a second
+    if (this.updates % 2 && this.updates > 25 && unitQuery(world).length > MANY) return;
     const size = Math.round(this.canvas.clientWidth * Math.min(window.devicePixelRatio || 1, 2));
     if (size > 0 && this.canvas.width !== size) this.canvas.width = this.canvas.height = size;
     const { ctx } = this;
@@ -237,7 +240,7 @@ export class MinimapRenderer {
   }
 
   private drawMap(world: World, f: ReturnType<MinimapRenderer['frame']>, at: (x: number, z: number) => [number, number], dot: number): void {
-    const { ctx } = this;
+    const { ctx } = this, middle = f.size / 2;
     ctx.setTransform(f.cos, f.sin, -f.sin, f.cos, f.size / 2, f.size / 2);
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(this.ground, -f.w * f.scale / 2, -f.h * f.scale / 2, f.w * f.scale, f.h * f.scale);
@@ -282,14 +285,17 @@ export class MinimapRenderer {
       if (Health.current[eid] <= 0 || (owner !== PLAYER && !this.remembered.isInSight(eid) && !this.alwaysShown.has(eid))) continue;
       building(this.units.nameOf(eid), owner, Position.x[eid], Position.z[eid], 1);
     }
+    // Thousands of them: the brush changes only with the colour, and nothing is made for a place
+    const colours: string[] = [], { infantry } = this.battle.combatSystem.fighters;
+    let brush = '';
     for (const eid of unitQuery(world)) {
       const owner = Owner.playerId[eid];
       // Dead, aboard a transport, or an enemy under the shroud or a cloak
       if (Health.current[eid] <= 0 || Position.x[eid] < 0 || (owner !== PLAYER && !this.units.isShown(eid) && !this.alwaysShown.has(eid))) continue;
-      const [x, y] = at(Position.x[eid], Position.z[eid]);
-      ctx.fillStyle = owner === PLAYER && hasComponent(world, Harvester, eid) ? '#ffd75e' : this.colourOf(owner);
-      const half = (this.battle.combatSystem.fighters.infantry[eid] ? 1 : 1.6) * dot;
-      ctx.fillRect(x - half, y - half, half * 2, half * 2);
+      const colour = owner === PLAYER && hasComponent(world, Harvester, eid) ? '#ffd75e' : colours[owner] ??= this.colourOf(owner);
+      if (colour !== brush) ctx.fillStyle = brush = colour;
+      const dx = (Position.x[eid] - f.w / 2) * f.scale, dz = (Position.z[eid] - f.h / 2) * f.scale, half = (infantry[eid] ? 1 : 1.6) * dot;
+      ctx.fillRect(middle + dx * f.cos - dz * f.sin - half, middle + dx * f.sin + dz * f.cos - half, half * 2, half * 2);
     }
 
     for (const eid of this.alwaysShown) if (Health.current[eid] > 0) ring(Position.x[eid], Position.z[eid], 7 * dot, '#fff', 1);

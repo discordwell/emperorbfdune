@@ -7,6 +7,7 @@ import type { Cursor } from '../input/Cursors';
 import { TerrainType } from '../rendering/TerrainRenderer';
 import type { SeenBuilding } from '../rendering/Remembered';
 import { sideColor } from '../rendering/SideColors';
+import { SCENERY } from '../simulation/CombatSystem';
 import { sellPrice } from '../simulation/Deaths';
 import { PLAYER } from '../core/Me';
 import { NEUTRAL } from '../simulation/Diplomacy';
@@ -89,7 +90,8 @@ export class Hover {
     const owner = Owner.playerId[eid], share = Health.max[eid] > 0 ? Health.current[eid] / Health.max[eid] : 1;
     const rank = hasComponent(game.getWorld(), Veterancy, eid) ? RANKS[Veterancy.rank[eid]] ?? '' : '';
     return line(getShortName(def.name), [
-      owner === PLAYER ? '' : this.side(owner), share < 0.995 ? `${percent(share)} health` : '', rank,
+      // A wreck is nobody's, whichever side the mission gave it to
+      owner === PLAYER || SCENERY.test(def.name) ? '' : this.side(owner), share < 0.995 ? `${percent(share)} health` : '', rank,
       owner === PLAYER && unit ? inside(statusOf(this.ctx, eid)) : '', this.missionNote(eid), this.click(eid, intent), this.attacksAnyway(eid),
     ]);
   }

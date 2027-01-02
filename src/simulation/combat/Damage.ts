@@ -7,8 +7,8 @@ import type { Arsenal, Gun } from './Arsenal';
 import type { Fighters } from './Fighters';
 import type { Nearby } from './Nearby';
 
-/** Who did it. `eid` is -1 when he is dead or nobody. `atBuilding`: a shell meant for a building, which does nothing to his own side. */
-export interface Culprit { eid: number; owner: number; atBuilding?: boolean }
+/** Who did it. `eid` is -1 when he is dead or nobody. `sparesOwn`: a shot meant for a building or a worm, which does nothing to his own side. */
+export interface Culprit { eid: number; owner: number; sparesOwn?: boolean }
 export const NOBODY: Culprit = { eid: -1, owner: 255 };
 
 /**
@@ -44,7 +44,7 @@ const UNDER_FIRE = 75;
 /** So much nearer than its middle a blast finds a unit, for each tile of its `Size`: 12.8 of the original's 32 units. */
 const BLAST_BODY = 0.8;
 /** How far from the middle of a blast a unit is out of it. */
-export const blastRoom = (gun: Gun, unit: UnitDef) => gun.blast + unit.size * BLAST_BODY;
+export const blastRoom = (gun: Gun, unit: Pick<UnitDef, 'size'>) => gun.blast + unit.size * BLAST_BODY;
 /** Men with masks, whom the gas of their own side does not hurt, and neither their buildings. */
 const MASKED = new Set(['ORChemical']);
 /** Share of a unit's health that makes a hit a severe one. */
@@ -59,13 +59,13 @@ export class Damage {
   /** Effects of a hit beyond damage (deviator gas, leech, contaminator). True: the hit does nothing else. */
   onSpecialHit: ((gun: Gun, target: number, by: Culprit) => boolean) | null = null;
   onReplicaHit: ((eid: number) => void) | null = null;
-  /** By an enemy who is still there. */
+  /** By an enemy who is still there. Whom it killed has no health left. */
   onHurt: ((eid: number, attacker: number) => void) | null = null;
   private world: World | null = null;
   private found = new Int32Array(1024);
   private hitEvent = { entityId: 0, attackerEntity: -1, x: 0, z: 0, damage: 0, targetOwner: 0, attackerOwner: 0 };
 
-  constructor(private fighters: Fighters, private nearby: Nearby, private arsenal: Arsenal) {}
+  constructor(private fighters: Fighters, private nearby: Nearby, protected arsenal: Arsenal) {}
 
   begin(world: World): void { this.world = world; }
 
@@ -89,6 +89,7 @@ export class Damage {
       Shield.current[target] -= kept;
       amount -= kept;
       EventBus.emit('shield:hit', { eid: target, absorbed: kept });
+      if (amount <= 0) this.blame(target, by);
     }
     this.take(target, amount, by, DEATHS[gun.bullet.infantryDeathType] ?? 'normal');
   }
@@ -111,10 +112,10 @@ export class Damage {
 
   private blastOne(gun: Gun, eid: number, x: number, z: number, by: Culprit, strength: number, spare: number): void {
     const f = this.fighters;
-    if (eid === spare || !f.lives(eid) || (by.atBuilding && Owner.playerId[eid] === by.owner)) return;
+    if (eid === spare || !f.lives(eid)) return;
     const gap = f.building[eid] ? f.gapTo(x, z, eid) : this.blastGap(x, z, eid);
     if (gap >= gun.blast) return;
-    const share = (gun.bullet.reduceDamageWithDistance ? 1 - gap / gun.blast : 1) * this.sideOf(gun, eid, by.owner);
+    const share = (gun.bullet.reduceDamageWithDistance ? 1 - gap / gun.blast : 1) * this.sideOf(gun, eid, by);
     if (share > 0) this.hit(gun, eid, by, strength * share);
   }
 
@@ -124,9 +125,9 @@ export class Damage {
   }
 
   /** Share of the damage that a blast or jet does to this body, less to the shooter's own side and its friends. */
-  sideOf(gun: Gun, eid: number, shooter: number): number {
-    if (!this.fighters.isFriend(shooter, eid)) return 1;
-    if (!this.fighters.lives(eid)) return 0; // the shot before was the end of him
+  sideOf(gun: Gun, eid: number, by: Culprit): number {
+    if (!this.fighters.isFriend(by.owner, eid)) return 1;
+    if (by.sparesOwn || !this.fighters.lives(eid)) return 0; // the shot before was the end of him
     const { unit } = this.fighters.of(eid);
     return gun.bullet.infantryDeathType === 'Gassed' && (!unit || MASKED.has(unit.name)) ? 0 : gun.toFriends;
   }
@@ -155,27 +156,33 @@ export class Damage {
     e.damage = amount; e.targetOwner = owner; e.attackerOwner = by.owner;
     EventBus.emit('combat:hit', e);
     if (by.owner !== owner) {
-      EventBus.emit('unit:damaged', { entityId: target, attackerOwner: by.owner, x: e.x, z: e.z, isBuilding: f.building[target] === 1 });
+      EventBus.emit('unit:damaged', { entityId: target, attackerEntity: by.eid, attackerOwner: by.owner, x: e.x, z: e.z, isBuilding: f.building[target] === 1 });
     }
 
     if (Health.current[target] <= 0) {
       Health.current[target] = 0;
-      if (by.eid >= 0 && !f.isFriend(by.owner, target) && !f.building[by.eid]) this.earn(by.eid, this.score(target));
+      const isByAnother = by.eid >= 0 && !f.isFriend(by.owner, target);
+      if (isByAnother) this.onHurt?.(target, by.eid);
+      if (isByAnother && !f.building[by.eid]) this.earn(by.eid, this.score(target));
       EventBus.emit('unit:died', { entityId: target, killerEntity: by.eid, deathType: death });
       return;
     }
+    this.blame(target, by);
     const unit = f.of(target).unit;
-    if (by.eid >= 0) {
-      f.attacker[target] = by.eid;
-      f.attackedAt[target] = this.step;
-      if (by.owner !== owner) this.onHurt?.(target, by.eid);
-    }
     if (!unit) return;
     // The manual: slow "once it has been severely hit"
     if (amount >= Health.max[target] * SEVERE * PACE.units) f.slowedFor[target] = unit.hitSlowDownDuration;
     if (unit.canBeSuppressed && f.crawlsFor[target] === 0 && simRng.random() < GameConstants.SUPPRESSION_CHANCE * PACE.units) {
       f.crawlsFor[target] = GameConstants.SUPPRESSION_DELAY;
     }
+  }
+
+  /** It knows who shoots at it, also when its shield has kept the shot off. */
+  private blame(target: number, by: Culprit): void {
+    if (by.eid < 0) return;
+    this.fighters.attacker[target] = by.eid;
+    this.fighters.attackedAt[target] = this.step;
+    if (by.owner !== Owner.playerId[target]) this.onHurt?.(target, by.eid);
   }
 
   step = 0;

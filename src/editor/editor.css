@@ -1,0 +1,40 @@
+/* The map editor: the ground fills the window, and its panel stands where the side bar of a battle does. */
+.editor { position: fixed; top: 0; right: 0; bottom: 0; z-index: 20; width: 292px; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px calc(12px + var(--safe-b)); }
+.editor > * { flex: none; }
+.editor .btn { min-height: 38px; padding: 0 12px; }
+.editor-map { position: relative; }
+.editor-map small { position: absolute; left: 0; top: 0; margin: 0; max-width: 90px; }
+.editor .bad { color: var(--bad); }
+.editor input[type="text"] { min-height: 38px; }
+.editor-map { display: grid; place-items: center; height: 196px; }
+/* On its corner, as the view and the radar show it */
+.editor-map .places { width: 136px; cursor: pointer; }
+.editor-map .place { width: 20px; height: 20px; display: grid; place-items: center; font-size: 12px; pointer-events: none; }
+.editor > .choice { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
+.editor > .choice .btn { justify-content: start; gap: 7px; min-height: 34px; padding: 0 8px; font-size: 14px; }
+.editor > .choice .btn:first-child { grid-column: 1 / -1; }
+.editor kbd { margin-left: auto; font: inherit; font-size: 12px; opacity: .6; }
+.touch .editor kbd { display: none; }
+.editor .ground { width: 18px; height: 18px; flex: none; box-shadow: 0 0 0 1px #0008; }
+.ground.start { border-radius: 50%; background: #04142a; box-shadow: 0 0 0 2px var(--hairline); }
+.ground.rock { background: #8e6050; } .ground.sand { background: #d8b27a; } .ground.spice { background: #e87022; } .ground.cliff { background: #4a3432; }
+.ground.gravel { background: repeating-conic-gradient(#b28662 0 25%, #8e6050 0 50%) 0 0 / 6px 6px; } .ground.stones { background: radial-gradient(circle at 3px 3px, #33262a 2.2px, #805a54 2.6px) 0 0 / 6px 6px; } .ground.dust-bowl { background: #e6d3a4; }
+.ground.raise { background: linear-gradient(#f5dcb0, #7a5232); } .ground.lower { background: linear-gradient(#7a5232, #f5dcb0); } .ground.smooth { background: linear-gradient(90deg, #b98d5c, #d9b584); }
+.editor-row { display: flex; align-items: center; gap: 6px; }
+.editor-row > .btn { flex: 1; padding: 0 9px; }
+.editor > .editor-row:first-child { margin-right: 20px; }
+.editor-row .label { margin: 0; }
+.editor-row .choice { flex: 1; flex-wrap: nowrap; }
+.editor-row .choice .btn { padding: 0; flex: 1 1 0; }
+.choice.off { opacity: .35; pointer-events: none; }
+.editor .dot { border-radius: 50%; background: currentColor; }
+.editor-note { min-height: 34px; color: #a9c4e2; }
+.editor-message { min-height: 17px; margin-top: auto; }
+.editor-starts { position: fixed; inset: 0; z-index: 10; pointer-events: none; overflow: hidden; }
+.editor-starts .place { rotate: none; }
+.editor-starts.in-hand .place { pointer-events: auto; cursor: pointer; }
+.editor-starts.in-hand .place:hover { background: #b03a20; }
+.map-card { grid-template-columns: 76px 1fr auto auto auto; }
+.map-card canvas { width: 76px; aspect-ratio: 1; object-fit: contain; }
+select.btn { appearance: none; max-width: 230px; }
+select.btn option { background: #0a3a69; }

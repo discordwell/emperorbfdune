@@ -119,5 +119,6 @@ export class DeliverySystem {
     Position.y[cargo] = ctx.terrain.getHeightAt(at.x, at.z) + 0.1;
     ctx.movement.setCarried(cargo, false);
     ctx.combatSystem.setSuppressed(cargo, false);
+    ctx.sandwormSystem.hasLanded(cargo);
   }
 }

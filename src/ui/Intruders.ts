@@ -22,6 +22,8 @@ export function watchIntruders(ctx: GameContext): void {
     let goal = -1, least = FAR;
     for (const building of buildingQuery(game.getWorld())) {
       if (Owner.playerId[building] !== PLAYER || Health.current[building] <= 0 || fighters.of(building).building!.wall) continue;
+      // Scenery of a mission that counts as his: "Enemy engineer on the way to your Gallows"
+      if (fighters.of(building).building!.house === 'Incidental' && !ctx.mission?.goals.marks.some(({ target }) => target === building)) continue;
       const gap = fighters.gapTo(Position.x[eid], Position.z[eid], building);
       if (gap < least) { least = gap; goal = building; }
     }

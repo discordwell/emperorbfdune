@@ -97,13 +97,13 @@ function forModels(texture: THREE.DataArrayTexture): void {
   texture.anisotropy = 4;
 }
 
-interface Shelf { pictures: LayeredPictures; layers: Map<string, number> }
+interface Shelf { pictures: LayeredPictures; layers: Map<string, number>; /** Pictures of which some points are missing, as in a fence */ holes: Set<string> }
 /** By the size of the pictures. */
 const shelves = new Map<number, Shelf>();
 /** So many pictures have room at once. */
 const ROOM = 24;
 
-export interface Shelved { pictures: ArrayUniform; layers: number[] }
+export interface Shelved { pictures: ArrayUniform; layers: number[]; holes: boolean[] }
 
 /** Where these pictures lie, all in one array and as large as the largest of them. */
 export async function shelve(names: readonly string[], largest = 256): Promise<Shelved> {
@@ -113,21 +113,27 @@ export async function shelve(names: readonly string[], largest = 256): Promise<S
   await Promise.all(names.filter(name => pictureSize(name) === undefined).map(load));
   const size = Math.min(largest, Math.max(4, ...names.map(name => pictureSize(name) ?? 0)));
   let shelf = shelves.get(size);
-  if (!shelf) shelves.set(size, shelf = { pictures: new LayeredPictures(size, ROOM, forModels), layers: new Map() });
-  const { pictures, layers } = shelf;
+  if (!shelf) shelves.set(size, shelf = { pictures: new LayeredPictures(size, ROOM, forModels), layers: new Map(), holes: new Set() });
+  const { pictures, layers, holes } = shelf;
   await Promise.all(names.filter(name => !layers.has(name) && !loaded.has(name)).map(load));
   for (const name of names) {
     if (layers.has(name)) continue;
-    const layer = layers.size;
+    const layer = layers.size, painted = paint(name, loaded.get(name) ?? null, size);
     layers.set(name, layer);
-    pictures.put(layer, paint(name, loaded.get(name) ?? null, size));
+    if (hasHoles(painted)) holes.add(name);
+    pictures.put(layer, painted);
   }
-  return { pictures: pictures.uniform, layers: names.map(name => layers.get(name)!) };
+  return { pictures: pictures.uniform, layers: names.map(name => layers.get(name)!), holes: names.map(name => holes.has(name)) };
 }
 
 /** After the browser has lost the graphics card and got it back, all pictures are read again. */
 export async function refillShelves(): Promise<void> {
   await Promise.all([...shelves].flatMap(([size, { pictures, layers }]) => [...layers].map(async ([name, layer]) => pictures.put(layer, paint(name, await openPicture(name), size)))));
+}
+
+function hasHoles(pixels: Uint8Array): boolean {
+  for (let i = 3; i < pixels.length; i += 4) if (pixels[i] < 128) return true;
+  return false;
 }
 
 /** One picture in the size of its array. */

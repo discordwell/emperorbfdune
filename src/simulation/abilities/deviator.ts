@@ -14,11 +14,11 @@ export function deviate(ctx: GameContext, target: number, by: Culprit): boolean 
   const owner = Owner.playerId[target];
   if (ctx.diplomacy.isFriend(by.owner, owner) || !canBeDeviated(ctx, target)) return false;
   const until = ctx.game.getTickCount() + GameConstants.DEVIATE_DURATION;
-  const before = ctx.specials.deviated.get(target);
-  if (before?.owner === by.owner) ctx.specials.deviated.delete(target);
+  const before = ctx.specials.deviated.get(target), isBack = before?.owner === by.owner;
+  if (isBack) ctx.specials.deviated.delete(target);
   else ctx.specials.deviated.set(target, { owner: before?.owner ?? owner, until });
   change(ctx, target, by.owner);
-  tell('deviated', target, by.owner, owner);
+  tell(isBack ? 'deviationOver' : 'deviated', target, by.owner, owner);
   return true;
 }
 

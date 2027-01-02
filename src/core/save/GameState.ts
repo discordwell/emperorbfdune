@@ -6,6 +6,7 @@ import { Army } from '../../ai/Army';
 import { bookOf } from '../../ai/Book';
 import { Economy } from '../../ai/Economy';
 import { Ways, groundOf } from '../../ai/Ground';
+import { GreatArmy } from '../../ai/GreatArmy';
 import { Hands } from '../../ai/Hands';
 import { OPENINGS } from '../../ai/Openings';
 import { Roster } from '../../ai/Roster';
@@ -13,6 +14,7 @@ import { Settlers } from '../../ai/Settlers';
 import { Sight } from '../../ai/Sight';
 import { SKILLS } from '../../ai/Skill';
 import { Specials } from '../../ai/Specials';
+import { Surrender } from '../../ai/Surrender';
 import { BattleEnd } from '../../campaign/BattleEnd';
 import { ComputerSide } from '../../campaign/ComputerSide';
 import { FirstMission } from '../../campaign/FirstMission';
@@ -40,6 +42,9 @@ import { Sight as CombatSight } from '../../simulation/combat/Sight';
 import { simRng } from '../../utils/DeterministicRNG';
 import { DataPaths, readState, writeState, type Scope, type StateImage } from './StateImage';
 import { captureWorld, restoreWorld } from './WorldState';
+import { DoorList, EntitySet, ForcedMap, ShellerList, SpotMap, WhomMap } from '../../engine/lists';
+import { RustNavigation } from '../../engine/RustNavigation';
+import { RustDamage, RustHunts, RustNearby, RustRuns, RustShots, RustSight } from '../../engine/combatParts';
 
 type Kind =
   | 'state'    // written with everything in it
@@ -76,11 +81,16 @@ const FIELDS: Record<keyof GameContext, Kind> = {
 /** Classes whose objects occur inside the parts. */
 const CLASSES = {
   Navigation, AttackRuns, Fighters, Nearby, CombatSight, Shots, Damage, Spice, Refineries, Carryalls, Starport,
-  Mind, Army, Economy, Ways, Hands, Roster, Settlers, Sight, Specials,
+  DoorList, EntitySet, ForcedMap, ShellerList, SpotMap, WhomMap, RustNavigation, RustDamage, RustHunts, RustNearby, RustRuns, RustShots, RustSight,
+  Mind, Army, GreatArmy, Economy, Ways, Hands, Roster, Settlers, Sight, Specials, Surrender,
   BattleEnd, ComputerSide, FirstMission, MissionGoals, NoWayBack, Teacher, Classroom, Reinforcements, Retreat, ScriptCamera, ScriptEvents, ScriptObjects, ScriptState, Vector3,
 };
 
 const fields = Object.entries(FIELDS) as [keyof GameContext, Kind][];
+
+/** Where the rules run in a worker (src/twin) each side writes down its own. */
+export type Whose = 'all' | 'rules' | 'page';
+const OF_THE_PAGE: readonly string[] = ['scene', 'fogOfWar', 'remembered', 'pipRenderer', 'selectionManager', 'report'] satisfies (keyof GameContext)[];
 
 /** What belongs to the one who sits at this screen: where he looks, whom he has chosen. */
 const OWN_LOOK: readonly (keyof GameContext)[] = ['scene', 'selectionManager'];
@@ -90,9 +100,10 @@ const OWN_SIGHT: readonly (keyof GameContext)[] = ['fogOfWar', 'remembered', 'pi
 /** For whom a state is meant: for this page, or for somebody else who fights the same battle, at the same side or another. */
 export type Reader = 'self' | 'same side' | 'other side';
 
-function partsOf(ctx: GameContext, reader: Reader): Map<string, object> {
-  const parts = new Map<string, object>([['random', simRng], ['aiGround', groundOf(ctx)]]);
+function partsOf(ctx: GameContext, whose: Whose = 'all', reader: Reader = 'self'): Map<string, object> {
+  const parts = new Map<string, object>(whose === 'page' ? [] : [['random', simRng], ['aiGround', groundOf(ctx)]]);
   for (const [name, kind] of fields) {
+    if (whose !== 'all' && OF_THE_PAGE.includes(name) !== (whose === 'page')) continue;
     const value = ctx[name];
     if (typeof value !== 'object' || value === null) continue;
     if (reader !== 'self' && OWN_LOOK.includes(name) || reader === 'other side' && OWN_SIGHT.includes(name)) continue;
@@ -134,23 +145,27 @@ function scopeOf(ctx: GameContext, parts: Map<string, object>): Scope {
   return { names, data: pathsOf(ctx), classes: CLASSES };
 }
 
+/** How the objects of this battle are called, for whoever writes them down and reads them. */
+export const scopeOfBattle = (ctx: GameContext): Scope => scopeOf(ctx, partsOf(ctx));
+
 /** The state at this moment. Changes nothing. Belongs between two ticks. */
-export function captureState(ctx: GameContext, reader: Reader = 'self'): StateImage {
+export function captureState(ctx: GameContext, whose: Whose = 'all', reader: Reader = 'self'): StateImage {
+  if (whose === 'page') return writeState(scopeOf(ctx, partsOf(ctx)), partsOf(ctx, whose, reader));
   const values: Record<string, unknown> = {};
   for (const key of Object.keys(ctx) as (keyof GameContext)[]) {
     if (!(key in FIELDS)) throw new Error(`Cannot save context.${key}: say in core/save/GameState.ts what it is`);
     if (FIELDS[key] === 'value') values[key] = ctx[key];
   }
-  const parts = partsOf(ctx, reader);
-  return writeState(scopeOf(ctx, parts), new Map([['world', captureWorld(ctx.game.getWorld())], ['values', values], ...parts]));
+  return writeState(scopeOf(ctx, partsOf(ctx)), new Map([['world', captureWorld(ctx.game.getWorld())], ['values', values], ...partsOf(ctx, whose, reader)]));
 }
 
 /** Puts a state into a battle that was just started with the same setup and has no entities yet. */
-export function restoreState(ctx: GameContext, image: StateImage, reader: Reader = 'self'): void {
+export function restoreState(ctx: GameContext, image: StateImage, whose: Whose = 'all', reader: Reader = 'self'): void {
   const world = {} as ReturnType<typeof captureWorld>;
   const values = {};
-  const parts = partsOf(ctx, reader);
-  readState(scopeOf(ctx, parts), new Map<string, object>([['world', world], ['values', values], ...parts]), image);
+  const parts = partsOf(ctx, whose, reader), scope = scopeOf(ctx, partsOf(ctx));
+  if (whose === 'page') return readState(scope, parts, image, true);
+  readState(scope, new Map<string, object>([['world', world], ['values', values], ...parts]), image);
   restoreWorld(ctx.game.getWorld(), world);
   Object.assign(ctx, values);
   ctx.movement.nav.mapOut();

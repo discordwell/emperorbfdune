@@ -43,7 +43,7 @@ export function hideLoading(): void {
 }
 
 /** The loading picture of a battle, on top of the menu's last picture. */
-export function showBattleLoading(setup: BattleSetup, picture: string | null): void {
+export function showBattleLoading(setup: BattleSetup, picture: HTMLCanvasElement | null): void {
   const screen = root();
   if (!screen) return;
   const { house } = setup, all = sidesOf(house), own = all[PLAYER].prefix as HouseId;
@@ -54,12 +54,11 @@ export function showBattleLoading(setup: BattleSetup, picture: string | null): v
   const title = el('h2', 'title'), sides = el('p', 'loading-sides'), tips = [...TIPS, ...(byFinger() ? FINGER_TIPS : KEY_TIPS)];
   title.textContent = battleTitle(setup);
   sides.textContent = isShared(all) ? teamsIn(all) : house.gameMode === 'observer' ? enemies.join(' against ') : house.name + side + against;
-  const back = el('div', 'loading-back');
-  if (picture) back.style.backgroundImage = `url(${picture})`;
+  picture?.classList.add('loading-back');
   screen.className = 'loading battle';
   screen.style.display = '';
   screen.replaceChildren(
-    back, wordmark(), el('div', 'loading-sign', [emblem(own, true)]),
+    ...picture ? [picture] : [], wordmark(), el('div', 'loading-sign', [emblem(own, true)]),
     el('div', 'loading-text', [
       title, sides,
       el('p', 'loading-tip', tips[Math.floor(Math.random() * tips.length)]),

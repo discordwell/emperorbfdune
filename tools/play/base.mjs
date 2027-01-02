@@ -33,7 +33,7 @@ for (let i = 0; i < 5; i++) { await tile('ATOutpost').click({ button: 'right' })
 check('five right clicks take them back at full price', await T(() => ctx.productionSystem.getQueue(0, true).length) === 0 && await money() === rich, await money() - rich);
 await tile('ATPalace').click(); await wait(60);
 check('what is locked says why', await T(() => said.some(t => /^Needs /.test(t))) || await T(() => ctx.productionSystem.getQueue(0, true).length) === 1, await T(() => said));
-await T(() => { for (const q of [...ctx.productionSystem.getQueue(0, true)]) ctx.orders.give({ type: 'cancel', line: 'building', index: 0, name: q.typeName }); }); await wait(60);
+await T(() => { for (const q of [...ctx.productionSystem.getQueue(0, true)]) ctx.orders.give({ type: 'takeBack', name: q.typeName }); }); await wait(60);
 
 // Repairing and selling with the tools
 const [barracks, second] = await own('ATBarracks');
@@ -47,7 +47,7 @@ check('a right click puts it away', await T(() => ctx.commandManager.getMode() =
 
 // Upgrade from the panel, and which of two barracks lets men out
 await p.mouse.click(q.x, q.y); await wait(250);
-await act('primary').click(); await wait(120);
+await act('primary').click(); await wait(400);
 check('one of two barracks is the first', await T(e => ctx.commands.isPrimary(e), barracks) && /on/.test(await act('primary').getAttribute('class')));
 await act('upgrade').click(); await wait(120);
 check('the upgrade runs', await T(() => ctx.productionSystem.getUpgradeProgress(0, 'ATBarracks') !== null));

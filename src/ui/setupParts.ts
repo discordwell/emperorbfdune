@@ -1,10 +1,13 @@
 /** What the page of a skirmish and the room of several people have in common: the map with its places, and the rules. */
 import { MONEY, UNIT_LIMITS, type Skirmish, type SkirmishMap } from '../config/skirmish';
+import { SCALES, type BattleSize } from '../config/LargeBattle';
+import { hasSpice, mapDataOf, unpackMap } from '../config/DrawnMap';
 import { loadMap } from '../config/MapLoader';
 import type { MenuStage } from './MenuStage';
 import { el, setText } from './dom';
+import { byFinger } from './hand';
 import { liveChoice, menuButton } from './menuScreen';
-import { hasSpice, paintMap } from './mapPicture';
+import { paintMap } from './mapPicture';
 
 export async function showSetupScene(stage: MenuStage): Promise<void> {
   await stage.show('Wol_SetupSkirmish.XBF', 'centre', scene => {
@@ -16,6 +19,8 @@ export async function showSetupScene(stage: MenuStage): Promise<void> {
 /** A starting place that somebody has. */
 export interface PlaceMark { place: number; isMine: boolean; colour?: string; name?: string }
 export interface MapShown {
+  /** All that can be chosen: the same list as long as nothing has changed in it */
+  maps: SkirmishMap[];
   map: SkirmishMap;
   marks: PlaceMark[];
   /** Somebody else chooses the map. */
@@ -29,31 +34,30 @@ export interface MapShown {
 }
 
 /** The list of the maps, and the chosen one from above with its starting places. */
-export function mapPanel(maps: SkirmishMap[], onMap: (map: SkirmishMap) => void, onPlace: (place: number) => void): { element: HTMLElement; draw(shown: MapShown): void; findChosen(): void } {
+export function mapPanel(onMap: (map: SkirmishMap) => void, onPlace: (place: number) => void): { element: HTMLElement; draw(shown: MapShown): void; findChosen(): void } {
   const canvas = el('canvas'), places = el('div', 'places'), about = el('div', 'map-about');
   const noSpice = el('b', 'no-spice', 'No spice on this map: start with more money');
   const words = el('span');
   noSpice.hidden = true;
-  let drawn: SkirmishMap | null = null, buttons: HTMLButtonElement[] = [];
-  const rows = maps.map(map => menuButton('map-row', [el('span', '', [map.name]), el('i', '', map.players > 2 ? `2–${map.players}` : '2')], () => onMap(map)));
-  const list = el('div', 'map-list', rows);
+  let drawn: SkirmishMap | null = null, buttons: HTMLButtonElement[] = [], maps: SkirmishMap[] = [], rows: HTMLButtonElement[] = [];
+  const list = el('div', 'map-list');
 
   const read = async (map: SkirmishMap, whenRead?: (hasSpice: boolean) => void): Promise<void> => {
-    const data = await loadMap(map.id);
+    const data = map.drawn ? mapDataOf(unpackMap(map.drawn)) : await loadMap(map.id);
     if (!data || map !== drawn) return;
     paintMap(canvas, data);
-    noSpice.hidden = hasSpice(data);
+    noSpice.hidden = hasSpice(data.terrain);
     whenRead?.(noSpice.hidden);
   };
   const change = (map: SkirmishMap): void => {
     drawn = map;
-    rows.forEach((row, i) => row.classList.toggle('on', maps[i] === map));
-    places.style.aspectRatio = `${map.width} / ${map.height}`;
-    places.style.setProperty('--shape', String(map.width / map.height));
+    const across = Math.hypot(map.width, map.height) * 1.03;
+    places.style.width = `calc(var(--side) * ${(map.width / across).toFixed(4)})`;
+    places.style.height = `calc(var(--side) * ${(map.height / across).toFixed(4)})`;
     buttons = map.places.map(([x, z], i) => {
       const node = menuButton('place', String(i + 1), () => onPlace(i + 1));
-      node.style.left = `${100 - x / map.width * 100}%`;
-      node.style.top = `${100 - z / map.height * 100}%`;
+      node.style.left = `${x / map.width * 100}%`;
+      node.style.top = `${z / map.height * 100}%`;
       return node;
     });
     places.replaceChildren(canvas, ...buttons);
@@ -62,12 +66,27 @@ export function mapPanel(maps: SkirmishMap[], onMap: (map: SkirmishMap) => void,
       el('span', '', map.players > 2 ? `2 to ${map.players} players` : '2 players'), words, noSpice,
     );
   };
+  const findChosen = (): void => {
+    const row = rows[maps.indexOf(drawn!)];
+    if (row) list.scrollTop = row.offsetTop - list.offsetTop - (list.clientHeight - row.offsetHeight) / 2;
+  };
+  // Each time the list gets its height, which it has from the picture of the map: the chosen one stood half faded at its lower edge
+  new ResizeObserver(findChosen).observe(list);
   return {
-    element: el('div', 'glass map', [list, el('div', 'map-view', [places, about])]),
-    draw: ({ map, marks, words: text, isFixed = false, least = 0, whenRead }) => {
+    element: el('div', 'glass map', [list, el('div', 'map-view', [el('div', 'dial', [places]), about])]),
+    draw: ({ maps: all, map, marks, words: text, isFixed = false, least = 0, whenRead }) => {
+      if (all !== maps) {
+        maps = all;
+        rows = maps.map(one => {
+          const row = menuButton('map-row', [el('span', '', [one.name]), el('i', '', `${one.drawn ? 'Yours, ' : ''}${one.players > 2 ? `2–${one.players}` : '2'}`)], () => onMap(one));
+          row.dataset.map = one.id;
+          return row;
+        });
+        list.replaceChildren(...rows);
+      }
       list.inert = isFixed;
       if (map !== drawn) { change(map); void read(map, whenRead); }
-      rows.forEach((row, i) => { row.disabled = maps[i].players < least; });
+      rows.forEach((row, i) => { row.classList.toggle('on', maps[i] === map); row.disabled = maps[i].players < least; });
       buttons.forEach((node, i) => {
         const mark = marks.find(one => one.place === i + 1), isTaken = mark !== undefined && !mark.isMine;
         node.classList.toggle('on', mark?.isMine ?? false);
@@ -79,22 +98,37 @@ export function mapPanel(maps: SkirmishMap[], onMap: (map: SkirmishMap) => void,
       });
       setText(words, text);
     },
-    findChosen: () => {
-      const row = rows[maps.indexOf(drawn!)];
-      if (row) list.scrollTop = row.offsetTop - list.offsetTop - list.clientHeight / 2;
-    },
+    findChosen,
   };
 }
 
-type Rules = Pick<Skirmish, 'money' | 'units' | 'win'>;
+type Rules = Pick<Skirmish, 'money' | 'units' | 'win'> & { size?: BattleSize };
 
-export function rulesPanel(onChoose: (to: Partial<Rules>) => void): { element: HTMLElement; draw(rules: Rules): void } {
-  const money = liveChoice(MONEY.map(value => ({ value, label: value.toLocaleString('en') })), value => onChoose({ money: value }));
-  const units = liveChoice(UNIT_LIMITS.map(value => ({ value, label: value === 999 ? 'No limit' : String(value) })), value => onChoose({ units: value }));
-  const win = liveChoice([{ value: 'annihilate' as const, label: 'Destroying all' }, { value: 'conyard' as const, label: 'Construction Yards' }], value => onChoose({ win: value }));
+/** `hasSizes`: a large battle can be chosen too. */
+export function rulesPanel(onChoose: (to: Partial<Rules>) => void, hasSizes = false): { element: HTMLElement; draw(rules: Rules): void } {
   const setting = (label: string, { element }: { element: HTMLElement }): HTMLElement => el('div', 'rule', [el('span', '', label), element]);
+  const choices = (of: BattleSize) => {
+    const size = liveChoice([{ value: 'usual' as const, label: 'Usual' }, { value: 'large' as const, label: 'Large battle' }], value => onChoose({ size: value }));
+    const money = liveChoice(MONEY[of].map(value => ({ value, label: value.toLocaleString('en') })), value => onChoose({ money: value }));
+    const units = liveChoice(UNIT_LIMITS[of].map(value => ({ value, label: value === 999 ? 'No limit' : value.toLocaleString('en') })), value => onChoose({ units: value }));
+    const win = liveChoice([{ value: 'annihilate' as const, label: 'Destroying all' }, { value: 'conyard' as const, label: 'Construction Yards' }], value => onChoose({ win: value }));
+    size.mark(of);
+    return {
+      rows: [
+        ...hasSizes ? [setting('Size', size)] : [], setting('Money', money), setting('Units', units), setting('Win by', win),
+        ...of === 'large' ? [el('p', 'size-text', `Rich spice, fast factories, ${SCALES.large.click} units with each ${byFinger() ? 'tap' : 'click'}`)] : [],
+      ],
+      mark: (rules: Rules): void => { money.mark(rules.money); units.mark(rules.units); win.mark(rules.win); },
+    };
+  };
+  const element = el('div', 'glass rules');
+  let shown: BattleSize | null = null, now = choices('usual');
   return {
-    element: el('div', 'glass rules', [setting('Money', money), setting('Units', units), setting('Win by', win)]),
-    draw: rules => { money.mark(rules.money); units.mark(rules.units); win.mark(rules.win); },
+    element,
+    draw: rules => {
+      const size = rules.size ?? 'usual';
+      if (size !== shown) { shown = size; now = choices(size); element.replaceChildren(...now.rows); }
+      now.mark(rules);
+    },
   };
 }

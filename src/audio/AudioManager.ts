@@ -88,7 +88,6 @@ export class AudioManager {
       if (e.key === 'm' && !e.ctrlKey && !e.altKey && !e.metaKey && !typing) this.toggleMute();
     });
     EventBus.on('ui:sound', ({ cue }) => this.playSfx(cue));
-    void this.loadTables();
     // The player may begin while the sound is still on its way from his disc
     onArrived(() => {
       this.mixer?.forgetMissing();
@@ -272,7 +271,11 @@ export class AudioManager {
   }
 
   /** `phase` of the campaign, for its battles: more pieces the further the story goes. */
-  playMusic(scene: MusicScene, phase: number | null = null): void { this.wanted = { scene, phase }; this.startWanted(); }
+  playMusic(scene: MusicScene, phase: number | null = null): void {
+    this.wanted = { scene, phase };
+    void this.loadTables();
+    this.startWanted();
+  }
   playVictoryMusic(): void { this.playMusic('score'); }
   /** The piece that is heard now. */
   heardMusic(): MusicPlayer['heard'] { return this.player?.heard ?? null; }

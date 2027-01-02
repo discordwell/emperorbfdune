@@ -18,7 +18,7 @@ export async function enter(b, { house='AT', map='M1', foes='HK', viewport={widt
   const p = await c.newPage();
   p.setDefaultTimeout(120000); // other programs may need the machine too
   const errs=[]; p.on('console', m=>{ if(m.type()==='error' && !/404/.test(m.text())) errs.push(m.text().slice(0,300)); }); p.on('pageerror', e=>errs.push('PE '+String(e.stack).slice(0,400)));
-  await p.goto(`http://localhost:${port}/?skirmish=${house},${map},${foes}${query}&seed=7`);
+  await p.goto(`http://localhost:${port}/?skirmish=${house},${map},${foes}${query}&seed=7&engine=page`); // the scripts step the battle by hand
   await p.waitForFunction(()=>window.game?.getTickCount()>5,null,{timeout:120000});
   await p.waitForTimeout(600);
   await p.waitForFunction(()=>!document.getElementById('loading-screen')?.checkVisibility(),null,{timeout:60000});

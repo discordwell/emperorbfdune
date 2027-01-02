@@ -2,6 +2,7 @@ import { Body, Harvester, Health, Owner, Position, UnitType, buildingQuery, hasC
 import { EventBus } from '../core/EventBus';
 import type { GameContext } from '../core/GameContext';
 import { PLAYER } from '../core/Me';
+import { getShortName } from '../config/DisplayNames';
 import type { Commands, Point, UnitOrder } from '../simulation/Commands';
 import { actsOf, whoActs } from '../ui/acts';
 import { TILE_SIZE, worldToTile } from '../utils/MathUtils';
@@ -26,6 +27,8 @@ export class CommandManager implements Field {
   leftOrders = false;
   private hasOrdered = false;
   private mode: Mode | null = null;
+  /** The mode stays only for as long as Shift is held: one place after the other */
+  private isForShift = false;
   /** What the pointer or a finger points at while one aims */
   private target: Point | null = null;
 
@@ -54,8 +57,12 @@ export class CommandManager implements Field {
     if (mode && !this.isFree(mode) && this.selection.getSelectedEntities().length === 0) return;
     if (mode) this.ctx.buildingPlacement.layAside();
     this.mode = mode;
+    this.isForShift = false;
     this.target = null;
   }
+
+  /** Shift is up: what waited for one more place is over. It swallowed the next order of another group. */
+  endWithShift(): void { if (this.isForShift) this.setMode(null); }
 
   /** Needs nobody who is selected */
   private isFree(mode: Mode): boolean { return mode.kind === 'aim' || mode.kind === 'tool'; }
@@ -97,6 +104,11 @@ export class CommandManager implements Field {
     this.ctx.selectionPanel.addMessage('Right click sends them there. Left click: see Options', 'var(--warn)');
   }
 
+  /** The army went to one's own building, and did not let it be chosen. */
+  tellOfSecondTap(building: number): void {
+    this.ctx.selectionPanel.addMessage(`They go there. Tap again to choose the ${getShortName(this.commands.buildingDef(building)!.name)}`);
+  }
+
   /** The unit under or next to a place. */
   unitNear(at: Point): number | undefined {
     const units = unitQuery(this.world).filter(eid => Health.current[eid] > 0 && distance(eid, at) < Body.radius[eid] + 1.5);
@@ -127,7 +139,10 @@ export class CommandManager implements Field {
   carryOut(intent: Intent, held: Held = {}): boolean {
     if (!this.enabled) return false;
     const had = this.mode;
-    if (had && had.kind !== 'tool' && had.kind !== 'route' && !held.shift) this.setMode(null);
+    if (had && had.kind !== 'tool' && had.kind !== 'route') {
+      if (held.shift) this.isForShift = true;
+      else this.setMode(null);
+    }
     if (intent.act) {
       intent.act();
       return true;
@@ -211,7 +226,8 @@ export class CommandManager implements Field {
   private nearestTo(eids: number[], at: Point): Point | null { return this.reachable(eids, at, SNAP + 1, FAR_OFF); }
 
   /** The first place with a way, in rings of tiles around a point. */
-  private reachable(eids: number[], at: Point, from: number, to: number): Point | null {
+  private reachable(all: number[], at: Point, from: number, to: number): Point | null {
+    const eids = this.commands.waysOf(all);
     for (let r = from; r <= to; r++) {
       for (let z = -r; z <= r; z++) {
         for (let x = -r; x <= r; x += Math.abs(z) === r ? 1 : 2 * r) {

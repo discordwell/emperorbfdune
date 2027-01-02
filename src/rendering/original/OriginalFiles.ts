@@ -84,27 +84,29 @@ export function openPicture(name: string): Promise<Picture | null> {
 
 /** Holes take the colour of what lies round them. Else the key colour or black would shine at their edges. */
 export function fillHoles(pixels: Uint8Array, width: number, height: number): void {
-  let open: number[] = [];
-  for (let i = 0; i < width * height; i++) if (pixels[i * 4 + 3] === 0) open.push(i);
-  if (!open.length || open.length === width * height) return;
-  const filled = new Uint8Array(width * height).fill(1);
-  for (const i of open) filled[i] = 0;
-  for (let ring = 0; ring < 4 && open.length; ring++) {
-    const done: number[] = [];
-    for (const i of open) {
-      const x = i % width, y = (i - x) / width;
-      let r = 0, g = 0, b = 0, n = 0;
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const j = ((y + dy + height) % height) * width + (x + dx + width) % width;
-        if (!filled[j]) continue;
-        r += pixels[j * 4]; g += pixels[j * 4 + 1]; b += pixels[j * 4 + 2]; n++;
+  const count = width * height;
+  let left = 0;
+  for (let i = 3; i < count * 4; i += 4) if (pixels[i] === 0) left++;
+  if (left === 0 || left === count) return;
+  const open = new Uint32Array(left), isFilled = new Uint8Array(count), done = new Uint32Array(left);
+  for (let i = 0, n = 0; i < count; i++) if (pixels[i * 4 + 3] === 0) open[n++] = i; else isFilled[i] = 1;
+  for (let ring = 0; ring < 4 && left > 0; ring++) {
+    let filled = 0, rest = 0;
+    for (let k = 0; k < left; k++) {
+      const i = open[k], x = i % width;
+      const right = isFilled[x === width - 1 ? i - x : i + 1] ? (x === width - 1 ? i - x : i + 1) * 4 : -1, before = isFilled[x === 0 ? i + width - 1 : i - 1] ? (x === 0 ? i + width - 1 : i - 1) * 4 : -1;
+      const under = i + width < count ? i + width : i + width - count, over = i >= width ? i - width : i - width + count;
+      const below = isFilled[under] ? under * 4 : -1, above = isFilled[over] ? over * 4 : -1;
+      const n = Number(right >= 0) + Number(before >= 0) + Number(below >= 0) + Number(above >= 0);
+      if (n === 0) { open[rest++] = i; continue; }
+      for (let c = 0; c < 3; c++) {
+        pixels[i * 4 + c] = ((right >= 0 ? pixels[right + c] : 0) + (before >= 0 ? pixels[before + c] : 0) + (below >= 0 ? pixels[below + c] : 0) + (above >= 0 ? pixels[above + c] : 0)) / n;
       }
-      if (!n) continue;
-      pixels[i * 4] = r / n; pixels[i * 4 + 1] = g / n; pixels[i * 4 + 2] = b / n;
-      done.push(i);
+      done[filled++] = i;
     }
-    for (const i of done) filled[i] = 1;
-    open = open.filter(i => !filled[i]);
+    // Only now: the next ring takes its colour from this one
+    for (let k = 0; k < filled; k++) isFilled[done[k]] = 1;
+    left = rest;
   }
 }
 

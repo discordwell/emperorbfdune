@@ -37,6 +37,8 @@ const OWN_DEATH: Record<string, string> = {
   tlcontaminator: 'contaminatordying', gumaker: 'guildmdying', infemaleciv: 'femalecivdying', inyak: 'yakdying',
   inyakhauder: 'yakdying', inyakrider: 'yakdying',
 };
+/** Steps */
+const LOOK_EVERY = 5;
 const TAKE_OFF: Record<string, string> = {
   carryall: 'atcarryalltakeoff', atorni: 'atornitoff', hkgunship: 'hkgunshipoff', oreits: 'eitstakeoff', frigate: 'frigatetakeoff',
 };
@@ -179,8 +181,10 @@ export function wireBattleSounds(ctx: GameContext, audio: AudioManager): void {
     if (owner !== ME && kind === 'AT') say('hawkIncoming');
   });
 
-  // --- Things that have no event: looked at five times a second ---
-  const was = new Map<number, { x: number; z: number; moving: boolean; harvest: number }>();
+  // --- Things that have no event: looked at five times a second, of the units a fifth in each step ---
+  /** By the number of the unit: where it was, whether it drove, what it did as a harvester, and the step of the last look: after a longer while it is somebody else */
+  const wasX = new Float32Array(Position.x.length), wasZ = new Float32Array(Position.x.length), hasMoved = new Uint8Array(Position.x.length), worked = new Uint8Array(Position.x.length);
+  const looked = new Int32Array(Position.x.length).fill(-LOOK_EVERY * 3);
   const expected = new Set<string>();
   const turrets = new Map<number, { y: number; isTurning: boolean }>();
   let radar: boolean | null = null, power: boolean | null = null, storm = false, money = -1, lastTick = 0, looks = 0, whirring: string[] = [];
@@ -190,35 +194,30 @@ export function wireBattleSounds(ctx: GameContext, audio: AudioManager): void {
 
   EventBus.on('game:tick', ({ tick, steps }) => {
     audio.follow();
-    if (Math.floor(tick / 5) === Math.floor((tick - steps) / 5)) return;
     const world = game.getWorld();
-
-    looks++;
-    const seen = new Set<number>();
     for (const eid of unitQuery(world)) {
-      seen.add(eid);
+      if ((eid + tick) % LOOK_EVERY >= steps) continue;
       const x = Position.x[eid], z = Position.z[eid];
       const harvest = hasComponent(world, Harvester, eid) ? Harvester.state[eid] : 0;
-      const old = was.get(eid);
-      if (!old) {
-        was.set(eid, { x, z, moving: false, harvest });
+      const before = worked[eid], moving = Math.hypot(x - wasX[eid], z - wasZ[eid]) > 0.05, isNew = tick - looked[eid] > LOOK_EVERY * 2, hadMoved = hasMoved[eid] === 1;
+      wasX[eid] = x; wasZ[eid] = z; hasMoved[eid] = moving && !isNew ? 1 : 0; worked[eid] = harvest; looked[eid] = tick;
+      if (isNew) {
         const name = nameOf(eid);
         if (Owner.playerId[eid] === ME && !expected.has(name)) { expected.add(name); audio.expectAnswers(name); }
         continue;
       }
-      const moving = Math.hypot(x - old.x, z - old.z) > 0.05;
-      if (moving && !old.moving && isHeard(eid)) {
+      if (moving && !hadMoved && isHeard(eid)) {
         const name = nameOf(eid).toLowerCase();
         const engine = [name + 'movefxstart', ownSide(ctx).prefix.toLowerCase() + name + 'movefxstart', TAKE_OFF[name]].find(n => n && has(n));
         if (engine) audio.playSoundAt(engine, x, z);
       }
       if (!isHeard(eid)) { /* out of sight, out of hearing */ }
-      else if (harvest === HarvesterState.Unloading && old.harvest !== HarvesterState.Unloading) audio.playSoundAt('harvesterdeposit', x, z);
-      else if (old.harvest === HarvesterState.Unloading && harvest !== HarvesterState.Unloading) audio.playSoundAt('harvesterundeposit', x, z);
-      else if (harvest === HarvesterState.Harvesting && (old.harvest !== HarvesterState.Harvesting || looks % 15 === 0)) audio.playSoundAt('harvesterharvest', x, z);
-      old.x = x; old.z = z; old.moving = moving; old.harvest = harvest;
+      else if (harvest === HarvesterState.Unloading && before !== HarvesterState.Unloading) audio.playSoundAt('harvesterdeposit', x, z);
+      else if (before === HarvesterState.Unloading && harvest !== HarvesterState.Unloading) audio.playSoundAt('harvesterundeposit', x, z);
+      else if (harvest === HarvesterState.Harvesting && (before !== HarvesterState.Harvesting || Math.floor(tick / LOOK_EVERY) % 15 === 0)) audio.playSoundAt('harvesterharvest', x, z);
     }
-    for (const eid of was.keys()) if (!seen.has(eid)) was.delete(eid);
+    if (Math.floor(tick / LOOK_EVERY) === Math.floor((tick - steps) / LOOK_EVERY)) return;
+    looks++;
 
     const turning = new Map<string, number>();
     for (const eid of buildingQuery(world)) {

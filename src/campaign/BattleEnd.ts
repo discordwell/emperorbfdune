@@ -5,6 +5,7 @@
  * neither win nor lose. Missions of the story end by their script alone.
  */
 import type { GameContext } from '../core/GameContext';
+import { HOUSE_NAMES, type House } from './Arrakis';
 import type { CampaignBattle } from './Battle';
 import { BuildingType, Health, Owner, UnitType, buildingQuery, unitQuery } from '../core/ECS';
 import { EventBus } from '../core/EventBus';
@@ -112,6 +113,9 @@ export class BattleEnd {
     }
   }
 }
+
+/** What wins a battle for a territory, in the briefing and in the list of goals */
+export const conquestOf = (house: House): string => `Destroy House ${HOUSE_NAMES[house]}: all buildings but Windtraps, and the MCV`;
 
 /** Walls, small windtraps and scenery keep nobody in the battle. */
 export function countsForBattle(ctx: GameContext, building: string): boolean {

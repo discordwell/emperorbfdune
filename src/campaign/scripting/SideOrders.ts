@@ -41,10 +41,14 @@ interface Group {
   next: number;
   /** Where the group goes at the moment */
   goal: Spot | null;
+  /** Tick since which hunters stand before something that none of them can hurt */
+  baffled: number | null;
 }
 
 const LOOK_EVERY = 20;
 const HUNT_EVERY = 100;
+/** So long hunters stay before a building that they cannot hurt, then they look for somebody whom they can */
+const BAFFLED = 1500;
 const tiles = (n: number) => n * TILE_SIZE;
 
 export class SideOrders {
@@ -62,7 +66,7 @@ export class SideOrders {
   /** A person and the computer players lead their sides themselves. */
   give(ctx: GameContext, side: number, order: Order): void {
     if (side < ctx.totalPlayers) return;
-    this.groups.set(side, { order, fights: false, finished: false, next: ctx.game.getTickCount() + 1, goal: null });
+    this.groups.set(side, { order, fights: false, finished: false, next: ctx.game.getTickCount() + 1, goal: null, baffled: null });
   }
 
   stop(ctx: GameContext, side: number): void {
@@ -124,7 +128,9 @@ export class SideOrders {
 
     switch (order.kind) {
       case 'hunt': {
-        const prey = this.nearestPrey(ctx, side, units, order.side);
+        const canHurt = this.canHurt(ctx, units), goesOn = group.baffled !== null && tick - group.baffled >= BAFFLED;
+        const prey = this.nearestPrey(ctx, side, units, order.side, goesOn ? canHurt : null);
+        if (prey && prey.far < tiles(8) && !canHurt(prey.eid)) group.baffled ??= tick;
         const goal = prey ?? (group.goal && !units.every(isIdle) ? group.goal : this.wander(ctx, place(units[0]), 16));
         const moved = !group.goal || distance(group.goal, goal) > tiles(4);
         hands.attackMove(units.filter(eid => !fights(eid) && (moved || isIdle(eid))), goal.x, goal.z);
@@ -227,22 +233,22 @@ export class SideOrders {
     return { x: clamp(x, 4, ctx.terrain.getMapWidth() * TILE_SIZE - 4), z: clamp(z, 4, ctx.terrain.getMapHeight() * TILE_SIZE - 4) };
   }
 
-  /** Can one of these do that one harm? Raiders who turn men into their own stood in an emptied camp because its barracks was the nearest. */
+  /** Can one of these do that one harm? Raiders who turn men into their own stood in an emptied camp until the end because its barracks was the nearest. */
   private canHurt(ctx: GameContext, units: number[]): (target: number) => boolean {
     const { combatSystem: combat } = ctx, { fighters: f } = combat;
     const kinds = [...new Map(units.filter(eid => f.of(eid).guns.length > 0).map(eid => [f.loadout[eid], eid])).values()];
     return target => kinds.length === 0 || kinds.some(eid => f.powerAgainst(eid, target) > 0 && (combat.worth?.(eid, target) ?? 1) > 0);
   }
 
-  /** The nearest enemy that these can hurt and get at; nobody hunts walls and barrels. */
-  private nearestPrey(ctx: GameContext, side: number, hunters: number[], only: number | null): Spot | null {
+  /** The nearest enemy that these can get at: who cannot shoot at planes does not run after them, and nobody hunts walls and barrels. */
+  private nearestPrey(ctx: GameContext, side: number, hunters: number[], only: number | null, canHurt: ((target: number) => boolean) | null): (Spot & { eid: number; far: number }) | null {
     const { fighters: f } = ctx.combatSystem, world = ctx.game.getWorld(), from = place(hunters[0]), mover = ctx.movement.moverOf(hunters[0]);
-    const canHurt = this.canHurt(ctx, hunters), flies = f.flies[hunters[0]] === 1;
+    const hitsAir = hunters.some(eid => f.of(eid).guns.some(gun => gun.hitsAir)), flies = f.flies[hunters[0]] === 1;
     const prey = [...unitQuery(world), ...buildingQuery(world)].filter(eid => {
-      if (!f.lives(eid) || (only === null ? !f.isFoe(side, eid) : Owner.playerId[eid] !== only) || !canHurt(eid)) return false;
+      if (!f.lives(eid) || (only === null ? !f.isFoe(side, eid) : Owner.playerId[eid] !== only) || (canHurt ? !canHurt(eid) : f.flies[eid] && !hitsAir)) return false;
       const { building } = f.of(eid);
       return !building || (!building.wall && building.house !== 'Incidental');
-    }).map(eid => ({ ...place(eid), far: distance(place(eid), from) })).sort((a, b) => a.far - b.far);
+    }).map(eid => ({ eid, ...place(eid), far: distance(place(eid), from) })).sort((a, b) => a.far - b.far);
     return prey.find(({ x, z }) => flies || ctx.movement.canReach(from.x, from.z, x, z, mover)) ?? null;
   }
 

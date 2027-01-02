@@ -157,7 +157,6 @@ export function parseRules(text: string): GameRules {
 
   // Global stealth timing defaults from [General] section
   const globalStealthDelay = parseNum(general['StealthDelay'] ?? '0');
-  const globalStealthDelayAfterFiring = parseNum(general['StealthDelayAfterFiring'] ?? '0');
 
   // Parse units
   const units = new Map<string, UnitDef>();
@@ -170,7 +169,6 @@ export function parseRules(text: string): GameRules {
     // Apply global stealth delays as fallback for stealth-capable units
     if (def.stealth) {
       if (def.stealthDelay === 0) def.stealthDelay = globalStealthDelay;
-      if (def.stealthDelayAfterFiring === 0) def.stealthDelayAfterFiring = globalStealthDelayAfterFiring;
     }
     units.set(name, def);
   }
@@ -341,7 +339,6 @@ function parseUnitDef(name: string, section: Section): UnitDef {
         break;
       case 'Stealthed': def.stealth = def.stealthMoving = parseBool(value); break;
       case 'StealthDelay': def.stealthDelay = parseNum(value); break;
-      case 'StealthDelayAfterFiring': def.stealthDelayAfterFiring = parseNum(value); break;
       case 'Devastator': def.selfDestruct = parseBool(value); break;
       case 'DeployInf': def.deployInf = parseBool(value); break;
       case 'EyeInTheSky': def.eyeInTheSky = parseBool(value); break;

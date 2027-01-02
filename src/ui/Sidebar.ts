@@ -64,6 +64,7 @@ export class Sidebar {
   private grid = el('div');
   private more: HTMLElement;
   private tiles: Tile[] = [];
+  private hadBase = false;
   private entriesKey = '';
   /** Marked because it leads on: for the line for beginners, or for a moment because a message led here */
   private suggested: string | null = null;
@@ -146,7 +147,7 @@ export class Sidebar {
     this.tiles.find(({ entry }) => entry.key === key)?.root.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
   }
 
-  /** Does what pressing its button does, and shows which one that is. */
+  /** Does what pressing its button does, for just so many, and shows which one that is. */
   start(type: string, count = 1): void {
     this.point(type);
     const tile = this.tiles.find(({ entry }) => entry.key === type);
@@ -194,7 +195,10 @@ export class Sidebar {
     const offers = this.offers();
     if (this.isEmpty(this.tab)) this.tab = 'Buildings';
     document.body.classList.toggle('list-open', this.isOpen);
-    document.body.classList.toggle('no-base', !hasBase(this.ctx));
+    const isBase = hasBase(this.ctx);
+    this.hadBase ||= isBase;
+    document.body.classList.toggle('no-base', !isBase);
+    document.body.classList.toggle('no-purse', !this.hadBase && !!this.ctx.mission);
     for (const [tab, view] of this.tabs) this.paintTab(tab, view);
 
     const entries = this.entries(this.tab);
@@ -314,7 +318,7 @@ export class Sidebar {
       const running = productionSystem.getUpgradeProgress(PLAYER, type), cost = productionSystem.getUpgradeCost(type);
       view.price = String(cost);
       view.marked = true;
-      if (running || sent('upgrade')) { view.state = 'busy'; view.progress = running?.progress ?? 0; } else if (cost > money) view.state = 'poor';
+      if (running || sent('upgrade')) { view.state = 'busy'; view.progress = running?.progress ?? 0; view.note = running?.behind ? `After the ${getShortName(running.behind)}` : ''; } else if (cost > money) view.state = 'poor';
     } else if (kind === 'offer') {
       const offer = offers.find((o) => o.name === type);
       const coming = productionSystem.getShips(PLAYER).flatMap((ship) => ship.goods).filter((good) => good.name === type).length;
@@ -327,8 +331,10 @@ export class Sidebar {
       const waiting = kind === 'building' ? buildingPlacement.waiting().filter((name) => name === type).length : 0;
       const missing = whatIsMissing(this.ctx, type, kind === 'building'), cost = productionSystem.getAdjustedCost(PLAYER, type, kind === 'building');
       view.price = String(cost);
-      view.queued = Math.max(0, line.filter((item) => item.typeName === type).length + sent('build') - sent('cancel'));
-      view.marked = kind !== 'building' && productionSystem.isOnRepeat(PLAYER, type) !== (sent('repeat') % 2 === 1);
+      // The first one taken back only ends what is built again and again
+      const isAgain = kind !== 'building' && productionSystem.isOnRepeat(PLAYER, type) !== (sent('repeat') % 2 === 1), back = sent('takeBack');
+      view.queued = Math.max(0, line.filter((item) => item.typeName === type).length + sent('build') - (isAgain ? Math.max(0, back - 1) : back));
+      view.marked = isAgain && back === 0;
       if (this.isInHand(entry)) { view.state = 'held'; view.price = 'PLACING'; }
       else if (waiting > 0) { view.state = 'ready'; view.price = waiting > 1 ? `PLACE ${waiting}` : 'PLACE'; }
       else if (line[0]?.typeName === type && line[0].waitsForMoney) { view.state = 'waits'; view.progress = line[0].progress; view.note = line[0].keptFor ? 'Waits its turn' : cost > money ? `${(cost - money).toLocaleString('en')} short` : 'Waits for money'; }
@@ -356,7 +362,7 @@ export class Sidebar {
     const price = el('div', 'price');
     const count = el('span', 'count');
     const again = el('span', 'again', glyph(entry.kind === 'upgrade' ? 'upgrade' : 'repeat', 18));
-    const root = button('tile', [pic, clock, price, again, name, count], (e) => this.press(tile, e.shiftKey ? 5 : 1, e.ctrlKey || e.metaKey, e.detail > 1));
+    const root = button('tile', [pic, clock, price, again, name, count], (e) => this.press(tile, (e.shiftKey ? 5 : 1) * this.perClick(tile.entry), e.ctrlKey || e.metaKey, e.detail > 1));
     const tile: Tile = { entry, root, note, price, clock, count, again, signature: '', view: null };
     this.ctx.pictures.apply(entry.type, pic);
     this.ctx.pictures.apply(entry.type, clock);
@@ -412,11 +418,17 @@ export class Sidebar {
     this.refresh();
   }
 
+  /** In a large battle one click orders several men or tanks, but not five MCVs. */
+  private perClick({ kind, type }: Entry): number {
+    const unit = this.ctx.gameRules.units.get(type);
+    return (kind === 'infantry' || kind === 'vehicle') && !unit?.mcv && !unit?.harvester ? this.ctx.productionSystem.unitsPerClick : 1;
+  }
+
   /** The letter of a button. False when there is none with it. */
   pressLetter(letter: string, count: number, isAgain: boolean): boolean {
     const tile = this.lettered()[LETTERS.indexOf(letter)];
     if (!LETTERS.includes(letter) || !tile) return false;
-    this.press(tile, count, isAgain);
+    this.press(tile, count * this.perClick(tile.entry), isAgain);
     return true;
   }
 
@@ -426,13 +438,12 @@ export class Sidebar {
     shake(tile.root);
   }
 
-  /** The last one that was ordered, or a finished building. What was paid for it comes back in full. */
+  /** What is built again and again ends; otherwise the last one that was ordered, as many as a click orders, or a finished building. What was paid for it comes back in full. */
   private takeBack(tile: Tile): void {
     const { kind, type } = tile.entry, { productionSystem, buildingPlacement, orders } = this.ctx;
     if (!isLine(kind)) return;
-    const index = productionSystem.getQueue(PLAYER, kind === 'building', kind === 'building' ? undefined : kind).map((item) => item.typeName).lastIndexOf(type);
-    if (index >= 0) orders.give({ type: 'cancel', line: kind, index, name: type });
-    else if (kind === 'building') buildingPlacement.giveBack(type);
+    if (kind === 'building' && !productionSystem.getQueue(PLAYER, true).some((item) => item.typeName === type)) buildingPlacement.giveBack(type);
+    else for (let i = tile.view?.marked ? 1 : this.perClick(tile.entry); i > 0; i--) orders.give({ type: 'takeBack', name: type });
     click();
     this.refresh();
   }
@@ -468,6 +479,7 @@ export class Sidebar {
   /** What `takeBack` would do with it now, in words; empty when there is nothing to take back */
   private whatComesBack({ entry: { kind }, view }: Tile): string {
     if (!isLine(kind) || !view) return '';
+    if (view.marked) return 'No longer again and again';
     if (view.queued > 0) return 'Take one back';
     return view.state === 'ready' || view.state === 'held' && this.ctx.buildingPlacement.describe()?.isPaid ? 'Money back' : '';
   }
@@ -490,6 +502,8 @@ export class Sidebar {
     const ship = productionSystem.getShips(PLAYER)[0];
     const time = offer ? Math.ceil(productionSystem.getDeliveryTime(PLAYER) / 25) : Math.round(productionSystem.getBuildTime(PLAYER, def) / 25);
     pair(`$${offer?.price ?? productionSystem.getAdjustedCost(PLAYER, type, kind === 'building')}`, `${time} s`, `${def.health} hp`);
+    const each = this.perClick(tile.entry);
+    if (each > 1) pair(`${byFinger() ? 'A tap' : 'A click'} orders ${each}${byFinger() ? '' : `, with Shift ${5 * each}`}`);
     const building = gameRules.buildings.get(type), unit = gameRules.units.get(type);
     const use = building ? weaponOfPalace(gameRules, type) || purposeOfBuilding(gameRules, building) : unit ? purposeOfUnit(gameRules, unit) : '';
     if (use) rows.push(`<div class="use">${use}</div>`);

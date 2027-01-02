@@ -24,9 +24,9 @@ export function goBack(): void {
 }
 
 /** What can be longer than its room */
-const ROLLS = '.scroll, .saves, .mission-notes, .mentat-list, .mentat-sheet, .map-list, .parties, .room-body';
+const ROLLS = '.scroll, .saves, .mission-notes, .mentat-list, .mentat-sheet, .map-list, .parties, .room-body, .order .text';
 
-/** What is longer than its room fades at its lower edge, as long as there is more below. A phone shows no bars. */
+/** What is longer than its room fades at its lower edge, as long as there is more below. A phone shows no bars. A page that is built later calls this itself. */
 export function tellMore(page: HTMLElement): void {
   for (const node of [page, ...page.querySelectorAll<HTMLElement>(ROLLS)]) {
     const look = (): void => { node.classList.toggle('more-below', node.scrollHeight - node.clientHeight - node.scrollTop > 12 && getComputedStyle(node).overflowY !== 'visible'); };

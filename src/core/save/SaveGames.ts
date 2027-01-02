@@ -1,10 +1,11 @@
 /** Saving and loading as the player knows them. Nothing here may ever stop the running battle. */
 import { smallPicture } from '../../rendering/smallPicture';
+import { takeBattle } from '../../twin/twin';
 import { playedTime } from '../../ui/playedTime';
 import type { GameContext } from '../GameContext';
-import { captureBattle, packBattle, restoreCampaign, unpackBattle, type SaveInfo, type SavedBattle } from './SaveFile';
+import { canOpen, openBattleFile, packBattle, type KeptBattle, type SaveInfo } from './SaveFile';
 import { listSaves, readSave, writeSave, type StoredSave } from './SaveStore';
-import { battleOfThisPage, goOnWith, isAutosave, isEarlier } from './OpenBattles';
+import { battleOfThisPage, closeBattle, goOnWith, isAutosave, isEarlier, lastOpenBattle } from './OpenBattles';
 
 /** F5 writes this one, always the same. */
 export const QUICK_SLOT = 'quick';
@@ -56,9 +57,9 @@ export function saveBattle(ctx: GameContext, slot: string, name = ''): Promise<S
 
 async function write(ctx: GameContext, slot: string, name: string, before: Promise<unknown> | null): Promise<SaveResult> {
   try {
-    const saved = captureBattle(ctx, name);
+    const taking = takeBattle(ctx, name);
     ctx.scene.render(1);
-    const picture = smallPicture(ctx.scene).catch(() => undefined);
+    const picture = smallPicture(ctx.scene).catch(() => undefined), saved = await taking;
     saved.info.picture = await soon(picture);
     await before;
     const file = await packBattle(saved);
@@ -75,7 +76,7 @@ const PATIENCE = 1000;
 const soon = (picture: Promise<string | undefined>): Promise<string | undefined> => Promise.race([picture, new Promise<undefined>(done => setTimeout(done, PATIENCE))]);
 
 /** It came late. The save may have been deleted or written anew meanwhile. */
-async function addPicture(slot: string, saved: SavedBattle, picture: string | undefined): Promise<void> {
+async function addPicture(slot: string, saved: KeptBattle, picture: string | undefined): Promise<void> {
   saved.info.picture = picture;
   const file = await packBattle(saved), now = (await listSaves()).find(save => save.slot === slot);
   if (picture && now?.info.time === saved.info.time) await writeSave(storedAs(slot, saved.info, file), file);
@@ -92,9 +93,10 @@ export async function hasSave(slot: string): Promise<boolean> {
 
 /** Hands the battle to the player as a file. */
 export async function exportBattle(ctx: GameContext): Promise<void> {
-  const saved = captureBattle(ctx);
+  const taking = takeBattle(ctx, '');
   ctx.scene.render(1);
-  saved.info.picture = await soon(smallPicture(ctx.scene).catch(() => undefined));
+  const picture = smallPicture(ctx.scene).catch(() => undefined), saved = await taking;
+  saved.info.picture = await soon(picture);
   const url = URL.createObjectURL(new Blob([await packBattle(saved)]));
   const link = document.createElement('a');
   link.href = url;
@@ -106,10 +108,16 @@ export async function exportBattle(ctx: GameContext): Promise<void> {
 /** Puts a file among the saves. Throws with a reason for the player when it is none, or an old one. */
 export async function importBattle(file: File): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const { info } = await unpackBattle(bytes);
+  const { info } = await openBattleFile(bytes);
   const slot = newSlot();
   await writeSave(storedAs(slot, { ...info, time: Date.now() }, bytes), bytes);
   return slot;
+}
+
+/** The battle that the player left last, of those that this version can go on with. */
+export async function battleToGoBackTo(): Promise<{ slot: string; note: string } | null> {
+  const slots = (await listSaves().catch(() => [])).filter(({ info }) => canOpen(info)).map(({ slot }) => slot);
+  return lastOpenBattle(slots);
 }
 
 /** Names the save that takeRequestedBattle shall give, in this page or in the next one. */
@@ -126,14 +134,19 @@ export async function loadOnRestart(slot: string): Promise<void> {
  * The battle that this page shall go on with: one that was asked for, or the one in which it was before it was loaded
  * again. Throws with a reason for the player when it cannot be loaded.
  */
-export async function takeRequestedBattle(): Promise<SavedBattle | null> {
+export async function takeRequestedBattle(): Promise<KeptBattle | null> {
   const slot = sessionStorage.getItem(LOAD_KEY) ?? battleOfThisPage();
   sessionStorage.removeItem(LOAD_KEY);
   if (!slot) return null;
+  goOnWith(slot);
   const file = await readSave(slot);
   if (!file) throw new Error(`There is no save ${slot}`);
-  const saved = await unpackBattle(file);
-  restoreCampaign(saved);
-  goOnWith(slot);
-  return saved;
+  return openBattleFile(file);
+}
+
+/** The battle of this page cannot be opened: the page belongs to the main menu from now on, which does not offer it again. The save stays in the list. */
+export function leaveRefusedBattle(): void {
+  const slot = battleOfThisPage();
+  if (slot) closeBattle(slot);
+  history.replaceState(null, '', '/');
 }

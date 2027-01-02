@@ -26,7 +26,7 @@ const BUCKETS = 64;
 const GRAIN_BITS = 5;
 const GRAIN = 1 << GRAIN_BITS;
 const MAX_FIELDS = 64;
-const MAX_ROUTES = 32;
+const MAX_ROUTES = 128;
 const MAX_ROADS = 32;
 /** What a stretch of the group's road costs its members against any other: who stands aside or has another ground joins it, unless that is twice as far. */
 const TOGETHER = 0.5;
@@ -81,7 +81,7 @@ export class Navigation {
   /** What `mapOut` and the questions after it work out again just the same */
   static readonly transient = [
     'cells', 'nodeOf', 'pieces', 'nodeX', 'nodeZ', 'links', 'linkCount', 'lands',
-    'routes', 'nearest', 'stack', 'heapNode', 'heapKey',
+    'routes', 'clock', 'nearest', 'stack', 'heapNode', 'heapKey', 'soFar', 'left',
   ];
 
   width = 0;
@@ -92,7 +92,7 @@ export class Navigation {
   cells: Uint8Array[] = [];
   private ground = new Uint8Array(0);
   private solid = new Uint8Array(0);
-  private seenBuildings = -1;
+  protected seenBuildings = -1;
 
   private chunksX = 0;
   private chunksZ = 0;
@@ -116,6 +116,9 @@ export class Navigation {
   private serial = 0;
   private clock = 0;
 
+  /** The rest of the chart of the whole map, while it is made a piece at a time */
+  private left: Iterator<void> | null = null;
+
   private bucketHead = new Int32Array(BUCKETS).fill(-1);
   private entryTile = new Int32Array(4096);
   private entryCost = new Int32Array(4096);
@@ -126,10 +129,12 @@ export class Navigation {
   private bucketAt = 0;
 
   private stack = new Int32Array(1024);
+  /** Lengths of a search that ends early; Infinity everywhere between two of them */
+  private soFar = new Float32Array(0);
   private heapNode = new Int32Array(1024);
   private heapKey = new Float32Array(1024);
 
-  constructor(private terrain: TerrainRenderer | null, private buildings: Buildings | null = null) {}
+  constructor(protected terrain: TerrainRenderer | null, protected buildings: Buildings | null = null) {}
 
   /** Without dust bowls on the map, hoverers go where all vehicles go. */
   hasDunes = false;
@@ -144,6 +149,7 @@ export class Navigation {
     if (!this.terrain) return;
     const w = this.terrain.getMapWidth(), h = this.terrain.getMapHeight();
     if (w !== this.width || h !== this.height) this.reset(w, h);
+    while (this.left) this.goOn();
     if (!this.buildings || this.buildings.version === this.seenBuildings) return;
     this.seenBuildings = this.buildings.version;
     let x0 = w, z0 = h, x1 = -1, z1 = -1;
@@ -160,6 +166,16 @@ export class Navigation {
     }
     if (x1 >= 0) this.rebuild(x0, z0, x1, z1);
   }
+
+  /** The first look at a whole map takes a while. This does it a piece at a time, with a pause before each; whoever asks for a way meanwhile gets the rest of it done at once. */
+  async refreshInPieces(pause: () => Promise<void>): Promise<void> {
+    if (!this.terrain || this.width > 0) return;
+    await pause();
+    if (this.width === 0) this.reset(this.terrain.getMapWidth(), this.terrain.getMapHeight());
+    while (this.left) { await pause(); this.goOn(); }
+  }
+
+  private goOn(): void { if (this.left?.next().done) this.left = null; }
 
   private reset(w: number, h: number): void {
     const n = w * h;
@@ -188,7 +204,11 @@ export class Navigation {
     this.seenBuildings = this.buildings?.version ?? -1;
     this.emptyMaps();
     this.hasDunes = this.ground.some(bits => (bits & 1 << HOVERER) !== 0 && (bits & 1 << VEHICLE) === 0);
-    this.rebuild(0, 0, w - 1, h - 1);
+    this.version++;
+    this.routes.length = 0;
+    this.nearest.clear();
+    for (const known of this.beside) known.clear();
+    this.left = this.charting(0, 0, this.chunksX - 1, this.chunksZ - 1);
   }
 
   private emptyMaps(): void {
@@ -206,6 +226,7 @@ export class Navigation {
   /** After loading: everything that follows from the ground and its buildings. */
   mapOut(): void {
     if (this.width === 0) return;
+    this.left = null;
     this.emptyMaps();
     this.chart(0, 0, this.chunksX - 1, this.chunksZ - 1);
   }
@@ -240,13 +261,22 @@ export class Navigation {
 
   /** For a rectangle of chunks: how wide the ground is, its pieces, and what is connected. */
   private chart(cx0: number, cz0: number, cx1: number, cz1: number): void {
+    for (const _ of this.charting(cx0, cz0, cx1, cz1));
+  }
+
+  /** The same in pieces */
+  private *charting(cx0: number, cz0: number, cx1: number, cz1: number): Generator<void> {
     for (const mover of MOVERS) {
       this.measure(mover, cx0 * CHUNK, cz0 * CHUNK, Math.min(this.width, (cx1 + 1) * CHUNK), Math.min(this.height, (cz1 + 1) * CHUNK));
+      yield;
       for (let cz = cz0; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) this.splitChunk(mover, cx, cz);
+      yield;
       for (let cz = Math.max(0, cz0 - 1); cz <= Math.min(this.chunksZ - 1, cz1 + 1); cz++) {
         for (let cx = Math.max(0, cx0 - 1); cx <= Math.min(this.chunksX - 1, cx1 + 1); cx++) this.linkChunk(mover, cx, cz);
       }
+      yield;
       this.nameLands(mover);
+      yield;
     }
   }
 
@@ -446,8 +476,8 @@ export class Navigation {
     return false;
   }
 
-  /** Length of the way in world units, about; Infinity when there is none. */
-  travelDistance(mover: Mover, x0: number, z0: number, x1: number, z1: number): number {
+  /** Length of the way in world units, about; Infinity when there is none, or none as short as `most`. */
+  travelDistance(mover: Mover, x0: number, z0: number, x1: number, z1: number, most = Infinity): number {
     const straight = Math.hypot(x1 - x0, z1 - z0);
     const from = this.nearestOpen(mover, x0, z0);
     const land = this.landOf(mover, from);
@@ -461,7 +491,9 @@ export class Navigation {
     if (this.landOf(mover, to) !== land) return Infinity;
     if (straight < 40 && this.clear(mover, x0, z0, this.xOf(to), this.zOf(to), OPEN)) return straight;
     const a = this.nodeOf[mover][from], b = this.nodeOf[mover][to];
-    return Math.max(straight, this.routeTo(mover, b).dist[a]);
+    const known = most < Infinity ? this.knownRoute(mover, b, null) : this.routeTo(mover, b);
+    const way = Math.max(straight, known ? known.dist[a] : this.shortWay(mover, b, a, most));
+    return way > most ? Infinity : way;
   }
 
   xOf(tile: number): number { return (tile % this.width + 0.5) * TILE_SIZE; }
@@ -514,10 +546,44 @@ export class Navigation {
     return road;
   }
 
-  private routeTo(mover: Mover, goal: number, road: Road | null = null): Route {
-    for (const route of this.routes) {
-      if (route.mover === mover && route.node === goal && route.road === road) { route.lastUse = ++this.clock; return route; }
+  private knownRoute(mover: Mover, goal: number, road: Road | null): Route | null {
+    const route = this.routes.find(one => one.mover === mover && one.node === goal && one.road === road) ?? null;
+    if (route) route.lastUse = ++this.clock;
+    return route;
+  }
+
+  /**
+   * The same as the way in `routeTo`, but the search ends at `from` or at `most`. Who asks whether an enemy is worth a detour
+   * asks about another place each time: with all the ways of the map it was half of the time for finding ways.
+   */
+  private shortWay(mover: Mover, goal: number, from: number, most: number): number {
+    const nodes = this.lands[mover].length, links = this.links[mover], linkCount = this.linkCount[mover], nodeX = this.nodeX[mover], nodeZ = this.nodeZ[mover];
+    if (this.soFar.length < nodes) this.soFar = new Float32Array(nodes).fill(Infinity);
+    const { soFar } = this, seen = [goal];
+    soFar[goal] = 0;
+    let size = this.heapPush(0, goal, 0), found = Infinity;
+    while (size > 0) {
+      const node = this.heapNode[0], key = this.heapKey[0];
+      if (key > most) break;
+      if (node === from) { found = soFar[node]; break; }
+      size = this.heapPop(size);
+      if (key > soFar[node]) continue;
+      for (let l = 0; l < linkCount[node]; l++) {
+        const other = links[node * NEIGHBOURS + l];
+        const far = key + Math.sqrt((nodeX[node] - nodeX[other]) ** 2 + (nodeZ[node] - nodeZ[other]) ** 2);
+        if (far >= soFar[other] - 1e-4) continue;
+        if (soFar[other] === Infinity) seen.push(other);
+        soFar[other] = far;
+        size = this.heapPush(size, other, far);
+      }
     }
+    for (const node of seen) soFar[node] = Infinity;
+    return found;
+  }
+
+  private routeTo(mover: Mover, goal: number, road: Road | null = null): Route {
+    const known = this.knownRoute(mover, goal, road);
+    if (known) return known;
     let route: Route;
     if (this.routes.length < MAX_ROUTES) {
       const nodes = this.lands[mover].length;

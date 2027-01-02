@@ -7,8 +7,7 @@ import type { CampaignBattle } from '../Battle';
 import { Health } from '../../core/ECS';
 import { ENEMY } from '../../simulation/Diplomacy';
 import { TILE_SIZE } from '../../utils/MathUtils';
-import { HOUSE_NAMES } from '../Arrakis';
-import { countsForBattle } from '../BattleEnd';
+import { conquestOf, countsForBattle } from '../BattleEnd';
 import { isLesson } from '../Lesson';
 import { getShortName } from '../../config/DisplayNames';
 import { sidePosition } from '../scripting/tok/ScriptPlaces';
@@ -19,8 +18,8 @@ import { STORIES, type Deed, type Goal, type Story } from './StoryGoals';
 
 const STEPS_PER_SECOND = 25;
 const FEW = 3;
-/** Steps without a sight of the enemy's buildings, or from the beginning on, after which it is shown about where he is */
-const LOST_SIGHT = 60 * STEPS_PER_SECOND;
+/** Steps after which it is shown about where the enemy is to whoever has not found him */
+const NOT_FOUND = 60 * STEPS_PER_SECOND;
 /** Steps for which a goal that is done stays in the list, and a task that was missed */
 const ENJOYED = 8 * STEPS_PER_SECOND, REGRETTED = 20 * STEPS_PER_SECOND;
 /** The task of every battle for a territory */
@@ -41,6 +40,8 @@ export interface GoalLine {
   state: 'open' | 'done' | 'missed';
   /** "2 of 7", "4 left", "1:20 left" */
   count: string | null;
+  /** It warns of something: where only one line has room it is this one */
+  warns?: true;
 }
 
 export interface GoalMark {
@@ -52,6 +53,8 @@ export interface GoalMark {
   rough: boolean;
   /** Nobody has to go there: no arrow leads to it from afar */
   aside: boolean;
+  /** The heart of a base: its arrow would be in the way of a fight there */
+  rests: boolean;
 }
 
 interface Progress {
@@ -64,8 +67,8 @@ interface Progress {
 
 export class MissionGoals {
   private progress = new Map<string, Progress>();
-  /** When the player last saw something of the enemy's, and whether he ever did */
-  private seen = { at: 0, ever: false };
+  /** The player has found a building of the enemy's */
+  private hasFound = false;
   private missedAt: number | null = null;
   lines: GoalLine[] = [];
   marks: GoalMark[] = [];
@@ -89,7 +92,7 @@ export class MissionGoals {
     if (task) this.second(look, task);
     // A hundred men were on their way to the second task when a few others shot the last refinery, and the battle was over
     const last = this.lines.find(({ id }) => id === CONQUEST), isOpen = this.lines.some(({ worth, state, deed }) => worth === 'second' && state === 'open' && deed !== 'protect' && deed !== 'hold');
-    if (last && isOpen && (this.progress.get(CONQUEST)?.left.length ?? 0) <= FEW && this.seen.ever) last.text = 'Bonus first: the last structure ends the battle';
+    if (last && isOpen && (this.progress.get(CONQUEST)?.left.length ?? 0) <= FEW && this.hasFound) Object.assign(last, { text: 'Bonus first: the last structure ends the battle', warns: true });
   }
 
   /** The battle is over: when it is won, everything that decided it is done. The second task is as the script left it. */
@@ -151,21 +154,24 @@ export class MissionGoals {
       // Nobody has to be led to what he keeps at home
       const isAtHome = goal.deed === 'protect' && (worth === 'main' || (typeof target === 'number' && !look.notOurs(target)));
       const label = typeof goal.mark === 'function' ? goal.mark(target) : goal.mark ?? getShortName(named);
-      this.marks.push({ goal: goal.id, deed: goal.deed, target, label, rough: !known, aside: worth === 'helps' || isAtHome });
+      this.marks.push({ goal: goal.id, deed: goal.deed, target, label, rough: !known, aside: worth === 'helps' || isAtHome, rests: goal.id === CONQUEST && this.progress.get(CONQUEST)!.left.length > FEW });
     }
   }
 
-  /** A battle for a territory. What keeps the enemy in it is marked when little of it is left, and his base when he has been out of sight for long. */
+  /**
+   * A battle for a territory. The heart of the enemy's base is marked from the moment that he is found, or about where it is
+   * after a minute, and what keeps him in the battle when little of it is left. Once only a base out of sight had its mark:
+   * one turret far from it was enough, and the player with 160 men did not know where to go.
+   */
   private conquest(look: Look): Goal {
     const { ctx, tick } = look, { buildings, units } = look.all(ENEMY);
     const needed = [...buildings.filter(eid => countsForBattle(ctx, look.nameOf(eid))), ...units.filter(eid => look.nameOf(eid) === 'MCV')];
-    // His buildings, not his men: attackers came all the time, and so a second base far away was never shown
-    if (buildings.some(eid => look.visible(eid))) this.seen = { at: tick, ever: true };
-    const few = this.seen.ever && needed.length <= FEW, heart = sidePosition(ctx, ENEMY);
-    const marked = few ? needed : tick - this.seen.at > LOST_SIGHT ? needed.filter(eid => spotOf(eid).x === heart.x && spotOf(eid).z === heart.z) : [];
+    this.hasFound ||= buildings.some(eid => look.visible(eid));
+    const at = sidePosition(ctx, ENEMY), heart = needed.find(eid => spotOf(eid).x === at.x && spotOf(eid).z === at.z) ?? needed[0];
+    const marked = this.hasFound && needed.length <= FEW ? needed : heart !== undefined && (this.hasFound || tick > NOT_FOUND) ? [heart] : [];
     return {
-      id: CONQUEST, deed: 'destroy', text: `Destroy all structures and the MCV of House ${HOUSE_NAMES[this.battle.enemy!.house]}`,
-      count: this.seen.ever ? 'left' : undefined, search: true, targets: () => needed, marked: () => marked, done: () => false,
+      id: CONQUEST, deed: 'destroy', text: conquestOf(this.battle.enemy!.house),
+      count: this.hasFound ? 'left' : undefined, search: true, targets: () => needed, marked: () => marked, done: () => false,
     };
   }
 }

@@ -36,9 +36,9 @@ export function orderBuild(ctx: GameContext, name: string, isBuilding: boolean):
 function chooseForUpgrade({ game, commands, selectionManager, selectionPanel, productionSystem }: GameContext, name: string, makers: string[]): boolean {
   const own = buildingQuery(game.getWorld()).find(eid => Owner.playerId[eid] === PLAYER && Health.current[eid] > 0 && makers.includes(commands.buildingDef(eid)?.name ?? ''));
   if (own === undefined) return false;
-  const building = commands.buildingDef(own)!.name, isUnderway = productionSystem.getUpgradeProgress(PLAYER, building) !== null;
+  const building = commands.buildingDef(own)!.name, underway = productionSystem.getUpgradeProgress(PLAYER, building);
   selectionManager.select([own]);
-  selectionPanel.addMessage(isUnderway ? `The ${getShortName(building)} is still being upgraded` : `${getShortName(name)}: first upgrade this ${getShortName(building)}`, 'var(--warn)');
+  selectionPanel.addMessage(underway?.behind ? `The ${getShortName(building)} is upgraded after the ${getShortName(underway.behind)}` : underway ? `The ${getShortName(building)} is still being upgraded` : `${getShortName(name)}: first upgrade this ${getShortName(building)}`, 'var(--warn)');
   return true;
 }
 
@@ -48,6 +48,8 @@ export function whatIsMissing(ctx: GameContext, name: string, isBuilding: boolea
   if (!block) return '';
   if (block.reason !== 'prereq' && block.reason !== 'upgrade') return block.detail;
   const wanted = block.detail.split(','), own = wanted.find(type => type.startsWith(ownSide(ctx).prefix));
+  const underway = block.reason === 'upgrade' ? wanted.map(type => ctx.productionSystem.getUpgradeProgress(PLAYER, type)).find(upgrade => upgrade !== null) : null;
+  if (underway) return underway.behind ? `Waits for the ${getShortName(underway.behind)}` : `Upgrading ${Math.round(underway.progress * 100)}%`;
   // "Needs Infantry Barracks" would be wrong where the barracks of a side house are meant
   return `${block.reason === 'upgrade' ? 'Upgrade' : 'Needs'} ${own ? getShortName(own) : getDisplayName(wanted[0])}`;
 }

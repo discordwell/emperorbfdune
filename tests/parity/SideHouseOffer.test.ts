@@ -33,7 +33,7 @@ describeWithRules('What a side house adds', () => {
         production.startUpgrade(player, name);
       }
     }
-    for (let i = 0; i < 200000 && production.getUpgradeProgress(player); i++) production.update();
+    for (let i = 0; i < 200000 && production.upgradingNow(player); i++) production.update();
     return [
       ...[...rules.buildings.keys()].filter((name) => production.canBuild(player, name, true)),
       ...[...rules.units.keys()].filter((name) => production.canBuild(player, name, false)),

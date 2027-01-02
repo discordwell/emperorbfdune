@@ -4,6 +4,7 @@ import { Harvester, Health, MoveTarget, Owner, Position, Speed, buildingQuery, h
 import { EventBus } from '../core/EventBus';
 import { bookOf, type Combatant } from '../ai/Book';
 import { getShortName } from '../config/DisplayNames';
+import { otherRock } from '../input/OtherRock';
 import { opens, purposeOfBuilding } from '../config/Purpose';
 import type { UnitDef } from '../config/UnitDefs';
 import { isLesson } from '../campaign/Lesson';
@@ -15,6 +16,7 @@ import { button, el, setText } from './dom';
 import { glyph } from './glyphs';
 import { byFinger } from './hand';
 import { isSpiceKnown } from './Standing';
+import { placeOf } from '../campaign/goals/Look';
 import { enemiesOf, ownSide, sideName } from './Sides';
 import { TILE_SIZE, worldToTile } from '../utils/MathUtils';
 
@@ -25,7 +27,7 @@ const WON = 'won';
 export const hasHints = (): boolean => localStorage.getItem(KEY) === null;
 export function setHints(on: boolean): void { if (on) localStorage.removeItem(KEY); else localStorage.setItem(KEY, 'off'); }
 
-/** Units that one press on the line orders at most */
+/** Units that one press on the line orders at most, and so many times as many in a large battle */
 const MOST_AT_ONCE = 5;
 /** So much money beside what is being built lies idle: a further Factory turns it into tanks faster. */
 const RICH = 3000;
@@ -35,16 +37,26 @@ const SAMPLE = 3000, AT_MOST = 4;
 const FACTORIES = 3;
 /** With fewer there is not enough money for three Factories. */
 const HARVESTERS = 4;
+/** Hard has fourteen after ten minutes. Against him the line asks for so many, above the first ones one more for every two tanks. */
+const AGAINST_HARD = 10;
 /** How much less one more of a kind counts of which there are many: each kind has somebody against whom it is weak. */
 const MIXED = 2.5;
 /** Fewer than that are no attack. */
 const TROOP = 3;
 /** So many of an army find room round one enemy. */
 const MANY = 12;
+/** Steps for which a line in the middle of a fight stays as it is */
+const STANDS = 6 * 25;
+/** So many fighters are enough for the goal of a mission */
+const ENOUGH = 40;
 /** So many new fighters at home are worth sending after the others. */
 const RESERVE = 5;
 /** World units round an army in which a building counts as reached. */
 const AT_ENEMY = 36;
+/** What a whole base has besides its makers, the next one first */
+const LATER = ['Hanger', 'Starport', 'Palace'];
+/** World units from the place for its yard at which an MCV has come to it */
+const ARRIVED = 10;
 /** So near to a gun stand those who cover it */
 const BESIDE = 28;
 /** World units from a building in which an enemy stands in the base, and what such a visit costs at least to be worth a word. */
@@ -64,6 +76,8 @@ export interface Hint {
   go?: () => void;
   /** It only tells how things go: whatever there is to do comes before it. */
   isNews?: boolean;
+  /** About the fight itself: a phone shows it also while there is one in the picture */
+  isUrgent?: boolean;
 }
 /** null: done, or not possible in this battle. */
 type Step = () => Hint | null;
@@ -104,6 +118,7 @@ export function guideFirstBattle(ctx: GameContext): () => void {
     shown = hint;
     hinted = hint?.button ?? null;
     line.hidden = hint === null;
+    line.classList.toggle('urgent', hint?.isUrgent === true);
     sidebar.suggest(hint?.button ?? null);
     go = hint?.go;
     if (hint) setText(label, hint.text);
@@ -128,7 +143,7 @@ export function guideFirstBattle(ctx: GameContext): () => void {
       say('You have won: the hints are off now. Press here to have them back', () => setHints(true));
     }
     if (!hasHints()) closed.clear(); // Whoever calls them back wants them all
-    if (isOver || ctx.victorySystem.isBeaten(PLAYER) || !hasHints() || (isMission && !hasBase(ctx))) { if (!line.hidden) show(null); return; }
+    if (isOver || ctx.mission?.end.decided || ctx.victorySystem.isBeaten(PLAYER) || !hasHints() || (isMission && !hasBase(ctx))) { if (!line.hidden) show(null); return; }
     show(advise());
   };
 }
@@ -160,6 +175,15 @@ export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean =
     scene.panTo(middle.x, middle.z);
   };
 
+  let looked = { version: -1, rooms: new Map<string, boolean>() };
+  /** Is there ground where it can stand? Looked at once for each new building: the line asked for a Factory that the button refused. */
+  const hasRoom = (type: string): boolean => {
+    const { version } = ctx.buildingGrid;
+    if (version !== looked.version) looked = { version, rooms: new Map() };
+    let is = looked.rooms.get(type);
+    if (is === undefined) looked.rooms.set(type, is = buildingPlacement.hasRoomFor(gameRules.buildings.get(type)!));
+    return is;
+  };
   /** What is being made, or the offer to order it. */
   const order = (type: string, text: string, count = 1): Hint | null => {
     const isBuilding = gameRules.buildings.has(type);
@@ -167,7 +191,7 @@ export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean =
     const made = inQueue(type, productionSystem.getQueue(PLAYER, isBuilding, line));
     if (made?.kind === 'building' && productionSystem.getQueueProgress(PLAYER, isBuilding, line)?.waitsForMoney) return { text: `${getShortName(made.type)} waits for money`, go: () => sidebar.point(type) };
     if (made?.kind === 'building') return { text: `${getShortName(made.type)} is being built: ${Math.floor(made.progress * 100)}%${made.then ? `. Then ${getShortName(made.then)}` : ''}`, go: () => sidebar.point(type) };
-    if (productionSystem.getBuildBlockReason(PLAYER, type, isBuilding)) return null;
+    if (productionSystem.getBuildBlockReason(PLAYER, type, isBuilding) || isBuilding && !hasRoom(type)) return null;
     if (productionSystem.getAdjustedCost(PLAYER, type, isBuilding) > money()) return { text: `Next: ${getShortName(type)}, as soon as there is money`, button: type, go: () => sidebar.point(type) };
     return { text: `Next: ${text}`, button: type, go: () => sidebar.start(type, count) };
   };
@@ -182,8 +206,8 @@ export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean =
   };
   const count = (suffix: string): number => buildings().filter(eid => nameOf(eid) === own(suffix)).length;
   const buildingStep = (suffix: string, isDone = (): boolean => count(suffix) > 0): Step => () => {
-    const type = own(suffix), def = gameRules.buildings.get(type);
-    return !def || isDone() ? null : order(type, `build ${count(suffix) > 0 ? `another ${getShortName(type)}` : aOrAn(getShortName(type))}. ${purposeOfBuilding(gameRules, def)}`);
+    const type = own(suffix), def = gameRules.buildings.get(type), isRising = (): boolean => buildings().some(eid => ctx.rising.has(eid) && nameOf(eid) === type);
+    return !def || isDone() || isRising() ? null : order(type, `build ${count(suffix) > 0 ? `another ${getShortName(type)}` : aOrAn(getShortName(type))}. ${purposeOfBuilding(gameRules, def)}`);
   };
 
   const armedKinds = (isInfantry: boolean): UnitDef[] => [...gameRules.units.values()]
@@ -231,23 +255,25 @@ export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean =
   /** Armed enemies in the base whom the player can see */
   const intruders = (): Fighter[] => {
     const base = buildings(), { sight } = ctx.combatSystem;
-    const inside = hostile(unitQuery).filter(eid => commands.isArmed(eid)).map(eid => ({ eid, x: Position.x[eid], z: Position.z[eid] }))
-      .filter(({ x, z }) => sight.sees(PLAYER, x, z) && base.some(eid => Math.hypot(Position.x[eid] - x, Position.z[eid] - z) < AT_HOME));
+    const isInside = (x: number, z: number): boolean => sight.sees(PLAYER, x, z) && base.some(eid => Math.hypot(Position.x[eid] - x, Position.z[eid] - z) < AT_HOME);
+    const inside = hostile(unitQuery).filter(eid => commands.isArmed(eid) && isInside(Position.x[eid], Position.z[eid])).map(eid => ({ eid, x: Position.x[eid], z: Position.z[eid] }));
     return inside.reduce((sum, { eid }) => sum + (commands.unitDef(eid)?.cost ?? 0), 0) < RAID ? [] : inside;
   };
   /** While the yard burned the line went on as in peace. */
   const defend: Step = () => {
     const foes = intruders(), at = foes.length > 0 ? middleOf(foes)! : null;
     if (!at) return null;
-    const army = fighters(), against = combatants(foes.map(({ eid }) => eid)), strength = (some: Fighter[]): number => odds(combatants(some.map(({ eid }) => eid)), against);
+    // Who is nearer to the enemy's base goes on there. Called home he shot at every house on his way and never came, and for thirteen minutes nobody was told to spend the money on new men
+    const houses = buildings().map(eid => ({ x: Position.x[eid], z: Position.z[eid] })), nearest = (one: Fighter, places: { x: number; z: number }[]): number => Math.min(...places.map(({ x, z }) => Math.hypot(x - one.x, z - one.z)));
+    const army = fighters().filter(one => nearest(one, houses) <= nearest(one, known())), against = combatants(foes.map(({ eid }) => eid)), strength = (some: Fighter[]): number => odds(combatants(some.map(({ eid }) => eid)), against);
     const atHome = army.filter(isHome), sent = strength(atHome) >= 1 ? atHome : army;
     const isOnIt = ({ eid }: Fighter): boolean => foes.some(foe => ctx.combatSystem.targetOf(eid) === foe.eid || MoveTarget.active[eid] === 1 && Math.hypot(MoveTarget.x[eid] - foe.x, MoveTarget.z[eid] - foe.z) < AT_HOME);
     if (sent.filter(isOnIt).length < sent.length / 2) {
       const who = sent.length < army.length ? `${sent.length} fighters` : 'everybody';
-      return { text: `Enemies in your base! Press here: ${who} against them`, go: () => ctx.orders.give({ type: 'attackMove', eids: sent.map(({ eid }) => eid), x: at.x, z: at.z }) };
+      return { text: `Enemies in your base! Press here: ${who} against them`, go: () => { scene.panTo(at.x, at.z); ctx.orders.give({ type: 'attackMove', eids: sent.map(({ eid }) => eid), x: at.x, z: at.z }); }, isUrgent: true };
     }
     const type = strength(army) < 1 ? best([true, false].flatMap(armedKinds), against) : undefined, more = type ? order(type, `build ${getShortName(type)} against the enemies in your base`, TROOP) : null;
-    return more || army.length === 0 ? more : { text: 'Your fighters defend the base. Press here to look', go: () => scene.panTo(at.x, at.z), isNews: true };
+    return more || strength(army) < 1 ? more : { text: 'Your fighters defend the base. Press here to look', go: () => scene.panTo(at.x, at.z), isNews: true };
   };
 
   /** Without one there is no income. Somebody was told to train men, for the money that it waited for. */
@@ -272,6 +298,27 @@ export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean =
     };
   };
 
+  /** The next of the large buildings finds no room. */
+  const isFull = (): boolean => { const next = LATER.find(suffix => count(suffix) === 0); return next !== undefined && gameRules.buildings.has(own(next)) && !hasRoom(own(next)); };
+  let goal: { version: number; site: { x: number; z: number } | null } | null = null;
+  /** Most rock is too small for a whole base: a second one stands on other rock, as the computers do it. */
+  const moreRoom: Step = () => {
+    const yards = buildings().filter(eid => commands.isYard(eid)), mcv = units().find(eid => commands.unitDef(eid)?.mcv);
+    if (yards.length !== 1) return null;
+    if (mcv === undefined) {
+      if (!isFull()) return null;
+      const hint = order('MCV', 'build an MCV. There is no room left here, and it makes a second base');
+      return hint && { ...hint, isNews: money() < productionSystem.getAdjustedCost(PLAYER, 'MCV', false) };
+    }
+    if (MoveTarget.active[mcv] === 1) return { text: 'The MCV is on its way', isNews: true };
+    const at = { x: Position.x[mcv], z: Position.z[mcv] }, { version } = ctx.buildingGrid;
+    if (goal?.version !== version) goal = { version, site: otherRock(ctx, at, PLAYER) };
+    const { site } = goal;
+    if (!site) return null;
+    if (Math.hypot(site.x - at.x, site.z - at.z) < ARRIVED) return { text: 'Next: set up the MCV. Press here', go: () => { take([{ eid: mcv, ...at }]); ctx.orders.give({ type: 'action', eids: [mcv] }); } };
+    return { text: 'Next: send the MCV to other rock. Press here', go: () => { take([{ eid: mcv, ...at }]); ctx.orders.give({ type: 'move', eids: [mcv], x: site.x, z: site.z }); } };
+  };
+
   const economy: Step[] = [
     // Enough power for the Outpost, and not one Windtrap after the other
     buildingStep('SmWindtrap', () => {
@@ -292,7 +339,9 @@ export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean =
     // Without spice it would only cost money
     () => {
       const have = units().filter(eid => hasComponent(game.getWorld(), Harvester, eid)).length;
-      return have < HARVESTERS && isSpiceKnown(ctx.terrain, ctx.fogOfWar) ? order('Harvester', `buy Harvester ${have + 1} of ${HARVESTERS}. More spice, more money`) : null;
+      const most = !isMission && enemiesOf(ctx).some(side => ctx.sides[side].difficulty === 'hard') ? AGAINST_HARD : HARVESTERS;
+      const now = Math.min(most, HARVESTERS + Math.floor(fighters().filter(({ eid }) => !commands.unitDef(eid)?.infantry).length / 2));
+      return have < now && isSpiceKnown(ctx.terrain, ctx.fogOfWar) ? order('Harvester', `buy Harvester ${have + 1} of ${most}. More spice, more money`) : null;
     },
   ];
 
@@ -316,10 +365,11 @@ export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean =
     const line = productionSystem.getQueue(PLAYER, false, isInfantry ? 'infantry' : 'vehicle'), ready = Math.floor(armyReadiness(fighters()) * 100);
     if (hasWon(fighters())) return null;
     const type = line[0]?.typeName ?? best(armedKinds(isInfantry));
-    const name = rivalName(), state = ready < 100 ? `. Army ${ready}% ready to attack${name ? ` the ${name}` : ''}` : line.length > 0 ? '' : `. The ${getShortName(own(isInfantry ? 'Barracks' : 'Factory'))} stands idle`;
+    // In a mission nobody is measured against a whole side of the script: "48% ready" stood there while the worm was dying
+    const name = rivalName(), state = ready < 100 && isMission ? '' : ready < 100 ? `. Army ${ready}% ready to attack${name ? ` the ${name}` : ''}` : line.length > 0 ? '' : `. The ${getShortName(own(isInfantry ? 'Barracks' : 'Factory'))} stands idle`;
     if (!type || productionSystem.roomForUnits(PLAYER) <= 0 || (isInfantry && line.length === 0 && areLame(type))) return null;
     // Who is rich need not press once for each
-    const many = Math.max(1, Math.min(MOST_AT_ONCE, Math.floor(money() / productionSystem.getAdjustedCost(PLAYER, type, false) / 2)));
+    const many = Math.max(1, Math.min(MOST_AT_ONCE * productionSystem.unitsPerClick, Math.floor(money() / productionSystem.getAdjustedCost(PLAYER, type, false) / 2)));
     const hint = order(type, `build ${many > 1 ? `${many} × ${getShortName(type)}` : aOrAn(getShortName(type))}`, many);
     return hint && { ...hint, text: hint.text + state, isNews: line.length > 0 || money() < productionSystem.getAdjustedCost(PLAYER, type, false) };
   };
@@ -331,7 +381,7 @@ export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean =
       const type = own('Factory'), now = count('Factory'), isIdle = now > 1 && productionSystem.getQueue(PLAYER, false, 'vehicle').length === 0;
       // In the first missions it makes no tanks
       if (now > 0 && armedKinds(false).every(({ name }) => productionSystem.getBuildBlockReason(PLAYER, name, false))) return null;
-      return now >= FACTORIES || isIdle || money() < RICH || hasWon(fighters()) || productionSystem.roomForUnits(PLAYER) <= 0 ? null : order(type, `build another Factory. Tanks come ${now === 1 ? 'twice' : 'three times'} as fast`);
+      return now >= FACTORIES || isIdle || money() < RICH || hasWon(fighters()) || productionSystem.roomForUnits(PLAYER) <= 0 ? null : order(type, `build another Factory. Vehicles come ${now === 1 ? 'twice' : 'three times'} as fast`);
     },
     arm(false),
     arm(true),
@@ -340,7 +390,8 @@ export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean =
   const isHome = (at: Fighter): boolean => buildings().some(eid => isNear(at, { x: Position.x[eid], z: Position.z[eid] }));
   const isBusy = ({ eid }: Fighter): boolean => MoveTarget.active[eid] === 1 || ctx.combatSystem.targetOf(eid) >= 0;
   const areBusy = (army: Fighter[], share: number): boolean => army.filter(isBusy).length >= army.length / share;
-  const onItsWay = (army: Fighter[]): Hint => ({ text: army.filter(({ eid }) => ctx.combatSystem.targetOf(eid) >= 0).length * 3 > army.length ? 'Your army fights' : 'Your army is on its way', go: () => take(army), isNews: true });
+  const areFighting = (army: Fighter[]): boolean => army.filter(({ eid }) => ctx.combatSystem.targetOf(eid) >= 0).length * 3 > army.length;
+  const onItsWay = (army: Fighter[]): Hint => ({ text: areFighting(army) ? 'Your army fights' : 'Your army is on its way', go: () => take(army), isNews: true });
   const attack = (where: string): string => `${byFinger() ? 'Tap Attack' : 'Press A'}, then ${where}`;
   /** The last ones of an enemy, whom the radar shows wherever they are; see EnemyLosses.ts */
   const last = (): Fighter[] => [...ctx.minimapRenderer.alwaysShown].filter(eid => Health.current[eid] > 0).map(eid => ({ eid, x: Position.x[eid], z: Position.z[eid] }));
@@ -356,14 +407,26 @@ export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean =
     const middle = middleOf(army), far = (at: { x: number; z: number }): number => Math.hypot(at.x - middle!.x, at.z - middle!.z);
     return middle && (known().filter(at => isNear(at, middle)).sort((a, b) => far(a) - far(b))[0] ?? middle);
   };
-  const gapTo = (foe: number, army: Fighter[]): number => Math.min(...army.map(({ eid }) => Math.hypot(Position.x[eid] - Position.x[foe], Position.z[eid] - Position.z[foe])));
+  /** The square of how far the nearest of them is. */
+  const gapTo = (foe: number, army: Fighter[]): number => {
+    const fx = Position.x[foe], fz = Position.z[foe];
+    let gap = Infinity;
+    for (const { x, z } of army) { const dx = x - fx, dz = z - fz; gap = Math.min(gap, dx * dx + dz * dz); }
+    return gap;
+  };
   /** The nearest enemy who shoots at the army while hardly anybody shoots back: on the attack they keep to what is near, be it only a house. */
   const unanswered = (army: Fighter[]): number | undefined => {
-    const { combatSystem } = ctx, own = new Set(army.map(({ eid }) => eid)), aims = army.map(({ eid }) => combatSystem.targetOf(eid));
-    return enemiesOf(ctx).flatMap(side => units(side))
-      .filter(eid => commands.isArmed(eid) && !commands.unitDef(eid)?.canFly && own.has(combatSystem.targetOf(eid)) && combatSystem.sight.sees(PLAYER, Position.x[eid], Position.z[eid])
-        && aims.filter(aim => aim === eid).length < Math.min(army.length, MANY) / 4)
-      .sort((a, b) => gapTo(a, army) - gapTo(b, army))[0];
+    const { combatSystem } = ctx, own = new Set(army.map(({ eid }) => eid)), answers = new Map<number, number>();
+    for (const { eid } of army) { const aim = combatSystem.targetOf(eid); answers.set(aim, (answers.get(aim) ?? 0) + 1); }
+    let nearest: number | undefined, gap = Infinity;
+    for (const side of enemiesOf(ctx)) for (const eid of units(side)) {
+      if (!own.has(combatSystem.targetOf(eid)) || !commands.isArmed(eid) || commands.unitDef(eid)?.canFly || !combatSystem.sight.sees(PLAYER, Position.x[eid], Position.z[eid])
+        || (answers.get(eid) ?? 0) >= Math.min(army.length, MANY) / 4) continue;
+      // Each once: two thousand sorted by their way to a thousand held up a picture three times a second
+      const far = gapTo(eid, army);
+      if (far < gap) { gap = far; nearest = eid; }
+    }
+    return nearest;
   };
   /** Others stand by it: who runs past them at this one is shot down on the way. Forty-one men lost twelve in six seconds like that. */
   const isCovered = (foe: number, army: Fighter[]): boolean => {
@@ -384,7 +447,7 @@ export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean =
   const finish: Step = () => {
     const left = last(), army = fighters(), middle = middleOf(army);
     if (left.length === 0 || !middle) return null;
-    if (areBusy(army, 2)) return { text: 'Your army is on its way to the last enemies', go: () => take(army), isNews: true };
+    if (areBusy(army, 2)) return { text: areFighting(army) ? 'Your army fights the last enemies' : 'Your army is on its way to the last enemies', go: () => take(army), isNews: true };
     const [next] = left.sort((a, b) => Math.hypot(a.x - middle.x, a.z - middle.z) - Math.hypot(b.x - middle.x, b.z - middle.z));
     return { text: 'Next: attack what is left of the enemy. Press here: all your fighters', go: () => { take(army); ctx.orders.give({ type: 'attackMove', eids: army.map(({ eid }) => eid), x: next.x, z: next.z }); } };
   };
@@ -392,18 +455,29 @@ export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean =
   let called = new Set<number>();
   const haveMet = (army: Fighter[]): boolean => isGathered(army) || (!areBusy(army, 5) && army.filter(({ eid }) => called.has(eid)).length >= army.length * 0.8);
   const gather = (army: Fighter[]): void => { const { x, z } = safePlace(middleOf(army)!); take(army); called = new Set(army.map(({ eid }) => eid)); ctx.orders.give({ type: 'move', eids: army.map(({ eid }) => eid), x, z }); };
+  let shooter = { eid: -1, until: -Infinity };
+  /** Whom to answer, for so long that one can read it and press: in a fight the line named another one every two seconds. */
+  const shooterAt = (army: Fighter[]): number | undefined => {
+    const now = game.getTickCount(), { eid } = shooter;
+    if (now < shooter.until && Health.current[eid] > 0 && ctx.combatSystem.sight.sees(PLAYER, Position.x[eid], Position.z[eid])) return eid;
+    const foe = unanswered(army);
+    if (foe === undefined || isCovered(foe, army)) return undefined;
+    shooter = { eid: foe, until: now + STANDS };
+    return foe;
+  };
   /** Once the army has left it is not told to go home, whatever it loses. Who is made meanwhile goes after it. */
   const attacking = (army: Fighter[]): Step[] => [
     () => {
-      const foe = unanswered(army);
-      if (foe === undefined || isCovered(foe, army)) return null;
-      return { text: `${getShortName(nameOf(foe))} shoots at your army. Press here: all against it`, go: () => { take(army); ctx.orders.give({ type: 'attack', eids: army.map(({ eid }) => eid), target: foe }); } };
+      const foe = shooterAt(army);
+      if (foe === undefined) return null;
+      return { text: `${getShortName(nameOf(foe))} shoots at your army. Press here: all against it`, go: () => { take(army); ctx.orders.give({ type: 'attack', eids: army.map(({ eid }) => eid), target: foe }); shooter.until = -Infinity; }, isUrgent: true };
     },
     () => {
       const reserve = fighters().filter(one => isHome(one) && !isBusy(one)), to = nextGoal(army);
       if (reserve.length < RESERVE || !to || armyReadiness([...army, ...reserve]) < 1) return null;
       return { text: `Next: ${reserve.length} new fighters. Press here to send them after the army`, go: () => ctx.orders.give({ type: 'attackMove', eids: reserve.map(({ eid }) => eid), x: to.x, z: to.z }) };
     },
+    moreRoom,
     ...spend,
     () => {
       if (!isThere(army)) return onItsWay(army);
@@ -424,8 +498,9 @@ export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean =
       if (scouts < SCOUTS || !middle || army.length < ARMY) return null;
       const [to] = darkStarts(middle);
       if (!to) return null;
+      if (army.some(({ eid }) => ctx.combatSystem.targetOf(eid) >= 0)) return { text: 'Your fighters have met the enemy', go: () => take(army), isNews: true };
       if (areBusy(army, 2)) return { text: 'Your army looks for the enemy', go: () => take(army), isNews: true };
-      return { text: 'Next: find the enemy with your army. Press here', go: () => { take(army); ctx.orders.give({ type: 'attackMove', eids: army.map(({ eid }) => eid), ...to }); } };
+      return { text: `Next: find the enemy's base. Press here: all ${army.length} fighters go`, go: () => { take(army); ctx.orders.give({ type: 'attackMove', eids: army.map(({ eid }) => eid), ...to }); } };
     },
     () => {
       if (known().length > 0) return null;
@@ -434,13 +509,13 @@ export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean =
       if (scout === undefined || MoveTarget.active[scout] === 1) return null;
       const places = darkStarts({ x: Position.x[scout], z: Position.z[scout] }).filter(at => commands.canReach([scout], at));
       if (places.length > 0) return {
-        text: `Next: find the enemy. Press here: ${aOrAn(getShortName(nameOf(scout)))} looks for him`,
+        text: `Next: find the enemy's base. Press here: ${aOrAn(getShortName(nameOf(scout)))} looks for it`,
         go: () => { scouts++; places.forEach((at, i) => ctx.orders.give({ type: 'move', eids: [scout], ...at, queue: i > 0 })); },
       };
       // The radar listens to the right button, whichever gives the orders on the ground
       if (selectionManager.getSelectedEntities().includes(scout)) return { text: byFinger() ? 'Tap the ground at the edge of the dark' : 'Right click a dark part of the radar' };
       return {
-        text: `Next: find the enemy. Press here for ${aOrAn(getShortName(nameOf(scout)))}`,
+        text: `Next: find the enemy's base. Press here to choose your ${getShortName(nameOf(scout))}`,
         go: () => { selectionManager.select([scout]); scene.panTo(Position.x[scout], Position.z[scout]); },
       };
     },
@@ -460,7 +535,15 @@ export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean =
       return { text: isFull ? 'No more units are allowed: attack with these. Press here for all' : `Next: attack${name ? ` the ${name}` : ''}. Press here for all your fighters`, go: () => take(army) };
     },
   ];
-  const steps = (): Step[] => { if (isMission) return [defend, yard, refinery, ...economy, ...spend]; const army = attackers(); return [defend, finish, yard, refinery, ...army.length > 0 ? attacking(army) : [...economy, ...war]]; };
+  /** In a mission nothing said that the army is large enough: newcomers built men for a quarter of an hour. The nearest thing to destroy or to take is the goal. */
+  const attackGoal: Step = () => {
+    const army = fighters(), middle = middleOf(army), isFull = productionSystem.roomForUnits(PLAYER) <= 0;
+    if (!middle || army.length < (isFull ? MANY : ENOUGH) || attackers().length > 0 || areBusy(army, 5)) return null;
+    const goals = ctx.mission!.goals.marks.filter(({ deed, aside }) => !aside && (deed === 'destroy' || deed === 'take')).map(mark => { const [x, z] = placeOf(ctx, mark); return { x, z, label: mark.label }; });
+    const [to] = goals.sort((a, b) => Math.hypot(a.x - middle.x, a.z - middle.z) - Math.hypot(b.x - middle.x, b.z - middle.z)).filter(at => commands.canReach([army[0].eid], at));
+    return to ? { text: `Next: attack. Press here: all ${army.length} fighters go to the ${to.label}`, go: () => { take(army); ctx.orders.give({ type: 'attackMove', eids: army.map(({ eid }) => eid), x: to.x, z: to.z }); } } : null;
+  };
+  const steps = (): Step[] => { if (isMission) return [defend, yard, refinery, ...economy, attackGoal, ...spend]; const army = attackers(); return [defend, finish, yard, refinery, ...army.length > 0 ? attacking(army) : [...economy, moreRoom, ...war]]; };
 
   return () => {
     const first = defend() ? null : placing();

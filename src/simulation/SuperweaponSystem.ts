@@ -38,7 +38,6 @@ const KEPT = 0.75;
 const WARNING = 40, MISSILE_RISES = 60;
 /** Who fires sees the place from so many steps before the strike until so many after it, and so far around it in world units. */
 const SEEN_BEFORE = 40, SEEN_AFTER = 175, SEEN_AROUND = 4 * TILE_SIZE;
-const FLEE_TO_EDGE = 3;
 
 export interface Palace {
   type: Superweapon;
@@ -190,12 +189,12 @@ export class SuperweaponSystem {
     struck(near);
   }
 
-  /** Straight to the nearest edge of the map, and over it. */
+  /** As in the original (GAME.EXE 0x55D420): to the nearest entrance of the map, and whoever gets there before the fright is over is gone for good. */
   private updateFleeing(tick: number): void {
-    const { ctx } = this, w = ctx.terrain.getMapWidth() * TILE_SIZE, h = ctx.terrain.getMapHeight() * TILE_SIZE;
+    const { ctx } = this;
     for (const [eid, { until }] of ctx.specials.fleeing) {
-      const x = Position.x[eid], z = Position.z[eid], edge = Math.min(x, z, w - x, h - z);
-      if (edge < FLEE_TO_EDGE) {
+      const out = this.wayOut(Position.x[eid], Position.z[eid]);
+      if (Math.hypot(out.x - Position.x[eid], out.z - Position.z[eid]) <= (ctx.combatSystem.fighters.of(eid).unit!.size + 1) * TILE_SIZE) {
         tell('fled', eid);
         Health.current[eid] = 0;
         EventBus.emit('unit:died', { entityId: eid, killerEntity: -1, silent: true });
@@ -204,11 +203,20 @@ export class SuperweaponSystem {
         ctx.combatSystem.rest(eid, Rest.Fleeing, false);
         MoveTarget.active[eid] = 0;
       } else if ((tick + eid) % 25 === 0 || MoveTarget.active[eid] === 0) {
-        MoveTarget.x[eid] = edge === x ? 1 : edge === w - x ? w - 1 : x;
-        MoveTarget.z[eid] = edge === z ? 1 : edge === h - z ? h - 1 : z;
+        MoveTarget.x[eid] = out.x;
+        MoveTarget.z[eid] = out.z;
         MoveTarget.active[eid] = 1;
       }
     }
+  }
+
+  /** The nearest entrance; of a map that was drawn without any, the nearest edge. */
+  private wayOut(x: number, z: number): { x: number; z: number } {
+    const { terrain, mapMetadata } = this.ctx, w = terrain.getMapWidth() * TILE_SIZE, h = terrain.getMapHeight() * TILE_SIZE;
+    const doors = (mapMetadata?.entrances ?? []).map(door => ({ x: door.x * TILE_SIZE, z: door.z * TILE_SIZE }));
+    const ways = doors.length > 0 ? doors : [{ x: 1, z }, { x: w - 1, z }, { x, z: 1 }, { x, z: h - 1 }];
+    const far = (way: { x: number; z: number }) => Math.hypot(way.x - x, way.z - z);
+    return ways.reduce((a, b) => far(b) < far(a) ? b : a);
   }
 
   getChargeState(): { playerId: number; palaceType: string; charge: number }[] {

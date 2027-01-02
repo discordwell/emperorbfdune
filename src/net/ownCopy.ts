@@ -4,8 +4,9 @@
  * its last moment. And it keeps where that battle was: the main menu leads back to it (leftBattle).
  */
 import { battleTitle } from '../campaign/battleTitle';
-import { captureBattle, packAtOnce, packBattle, unpackBattle, type SavedBattle } from '../core/save/SaveFile';
+import { openBattleFile, packAtOnce, packBattle, type KeptBattle } from '../core/save/SaveFile';
 import type { GameContext } from '../core/GameContext';
+import { takeAtOnce, takeBattle } from '../twin/twin';
 import { roomOfAddress } from './enterRoom';
 import type { PersonId } from './RoomState';
 
@@ -15,7 +16,7 @@ const LEFT = 'ebfd_left_battle';
 const ROOM_STAYS = 12 * 3600_000;
 
 /** `gone`: for whom a computer played already. Nobody waits for them again. */
-export interface OwnCopy { saved: SavedBattle; gone: PersonId[] }
+export interface OwnCopy { saved: KeptBattle; gone: PersonId[] }
 /** What of a battle only its line knows: who fights it, and who has gone */
 export interface Kept { id: string; others(): string[]; gone(): PersonId[] }
 
@@ -42,13 +43,14 @@ export function keepOwnCopy(ctx: GameContext, { id, others, gone }: Kept): { now
   const now = async (): Promise<void> => {
     keptAt = ctx.game.getTickCount();
     noteLeft();
-    await packBattle(captureBattle(ctx)).then(file => write({ id, file, gone: gone() })).catch(error => console.warn('The battle with the others is not kept here:', error));
+    await takeBattle(ctx, '').then(packBattle).then(file => write({ id, file, gone: gone() })).catch(error => console.warn('The battle with the others is not kept here:', error));
   };
   noteLeft();
   const timer = setInterval(() => { if (ctx.game.getTickCount() !== keptAt) void now(); }, EVERY);
   const leave = (): void => {
     if (ctx.game.getTickCount() === 0) return;
-    try { sessionStorage.setItem(NAME, JSON.stringify({ id, file: textOf(packAtOnce(captureBattle(ctx))), gone: gone() })); } catch { /* no room: then the one in the database */ }
+    const battle = takeAtOnce(ctx);
+    if (battle) try { sessionStorage.setItem(NAME, JSON.stringify({ id, file: textOf(packAtOnce(battle)), gone: gone() })); } catch { /* no room: then the one in the database */ }
   };
   // A phone throws a page out without another word once it is hidden
   const hide = (): void => { if (document.hidden) leave(); };
@@ -71,7 +73,7 @@ export async function ownCopyOf(id: string): Promise<OwnCopy | null> {
   const left = JSON.parse(sessionStorage.getItem(NAME) ?? 'null') as { id: string; file: string; gone?: PersonId[] } | null;
   const inTab: Stored | null = left && { ...left, file: Uint8Array.from(atob(left.file), letter => letter.charCodeAt(0)) };
   for (const one of [inTab, await read().catch(() => undefined)]) {
-    if (one?.id === id) await unpackBattle(one.file).then(saved => found.push({ saved, gone: one.gone ?? [] }), () => {});
+    if (one?.id === id) await openBattleFile(one.file).then(saved => found.push({ saved, gone: one.gone ?? [] }), () => {});
   }
   return found.sort((a, b) => b.saved.info.tick - a.saved.info.tick)[0] ?? null;
 }

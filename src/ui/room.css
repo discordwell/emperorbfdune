@@ -67,6 +67,8 @@ button.chip:disabled { cursor: default; }
 .said { max-height: 84px; overflow: auto; }
 .said p { margin: 0; font-size: 16px; line-height: 21px; overflow-wrap: anywhere; }
 .said b { margin-right: 7px; color: var(--c, var(--amber)); }
+/* In a low window more lines would lie over the button for another computer */
+@media (max-height: 800px) and (min-aspect-ratio: 1/1) { .said { max-height: 21px; } }
 .glass .room-talk input { width: 100%; min-height: 38px; font-size: 16px; }
 
 /* --- Map: who starts where ------------------------------------------------------------------ */
@@ -122,6 +124,7 @@ button.chip:disabled { cursor: default; }
 /* --- Phone on its side: the link stands beside Begin -------------------------------------------- */
 @media (max-height: 519px) and (min-aspect-ratio: 1/1) {
   .room-talk { position: static; }
+  .said { max-height: 84px; }
   /* Whom one fights comes before who might still come */
   .free:not(.awaited) { display: none; }
   .room .you .party-who small { display: block; text-align: right; }

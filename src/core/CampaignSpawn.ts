@@ -49,7 +49,9 @@ export function place(ctx: GameContext, side: number, typeName: string, spot: Sp
   const world = ctx.game.getWorld();
   if (ctx.gameRules.buildings.has(typeName)) return ctx.spawnBuilding(world, typeName, side, free.x, free.z, turns);
   const eid = ctx.spawnUnit(world, typeName, side, free.x, free.z);
-  if (eid >= 0) Rotation.y[eid] = (turns & 3) * (Math.PI / 2);
+  if (eid < 0) return -1;
+  Rotation.y[eid] = (turns & 3) * (Math.PI / 2);
+  ctx.sandwormSystem.hasLanded(eid);
   return eid;
 }
 

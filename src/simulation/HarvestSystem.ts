@@ -7,7 +7,6 @@ import {
 } from '../core/ECS';
 import type { TerrainRenderer } from '../rendering/TerrainRenderer';
 import { EventBus } from '../core/EventBus';
-import { DESERT } from './Diplomacy';
 import { GameConstants } from '../utils/Constants';
 import { TILE_SIZE, angleBetween, stepAngle } from '../utils/MathUtils';
 import { freeSpot, spawnCarryall } from './Doors';
@@ -32,12 +31,15 @@ const ELBOW_ROOM = 4;
 const DANGER_STEPS = 2250;
 /** Extra seconds a field may cost before a harvester goes elsewhere */
 const DANGER_COST = 60, CROWD_COST = 4;
+/** And so many seconds for each second until enemy soldiers may have left it: they may also stay. With 1.5 a harvester crosses the map because three men pass by. */
+const WAIT_COST = 1.25;
 /** How near a sandworm or a whirlwind may come, in world units */
 const WORM_REACH = 44, GREAT_WORM_REACH = 14, STORM_REACH = 24;
 /** So near to an enemy's buildings the spice is his, in world units; unless one's own are nearer */
 const ENEMY_GROUND = 20 * TILE_SIZE;
 /** Below this share of its health a harvester goes home, and out again with this much */
-const HURT = 0.4, MENDED = 0.8;
+const HURT = 0.4;
+export const MENDED = 0.8;
 /** A known field with less than this is no reason not to look for a better one: 200 credits */
 const POOR = 1;
 /** How far around the tile the player pointed at his harvester stays, in tiles */
@@ -50,9 +52,11 @@ const TICKS = 25;
 /**
  * So many armed enemies hold a place, each with so many tiles around him, and who shoots far as much more than his gun reaches:
  * whoever works there without an order leaves it. Its player sends nobody to a field that lay a little farther from them, for a
- * while after they were seen last.
+ * while after they were seen last: a harvester waits beside its refinery for it when every other field is so far that this takes longer.
  */
-const GUARDS = 3, GUARDED = 15 * TILE_SIZE, BEYOND_REACH = 5 * TILE_SIZE, CLEAR = PATCH * 0.75 * TILE_SIZE, HELD_FOR = 30 * TICKS;
+const GUARDS = 3, GUARDED = 15 * TILE_SIZE, BEYOND_REACH = 5 * TILE_SIZE, CLEAR = PATCH * 0.75 * TILE_SIZE;
+/** So long after they were seen last, or as long again as they have been there; less where one sees that they have gone. */
+const HELD_FOR = 30 * TICKS, HELD_MOST = 120 * TICKS, SEEN_FREE = 8 * TICKS;
 /** With more than this share of its hold full it takes that home from there, with less it goes to another field. */
 const WORTH_THE_WAY = 0.3;
 /** A carryall that is so near to the field sets down there whatever happens. */
@@ -118,8 +122,8 @@ export class HarvestSystem implements GameSystem {
   private jobs = new Map<number, Job>();
   /** Per player: step until which a patch is dangerous */
   private danger = new Map<number, Float64Array>();
-  /** Per player: step until which enemy soldiers hold a patch, as far as he knows */
-  private held = new Map<number, Float64Array>();
+  /** Per player: steps since which and until which enemy soldiers hold a patch, as far as he knows */
+  private held = new Map<number, { since: Float64Array; until: Float64Array }>();
   /** Per player: patches whose spice somebody of his has seen */
   private known = new Map<number, Uint8Array>();
 
@@ -132,6 +136,10 @@ export class HarvestSystem implements GameSystem {
 
   constructor(private terrain: TerrainRenderer) {
     this.spice = new Spice(terrain);
+  }
+
+  /** Hears what the other rules do. Not in the twin of a battle, which is told what came of it. */
+  listen(): void {
     EventBus.on('unit:attacked', ({ attackerEid, targetEid }) => this.onHit(attackerEid, targetEid));
     EventBus.on('unit:move', ({ entityIds, x, z }) => { for (const eid of entityIds) this.order(eid, x, z); });
     EventBus.on('unit:stop', ({ entityIds }) => { for (const eid of entityIds) this.stop(eid); });
@@ -356,21 +364,21 @@ export class HarvestSystem implements GameSystem {
   private sendToWork(eid: number, job: Job): void {
     if (this.isHurt(eid) && !job.sent && this.goMending(eid, job)) return;
     const full = this.room(eid) <= 0.001;
-    const field = full ? null : this.chooseField(eid);
+    const field = full ? null : this.chooseField(eid), isFree = field !== null && !field.held;
     const unseen = this.room(eid) < Harvester.maxCapacity[eid] / 2 || this.isRich(field) ? null : this.chooseField(eid, true);
     if (unseen && unseen.worth * (1 - LOOK_AROUND / LOOK_EVERY) > (field?.worth ?? 0)) {
       this.sendToTile(eid, job, unseen);
       Harvester.state[eid] = S.Searching;
-    } else if (field) this.sendToTile(eid, job, field);
+    } else if (isFree) this.sendToTile(eid, job, field);
     else if (Harvester.spiceCarried[eid] > 0 && this.chooseRefinery(eid)) this.sendHome(eid, job, null);
-    else {
+    else if (!field || !this.goMending(eid, job)) {
       this.halt(eid, job);
       Harvester.state[eid] = S.Idle;
     }
   }
 
-  private isRich(field: { tx: number; tz: number } | null): boolean {
-    return field !== null && this.spice.inPatch(this.spice.patchOf(field.tx, field.tz)) >= POOR;
+  private isRich(field: Field | null): boolean {
+    return field !== null && !field.held && this.spice.inPatch(this.spice.patchOf(field.tx, field.tz)) >= POOR;
   }
 
   /** Slowly to spice that nobody has seen yet, until its player knows a good field: his scouts are faster. */
@@ -513,13 +521,14 @@ export class HarvestSystem implements GameSystem {
   /**
    * The field that brings most credits per second: way there and back, what lies there, who works there, who shoots there.
    * Only what its player has seen, or only what he has not seen; the field he chose before all others; none beside an enemy's buildings.
+   * It may be one that enemy soldiers hold: then waiting for it is better than any other.
    */
-  private chooseField(eid: number, unseen = false): { tx: number; tz: number; worth: number } | null {
+  private chooseField(eid: number, unseen = false): Field | null {
     const owner = Owner.playerId[eid], job = this.jobOf(eid), speed = Math.max(0.5, Speed.max[eid]), need = this.room(eid);
     const homes = this.homesOf(owner);
     const isHome = homes.some(h => this.distance(eid, h) < DOCK_CALL);
     const others = this.tilesOfOthers(eid), ground = this.groundAround(owner), danger = this.danger.get(owner), held = this.held.get(owner), threats = this.threats();
-    const fields: { patch: number; at: Point; lies: number; extra: number; atBest: number; chosen: boolean }[] = [];
+    const fields: { patch: number; at: Point; lies: number; extra: number; atBest: number; chosen: boolean; held: boolean }[] = [];
     const known = this.knownBy(owner);
     const value = (lies: number, extra: number, there: number, back: number) =>
       (lies + Harvester.spiceCarried[eid]) / ((there + back) / speed + extra);
@@ -528,21 +537,23 @@ export class HarvestSystem implements GameSystem {
       const middle = this.spice.middleOf(patch);
       if (!middle) continue;
       const at = middleOf(middle), chosen = isChosen(job, middle), isDangerous = danger !== undefined && danger[patch] > this.tick;
-      if ((unseen && isDangerous) || (!chosen && (isHostile(ground, at) || (held !== undefined && held[patch] > this.tick)))) continue;
+      const mustWait = !chosen && held !== undefined && held.until[patch] > this.tick;
+      if ((unseen && (isDangerous || mustWait)) || (!chosen && isHostile(ground, at))) continue;
       if (threats.some(t => Math.hypot(t.x - at.x, t.z - at.z) < t.reach + 20)) continue;
       let crowd = 0;
       for (const o of others) if (Math.abs(o.tx - middle.tx) < PATCH && Math.abs(o.tz - middle.tz) < PATCH) crowd++;
       const lies = Math.max(0.05, Math.min(need, this.spice.inPatch(patch) - crowd * 2));
       let extra = 19 * lies / Harvester.maxCapacity[eid] + 20 + crowd * CROWD_COST;
       if (isDangerous) extra += DANGER_COST;
+      if (mustWait) extra += WAIT_COST * (held!.until[patch] - this.tick) / TICKS;
       let near = homes.length > 0 ? Infinity : 0;
       for (const home of homes) near = Math.min(near, Math.hypot(home.gate.x - at.x, home.gate.z - at.z));
-      fields.push({ patch, at, lies, extra, chosen, atBest: value(lies, extra, isHome ? near : this.distance(eid, at) * 1.2, near) });
+      fields.push({ patch, at, lies, extra, chosen, held: mustWait, atBest: value(lies, extra, isHome ? near : this.distance(eid, at) * 1.2, near) });
     }
     // Real ways are dear to find: only as long as a field could still be the best
     fields.sort((a, b) => Number(b.chosen) - Number(a.chosen) || b.atBest - a.atBest || a.patch - b.patch);
-    let best: { tx: number; tz: number; worth: number } | null = null, bestValue = 0;
-    for (const { patch, at, lies, extra, atBest, chosen } of fields) {
+    let best: Field | null = null, bestValue = 0;
+    for (const { patch, at, lies, extra, atBest, chosen, held } of fields) {
       if (atBest <= bestValue || (best && isChosen(job, best) && !chosen)) break;
       let back = homes.length > 0 ? Infinity : 0;
       for (const home of homes) back = Math.min(back, this.way(at, home));
@@ -550,7 +561,7 @@ export class HarvestSystem implements GameSystem {
       const worth = value(lies, extra, isHome ? back : this.distance(eid, at) * 1.2, back);
       if (worth <= bestValue) continue;
       const tile = this.tileOfPatch(patch, eid, job, others);
-      if (tile) { best = { ...tile, worth }; bestValue = worth; }
+      if (tile) { best = { ...tile, worth, held }; bestValue = worth; }
     }
     return best;
   }
@@ -781,8 +792,8 @@ export class HarvestSystem implements GameSystem {
     const { owner } = home;
     const poured = Math.min(Harvester.spiceCarried[eid], Harvester.unloadRate[eid]);
     Harvester.spiceCarried[eid] -= poured;
-    this.addSolaris(owner, poured * GameConstants.SPICE_VALUE);
-    job.delivered += poured * GameConstants.SPICE_VALUE;
+    this.addSolaris(owner, poured * GameConstants.SPICE_VALUE * this.spice.worth);
+    job.delivered += poured * GameConstants.SPICE_VALUE * this.spice.worth;
     if (Harvester.spiceCarried[eid] > 0.0001) return;
     Harvester.spiceCarried[eid] = 0;
     const amount = Math.round(job.delivered);
@@ -822,7 +833,7 @@ export class HarvestSystem implements GameSystem {
   /** At a refinery a harvester is mended as fast as a building: `RepairRate` in ten steps. */
   private mend(eid: number, job: Job): void {
     const home = this.homeOf(eid, job);
-    if (!home || Health.current[eid] >= Health.max[eid] * MENDED) return this.sendToWork(eid, job);
+    if (!home || (Health.current[eid] >= Health.max[eid] * MENDED && (this.tick + eid) % TICKS === 0)) return this.sendToWork(eid, job);
     // A carryall on its way to it has reserved a pad for it, and with that its place was given up
     if (job.place < 0 && !this.goMending(eid, job)) return this.sendToWork(eid, job);
     const places = this.refineries.waitingPlaces(home);
@@ -912,14 +923,18 @@ export class HarvestSystem implements GameSystem {
 
   /** Nobody waits until he is shot at: whoever works where enemy soldiers are leaves, unless the player sent him there. */
   private watchSoldiers(world: World, owner: number): void {
-    const soldiers = this.soldiersSeenBy(owner);
-    if (soldiers.length < GUARDS) return;
+    const soldiers = this.soldiersSeenBy(owner), { sight } = this.ctx!.combatSystem;
     let held = this.held.get(owner);
-    if (held?.length !== this.spice.patches) this.held.set(owner, held = new Float64Array(this.spice.patches));
-    for (let patch = 0; patch < held.length; patch++) {
+    if (soldiers.length < GUARDS && !held) return;
+    if (held?.until.length !== this.spice.patches) this.held.set(owner, held = { since: new Float64Array(this.spice.patches), until: new Float64Array(this.spice.patches) });
+    for (let patch = 0; patch < this.spice.patches; patch++) {
       const corner = this.spice.patchTile(patch), at = middleOf({ tx: corner.tx + PATCH / 2, tz: corner.tz + PATCH / 2 });
-      if (this.spice.inPatch(patch) >= CRUMB && isHeld(at, soldiers, CLEAR)) held[patch] = this.tick + HELD_FOR;
+      if (this.spice.inPatch(patch) >= CRUMB && isHeld(at, soldiers, CLEAR)) {
+        if (this.tick > held.until[patch] + HELD_FOR) held.since[patch] = this.tick;
+        held.until[patch] = this.tick + Math.max(HELD_FOR, Math.min(HELD_MOST, this.tick - held.since[patch]));
+      } else if (held.until[patch] > this.tick + SEEN_FREE && sight.sees(owner, at.x, at.z)) held.until[patch] = this.tick + SEEN_FREE;
     }
+    if (soldiers.length < GUARDS) return;
     for (const eid of harvestQuery(world)) {
       if (Owner.playerId[eid] !== owner || Health.current[eid] <= 0) continue;
       const state = Harvester.state[eid], job = this.jobOf(eid);
@@ -937,13 +952,17 @@ export class HarvestSystem implements GameSystem {
     if (Harvester.state[eid] === S.Fleeing) job.scaredAt = this.tick;
   }
 
-  /** Armed enemies on the ground that a player sees now */
   private soldiersSeenBy(owner: number): Soldier[] {
-    const { fighters, sight } = this.ctx!.combatSystem;
-    return unitQuery(this.ctx!.game.getWorld()).filter(eid => fighters.isFoe(owner, eid) && Owner.playerId[eid] !== DESERT
-      && fighters.lives(eid) && !fighters.flies[eid] && fighters.of(eid).guns.some(gun => gun.hitsGround) && fighters.shownTo(eid, owner)
-      && sight.sees(owner, Position.x[eid], Position.z[eid], fighters.onRock[eid] === 1))
-      .map(eid => ({ x: Position.x[eid], z: Position.z[eid], holds: Math.max(GUARDED, Combat.attackRange[eid] + BEYOND_REACH) }));
+    return this.ctx!.combatSystem.soldiersSeenBy(this.ctx!.game.getWorld(), owner).map(eid => ({ x: Position.x[eid], z: Position.z[eid], holds: heldBy(eid) }));
+  }
+
+  /** `isHeld` for one place alone: first who is near, for of thousands few are. Every harvester on a rope asks in every step. */
+  private isHeldNow(owner: number, at: Point): boolean {
+    let near = 0;
+    return unitQuery(this.ctx!.game.getWorld()).some(eid => {
+      const reach = heldBy(eid), dx = Position.x[eid] - at.x, dz = Position.z[eid] - at.z;
+      return dx * dx + dz * dz < reach * reach && this.ctx!.combatSystem.isSoldierSeenBy(owner, eid) && ++near >= GUARDS;
+    });
   }
 
   /** Free ground near where it hangs, and not before the guns of an enemy. */
@@ -1120,7 +1139,7 @@ export class HarvestSystem implements GameSystem {
       job.wanted = job.refinery = refinery.eid;
     }
     if (job.tx >= 0 && this.spice.at(job.tx, job.tz) > 0 && !this.isDangerous(middleOf(job))) {
-      if (isChosen(job, job) || this.distance(eid, middleOf(job)) < ABOVE || !isHeld(middleOf(job), this.soldiersSeenBy(Owner.playerId[eid]))) return { at: middleOf(job), angle: null, wait: false };
+      if (isChosen(job, job) || this.distance(eid, middleOf(job)) < ABOVE || !this.isHeldNow(Owner.playerId[eid], middleOf(job))) return { at: middleOf(job), angle: null, wait: false };
       const other = this.chooseField(eid);
       if (other && this.isRich(other)) {
         job.tx = other.tx;
@@ -1214,9 +1233,15 @@ export class HarvestSystem implements GameSystem {
   // --- Save and load ---
 }
 
+/** A tile to begin with, credits per second from there, and whether enemy soldiers must leave first */
+interface Field { tx: number; tz: number; worth: number; held: boolean }
 interface Ground { eid: number; x: number; z: number; half: number; own: boolean; }
 interface Soldier extends Point { holds: number; }
 
+/** World units round him in which he holds a place */
+const heldBy = (eid: number): number => Math.max(GUARDED, Combat.attackRange[eid] + BEYOND_REACH);
+
+/** Do so many of these stand round a field that nobody is sent there? */
 function isHeld(at: Point, soldiers: Soldier[], clear = 0): boolean {
   let near = 0;
   for (const s of soldiers) {

@@ -57,9 +57,10 @@ export class PIPRenderer {
   /** After the large picture, into the same canvas. Not while it would show nothing but the shroud: scripts open it before anybody has come. */
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene): void {
     if (!this.isOpen) return;
-    const isDark = !this.isKnown(this.cameraTarget.x, this.cameraTarget.z);
-    this.frame.style.visibility = isDark ? 'hidden' : '';
-    if (isDark) return;
+    // On a phone it lay over the building that an attack was meant for
+    const isInTheWay = document.body.matches('.touch.aiming, .touch.placing'), isDark = !this.isKnown(this.cameraTarget.x, this.cameraTarget.z);
+    this.frame.style.visibility = isDark || isInTheWay ? 'hidden' : '';
+    if (isDark || isInTheWay) return;
     this.cameraTarget.y = Math.max(0, this.groundAt(this.cameraTarget.x, this.cameraTarget.z));
     placeCamera(this.camera, this.cameraTarget, this.distance, this.rotation);
 
@@ -97,6 +98,9 @@ export class PIPRenderer {
       right = innerWidth - radar.right;
       width = radar.width;
     }
+    // The words of an order that waits for its place stand in the same line
+    const words = of('command-mode');
+    if (words && words.top < top + MARGIN && words.right > innerWidth - right - width) top = words.bottom + MARGIN;
     const height = width * HEIGHT / WIDTH;
     this.frame.style.right = `${right}px`;
     this.frame.style.top = `${top}px`;

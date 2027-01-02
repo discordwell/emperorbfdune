@@ -33,7 +33,7 @@ export class Newcomer {
     };
     Object.assign(ctx, {
       remembered: new Remembered(fog, gameRules, typeRegistry.buildingTypeNames), fogOfWar: { ...fog, isEnabled: () => true },
-      selectionManager: new SelectionManager(ctx.scene, null!, () => true, () => ctx.game.getWorld()),
+      selectionManager: new SelectionManager(ctx.scene, null!, () => true, eid => combatSystem.getStance(eid) === 2, () => ctx.game.getWorld()),
       minimapRenderer: { alwaysShown: new Set() }, sidebar: { start, point: () => {}, suggest: () => {}, upgrade: (type: string) => { orderUpgrade(ctx, type); } },
       buildingPlacement: { describe: () => null, waiting: () => finishedBuildings[PLAYER] ?? [], hasRoomFor: (def: never) => siteFor(ctx, def, this.home(), this.home(), PLAYER) !== null },
     });
