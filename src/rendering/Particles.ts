@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { WIND } from './Air';
+import { look } from './Look';
 import { ONCE, type Emitter } from './original/FxData';
 import { LEVELS } from './Quality';
 import { MODEL_SCALE } from './original/OriginalModel';
@@ -35,6 +37,10 @@ const LIES = 0.12;
 const FADES = 0.15;
 /** The share of each that stays changes by so much of the way in a step: nothing may flicker. */
 const EASE = 0.15;
+/** World units a second of the wind in which the smoke of the rich look leans, and how soon the wind has it */
+const WIND_SPEED = 1.5, TAKES = 1.6;
+/** By how many world units a step the wind makes a cloud of this age quicker */
+const PUSHES = Float32Array.from({ length: 256 }, (_, age) => WIND_SPEED / 25 * (Math.exp(-TAKES * age / 25) - Math.exp(-TAKES * (age + 1) / 25)));
 const white = new THREE.Color(1, 1, 1);
 const way = new THREE.Vector3();
 const spot = new THREE.Vector3();
@@ -58,6 +64,8 @@ export class Particles {
   /** How many were led by a node in the last step */
   private led = 0;
 
+  /** Hears of each turn of an emitter in a model: the rich look has long smoke over fires and chimneys (battle/Blasts.ts). */
+  onTurn: ((emitter: Emitter, x: number, y: number, z: number) => void) | null = null;
   /** The height of the ground, set when there is one. */
   groundAt: (x: number, z: number) => number = () => NO_GROUND;
 
@@ -84,11 +92,12 @@ export class Particles {
     if (this.hasRoomAt(spot.x, spot.y, spot.z) && this.takes(emitter)) this.set(emitter, place, follow, house);
   }
 
-  /** The same when it was asked already whether there is room. */
-  set(emitter: Emitter, place: THREE.Matrix4, follow: Follow | null = null, house: THREE.Color = white): void {
+  /** The same when it was asked already whether there is room. `given`: as its model has it, before `ofModel`. */
+  set(emitter: Emitter, place: THREE.Matrix4, follow: Follow | null = null, house: THREE.Color = white, given = emitter): void {
     const isSteady = isLamp(emitter), stays = this.stays(emitter);
     spot.setFromMatrixPosition(place);
     const picture = this.sprites.picture(emitter.texture, emitter.pictures);
+    if (follow) this.onTurn?.(given, spot.x, spot.y, spot.z);
     const floor = follow && !stays ? this.groundAt(spot.x, spot.z) : NO_GROUND;
     // What is set off on the ground lies on it
     const ground = spot.y - floor > emitter.size * MODEL_SCALE * LIES ? floor : NO_GROUND;
@@ -161,6 +170,7 @@ export class Particles {
       n[at + At.Vx] = spot.x - n[at + At.X]; n[at + At.Vy] = spot.y - n[at + At.Y]; n[at + At.Vz] = spot.z - n[at + At.Z];
     } else {
       n[at + At.Vx] -= n[at + At.Bx]; n[at + At.Vy] -= n[at + At.By]; n[at + At.Vz] -= n[at + At.Bz];
+      if (look.air.value > 0 && age < PUSHES.length && this.pictures[i]?.isSmoke) { const push = PUSHES[age] * look.air.value; n[at + At.Vx] += WIND.x * push; n[at + At.Vz] += WIND.y * push; }
       if (n[at + At.Ground] !== NO_GROUND && age % 4 === 0) n[at + At.Ground] = this.groundAt(n[at + At.X], n[at + At.Z]);
     }
     const { colorAfter, colorStep, growAfter, grow } = this.emitters[i];
@@ -196,7 +206,7 @@ export class Particles {
       if (seen <= 0) continue;
       sprites.addFrom(
         n, at + At.X, at + At.Vx, at + At.R, at + At.Size, at + At.Ground, seen, picture, pictures > 1 && pictureTime > 0 ? Math.floor(Math.max(0, age - 1) / pictureTime) % pictures : 0,
-        emitter.shines ?? false, age, pictures > 1 && pictureTime <= 0 ? pictures / n[at + At.Life] : 0, emitter.rise ?? (picture.isSand ? DUST_RISES : 0),
+        emitter.shines ?? false, age, pictures > 1 ? pictureTime > 0 ? -1 / pictureTime : pictures / n[at + At.Life] : 0, emitter.rise ?? (picture.isSand ? DUST_RISES : 0),
       );
     }
     this.share += (Math.min(1, this.most / Math.max(cover, 1e-3)) - this.share) * EASE;

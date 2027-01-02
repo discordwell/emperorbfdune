@@ -126,6 +126,9 @@ export function watchPlaces(ctx: GameContext): void {
     e.stopPropagation();
     ctx.scene.panTo(meant.to.x, meant.to.z);
   }, true);
+  /** On a phone those at the edge lie on the fighters, and a tap on an enemy flew the view away from the fight. While a finger aims they took nobody anywhere, and looked as if they did */
+  const atEdgeRest = (): boolean => { const { classList } = document.body; return classList.contains('fight') || (byFinger() && classList.contains('aiming')); };
+  const stillMeant = (at: Spot): Spot & { until: number } => ({ ...at, until: performance.now() + STILL_MEANT });
   const draw = (): void => {
     requestAnimationFrame(draw);
     words.listen();
@@ -135,13 +138,13 @@ export function watchPlaces(ctx: GameContext): void {
     ctx.minimapRenderer.places = marks.map(mark => ({ ...mark, calls: mark.calls !== null }));
     while (arrows.length > pointed.length) { const { arrow, name } = arrows.pop()!; arrow.remove(); name.remove(); }
     while (arrows.length < pointed.length) add(pointed[arrows.length]);
-    const panels = panelsNow(), taken: Box[] = [], ways: { x: number; y: number; colour: string }[] = [];
+    const panels = panelsNow(), areResting = atEdgeRest(), taken: Box[] = [], ways: { x: number; y: number; colour: string }[] = [];
     const spots = pointed.map(mark => onScreen(ctx, mark, panels));
     // What points down at a place cannot go aside, so the others make room for it
     for (const i of [...pointed.keys()].sort((a, b) => Number(spots[b].isHere) - Number(spots[a].isHere))) {
       const mark = pointed[i], { x, y, angle, isHere, atEdge } = spots[i], { arrow, name } = arrows[i];
       arrows[i].to = mark;
-      const isDouble = !isHere && !mark.calls && ways.some(way => way.colour === mark.colour && Math.hypot(way.x - x, way.y - y) < ONE_WAY), isShown = isHere || (mark.arrow === 'leads' && !isDouble);
+      const isDouble = !isHere && !mark.calls && ways.some(way => way.colour === mark.colour && Math.hypot(way.x - x, way.y - y) < ONE_WAY), isShown = isHere || (mark.arrow === 'leads' && !isDouble && !areResting);
       if (isShown && !isHere) ways.push({ x, y, colour: mark.colour });
       arrow.hidden = !isShown;
       arrow.classList.toggle('here', isHere);
@@ -149,7 +152,12 @@ export function watchPlaces(ctx: GameContext): void {
       arrow.style.color = name.style.color = mark.colour;
       setText(name, mark.name);
       name.hidden = mark.name === '' || !isShown;
-      if (!isShown) continue;
+      const { at } = arrows[i];
+      if (!isShown) {
+        if (at && areResting) arrows[i].was = stillMeant(at);
+        arrows[i].at = undefined;
+        continue;
+      }
       const half = name.hidden ? 0 : name.offsetWidth / 2, within = (at: number): number => Math.max(half + 4, Math.min(innerWidth - half - 4, at));
       const put = (arrow: Spot, label: Spot) => ({ arrow, label, boxes: [...isHere ? [] : [boxAt(arrow, TIP, TIP)], ...name.hidden ? [] : [boxAt(label, half, LINE / 2)]] });
       // The name stands behind the arrow, and never out of the picture
@@ -162,8 +170,7 @@ export function watchPlaces(ctx: GameContext): void {
       };
       const best = firstWithRoom(choices(), taken, panels)!;
       taken.push(...best.boxes, ...isHere ? [boxAt(best.arrow, TIP, TIP)] : []);
-      const { at } = arrows[i];
-      if (at && !isHere && Math.hypot(at.x - best.arrow.x, at.y - best.arrow.y) > JUMPS) arrows[i].was = { ...at, until: performance.now() + STILL_MEANT };
+      if (at && !isHere && Math.hypot(at.x - best.arrow.x, at.y - best.arrow.y) > JUMPS) arrows[i].was = stillMeant(at);
       arrows[i].at = { x: best.arrow.x, y: best.arrow.y };
       arrow.style.transform = `translate(${best.arrow.x.toFixed(0)}px, ${best.arrow.y.toFixed(0)}px) rotate(${angle.toFixed(2)}rad)`;
       name.style.transform = `translate(${best.label.x.toFixed(0)}px, ${best.label.y.toFixed(0)}px) translate(-50%, -50%)`;

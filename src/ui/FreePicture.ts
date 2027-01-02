@@ -2,10 +2,11 @@
 export interface Box { left: number; top: number; right: number; bottom: number }
 export interface Spot { x: number; y: number }
 
-const PANELS = ['clock', 'purse', 'minimap-container', 'power-status', 'palace-weapon', 'commands', 'sidebar', 'feed', 'alerts', 'command-mode', 'pip-viewport', 'lower', 'mates'];
+/** On a phone the menu stands alone, away from the row of its commands */
+const PANELS = '#clock, #purse, #minimap-container, #power-status, #palace-weapon, #commands, #commands .menu, #sidebar, #feed, #alerts, #command-mode, #pip-viewport, #lower, #mates';
 
 export function panelsNow(): Box[] {
-  return PANELS.map(id => document.getElementById(id)?.getBoundingClientRect()).filter(box => box !== undefined && box.width > 0 && box.height > 0) as Box[];
+  return [...document.querySelectorAll(PANELS)].map(panel => panel.getBoundingClientRect()).filter(box => box.width > 0 && box.height > 0);
 }
 
 /** How many steps to either side it is looked for */

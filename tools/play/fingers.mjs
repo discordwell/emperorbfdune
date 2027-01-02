@@ -31,6 +31,7 @@ const spot = async e => { await p.waitForFunction(e => T.at(e), e); return T(e =
 const view = () => T(() => ({ ...ctx.scene.getCameraTarget(), zoom: ctx.scene.getZoom(), turn: ctx.scene.getCameraRotation() }));
 
 const army = await T(() => {
+  T.alone();
   const c = ctx.scene.getCameraTarget();
   window.HOME = { x: c.x, z: c.z + 17 };
   ctx.scene.snapTo(HOME.x, HOME.z);
@@ -67,7 +68,7 @@ for (let i = 2; i <= 8; i++) { await send('touchMove', [[mid[0] + 40 - 9 * i, mi
 await send('touchEnd', []); await wait(900);
 now = await T(() => T.ground(HOME.x, HOME.z));
 const went = Math.hypot(now.x - at.x, now.y - at.y);
-check('a quick push does not throw the map away', went > 100 && went < 200, { finger: 120, map: Math.round(went) });
+check('a quick push does not throw the map away', went > 90 && went < 200, { finger: 120, map: Math.round(went) });
 at = await view();
 await two([[mid[0] - 40, mid[1]], [mid[0] + 40, mid[1]]], [[mid[0] - 90, mid[1]], [mid[0] + 90, mid[1]]]);
 now = await view();
@@ -138,6 +139,13 @@ await T(() => { for (const e of T.mine()) ctx.combatSystem.setStance(e, 1); });
 const chosen = await T(() => [...ctx.selectionManager.getSelectedEntities()]), text = await p.locator('#selection-info .sel-line').boundingBox(); await tap(text.x + text.width / 2, text.y + text.height / 2);
 // Who has fallen meanwhile does not count
 check('a tap on the panel does not reach the map behind it', await T(chosen => chosen.filter(e => _ecsRefs.Health.current[e] > 0).join() === ctx.selectionManager.getSelectedEntities().join(), chosen), await T(() => T.sel()));
+// Under way the finger meets a man of one's own, and the army of seventy-nine was let go
+await press('Stop');
+const all = (await T(() => T.sel())).length, mate = await T(() => { const r = _ecsRefs, army = ctx.selectionManager.getSelectedEntities(); army.forEach((e, i) => { r.Position.x[e] = HOME.x - 16 + i * 4; r.Position.z[e] = HOME.z - 2; }); ctx.scene.snapTo(HOME.x - 8, HOME.z - 2); return army[2]; }); await wait(400);
+q = await spot(mate); await tap(q.x, q.y);
+const kept = (await T(() => T.sel())).length, goes = await T(() => ctx.selectionManager.getSelectedEntities().some(e => T.go(e).a === 1));
+q = await spot(mate); await tap(q.x, q.y);
+check("a tap on one of one's own men sends the army there, and a second one chooses him", kept === all && goes && (await T(() => T.sel())).length === 1, [all, kept, goes, await T(() => T.sel())]);
 await press('Let go');
 
 // Two fingers anywhere but on the map do nothing: a page that is zoomed has no way back

@@ -4,6 +4,10 @@ import type { MapLighting } from '../config/MapLoader';
 import type { PIPRenderer } from './PIPRenderer';
 import { pause } from '../utils/Later';
 import { USUAL_DISTANCE } from '../utils/MathUtils';
+import { beginLook, isOriginal, look } from './Look';
+import { Glow } from './Glow';
+import { Overhead } from './Overhead';
+import { showLarger } from './original/Larger';
 import type { OriginalModel } from './original/OriginalModel';
 import { setShelfRenderer } from './original/Shelf';
 import { Quality } from './Quality';
@@ -97,6 +101,8 @@ export class SceneManager implements RenderSystem {
   private shadowTarget: THREE.WebGLRenderTarget | null = null;
   private shadowSize = 0;
   private readonly solidsTarget = new THREE.WebGLRenderTarget(1, 1, { depthTexture: solids.solids.value, format: THREE.RedFormat });
+  private readonly overhead = new Overhead();
+  private readonly glow = new Glow();
   /** How fine the picture is; for the options: quality.set('auto' | 'best' | 'fast'). */
   readonly quality: Quality;
 
@@ -110,6 +116,7 @@ export class SceneManager implements RenderSystem {
     this.renderer.shadowMap.enabled = false;
     this.renderer.debug.checkShaderErrors = process.env.NODE_ENV !== 'production';
     setShelfRenderer(this.renderer);
+    beginLook();
     this.scene.background = new THREE.Color(0x000000);
     this.scene.add(this.stage.root);
     // These two have a colour that nobody reads. A phone need not write it into its memory
@@ -120,8 +127,9 @@ export class SceneManager implements RenderSystem {
     // For the few things that are not drawn from the original's files
     this.scene.add(new THREE.AmbientLight(0xffffff, 2));
 
-    this.quality = new Quality((pixelRatio, shadowSize, isSoft) => {
+    this.quality = new Quality((pixelRatio, shadowSize, isSoft, fine) => {
       surroundings.softShadows.value = isSoft;
+      look.fine.value = fine;
       this.renderer.setPixelRatio(pixelRatio);
       this.setShadowSize(shadowSize);
     });
@@ -253,11 +261,15 @@ export class SceneManager implements RenderSystem {
     const seer = this.pip?.visible ? null : this.camera;
     this.stage.begin(seer, alpha);
     for (const update of this.beforeFrame) update(alpha, seconds);
+    showLarger(seconds);
     this.stage.prepare(this.renderer, seer);
     this.drawShadows();
+    this.overhead.draw(this.renderer, this.stage.overhead, () => this.inPicture(), this.cameraTarget.y);
     this.drawSolids();
-    this.renderer.setRenderTarget(null);
+    this.renderer.setRenderTarget(this.glow.begin(this.renderer));
     this.renderer.render(this.scene, this.camera);
+    this.glow.finish(this.renderer);
+    this.renderer.setRenderTarget(null);
     solids.lens.value.set(0, 0);
     this.pip?.render(this.renderer, this.scene);
   }
@@ -285,6 +297,21 @@ export class SceneManager implements RenderSystem {
     this.renderer.render(this.stage.depths, this.camera);
   }
 
+  /** The part of the ground in the picture, and what stands on it, measured in the world or along other directions. */
+  private inPicture(directions?: THREE.Matrix4): THREE.Box3 {
+    const box = new THREE.Box3();
+    const point = new THREE.Vector3(), reach = this.camera.far * REACH;
+    for (const [x, y] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const way = point.set(x, y, 0.5).unproject(this.camera).sub(this.camera.position).normalize().clone();
+      for (const height of [this.cameraTarget.y - 2, this.cameraTarget.y + 6]) {
+        const far = way.y < -0.05 ? (this.camera.position.y - height) / -way.y : reach;
+        point.copy(way).multiplyScalar(Math.min(far, reach)).add(this.camera.position);
+        box.expandByPoint(directions ? point.applyMatrix4(directions) : point);
+      }
+    }
+    return box;
+  }
+
   private drawShadows(): void {
     // The part of the ground in the picture, as the sun sees it
     const sun = surroundings.sunDirection.value;
@@ -294,17 +321,10 @@ export class SceneManager implements RenderSystem {
     // The direction only: places are measured from the world's origin, so that the texels stay still while the camera moves.
     camera.position.copy(sun).multiplyScalar(300);
     camera.updateMatrixWorld();
-    const box = new THREE.Box3();
-    const point = new THREE.Vector3(), reach = this.camera.far * REACH;
-    for (const [x, y] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-      const way = point.set(x, y, 0.5).unproject(this.camera).sub(this.camera.position).normalize().clone();
-      for (const height of [this.cameraTarget.y - 2, this.cameraTarget.y + 6]) {
-        const far = way.y < -0.05 ? (this.camera.position.y - height) / -way.y : reach;
-        point.copy(way).multiplyScalar(Math.min(far, reach)).add(this.camera.position).applyMatrix4(camera.matrixWorldInverse);
-        box.expandByPoint(point);
-      }
-    }
-    const size = Math.ceil(Math.max(box.max.x - box.min.x, box.max.y - box.min.y) / 8) * 8;
+    const box = this.inPicture(camera.matrixWorldInverse);
+    const needed = Math.ceil(Math.max(box.max.x - box.min.x, box.max.y - box.min.y) / 8) * 8, { value: now } = surroundings.shadowSpan;
+    // Each other size moves all rims a little: over hills the view needs now more and now less, and keeps what is hardly too much
+    const size = surroundings.better.value > 0 && needed <= now.x && needed > now.x * 0.8 ? now.x : needed;
     const texel = size / this.shadowSize;
     const x = Math.round((box.min.x + box.max.x) / 2 / texel) * texel, y = Math.round((box.min.y + box.max.y) / 2 / texel) * texel;
     camera.left = x - size / 2;
@@ -314,6 +334,7 @@ export class SceneManager implements RenderSystem {
     camera.near = -box.max.z - TALLEST / Math.max(0.2, sun.y) - 20;
     camera.far = -box.min.z + 20;
     camera.updateProjectionMatrix();
+    now.set(size, camera.far - camera.near);
     surroundings.shadowMatrix.value.makeTranslation(0.5, 0.5, 0.5).scale(new THREE.Vector3(0.5, 0.5, 0.5))
       .multiply(camera.projectionMatrix).multiply(camera.matrixWorldInverse);
 
@@ -329,17 +350,23 @@ export class SceneManager implements RenderSystem {
     this.renderer.setRenderTarget(this.shadowTarget);
     this.renderer.compile(this.stage.shadows, this.shadowCamera);
     this.renderer.compile(this.stage.posing, this.shadowCamera);
+    this.renderer.compile(this.stage.overhead, this.shadowCamera);
     this.renderer.setRenderTarget(null);
     this.renderer.compile(this.scene, this.camera);
+    void this.translatePasses();
   }
+
+  /** What only the better looks draw: ready as well when somebody changes to one in the middle of a battle */
+  private translatePasses = (): Promise<unknown> => this.passes ??= Promise.all([this.overhead.translate(this.renderer), this.glow.translate(this.renderer)]);
+  private passes: Promise<unknown> | null = null;
 
   /** Waits for all shaders and draws the first picture, while the loading picture stands. */
   async warmUp(): Promise<void> {
-    const { samples, shadowSamples } = this.samples ??= this.stage.addSamples();
+    const { samples, shadowSamples, aboveSamples } = this.samples ??= this.stage.addSamples();
     this.renderer.setRenderTarget(this.shadowTarget);
-    const shadows = this.renderer.compileAsync(this.stage.shadows, this.shadowCamera);
+    const fromAbove = [this.stage.shadows, this.stage.overhead].map(scene => this.renderer.compileAsync(scene, this.shadowCamera));
     this.renderer.setRenderTarget(null);
-    await Promise.all([shadows, this.renderer.compileAsync(this.scene, this.camera)]);
+    await Promise.all([...fromAbove, this.renderer.compileAsync(this.scene, this.camera), isOriginal() ? null : this.translatePasses()]);
     this.render(1);
     // The browser finishes a shader only when it is used: so once with all that is hidden now, smoke and tracks and samples
     const hidden: THREE.Object3D[] = [];
@@ -349,7 +376,7 @@ export class SceneManager implements RenderSystem {
     this.renderer.render(this.scene, this.camera);
     this.renderer.setViewport(size);
     for (const thing of hidden) thing.visible = false;
-    samples.visible = shadowSamples.visible = false;
+    samples.visible = shadowSamples.visible = aboveSamples.visible = false;
   }
 
   /** Makes a model ready for its first figure, in pauses between pictures, so that the game does not halt then. */
@@ -538,6 +565,8 @@ export class SceneManager implements RenderSystem {
     window.removeEventListener('resize', this.onResize);
     this.shadowTarget?.dispose();
     this.solidsTarget.dispose();
+    this.overhead.dispose();
+    this.glow.dispose();
     this.pip?.dispose();
     this.pip = null;
     if (this.ownsRenderer) this.renderer.dispose();

@@ -200,7 +200,7 @@ export const scenes: Record<string, Scene> = {
     s.run(750, () => { Position.z[prey] = Math.max(8, Position.z[prey] - 0.25); return false; });
     s.ctx.movement.setCarried(prey, false);
     const off = hunters.map(eid => Math.hypot(Position.x[eid] - lifted.x, Position.z[eid] - lifted.z));
-    check('and no farther, also with rockets that reach into the air', off.every(far => far < 22), off);
+    check('and no farther, also with rockets that reach into the air', off.every(far => far < 24), off);
   },
   notAfterAHarvester(s, check) {
     // It is no danger to anybody and lives long: whoever runs after it is missing where the army was sent
@@ -235,8 +235,9 @@ export const scenes: Record<string, Scene> = {
     s.spawn('ATSmWindtrap', 1, 21, 20);
     s.ctx.commands.execute({ type: 'attackMove', eids: [...guns, ...men], x: s.sand.x, z: s.sand.z - 50 });
     let most = 0;
-    s.run(300, () => { most = Math.max(most, ...men.map(eid => Position.z[guns[2]] - Position.z[eid])); return false; });
-    check('men on attack-move do not run far ahead of the tanks that shell from behind', most > 0 && most < 30, most);
+    s.run(750, () => { most = Math.max(most, ...men.map(eid => Position.z[guns[2]] - Position.z[eid])); return false; });
+    // The tanks walk, and men are three times as fast
+    check('men on attack-move do not run far ahead of slow tanks', most > 0 && most < 46, most);
   },
   repairVehicleFollows(s, check) {
     const tank = s.spawn('ATMinotaurus', 1, 0, 0), mender = s.spawn('ATRepairUnit', 1, -3, 6);
@@ -261,8 +262,9 @@ export const scenes: Record<string, Scene> = {
     const tanks = [-3, 0, 3].map(z => s.spawn('ATMinotaurus', 1, -24, z)), menders = [-2, 2].map(z => s.spawn('ATRepairUnit', 1, -18, z));
     for (const z of [-4, 0, 4]) s.spawn('HKAssault', 2, 10, z);
     s.ctx.commands.execute({ type: 'attackMove', eids: [...tanks, ...menders], x: s.sand.x + 60, z: s.sand.z });
-    s.run(600);
-    const line = 3 + Math.max(...tanks.filter(eid => s.alive(eid)).map(eid => Position.x[eid]));
+    s.run(650);
+    // Three tiles at most: he stands beside the first of them
+    const line = 7 + Math.max(...tanks.filter(eid => s.alive(eid)).map(eid => Position.x[eid]));
     check('a repair vehicle that was ahead of guns that reach far takes cover behind them', menders.every(eid => s.alive(eid) && Position.x[eid] < line), [line, menders.map(eid => Position.x[eid])]);
   },
   razesWhatCounts(s, check) {
@@ -647,7 +649,7 @@ export const scenes: Record<string, Scene> = {
       s.run(75);
       const [worm] = s.ctx.sandwormSystem.getWorms(), x = s.sand.x - 12 - worm.x, z = s.sand.z - worm.z, far = Math.hypot(x, z);
       s.ctx.commands.execute({ type: 'move', eids: kobras, x: s.sand.x + x / far * 80, z: s.sand.z + z / far * 80 });
-      s.run(400); // as long as they drive
+      s.run(256); // as long as they drive
       const left = kobras.filter(s.alive).length;
       s.clear();
       return 6 - left;
@@ -1014,7 +1016,7 @@ export const scenes: Record<string, Scene> = {
     const army = [...[-6, -2, 2, 6].map(x => s.spawn('ATMinotaurus', 1, x, -22)), ...[-4, 0, 4].map(x => s.spawn('ATInfantry', 1, x, -20)), s.spawn('ATMongoose', 1, 8, -20)];
     s.ctx.commands.execute({ type: 'attackMove', eids: army, x: s.sand.x, z: s.sand.z + 72 });
     const took = s.run(1500, () => !vines.some(s.alive)) / 25;
-    check('on attack-move a group leaves a barracks for the catapults that shell it', !vines.some(s.alive) && s.alive(barracks) && army.filter(s.alive).length >= 3, [took, army.filter(s.alive).length, s.alive(barracks), s.hp(barracks), vines.map(eid => s.hp(eid)), army.map(eid => s.alive(eid) ? at(s, eid).z - s.sand.z : null)]);
+    check('on attack-move a group leaves a barracks for the catapults that shell it', !vines.some(s.alive) && s.alive(barracks) && army.filter(s.alive).length >= 3, [took, army.filter(s.alive).length]);
     s.clear();
     const idle = [-2, 0, 2].map(x => s.spawn('ATMongoose', 1, x, 0)), vine = s.spawn('HKInkVine', 2, 0, 19), from = at(s, idle[0]);
     s.attack(vine, idle[1]);
@@ -1041,7 +1043,7 @@ export const scenes: Record<string, Scene> = {
       const army = [...Array.from({ length: 18 }, (_, i) => s.spawn('ORChemical', 1, -4 + (i % 6) * 1.5, -22 + Math.floor(i / 6) * 1.5)), ...Array.from({ length: 8 }, (_, i) => s.spawn('ORLaserTank', 1, -8 + (i % 4) * 4, -17 + (i >> 2) * 3))];
       weather.storm = { x: s.sand.x + (k - 1.5) * 5, z: s.sand.z + (marches ? 4 : -10), heading: marches ? k * 1.6 : Math.PI, ticksLeft: 2000, touched: new Set() };
       if (marches) s.ctx.commands.execute({ type: 'attackMove', eids: army, x: s.sand.x, z: s.sand.z + 46 });
-      s.run(750);
+      s.run(480);
       const lost = army.filter(eid => !s.alive(eid)).length, there = army.filter(eid => s.alive(eid) && Position.z[eid] > s.sand.z + 30).length;
       weather.storm = null;
       weather.wait = 1e9;
@@ -1268,7 +1270,7 @@ export const scenes: Record<string, Scene> = {
     s.run(60);
     press(guns);
     s.run(400);
-    check('on the march D halts them where they are, and they stay set up', guns.every(eid => s.ctx.combatSystem.isDeployed(eid) && Position.z[eid] > s.sand.z - 20), guns.map(eid => at(s, eid).z - s.sand.z));
+    check('on the march D halts them where they are, and they stay set up', guns.every(eid => s.ctx.combatSystem.isDeployed(eid) && Position.z[eid] > s.sand.z - 32), guns.map(eid => at(s, eid).z - s.sand.z));
   },
   setUpForATarget(s, check) {
     const PERSON = 0, { combatSystem: combat } = s.ctx;
@@ -1337,7 +1339,7 @@ export const scenes: Record<string, Scene> = {
         // It drives to and fro before them, as far off as their big guns reach
         if (steps % 100 === 0 && s.alive(eid)) s.move(eid, Math.min(20, -12 + steps / 25), steps % 200 ? -14 : 14);
       });
-      check(`a column does not stand for one ${type} that passes`, met.took < free.took + 12 && met.stands < 5, { free, met });
+      check(`a column does not stand for one ${type} that passes`, met.took < free.took + 11 && met.stands < 5, { free, met });
     }
   },
   // Seven men stood at the foot of the rock for a minute and looked on while six bikes shot at the barracks

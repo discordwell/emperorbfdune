@@ -4,6 +4,9 @@ import { tendBlasts } from './Blasts';
 import { tendChimneys } from './Chimneys';
 import { readFxData, type Clip, type FxData } from './FxData';
 import { fetchModelsAhead, openModel } from './OriginalFiles';
+import type { CornerLists, FinerForms, PlainForm } from './Finer';
+import { askFiner } from '../finerAsked';
+import type { LargerUniforms } from './Larger';
 import { isLoose, PIECES_FLY, throwPiece } from './Pieces';
 import { handOver, shelve, type ArrayUniform, type Shelved } from './Shelf';
 
@@ -61,6 +64,12 @@ type Blend = 'solid' | 'clear' | 'glow';
 const KINDS = ['quiet', 'whole', 'holed', 'holedQuiet', 'clear', 'glow', 'flash', 'larva'] as const;
 type Kind = typeof KINDS[number];
 export interface Range { start: number; count: number }
+/** Solid, solid without a shadow, see-through, glowing; three corners of each triangle. */
+type Lists = Record<Blend | 'quiet', readonly number[]>;
+/** The triangles of one form of the model in order, and which of them are of each kind. */
+export interface Form { index: Uint32Array; ranges: Readonly<Record<Kind, Range>> }
+/** All triangles of the kinds from one to another. */
+export const rangeIn = ({ ranges }: Form, from: Kind, to: Kind = from): Range => ({ start: ranges[from].start, count: ranges[to].start + ranges[to].count - ranges[from].start });
 /** What glows in less than this share of all frames is a flash. */
 const SELDOM = 0.5;
 
@@ -68,14 +77,18 @@ export class OriginalModel {
   readonly fx: FxData;
   readonly nodes: ModelNode[] = [];
   readonly geometry = new THREE.BufferGeometry();
-  /** Pieces of the index of the geometry, known when it wears its pictures. */
-  private ranges: Record<Kind, Range> | null = null;
+  /** As it is in its file, and drawn in the original look: the index of the geometry. Known when it wears its pictures. */
+  plain!: Form;
+  /** For the better looks, when somebody has asked for it and it has come (`refine`): see Finer.ts. `corners` follow those of the geometry. */
+  finer: { corners: CornerLists; round: Form; rich: Form } | null = null;
   /** In these frames something is seen of what flashes. */
   flashes: Uint8Array | null = null;
   /** With those of other models. */
   pictures!: ArrayUniform;
+  /** The same pictures larger, as far as they have come. */
+  larger!: LargerUniforms;
   readonly movement: THREE.DataTexture;
-  readonly shapes: THREE.DataTexture | null;
+  shapes: THREE.DataTexture | null;
   readonly partCount: number;
   /** Of each part and frame in the movement texture */
   readonly texels: number;
@@ -94,7 +107,15 @@ export class OriginalModel {
   private shelf: readonly number[] | null = null;
   private readonly places = new Map<number, Float32Array>();
   /** Three corners of each, until they are in order */
-  private triangles: Record<Blend | 'quiet', number[]> | null;
+  private readonly triangles: Lists;
+  /** Layers of the common array whose pictures have holes, parts that may get such a picture, and parts that flash */
+  private holes: { layers: ReadonlySet<number>; parts: ReadonlySet<number>; flashing: ReadonlySet<number> } | null = null;
+  private readonly drawn: readonly ModelNode[];
+  /** Parts that bend and are solid all over: soldiers and worms */
+  private readonly bodies: readonly ModelNode[];
+  /** Where the shapes of a part begin in their texture, and how many places each has. */
+  private readonly rows = new Map<ModelNode, { start: number; stride: number }>();
+  private shapeCount = 0;
   private eventStarts: Uint16Array | null = null;
 
   constructor(readonly name: string, xbf: Xbf, textures: string[], frames = Infinity) {
@@ -125,7 +146,8 @@ export class OriginalModel {
     if (this.nodes.some(node => isLoose(node.name) && node.source.faceCount)) this.burst = this.addBurst(own);
     this.frameCount = own + (this.burst ? Math.max(PIECES_FLY, this.burst.length) : 0);
 
-    const drawn = this.nodes.filter(node => isDrawn(node.source, textures));
+    const drawn = this.drawn = this.nodes.filter(node => isDrawn(node.source, textures));
+    this.bodies = drawn.filter(({ source }) => source.shape && isBody(source, textures));
     drawn.forEach((node, part) => { node.part = part; });
     this.partCount = drawn.length;
     this.texels = drawn.some(node => node.turn === Turn.SecondOnFirst) ? TEXELS_PER_PART + 1 : TEXELS_PER_PART;
@@ -155,17 +177,13 @@ export class OriginalModel {
       layer: this.layers.get(texture.toLowerCase())!, blend: blendOf(texture),
       flags: (texture.includes('=') ? FLAG_HOUSE : 0) | (/^[^a-z0-9]*[%!]/i.test(texture) ? FLAG_SELF_LIT : 0) | (isGhost(texture) ? FLAG_SELF_LIT | FLAG_COVERS : 0),
     });
-    let shapeSize = 0;
-    for (const { source: { shape } } of drawn) if (shape) shapeSize += shape.shapes.length;
-    const shapes = new Int16Array(shapeSize);
-    const shapeStart = new Map<ModelNode, number>();
-    shapeSize = 0;
+    const shapes: Int16Array[] = [];
     for (const node of drawn) {
       const { vertices, faces, uvs, faceCount, shape } = node.source;
       if (shape) {
-        shapeStart.set(node, shapeSize / 4);
-        shapes.set(shape.shapes, shapeSize);
-        shapeSize += shape.shapes.length;
+        this.rows.set(node, { start: this.shapeCount, stride: shape.vertexCount });
+        shapes.push(shape.shapes);
+        this.shapeCount += shape.shapes.length / 4;
       }
       const last = new Int32Array(vertices.length / 6).fill(-1), isQuiet = node.name.startsWith('?') || (node.flags & FLAG_LARVA) !== 0;
       for (let i = 0; i < faceCount; i++) {
@@ -204,11 +222,11 @@ export class OriginalModel {
     g.setAttribute('uv', new THREE.BufferAttribute(onPicture.slice(0, corners * 2), 2));
     g.setAttribute('part', new THREE.BufferAttribute(parts, 4));
 
-    this.shapes = shapes.length ? shapeTexture(shapes) : null;
+    this.shapes = shapes.length ? shapeTexture(shapes, this.shapeCount) : null;
     this.movement = new THREE.DataTexture(null, DATA_WIDTH, 1, THREE.RGBAFormat, THREE.FloatType);
-    this.rebake = () => this.bake(drawn, shapeStart);
     this.rebake();
-    this.measure(drawn, positions, parts);
+    this.measure(this.box, this.clip('Stationary', 'Idle 0')?.start ?? 0);
+    if (this.box.isEmpty()) this.box.set(new THREE.Vector3(-16, 0, -16), new THREE.Vector3(16, 16, 16));
     this.hull = this.findHull();
   }
 
@@ -285,30 +303,19 @@ export class OriginalModel {
     return out;
   }
 
-  /** All triangles of the kinds from one to another. */
-  range(from: Kind, to: Kind = from): Range {
-    const { start } = this.ranges![from], last = this.ranges![to];
-    return { start, count: last.start + last.count - start };
-  }
-
-  /** Puts the triangles in order, see KINDS. */
-  private sort(holes: readonly boolean[]): void {
-    const part = this.geometry.getAttribute('part'), { solid, quiet, clear, glow } = this.triangles!;
-    // A part whose picture changes may get one with holes
-    const holed = new Set<number>();
-    for (const event of this.fx.events) if (event.kind === 'texture' && holes[this.layers.get(event.texture.toLowerCase())!]) holed.add(this.nodes[this.node(event.node)]?.part ?? -1);
-    const flashing = this.findFlashes(new Set(glow.map(corner => part.getX(corner))));
-    const isHoled = (corner: number): boolean => holes[part.getY(corner)] || holed.has(part.getX(corner));
+  /** Puts triangles in order, see KINDS. `numbers`: what `part` has of each corner. */
+  private sort({ solid, quiet, clear, glow }: Lists, numbers: (corner: number, which: number) => number): Form {
+    const { layers, parts, flashing } = this.holes!;
+    const isHoled = (corner: number): boolean => layers.has(numbers(corner, 1)) || parts.has(numbers(corner, 0));
     const pick = (corners: readonly number[], isWanted: (corner: number) => boolean): number[] => corners.filter((_, i) => isWanted(corners[i - i % 3]));
-    const isLarva = (corner: number): boolean => (part.getW(corner) & FLAG_LARVA) !== 0, isFlash = (corner: number): boolean => flashing.has(part.getX(corner));
+    const isLarva = (corner: number): boolean => (numbers(corner, 3) & FLAG_LARVA) !== 0, isFlash = (corner: number): boolean => flashing.has(numbers(corner, 0));
     const sorted: Record<Kind, number[]> = {
       quiet: pick(quiet, corner => !isHoled(corner)), whole: pick(solid, corner => !isHoled(corner)), holed: pick(solid, isHoled), holedQuiet: pick(quiet, isHoled),
       clear: pick(clear, corner => !isLarva(corner)), larva: pick(clear, isLarva), glow: pick(glow, corner => !isFlash(corner)), flash: pick(glow, isFlash),
     };
     let start = 0;
-    this.ranges = Object.fromEntries(KINDS.map(kind => { const count = sorted[kind].length; start += count; return [kind, { start: start - count, count }]; })) as Record<Kind, Range>;
-    this.geometry.setIndex(KINDS.flatMap(kind => sorted[kind]));
-    this.triangles = null;
+    const ranges = Object.fromEntries(KINDS.map(kind => { const count = sorted[kind].length; start += count; return [kind, { start: start - count, count }]; })) as Record<Kind, Range>;
+    return { index: Uint32Array.from(KINDS.flatMap(kind => sorted[kind])), ranges };
   }
 
   /** Which of these parts are seldom seen, and in which frames one of them is. */
@@ -325,11 +332,17 @@ export class OriginalModel {
   }
 
   /** Puts the numbers of its pictures in the common array in the place of its own. Then it can be drawn. */
-  wear({ pictures, layers, holes }: Shelved): void {
+  wear({ pictures, layers, holes, larger }: Shelved): void {
     this.pictures = pictures;
-    this.sort(holes);
+    this.larger = larger;
     const part = this.geometry.getAttribute('part');
     for (let i = 0; i < part.count; i++) part.setY(i, layers[part.getY(i)]);
+    // A part whose picture changes may get one with holes
+    const holed = new Set<number>();
+    for (const event of this.fx.events) if (event.kind === 'texture' && holes[this.layers.get(event.texture.toLowerCase())!]) holed.add(this.nodes[this.node(event.node)]?.part ?? -1);
+    this.holes = { layers: new Set(layers.filter((_, i) => holes[i])), parts: holed, flashing: this.findFlashes(new Set(this.triangles.glow.map(corner => part.getX(corner)))) };
+    this.plain = this.sort(this.triangles, (corner, which) => part.array[corner * 4 + which]);
+    this.geometry.setIndex(new THREE.BufferAttribute(this.plain.index, 1));
     const data = this.movement.image.data as unknown as Float32Array;
     for (let at = 16; at < data.length; at += this.texels * 4) if (data[at] >= 0) data[at] = layers[data[at]];
     this.shelf = layers;
@@ -343,10 +356,49 @@ export class OriginalModel {
     handOver(this.movement);
   }
 
-  /** The movement once more for the graphics card, when that has forgotten it. */
-  readonly rebake: () => void;
+  private refining: Promise<void> | null = null;
 
-  private bake(drawn: ModelNode[], shapeStart: Map<ModelNode, number>): void {
+  /** Has the finer forms made, once: `finer` is there when they have come. Where that cannot be done it stays as it is. */
+  refine(): Promise<void> {
+    return this.refining ??= askFiner('forms', this.plainForm()).then(forms => { if (forms) this.takeFiner(forms); });
+  }
+
+  /** What the finer forms are made from. */
+  plainForm(): PlainForm {
+    const { position, normal, uv, part } = this.geometry.attributes, { solid, quiet, clear, glow } = this.triangles, { drawn } = this, whole = this.wholeFrame();
+    const size = this.measure(new THREE.Box3(), whole).getSize(new THREE.Vector3()), stands = new Float64Array(drawn.length * 16);
+    drawn.forEach((node, i) => this.findNode(this.nodes.indexOf(node), whole, tmpSpot).toArray(stands as unknown as number[], i * 16));
+    const shapes = this.shapes?.image.data as unknown as Int16Array | undefined;
+    return {
+      corners: { position: position.array as Float32Array, normal: normal.array as Float32Array, uv: uv.array as Float32Array, part: part.array as Float32Array },
+      triangles: [solid, quiet, clear, glow], stands, size: Math.max(size.x, size.z), soft: drawn.filter(({ source }) => source.shape).map(node => node.part),
+      bodies: this.bodies.map(node => {
+        const { vertexCount, scale } = node.source.shape!, { start } = this.rows.get(node)!, next = [...this.rows.values()].find(row => row.start > start)?.start ?? this.shapeCount;
+        return { part: node.part, vertexCount, shapes: shapes!.slice(start * 4, next * 4), unit: 2 ** scale / this.findNode(this.nodes.indexOf(node), 0, tmpSpot).getMaxScaleOnAxis() };
+      }),
+    };
+  }
+
+  /** From now on it can be drawn in its finer forms as well. */
+  takeFiner({ corners, round, rich, bodies }: FinerForms): void {
+    const { part } = this.geometry.attributes, count = part.count, { plain } = this;
+    const listed = (lists: readonly (readonly number[])[]): Form => this.sort({ solid: lists[0], quiet: lists[1], clear: lists[2], glow: lists[3] }, (corner, which) => corner < count ? part.array[corner * 4 + which] : corners.part[(corner - count) * 4 + which]);
+    const rounded = round ? listed(round) : plain;
+    this.finer = { corners, round: rounded, rich: rich ? listed(rich) : rounded };
+    if (!bodies.length) return;
+    // Their shapes have more places now, so they lie elsewhere in their texture, and the movement says where
+    const old = this.shapes!.image.data as unknown as Int16Array, made = new Map(bodies.map(body => [body.part, body]));
+    const all = [...this.rows].map(([node, { start, stride }], i, rows) => ({ node, stride: made.get(node.part)?.stride ?? stride, shapes: made.get(node.part)?.shapes ?? old.subarray(start * 4, (rows[i + 1]?.[1].start ?? this.shapeCount) * 4) }));
+    this.shapeCount = 0;
+    for (const { node, stride, shapes } of all) { this.rows.set(node, { start: this.shapeCount, stride }); this.shapeCount += shapes.length / 4; }
+    this.shapes!.dispose();
+    this.shapes = shapeTexture(all.map(({ shapes }) => shapes), this.shapeCount);
+    this.rebake();
+  }
+
+  /** The movement for the graphics card; once more when that has forgotten it. */
+  rebake(): void {
+    const { drawn } = this;
     const texels = Math.max(1, this.frameCount * drawn.length * this.texels);
     const data = new Float32Array(DATA_WIDTH * Math.ceil(texels / DATA_WIDTH) * 4);
     const matrices = this.nodes.map(() => new THREE.Matrix4());
@@ -402,11 +454,11 @@ export class OriginalModel {
         const s = state[node.part];
         for (let row = 0; row < 3; row++) for (let column = 0; column < 4; column++) data[at++] = m[column * 4 + row];
         const shape = node.source.shape;
-        const start = shapeStart.get(node);
-        if (shape && start !== undefined) {
+        const row = this.rows.get(node);
+        if (shape && row) {
           const { before, after, share } = shapesAt(shape, frame);
-          data[at++] = start + before * shape.vertexCount;
-          data[at++] = start + after * shape.vertexCount;
+          data[at++] = row.start + before * row.stride;
+          data[at++] = row.start + after * row.stride;
           data[at++] = share;
           // The sign tells the shader that there are shapes, the size how to read them.
           data[at++] = s.visible ? 1 + 1 / 2 ** shape.scale : 0;
@@ -429,7 +481,7 @@ export class OriginalModel {
   }
 
   /** Each frame of the flight is one of the file, with the loose parts where they have flown by then. */
-  private blowUp(drawn: ModelNode[], data: Float32Array, { start, length }: { start: number; length: number }): void {
+  private blowUp(drawn: readonly ModelNode[], data: Float32Array, { start, length }: { start: number; length: number }): void {
     const partSize = this.texels * 4, frameSize = drawn.length * partSize, rest = new THREE.Matrix4(), middle = new THREE.Vector3(), spot = new THREE.Matrix4();
     const middles = this.middles ??= drawn.map(({ source: { vertices } }) => {
       const box = new THREE.Box3();
@@ -456,15 +508,25 @@ export class OriginalModel {
   /** Of each part, in its own room; kept, because the shapes are given away once the graphics card has them */
   private middles: THREE.Vector3[] | null = null;
 
-  private measure(drawn: ModelNode[], positions: Float32Array, parts: Float32Array): void {
-    const matrices = drawn.map(node => this.findNode(this.nodes.indexOf(node), this.clip('Stationary', 'Idle 0')?.start ?? 0, new THREE.Matrix4()));
+  /** Makes `box` so large that all corners are in it at this frame. */
+  private measure(box: THREE.Box3, frame: number): THREE.Box3 {
+    const { drawn, geometry: { attributes: { position, part } } } = this;
+    const matrices = drawn.map(node => this.findNode(this.nodes.indexOf(node), frame, new THREE.Matrix4()));
     const point = new THREE.Vector3();
-    for (let i = 0; i < positions.length / 3; i++) {
-      const node = drawn[parts[i * 4]];
+    for (let i = 0; i < position.count; i++) {
+      const node = drawn[part.array[i * 4]];
       if (node.name.startsWith('?') || node.flags & FLAG_LARVA) continue;
-      this.box.expandByPoint(point.fromArray(positions, i * 3).applyMatrix4(matrices[node.part]));
+      box.expandByPoint(point.fromArray(position.array, i * 3).applyMatrix4(matrices[node.part]));
     }
-    if (this.box.isEmpty()) this.box.set(new THREE.Vector3(-16, 0, -16), new THREE.Vector3(16, 16, 16));
+    return box;
+  }
+
+  /** A frame in which every part has its size: as it stands, or for a building that is only rising the one at which it is finished. */
+  private wholeFrame(): number {
+    const still = this.clip('Stationary', 'Idle 0'), last = (this.burst?.start ?? this.frameCount) - 1, size = new THREE.Vector3();
+    if (still) return still.start;
+    const sizes = (frame: number): number => this.drawn.reduce((sum, node) => { size.setFromMatrixScale(this.findNode(this.nodes.indexOf(node), frame, tmpSpot)); return sum + Math.min(1, size.x, size.y, size.z); }, 0);
+    return sizes(last) > sizes(0) ? last : 0;
   }
 
   private readonly roofs = new Map<string, number>();
@@ -480,7 +542,7 @@ export class OriginalModel {
     const { position, part } = this.geometry.attributes, index = this.geometry.getIndex()!, frame = this.clip('Stationary', 'Idle 0')?.start ?? 0;
     const places = this.nodes.flatMap((node, i) => node.part >= 0 ? [this.findNode(i, frame, new THREE.Matrix4())] : []);
     const ray = new THREE.Ray(new THREE.Vector3(x, 1e4, z), new THREE.Vector3(0, -1, 0)), corners = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] as const, hit = new THREE.Vector3();
-    const { start, count } = this.range('whole', 'holed');
+    const { start, count } = rangeIn(this.plain, 'whole', 'holed');
     let roof = 0;
     for (let i = start; i < start + count; i += 3) {
       corners.forEach((corner, k) => { const at = index.getX(i + k); corner.fromBufferAttribute(position, at).applyMatrix4(places[part.getX(at)]); });
@@ -567,9 +629,17 @@ function blendOf(texture: string): Blend {
   return marks.includes('@') ? 'clear' : marks.includes('!') ? 'glow' : 'solid';
 }
 
-function shapeTexture(numbers: Int16Array): THREE.DataTexture {
-  const data = new Int16Array(DATA_WIDTH * Math.ceil(numbers.length / 4 / DATA_WIDTH) * 4);
-  data.set(numbers);
+/** A part that bends and is solid all over. */
+const isBody = ({ name, faces, faceCount }: XbfNode, textures: string[]): boolean => {
+  if (name.startsWith('?')) return false;
+  for (let i = 0; i < faceCount; i++) { const texture = textures[faces[i * 5 + 3]]; if (!texture || blendOf(texture) !== 'solid') return false; }
+  return true;
+};
+
+function shapeTexture(shapes: readonly Int16Array[], count: number): THREE.DataTexture {
+  const data = new Int16Array(DATA_WIDTH * Math.ceil(count / DATA_WIDTH) * 4);
+  let at = 0;
+  for (const each of shapes) { data.set(each, at); at += each.length; }
   const texture = new THREE.DataTexture(data, DATA_WIDTH, data.length / 4 / DATA_WIDTH, THREE.RGBAIntegerFormat, THREE.ShortType);
   texture.internalFormat = 'RGBA16I';
   texture.needsUpdate = true;

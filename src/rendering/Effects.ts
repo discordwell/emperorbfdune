@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { ArtEntry } from '../config/ArtIniParser';
+import { look } from './Look';
 import { loadModel, MODEL_SCALE } from './original/OriginalModel';
 import { Particles } from './Particles';
 import { Performer } from './Performer';
@@ -45,6 +46,8 @@ interface Flash { position: THREE.Vector3; color: THREE.Color; glow: Glow; age: 
  * and in so many ticks it has swollen to its range and shrunk again.
  */
 const BLAST = { height: 50 * MODEL_SCALE, color: new THREE.Color(1, 180 / 255, 39 / 255), glow: { range: 410 * MODEL_SCALE, swells: 4, shrinks: 28 } };
+/** In the rich look it is the orange of fire, and not so many times too bright that sand turns to sulphur for yards around. */
+const RICH_BLAST = { color: new THREE.Color(1, 0.4, 0.09), glow: { ...BLAST.glow, dims: 1.3 } };
 
 /** World units beside the picture, and how many effects at once are many. */
 const BESIDE = 20, MANY_ACTS = 250;
@@ -180,8 +183,8 @@ export class Effects {
     for (const act of this.acts) {
       if (act.performer!.lights.length) lamps.addThoseOf(act.performer!);
       if (!act.options.isBlast) continue;
-      const { elements: e } = act.place;
-      lamps.add(e[X], e[Y] + BLAST.height, e[Z], BLAST.glow, act.age, act.age + 0.5, BLAST.color);
+      const { elements: e } = act.place, { glow, color } = look.air.value > 0 ? RICH_BLAST : BLAST;
+      lamps.add(e[X], e[Y] + BLAST.height, e[Z], glow, act.age, act.age + 0.5, color);
     }
     for (const performer of performers) lamps.addThoseOf(performer);
     lamps.choose();

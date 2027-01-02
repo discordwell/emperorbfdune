@@ -4,20 +4,30 @@ import { TILE_SIZE } from '../utils/MathUtils';
 import { isLarge } from '../config/LargeBattle';
 import { deployMcv } from '../simulation/Arrivals';
 import { buildingsOfAllies } from './Allies';
+import { isHeldByEnemy } from '../simulation/Doors';
 import type { Book } from './Book';
-import type { Point, Ways } from './Ground';
+import { Ways, type Ground, type Point } from './Ground';
 import type { Hands } from './Hands';
 import type { AINote } from './Notes';
 import type { Roster } from './Roster';
-import type { Sight } from './Sight';
+import type { Sight, Sighting } from './Sight';
 import { spiceFields } from './Sites';
 import { MINUTE } from './Skill';
 
 const T = TILE_SIZE;
 /** A second base makes sense only where the first does not reach. */
 const FAR = 40 * T;
-/** An MCV keeps so many tiles away from armed enemies. */
-const CLEAR = 16;
+/** An MCV keeps so far away from armed enemies. */
+const CLEAR = 20 * T;
+/** Whoever was seen so many steps ago still stands there; and so long one does not count on a road being free again. */
+const RECENT = 10 * 25, REMEMBERED = 1.5 * MINUTE;
+/** Steps until it looks again for a way that it did not find. */
+const LATER = 5 * 25;
+/** At a place without room it tries so many sites. */
+const TRIES = 3;
+
+/** An MCV goes along a way of its own, round the enemies that it remembers: to unfold, to hide, or home to wait */
+interface Journey { goal: 'yard' | 'refuge' | 'home'; to: Point; way: Point[]; leg: number; since: number; tries: number }
 
 /** Drives MCVs to where a yard is wanted: home when that is lost, else beside rich spice far away. */
 export class Settlers {
@@ -27,63 +37,138 @@ export class Settlers {
   /** In a large battle: rich fields that are still to be looked at, one in each thought */
   private fields: Point[] = [];
   private sites: Point[] = [];
-  private journeys = new Map<number, { to: Point; since: number }>();
+  private journeys = new Map<number, Journey>();
+  /** Ways from where an MCV stands */
+  private roads: Ways;
+  private looksAgain = 0;
 
   constructor(
     private ctx: GameContext, private player: number, private house: string, private book: Book, private roster: Roster, private sight: Sight,
-    private ways: Ways, private hands: Hands, private note: (note: AINote) => void,
-  ) {}
+    private ground: Ground, private ways: Ways, private hands: Hands, private note: (note: AINote) => void,
+  ) { this.roads = new Ways(ground); }
 
   think(step: number, home: Point): void {
     this.lookForPlaces(step, home);
-    for (const eid of this.journeys.keys()) if (!this.roster.helpers.includes(eid)) this.journeys.delete(eid);
-    for (const mcv of this.roster.helpers.filter(eid => this.book.of(eid).unit!.mcv)) {
+    const mcvs = this.mcvs();
+    for (const eid of this.journeys.keys()) if (!mcvs.includes(eid)) this.journeys.delete(eid);
+    for (const mcv of mcvs) {
       const journey = this.journeys.get(mcv);
-      if (this.isWatched([{ x: Position.x[mcv], z: Position.z[mcv] }, ...journey ? [journey.to] : []], CLEAR)) { // somebody has come into its way
-        this.journeys.delete(mcv);
-        this.getAway(mcv, home);
-        continue;
-      }
-      if (!journey) { this.setOut(mcv, step, home); continue; }
-      const there = this.hands.isIdle(mcv) || this.hands.distance(mcv, journey.to.x, journey.to.z) < 4 * T;
-      if (!there && step - journey.since < 4 * MINUTE) continue;
-      // No room here: a little further on, in the end anywhere
-      if (deployMcv(this.ctx, mcv)) this.journeys.delete(mcv);
-      else if (step - journey.since > 4 * MINUTE) this.journeys.delete(mcv);
-      else {
-        const turn = (step % 8) * Math.PI / 4;
-        this.hands.move([mcv], journey.to.x + Math.cos(turn) * 8 * T, journey.to.z + Math.sin(turn) * 8 * T);
-      }
+      if (!this.isSafe(mcv, journey)) this.getAway(mcv, step, home);
+      else if (!journey) this.setOut(mcv, step, home);
+      else if (this.hasArrived(mcv, journey) || step - journey.since > 4 * MINUTE) this.arrive(mcv, journey, step);
+    }
+    this.drive();
+  }
+
+  /** On to the next point of the way, before it stands at the last one. */
+  drive(): void {
+    for (const [mcv, journey] of this.journeys) {
+      if (!this.roster.owns(mcv)) continue;
+      const at = journey.way[journey.leg];
+      if (at && this.hands.distance(mcv, at.x, at.z) < 7 * T) journey.leg++;
+      const next = journey.way[journey.leg] ?? journey.to;
+      if (!this.hands.isGoingTo(mcv, next.x, next.z, T) && this.hands.distance(mcv, next.x, next.z) > 3 * T) this.hands.move([mcv], next.x, next.z);
     }
   }
 
-  /** Home, or else wherever it gets farther from the enemies that it sees; where no way leads farther off it stops. */
-  private getAway(mcv: number, home: Point): void {
-    const here = { x: Position.x[mcv], z: Position.z[mcv] }, { terrain } = this.ctx;
-    const enemies = this.sight.around(here.x, here.z, 40 * T, 10 * 25).filter(e => e.kind.unit && e.kind.armed);
-    const gap = (x: number, z: number) => Math.min(...enemies.map(e => Math.hypot(e.x - x, e.z - z))), now = gap(here.x, here.z);
-    // The first quarter of the way tells whether it leads past them
-    const isSafer = ({ x, z }: Point) => gap(x, z) >= now && gap(here.x + (x - here.x) / 4, here.z + (z - here.z) / 4) >= now && this.ways.costTo({ x, z }) < Infinity;
-    const isInside = ({ x, z }: Point) => Math.min(x, z) > 2 * T && x < (terrain.getMapWidth() - 2) * T && z < (terrain.getMapHeight() - 2) * T;
-    const around = Array.from({ length: 8 }, (_, i) => ({ x: here.x + Math.cos(i * Math.PI / 4) * 20 * T, z: here.z + Math.sin(i * Math.PI / 4) * 20 * T }));
-    const refuge = [home].find(p => !this.isWatched([p], CLEAR) && isSafer(p)) ?? around.filter(p => isInside(p) && isSafer(p)).sort((a, b) => gap(b.x, b.z) - gap(a.x, a.z))[0];
-    if (refuge) { if (!this.hands.isGoingTo(mcv, refuge.x, refuge.z, 10 * T)) this.hands.move([mcv], refuge.x, refuge.z); }
-    else if (!this.hands.isIdle(mcv)) this.hands.move([mcv], here.x, here.z);
+  /** Somebody armed is near one of them: that cannot wait. */
+  isPressing(): boolean { return this.mcvs().some(mcv => !this.isSafe(mcv, this.journeys.get(mcv))); }
+
+  private mcvs(): number[] { return this.roster.helpers.filter(eid => this.roster.owns(eid) && this.book.of(eid).unit!.mcv); }
+
+  private at(mcv: number): Point { return { x: Position.x[mcv], z: Position.z[mcv] }; }
+
+  /** Nobody near it or on the next part of its way; who flees already is safe as long as that leads away from them. */
+  private isSafe(mcv: number, journey: Journey | undefined): boolean {
+    const here = this.at(mcv), ahead = journey ? [...journey.way.slice(journey.leg, journey.leg + 3), journey.to] : [];
+    if (journey?.goal !== 'refuge') return !this.isWatched([here, ...ahead], RECENT);
+    const enemies = this.armed(RECENT), now = Math.min(CLEAR, gapTo(enemies, here));
+    return ahead.every(p => gapTo(enemies, p) >= now) && (gapTo(enemies, here) >= CLEAR || !this.hasArrived(mcv, journey));
   }
 
-  /** To the best place whose way is free of enemies that it sees; while there is none it waits where it is. */
+  private hasArrived(mcv: number, { to, way, leg }: Journey): boolean {
+    return leg >= way.length - 1 && (this.hands.distance(mcv, to.x, to.z) < 4 * T || this.hands.isIdle(mcv));
+  }
+
+  private arrive(mcv: number, journey: Journey, step: number): void {
+    if (journey.goal !== 'yard') {
+      if (!this.isWatched([this.at(mcv)], REMEMBERED) || step - journey.since > 4 * MINUTE) this.journeys.delete(mcv);
+      return;
+    }
+    if (deployMcv(this.ctx, mcv)) { this.journeys.delete(mcv); return; }
+    // Somebody stands there, or something has been built: the next site
+    const { to, tries } = journey, next = tries < TRIES ? this.siteNear(to, 20, at => Math.hypot(at.x - to.x, at.z - to.z) > 5 * T) : null;
+    if (next) this.go(mcv, { ...journey, to: next, tries: tries + 1 }, [], step);
+    else { this.journeys.delete(mcv); this.places = this.places.filter(place => Math.hypot(place.x - to.x, place.z - to.z) > 24 * T); }
+  }
+
+  private go(mcv: number, journey: Omit<Journey, 'way' | 'leg' | 'since'>, way: Point[], step: number): void {
+    this.journeys.set(mcv, { ...journey, way, leg: 0, since: step });
+  }
+
+  /** To the best place whose way is free of enemies, as far as it knows; while there is none it waits at home. */
   private setOut(mcv: number, step: number, home: Point): void {
-    const settled = this.roster.has(`${this.house}ConYard`) > 0, places = settled ? [...this.places, home] : [home, ...this.places];
-    const to = places.find(place => !this.isWatched([...this.ways.to(place), place], 20));
-    if (!to) return;
-    this.journeys.set(mcv, { to, since: step });
-    this.hands.move([mcv], to.x, to.z);
-    if (to !== home) this.note({ kind: 'expand', text: `sends an MCV to found ${settled ? 'a second' : 'a new'} base at ${Math.round(to.x / T)},${Math.round(to.z / T)}` });
+    if (step < this.looksAgain) return;
+    const settled = this.roster.has(`${this.house}ConYard`) > 0, here = this.at(mcv);
+    // With a yard at home and no spice to settle by, the second one stands beside the first
+    const wishes = settled ? this.places.length > 0 ? this.places : [this.siteNear(home, 30)] : [this.siteNear(home, 24), ...this.places, this.siteNear(here, 40)];
+    const sites = wishes.filter((site): site is Point => site !== null);
+    const isHome = Math.hypot(here.x - home.x, here.z - home.z) < 16 * T;
+    if (sites.length > 0 || !isHome) {
+      this.chart(here);
+      const isFree = (site: Point) => this.roads.costTo(site) < Infinity && !this.isWatched([...this.roads.to(site), site], REMEMBERED);
+      const to = sites.find(isFree);
+      if (to) {
+        this.go(mcv, { goal: 'yard', to, tries: 0 }, this.roads.to(to), step);
+        if (Math.hypot(to.x - home.x, to.z - home.z) > 24 * T) this.note({ kind: 'expand', text: `sends an MCV to found ${settled ? 'a second' : 'a new'} base at ${Math.round(to.x / T)},${Math.round(to.z / T)}` });
+        return;
+      }
+      if (settled && !isHome && isFree(home)) { this.go(mcv, { goal: 'home', to: home, tries: 0 }, this.roads.to(home), step); return; }
+    }
+    this.looksAgain = step + LATER;
   }
 
-  /** Have armed enemies been seen so near to one of these places in the last seconds? */
-  private isWatched(places: Point[], tiles: number): boolean {
-    return places.some(p => this.sight.around(p.x, p.z, tiles * T, 10 * 25).some(e => e.kind.unit && e.kind.armed));
+  /** To where the way leads farthest from the enemies that it has seen, home if that is as good; where none leads farther off it stops. */
+  private getAway(mcv: number, step: number, home: Point): void {
+    const here = this.at(mcv), { terrain } = this.ctx, enemies = this.armed(REMEMBERED), now = gapTo(enemies, here);
+    this.chart(here);
+    const inside = (at: number, size: number) => Math.max(3 * T, Math.min((size - 3) * T, at));
+    const around = [20, 40].flatMap(tiles => Array.from({ length: 8 }, (_, i) => ({ x: inside(here.x + Math.cos(i * Math.PI / 4) * tiles * T, terrain.getMapWidth()), z: inside(here.z + Math.sin(i * Math.PI / 4) * tiles * T, terrain.getMapHeight()) })));
+    let best: { to: Point; way: Point[] } | null = null, bestGap = now;
+    for (const to of [home, ...this.places, ...around]) {
+      const cost = this.roads.costTo(to);
+      if (cost === Infinity || Math.hypot(to.x - here.x, to.z - here.z) < 8 * T) continue;
+      // It never drives nearer to them than it is now
+      const way = this.roads.to(to).slice(1), gaps = [...way, to].map(p => gapTo(enemies, p));
+      if (gaps.some(gap => gap < Math.min(now, CLEAR))) continue;
+      const gap = Math.min(2 * CLEAR, gaps[gaps.length - 1]);
+      if (gap > bestGap + T) { best = { to, way }; bestGap = gap; }
+    }
+    if (best) this.go(mcv, { goal: 'refuge', to: best.to, tries: 0 }, best.way, step);
+    else { this.journeys.delete(mcv); if (!this.hands.isIdle(mcv)) this.hands.move([mcv], here.x, here.z); }
+  }
+
+  /** All the ways from here, round the enemies that it remembers. */
+  private chart(here: Point): void {
+    this.roads.begin(here, danger => { for (const e of this.armed(REMEMBERED)) this.ground.paint(danger, e.x, e.z, CLEAR, 10); });
+    this.roads.work(Infinity);
+  }
+
+  private armed(age: number): Sighting[] {
+    const now = this.ctx.game.getTickCount();
+    return [...this.sight.enemies.values()].filter(e => e.kind.armed && (e.kind.building || now - e.step <= age));
+  }
+
+  /** Have armed enemies been seen so near to one of these places since then? */
+  private isWatched(places: Point[], age: number): boolean {
+    const enemies = this.armed(age);
+    return places.some(p => gapTo(enemies, p) < CLEAR);
+  }
+
+  /** Where there is room for a yard */
+  private siteNear({ x, z }: Point, tiles: number, isGood = (_at: Point) => true): Point | null {
+    const yard = this.ctx.gameRules.buildings.get(`${this.house}ConYard`)!;
+    return this.ctx.buildingGrid.findSite(yard, x, z, null, tiles, at => isGood(at) && !isHeldByEnemy(this.ctx, yard, this.player, at));
   }
 
   private lookForPlaces(step: number, home: Point): void {
@@ -115,8 +200,10 @@ export class Settlers {
   }
 
   private sitesOf(fields: Point[]): Point[] {
-    const yard = this.ctx.gameRules.buildings.get(`${this.house}ConYard`)!;
-    return fields.map(field => this.ctx.buildingGrid.findSite(yard, field.x, field.z, null, 24))
-      .filter((site): site is Point => site !== null && this.ways.costTo(site) < Infinity);
+    return fields.map(field => this.siteNear(field, 24)).filter((site): site is Point => site !== null && this.ways.costTo(site) < Infinity);
   }
+}
+
+function gapTo(enemies: readonly Point[], p: Point): number {
+  return Math.min(Infinity, ...enemies.map(e => Math.hypot(e.x - p.x, e.z - p.z)));
 }

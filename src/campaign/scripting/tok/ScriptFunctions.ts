@@ -108,8 +108,11 @@ function lastChapter(ctx: GameContext): boolean {
   return battle !== undefined && (battle.special ? battle.phase >= 11 : isCapital(battle.territory ?? 0));
 }
 
+/** The three final battles, and the flight of the Duke: at the true speeds he fell in eight of twelve, and with these terms in three */
+const HARDEST = /^((AT|HK|OR)ENDMission|DAT Save The Duke)$/i;
+
 /** What a great battle asks of the player on his level; null in every other one */
-const greatTerms = (ctx: GameContext): Terms['lastChapter'] | null => !lastChapter(ctx) ? null : termsOf(ctx)[/^(AT|HK|OR)ENDMission$/i.test(ctx.mission!.battle.script ?? '') ? 'finalBattle' : 'lastChapter'];
+const greatTerms = (ctx: GameContext): Terms['lastChapter'] | null => !lastChapter(ctx) ? null : termsOf(ctx)[HARDEST.test(ctx.mission!.battle.script ?? '') ? 'finalBattle' : 'lastChapter'];
 
 /** How long the clocks of the script run, over the original */
 export const clockShare = (ctx: GameContext): number => greatTerms(ctx)?.clock ?? 1;

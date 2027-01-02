@@ -8,7 +8,7 @@ export async function open(setup = {}) {
     for (const c of b.contexts()) for (const p of c.pages()) if (p.url().includes('skirmish=')) await p.close();
     return { b, ...await enter(b, setup) };
   }
-  const b = await chromium.launch({ args:['--use-gl=angle','--use-angle=swiftshader','--enable-webgl','--ignore-gpu-blocklist'] });
+  const b = await chromium.launch({ args:['--use-gl=angle','--use-angle=swiftshader','--enable-webgl','--ignore-gpu-blocklist', ...(process.env.WATCHDOG ? [] : ['--disable-gpu-watchdog'])] }); // the processor draws here, and a picture may take longer than a card that hangs
   return { b, ...await enter(b, setup) };
 }
 
@@ -26,6 +26,12 @@ export async function enter(b, { house='AT', map='M1', foes='HK', viewport={widt
     const r=window._ecsRefs, w=()=>ctx.game.getWorld();
     window.T = {
       name: e => (ctx.commands.unitDef(e) ?? ctx.commands.buildingDef(e))?.name,
+      // Nobody else comes: no worm, no computer player, and none of his men to defend a building there
+      alone: () => {
+        ctx.sandwormSystem.update = () => {};
+        for (const ai of ctx.aiPlayers) ai.update = () => {};
+        for (const e of [...r.unitQuery(w())]) if (r.Owner.playerId[e] !== 0) { r.Health.current[e] = 0; _eventBus.emit('unit:died', { entityId: e, killerEntity: -1, silent: true }); }
+      },
       mine: () => [...r.unitQuery(w())].filter(e=>r.Owner.playerId[e]===0 && r.Health.current[e]>0),
       sel: () => ctx.selectionManager.getSelectedEntities().map(e=>T.name(e)),
       // Nowhere until its model has come and been drawn once
@@ -42,7 +48,8 @@ export async function enter(b, { house='AT', map='M1', foes='HK', viewport={widt
       go: e => ({ e, n:T.name(e), x:+r.Position.x[e].toFixed(1), z:+r.Position.z[e].toFixed(1), a:r.MoveTarget.active[e], mx:+r.MoveTarget.x[e].toFixed(1), mz:+r.MoveTarget.z[e].toFixed(1), t:r.AttackTarget.active[e] ? r.AttackTarget.entityId[e] : -1 }),
       quick: on => { // software WebGL takes most of the time: draw only for pictures
         const r=ctx.scene.renderer; T.draw ??= r.render;
-        r.render = on ? (scene,camera)=>{ scene.updateMatrixWorld(); camera.updateMatrixWorld(); } : T.draw;
+        // What fills a picture in memory once, as the form of the ground and its colours for the dust, is no scene and is drawn all the same
+        r.render = on ? (what,camera)=>{ if (!what.isScene) T.draw.call(r, what, camera); else { what.updateMatrixWorld(); camera.updateMatrixWorld(); } } : T.draw;
       },
       // Finished buildings that wait for their place
       ready: () => ctx.buildingPlacement.waiting(),

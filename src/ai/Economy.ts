@@ -8,7 +8,7 @@ import type { Book, Kind } from './Book';
 import type { Point } from './Ground';
 import type { Roster } from './Roster';
 import type { Sight } from './Sight';
-import { BONUS_UNTIL, MINUTE, leftLying, type Skill } from './Skill';
+import { BONUS_UNTIL, MINUTE, grown, trains, type Skill } from './Skill';
 import type { Opening, Step } from './Openings';
 import type { Settlers } from './Settlers';
 import { TILE_SIZE } from '../utils/MathUtils';
@@ -25,8 +25,11 @@ const LATER: Step[] = [
   'RefineryDock', 'RefineryDock', 'upgrade Factory', 'sub', 'upgrade Barracks', 'turret', 'Refinery', 'RefineryDock', 'Hanger', 'RefineryDock', 'upgrade sub',
   'Barracks', 'MCV', 'Refinery', 'RefineryDock', 'Starport', 'turret', 'Factory', 'upgrade ConYard', 'Palace', 'Refinery', 'RefineryDock', 'RefineryDock', 'upgrade Hanger', 'turret', 'Refinery',
 ];
-/** The unit that decides the late battles of a house. Whoever looks only at what he can pay at once never has the money for it. */
+/** The unit that decides the late battles of a house and that it cannot build without a starport */
 const PRIZES: Record<string, string> = { HK: 'HKDevastator' };
+
+/** What the prize needs, and what comes before it. Who saves for it builds nothing else until that stands: the other houses have their best as soon as the factory is upgraded. */
+const WAY_TO_PRIZE: Step[] = ['RefineryDock', 'RefineryDock', 'upgrade Factory', 'sub', 'upgrade Barracks', 'Hanger', 'Starport'];
 
 /** Opening and what comes after it, with a turret before the first dear upgrade and another before the hangar. */
 function planOf(opening: Opening, house: string): Step[] {
@@ -57,7 +60,13 @@ interface EnemyMix {
   hits: Float32Array;
   /** Worth of its armed aircraft */
   air: number;
+  /** Worth of each type of fighter that was seen in the last minutes, and of all of them */
+  fighters: Map<Kind, number>;
+  seen: number;
 }
+
+/** What was measured of who beats whom counts half when fighters of so much worth have been seen, and more the more there are. */
+const UNSURE = 1500;
 
 /**
  * The price counts to this power: in a fight of many not everybody gets to shoot, so one good unit is better than its price
@@ -68,12 +77,14 @@ const PRICE_COUNTS = 0.75;
 const FIRST_GUARD = 1300;
 /** So much in the bank, and another factory is built. */
 const MORE_DOORS = 2500;
+/** Who has grown to more than so many times what he was builds them, too, however simple he is: two factories cannot make such an army. */
+const MANY = 2;
 /** Units on a ship; what it leaves in the bank; and how much dearer than usual something may be. */
 const SHIP = 6, SPARE = 1200, FAIR = 1.15;
 /** Who costs no more than this does not wait for a building that is saved for. */
 const CHEAP = 200;
-/** Units below this share of the best value are left alone while money is short. */
-const DECENT = 0.5;
+/** Units below this share of the best value are left alone while money is short; men who do less than that of the best vehicle always, and vehicles that do less than `USEFUL` of it. */
+const DECENT = 0.5, USEFUL = 0.33;
 
 interface Purchase { sort: 'building' | 'unit' | 'upgrade'; name: string; cost: number; }
 
@@ -102,7 +113,14 @@ export class Economy {
   /** How often it has ordered each kind of building */
   private raised = new Map<string, number>();
   private plan: Step[];
+  private firstGuns: Step[];
+  private wayToPrize: Step[];
   private badUntil = 0;
+  private besieged = false;
+  /** What it has laid aside, the step at which it last did, and all that it had until then, spent or not */
+  private saved = 0;
+  private savedAt = 0;
+  private earned = 0;
   /** Step after which it buys the next scout */
   private scoutsAgain = MINUTE;
   /** Buildings that found no place, with the step after which it tries again */
@@ -115,10 +133,12 @@ export class Economy {
     private settlers: Settlers, private specials: Specials,
   ) {
     this.plan = planOf(opening, house);
+    this.firstGuns = Array.from({ length: skill.guns }, () => 'turret');
+    this.wayToPrize = PRIZES[house] && skill.savesForPrize ? [...opening.steps, ...WAY_TO_PRIZE] : [];
     this.catalogue = [...ctx.gameRules.units.values()]
       .filter(def => isForSale(def) && (def.name.startsWith(house) || (subhouse && def.name.startsWith(subhouse))))
       .map(def => book.named(def.name))
-      .filter(kind => kind.armed && !kind.unit!.engineer);
+      .filter(kind => kind.armed && !kind.unit!.engineer && !kind.unit!.apc); // troop carriers are bought for what they carry
   }
 
   /** The base was hit here. */
@@ -128,23 +148,26 @@ export class Economy {
   }
 
   /** A building of its own was shot down. */
-  lost(): void { this.badUntil = Infinity; }
+  lost(): void { this.badUntil = this.ctx.game.getTickCount() + 2 * BAD_DAYS; }
 
-  think(step: number, inDanger: boolean): void {
-    if (inDanger) this.badUntil = Math.max(this.badUntil, step + BAD_DAYS);
+  /** `atTheGate`: the enemy's army is near, or in the base already, which is `inDanger` */
+  think(step: number, inDanger: boolean, atTheGate: boolean): void {
+    this.besieged = inDanger;
+    if (atTheGate) this.badUntil = Math.max(this.badUntil, step + BAD_DAYS);
     if (this.roster.buildings.length === 0) return;
     if (this.skill.bonus > 0 && step < BONUS_UNTIL * MINUTE) this.ctx.harvestSystem.addSolaris(this.player, this.skill.bonus * this.skill.economyEvery / MINUTE);
+    this.layAside(step);
     this.mend();
     let budget = this.money();
     const must = this.mustHave(), earns = this.roster.has(`${this.house}Refinery`) > 0;
     this.hadRefinery ||= earns;
     if (must) {
       // Nothing comes in any more: only a sale can pay for a new start
-      if (this.hadRefinery && !earns && !inDanger && must.cost > budget) { this.sellFor(must.cost - budget); return; }
-      if (this.buy(must, budget)) return;
-      budget -= must.cost;
-      if (!inDanger && budget <= 0) return;
-      if (inDanger) budget = this.money();
+      const cash = this.cash();
+      if (this.hadRefinery && !earns && !inDanger && must.cost > cash) { this.sellFor(must.cost - cash); return; }
+      if (this.buy(must, cash)) { this.saved = Math.min(this.saved, cash - must.cost); return; }
+      if (!inDanger && must.cost >= cash) return;
+      budget = inDanger ? this.money() : Math.min(budget, cash - must.cost);
     }
     if (this.skill.shrewd && step > this.nextShip) this.buyByShip(step);
     const army = this.nextUnits(step);
@@ -162,18 +185,32 @@ export class Economy {
     const firstPads = this.skill.boom;
     const boom = !outgunned && this.roster.has(`${this.house}Refinery`) > 0 && this.roster.has(`${this.house}RefineryDock`) < firstPads;
     const { purchase: growth, saving } = this.nextGrowth(step, boom ? firstPads : 0);
+    if (this.skill.invests && !boom && !this.isBad(step)) {
+      for (const purchase of army) { this.buyForArmy(purchase, budget); budget -= purchase.cost; }
+      // What the army leaves over goes into buildings, too
+      if (growth) this.grow(growth, Math.min(this.cash(), this.saved + Math.max(0, budget)) - saving);
+      return;
+    }
     const share = outgunned ? 0.2 : this.growthShare(step);
     if (boom || this.growthSpent <= share * (this.growthSpent + this.armySpent)) {
       // What cannot be paid or built yet is saved for: the army may only have what is left over. But a few good men cost next to nothing
       while (army.length > 0 && army[0].cost <= CHEAP && (!boom || this.roster.worth(this.roster.fighters) < FIRST_GUARD * step / MINUTE)) { const men = army.shift()!; if (this.buyForArmy(men, budget)) budget -= men.cost; }
       budget -= saving;
-      if (growth && this.buy(growth, budget)) this.growthSpent += growth.cost;
+      if (growth) this.grow(growth, budget);
       if (growth) budget -= growth.cost;
       for (const purchase of army) { this.buyForArmy(purchase, budget); budget -= purchase.cost; }
     } else {
       for (const purchase of army) { this.buyForArmy(purchase, budget); budget -= purchase.cost; }
-      if (growth && this.buy(growth, budget)) this.growthSpent += growth.cost;
+      if (growth) this.grow(growth, budget);
     }
+  }
+
+  /** The first turrets are paid from everything that there is and delay no other building. */
+  private grow(purchase: Purchase, budget: number): void {
+    const isFirstGun = this.turrets() < this.skill.guns && TURRETS[this.house]?.includes(purchase.name);
+    if (!this.buy(purchase, isFirstGun ? this.cash() : budget) || isFirstGun) return;
+    this.growthSpent += purchase.cost;
+    this.saved = Math.max(0, this.saved - purchase.cost);
   }
 
   /** Sells one building that it can spare, if all of them together would bring so much. */
@@ -192,7 +229,9 @@ export class Economy {
   }
 
   /** Steps until the next unit, after one at this price */
-  private pauseAfter(cost: number): number { return Math.max(this.skill.trainEvery, cost / this.skill.trainWorth * MINUTE); }
+  private pauseAfter(cost: number): number { return Math.max(this.skill.trainEvery, cost / this.skill.trainWorth * MINUTE) / trains(this.skill, this.ctx.game.getTickCount() / MINUTE); }
+
+  private get grown(): number { return grown(this.skill, this.ctx.game.getTickCount() / MINUTE); }
 
   /** Worth of the enemy fighters it saw lately. */
   private enemyArmy(step: number): number {
@@ -202,15 +241,30 @@ export class Economy {
   }
 
   private money(): number {
-    const step = this.ctx.game.getTickCount(), bad = step < this.badUntil || this.roster.fighters.length < 6 || !this.roster.has(`${this.house}Refinery`);
-    const purse = bad ? 0 : leftLying(this.skill, step / MINUTE);
-    return this.ctx.harvestSystem.getSolaris(this.player) - this.ctx.productionSystem.getOwed(this.player) - purse;
+    return this.cash() - this.saved;
   }
+
+  /** Of what has come in since it last looked, half at most: a poor player needs his men first. */
+  private layAside(step: number): void {
+    const { purse, purseGrowth } = this.skill, minutes = (step - this.savedAt) / MINUTE, all = this.cash() + this.growthSpent + this.armySpent;
+    const part = Math.min(purseGrowth * minutes, Math.max(0, all - this.earned) / 2);
+    this.saved = this.isBad(step) ? 0 : Math.min(purse, this.saved + (this.skill.invests ? part : purse));
+    this.savedAt = step;
+    this.earned = all;
+  }
+
+  /** With an enemy at the gate, few fighters or no refinery nothing is laid aside. */
+  private isBad(step: number): boolean {
+    return step < this.badUntil || this.roster.fighters.length < 6 || !this.roster.has(`${this.house}Refinery`);
+  }
+
+  /** With what lies in the purse. */
+  private cash(): number { return this.ctx.harvestSystem.getSolaris(this.player) - this.ctx.productionSystem.getOwed(this.player); }
 
   /** As many fighters as it can look after. */
   private hasEnough(): boolean {
     const { fighters } = this.roster;
-    return fighters.length >= this.skill.maxUnits || this.roster.worth(fighters) >= this.skill.maxWorth;
+    return fighters.length >= this.skill.maxUnits || this.roster.worth(fighters) >= this.skill.maxWorth * this.grown;
   }
 
   private growthShare(step: number): number {
@@ -258,8 +312,8 @@ export class Economy {
     const busy = this.isBuildingBusy();
     let saving = 0;
     // Who has more money than his doors can turn into an army needs more doors: a second and a third work at full speed
-    const doors: Step[] = this.skill.shrewd && this.money() > MORE_DOORS && firstPads === 0 ? ['Factory', 'Barracks', 'Factory', 'Barracks'] : [];
-    for (const plan of [spiceFirst(firstPads), doors, this.plan]) {
+    const doors: Step[] = (this.skill.shrewd || this.grown > MANY) && this.money() > MORE_DOORS && firstPads === 0 && !this.hasEnough() ? ['Factory', 'Barracks', 'Factory', 'Barracks'] : [];
+    for (const plan of [spiceFirst(firstPads), this.firstGuns, doors, this.wayToPrize, this.plan]) {
       const wanted = new Map<Step, number>();
       for (const next of plan) {
         const n = (wanted.get(next) ?? 0) + 1;
@@ -269,6 +323,7 @@ export class Economy {
         if (!purchase) continue;
         if (purchase.sort !== 'building' || !busy) return { purchase, saving };
         if (saving === 0) saving = Math.max(0, purchase.cost - this.incomeUntilYardIsFree()) || 1;
+        if (plan === this.wayToPrize) return { purchase: null, saving };
       }
     }
     return { purchase: null, saving };
@@ -294,8 +349,8 @@ export class Economy {
       return !roster.has(name) || !this.ctx.gameRules.buildings.get(name)?.upgradable || this.ctx.productionSystem.isUpgraded(this.player, name)
         || this.ctx.productionSystem.getUpgradeProgress(this.player, name) !== null;
     }
-    if (next === 'MCV') {
-      return this.mcvs >= skill.mcvs || this.roster.has(`${house}ConYard`) + roster.has('MCV') + this.queued('MCV') >= Math.min(1 + n, skill.bases) || this.settlers.places.length === 0;
+    if (next === 'MCV') { // nobody founds a second base while the first one is shot at
+      return this.besieged || this.mcvs >= skill.mcvs || this.roster.has(`${house}ConYard`) + roster.has('MCV') + this.queued('MCV') >= Math.min(1 + n, skill.bases) || this.settlers.places.length === 0;
     }
     const name = this.nameOf(next);
     // A second barracks or factory works faster; of the others one is enough
@@ -373,7 +428,9 @@ export class Economy {
       this.scoutsAgain = step + 20 * 25;
       list.push(this.unit(scouts)!);
     }
-    if (this.hasEnough()) return list;
+    const prize = this.prize();
+    // There is always room for the best unit of the house
+    if (this.hasEnough()) return prize && !this.queued(prize.kind.name) ? [...list, this.unit(prize.kind.name)!] : list;
     // Both queues at once, and the one with the better unit first: nobody saves for a tank while better men could be had
     const enemy = this.enemyMix(step), picks: { kind: Kind; value: number }[] = [], open = this.catalogue.filter(kind => this.isOpen(kind.name, false));
     for (const sort of ['vehicle', 'infantry'] as const) {
@@ -381,7 +438,7 @@ export class Economy {
       const doors = Math.min(3, roster.has(this.house + (sort === 'infantry' ? 'Barracks' : 'Factory')));
       if (ctx.productionSystem.getQueue(this.player, false, sort).length >= skill.queue * doors + (sort === 'infantry' && skill.shrewd ? 1 : 0)) continue;
       for (let i = 0; i < skill.batch; i++) {
-        const pick = (i === 0 && sort === 'vehicle' && this.prize()) || this.bestUnit(open, sort === 'infantry', enemy);
+        const pick = i === 0 && prize && prize.kind.infantry === (sort === 'infantry') ? prize : this.bestUnit(open, sort === 'infantry', enemy);
         if (pick) picks.push(pick);
       }
     }
@@ -394,17 +451,18 @@ export class Economy {
 
   /** Its best unit comes first and is saved for, until it makes up its share of the army. */
   private prize(): { kind: Kind; value: number } | null {
-    const name = PRIZES[this.house], { roster, skill } = this;
-    if (!name || skill.prized === 0 || !this.isOpen(name, false)) return null;
+    const { roster } = this, [name, share] = Object.entries(this.skill.prized).find(([name]) => name.startsWith(this.house)) ?? ['', 0];
+    if (!name || !this.isOpen(name, false)) return null;
     const kind = this.book.named(name), worth = (roster.has(name) + this.queued(name)) * kind.cost;
-    return worth <= skill.prized * roster.worth(roster.fighters) ? { kind, value: Infinity } : null;
+    return worth <= share * roster.worth(roster.fighters) ? { kind, value: Infinity } : null;
   }
 
   /** Worth of what it knows of the enemy by armour, mixed with what one has to expect. */
   private enemyMix(step: number): EnemyMix {
     const types = this.ctx.gameRules.armourTypes;
     const armour = new Float32Array(types.length), hits = new Float32Array(types.length).fill(100);
-    let air = 0;
+    const fighters = new Map<Kind, number>();
+    let air = 0, seen = 0;
     types.forEach((type, i) => { armour[i] = EXPECTED[type] ?? 0; });
     if (this.skill.counters) {
       for (const known of this.sight.enemies.values()) {
@@ -414,32 +472,44 @@ export class Economy {
         armour[known.kind.armour] += worth;
         if (known.kind.flies && known.kind.armed) air += worth;
         if (known.kind.armed) for (let i = 0; i < hits.length; i++) hits[i] += known.kind.ground[i] * known.kind.cost / 500;
+        if (known.kind.armed && known.kind.unit) { fighters.set(known.kind, (fighters.get(known.kind) ?? 0) + worth); seen += worth; }
       }
     }
-    return { armour, hits, air };
+    return { armour, hits, air, fighters, seen };
   }
 
-  /** What a unit does to this enemy for its price, whichever queue it comes from. */
+  /** What a unit does to this enemy for its price, whichever queue it comes from: by its numbers, and by what was measured against the fighters that were seen. */
   private valueOf(kind: Kind, enemy: EnemyMix, wealth: number): number {
+    return this.byNumbers(kind, enemy, wealth) * Math.pow(this.measured(kind, enemy), this.skill.measured);
+  }
+
+  private measured(kind: Kind, enemy: EnemyMix): number {
+    return Math.exp(this.book.against(kind, enemy.fighters) * enemy.seen / (enemy.seen + UNSURE));
+  }
+
+  private byNumbers(kind: Kind, enemy: EnemyMix, wealth: number): number {
     const total = enemy.armour.reduce((a, b) => a + b, 0), usual = enemy.hits.reduce((a, b) => a + b, 0) / enemy.hits.length;
     let damage = 0;
     for (let i = 0; i < kind.ground.length; i++) damage += kind.ground[i] * enemy.armour[i] / total;
     const health = kind.health * usual / Math.max(1, enemy.hits[kind.armour]);
-    return Math.sqrt(damage * health * kind.edge) / kind.cost ** (PRICE_COUNTS * (1 - 0.75 * wealth));
+    return Math.sqrt(damage * health * kind.edge) / Math.pow(kind.cost, PRICE_COUNTS * (1 - 0.75 * wealth));
   }
 
   /** `open`: what it could buy now, of both sorts */
   private bestUnit(open: Kind[], infantry: boolean, enemy: EnemyMix): { kind: Kind; value: number } | null {
     const army = Math.max(1, this.roster.worth(this.roster.fighters));
     // The more money, the less the price counts and the more what one unit and one place in the queue can do
-    const wealth = Math.max(0, Math.min(1, (this.money() - 1500) / 6000));
-    // Who has to count his money does not fill a queue only because it is free: what does less than half of the best waits
-    const least = wealth > 0.3 ? 0 : Math.max(...open.map(kind => this.valueOf(kind, enemy, wealth))) * DECENT;
+    const wealth = Math.max(0, Math.min(1, (this.money() - 1500) / 6000)), isPoor = wealth <= 0.3;
+    // Nobody fills a queue only because it is free. Who has to count his money leaves what does less than half of the best by its numbers
+    const least = isPoor ? Math.max(...open.map(kind => this.byNumbers(kind, enemy, wealth))) * DECENT : 0;
+    // A full purse is no reason either to buy what only falls before the enemy that it has seen. The prize is no yardstick: it can rarely be paid
+    const worthOf = (kind: Kind) => this.byNumbers(kind, enemy, 0) * this.measured(kind, enemy);
+    const bestVehicle = Math.max(...open.filter(kind => !kind.infantry && kind.name !== PRIZES[this.house]).map(worthOf));
     let best: { kind: Kind; value: number } | null = null, bestScore = 0;
     for (const kind of open) {
       if (kind.infantry !== infantry) continue;
       const value = this.valueOf(kind, enemy, wealth), taste = this.taste(kind);
-      if (value * Math.max(1, taste) < least) continue;
+      if (this.byNumbers(kind, enemy, wealth) * Math.max(1, taste) < least || worthOf(kind) < bestVehicle * (kind.infantry ? DECENT : USEFUL)) continue;
       const share = this.roster.has(kind.name) * kind.cost / army;
       let score = value * taste / (1 + 2.5 * share) * simRng.float(0.6, 1.4);
       if (enemy.air > 0 && kind.hitsAir) score *= 1 + Math.min(1.5, enemy.air / 1500);

@@ -7,6 +7,7 @@ import { markFilesVersion, markOwnCopy, markServerOpen, onShowFiles, OWN_COPY, S
 import { askServer, listServer, unlock, type ServerFile, type ServerState, type Unlocked } from './ownServer';
 import { canPlay, PARTS, stateOf, type Part } from './recognise';
 import { canStore, forget, look, type Kept } from './storage';
+import { forgetPictures } from '../rendering/enlarge/kept';
 
 const GAME = '/dist/game.js';
 /** Asks for this page although the game could start: /?files */
@@ -216,7 +217,7 @@ function setUp(): void {
     // The cookie is the server's: the page cannot take it back
     if (!confirm(`Remove the game files from this browser? Saved games stay.${server === 'open' ? ' The password stays known here until you delete the cookies of this page.' : ''}`)) return;
     endWorker();
-    await forget();
+    await Promise.all([forget(), forgetPictures()]);
     await tellServiceWorker();
     // The game below has nothing left to run on
     if (isPlaying) return location.replace(`/?${WISH}`);

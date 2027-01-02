@@ -29,9 +29,7 @@ export function registerStep(ctx: GameContext): void {
   registerAircraft(ctx);
   registerHazards(ctx);
   EventBus.on('harvest:delivered', ({ amount, owner }) => ctx.gameStats.recordCreditsEarned(owner, amount));
-  EventBus.on('spice:cashFallback', ({ amount }) => {
-    for (let player = 0; player < ctx.totalPlayers; player++) ctx.gameStats.recordCreditsEarned(player, amount);
-  });
+  EventBus.on('spice:cashFallback', ({ amount, sides }) => { for (const side of sides) ctx.gameStats.recordCreditsEarned(side, amount); });
   EventBus.on('combat:hit', ({ damage, attackerOwner }) => ctx.gameStats.recordDamage(attackerOwner, damage));
   EventBus.on('computer:attack', ({ side, men }) => { if (side === ENEMY && ctx.mission) announceAttack(ctx, men); });
   ctx.game.setRules({ isAsked: () => ctx.orders.pending.length > 0, begin: tick => ctx.orders.run(ctx, tick), end: tick => step(ctx, tick) });
@@ -62,6 +60,8 @@ function step(ctx: GameContext, tick: number): void {
   // The lesson teaches other things than the weather
   if (isOnArrakis(ctx.activeMapId) && !ctx.mission?.teacher) ctx.sandstorm.update(ctx);
   ctx.victorySystem.update(world);
+  // Now, and not when somebody asks for a way: between two steps the screens ask, each about something else
+  ctx.movement.nav.refresh();
   if (every(250)) sampleStats(ctx, tick);
   if (every(SECOND)) recordHash(ctx, tick);
 }

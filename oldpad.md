@@ -75,3 +75,38 @@
 - Disassembled GAME.EXE v1.09 (2,510,848 bytes) crash site: game prints error but doesn't bail out → NULL dereference
 - Created `/tmp/qmp-type.py` helper for typing text into VM via QMP
 - Key VM facts: AutoPlay still triggers despite registry, ISO batch files need 8.3 filenames
+
+### 2026-03-11T12:30UTC - Parity Verification System Implementation
+- Implemented 3-layer parity verification system (Zachathon pattern)
+- **Layer 1**: Source truth audit — independent raw INI parser + RulesParser cross-check → 12,785 fields, 0 mismatches
+- **Layer 2**: 11 new behavioral test files (345 total tests) covering GN/CB/WH/VT/PR/MV/HV/SM/WM/SW/BL codes
+- **Layer 3**: Documentation (PARITY_WORKFLOW.md, MISSING_FEATURES.md)
+- New files: `scripts/parity/rawIniParser.ts`, `scripts/parity/sourceTruth.ts`, `scripts/report-source-parity.ts`
+- Package.json: `parity:source`, `parity:source:strict`, `parity:tests` scripts added
+- Key findings during testing:
+  - ThumperDuration not in rules.txt (uses default 500)
+  - GUMaker has wormAttraction=-20 (repels worms)
+  - AntiPersonnel and Flare_W warheads declared but have no section definitions
+  - DeathHandSplat_B has damageFriendly=true but friendlyDamageAmount=0
+- All 766 tests pass across 55 files, zero regressions
+
+### 2026-03-10T06:30UTC - QEMU VNC Display + Click Input Investigation
+- **CRITICAL**: `-display none` breaks ALL input to VM. Must use `-vnc :0` for QMP input events to reach guest
+- Updated QemuController.ts: `-vnc :0`, network port forwarding, mouseClick uses HMP `mouse_button` instead of `input-send-event btn`
+- Updated qemu-config.ts: added `vncDisplay` and `portForwards` config
+- All 14 QemuController unit tests passing
+- **UNSOLVED**: Game title screen menu buttons resist ALL click methods:
+  - input-send-event btn (tablet) — NO
+  - HMP mouse_button (PS/2) — NO (but DID advance title intro animation once)
+  - VNC client click (vncdo) — NO
+  - PostMessage WM_LBUTTONDOWN — NO
+  - SendInput from within VM (siclick.exe) — NO
+  - mouse_event absolute — NO
+  - SendMessage WM_LBUTTONDOWN — NO
+  - DInput hook TCP buffer injection — command served but click didn't register
+  - QMP send-key keyboard — NO
+- **Cursor hover DOES work** via usb-tablet absolute positioning (proven by menu highlight effects)
+- Game window: `proc=Game.exe cls=DuneIII title='Dune'`
+- Deployed tools in VM: siclick.exe (SetCursorPos + SendInput + window activation), wmclick HTTP endpoint
+- VM snapshot `vnc-with-tools` saved with all tools + game running on title screen
+- **Next steps**: (1) Try hooking GetAsyncKeyState in DInput hook DLL, (2) Try game CLI args to skip menu, (3) Inject WndProc call from within DInput hook, (4) Use debugger to find menu click handler

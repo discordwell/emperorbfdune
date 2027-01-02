@@ -81,7 +81,7 @@ export class Navigation {
   /** What `mapOut` and the questions after it work out again just the same */
   static readonly transient = [
     'cells', 'nodeOf', 'pieces', 'nodeX', 'nodeZ', 'links', 'linkCount', 'lands',
-    'routes', 'clock', 'nearest', 'stack', 'heapNode', 'heapKey', 'soFar', 'left',
+    'routes', 'clock', 'nearest', 'beside', 'stack', 'heapNode', 'heapKey', 'soFar', 'left',
   ];
 
   width = 0;
@@ -223,10 +223,13 @@ export class Navigation {
     this.lands = MOVERS.map(() => new Int32Array(nodes).fill(-1));
   }
 
-  /** After loading: everything that follows from the ground and its buildings. */
+  /** After loading: everything that follows from the ground and its buildings. What was known belongs to the battle that stood here before. */
   mapOut(): void {
     if (this.width === 0) return;
     this.left = null;
+    this.routes.length = 0;
+    this.nearest.clear();
+    for (const known of this.beside) known.clear();
     this.emptyMaps();
     this.chart(0, 0, this.chunksX - 1, this.chunksZ - 1);
   }
@@ -462,7 +465,8 @@ export class Navigation {
         else if (idAt(j) === id) body.add(j);
       }
     }
-    const found = { body, goal: Math.min(...body), around: [...around] };
+    // In an order that does not tell from which side somebody asked first: a person's pointer asks at one screen and not at the others
+    const found = { body, goal: Math.min(...body), around: [...around].sort((a, b) => a - b) };
     this.beside[mover].set(id, found);
     return found;
   }

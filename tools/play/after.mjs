@@ -8,6 +8,7 @@
  * - `picture with a step`: all of the script of the first picture that shows it, with the work before if it had to wait for that.
  * - `between`: a picture in which no step comes.
  * - Timers, such as those of the side bar, hold up pictures as well.
+ * --look original,rich: the look of the first version and of the second, or of both.
  * --warm: so many steps go by before. --parts: what each part takes. --garbage: bytes that are thrown away for each step, and who makes them.
  * --profile: which functions; serve a version that is not --production, or nobody can read their names. KEEP=FILE keeps the last profile.
  */
@@ -16,7 +17,7 @@ import { launch, meleeCode } from './hold.mjs';
 
 const args = process.argv.slice(2), given = (name, usual) => { const at = args.indexOf(`--${name}`); return at < 0 ? usual : args.splice(at, 2)[1]; }, has = name => { const at = args.indexOf(`--${name}`); return at >= 0 && !!args.splice(at, 1); };
 const versions = [['old', given('old')], ['new', given('new', `http://localhost:${process.env.PORT ?? 8080}`)]].filter(([, address]) => address);
-const rounds = +given('rounds', 5), steps = +given('steps', 100), warm = +given('warm', 1000), map = given('map', 'M29'), profiled = given('profile'), isShrouded = has('shroud'), isParted = has('parts'), isWeighed = has('garbage');
+const rounds = +given('rounds', 5), steps = +given('steps', 100), warm = +given('warm', 1000), map = given('map', 'M29'), profiled = given('profile'), isShrouded = has('shroud'), isParted = has('parts'), isWeighed = has('garbage'), looks = given('look', 'original').split(',');
 const counts = (args[0] ?? '5000').split(',').map(Number), views = (args[1] ?? 'usual').split(',');
 const PARTS = [
   ['effectsManager', 'follow', 'shells'], ['unitRenderer', 'update', 'units'], ['effects', 'tick', 'effects'], ['effectsManager', 'tick', 'battle'], ['fogOfWar', 'update', 'shroud'], ['minimapRenderer', 'update', 'radar'],
@@ -28,7 +29,7 @@ try { for (const living of counts) for (const view of views) await compare(livin
 
 async function compare(living, view) {
   const pages = [];
-  for (const [name, address] of versions) pages.push({ name, ...await open(address, living) });
+  for (const [i, [name, address]] of versions.entries()) pages.push({ name, ...await open(address, living, looks[i] ?? looks[0]) });
   const place = await pages[0].page.evaluate(densest);
   for (const { page } of pages) await page.evaluate(goThere, { place, view });
   const got = new Map(pages.map(({ name }) => [name, { after: [], apart: [], ready: [], late: 0, picture: [], between: [], timers: [], parts: new Map(), steps: 0, bytes: 0, sites: new Map(), functions: new Map() }]));
@@ -46,7 +47,7 @@ async function compare(living, view) {
   }
 }
 
-async function open(address, living) {
+async function open(address, living, look) {
   const context = await browser.newContext({ viewport: { width: 1600, height: 900 } }), page = await context.newPage(), errors = [];
   page.setDefaultTimeout(300_000);
   page.on('pageerror', error => errors.push(String(error.stack).slice(0, 600)));
@@ -57,6 +58,7 @@ async function open(address, living) {
       console.timeStamp('p('); callback(time); console.timeStamp('p)');
     });
   });
+  await page.addInitScript(look => localStorage.setItem('ebfd_look', look), look);
   await page.goto(`${address}/?skirmish=AT,${map},HK:hard,OR:hard,AT:hard,HK:hard&seed=1`);
   await page.waitForFunction(() => window.game?.getTickCount() > 0 && !document.getElementById('loading-screen')?.checkVisibility(), undefined);
   await page.evaluate(([code, living]) => window.inRules(({ ctx, ecs, game }, code, living) => {
@@ -121,11 +123,11 @@ function listen(parts) {
 
 /** So many steps of this page, while the other one stands still. */
 async function watch({ page, client }, count) {
-  // The browser tells of all its pages
-  let own = 0;
-  const events = [], timers = [], take = ({ value }) => { for (const { name, pid, tts, tdur, args } of value) {
-    if (name === 'TimeStamp' && /[()]$/.test(args.data.message)) { events.push([args.data.message, tts]); own = pid; }
-    else if (name === 'TimerFire' && tdur) timers.push([pid, tdur / 1000]);
+  // The browser tells of all its pages, and of the workers of each
+  let own = '';
+  const events = [], timers = [], take = ({ value }) => { for (const { name, pid, tid, tts, tdur, args } of value) {
+    if (name === 'TimeStamp' && /[()]$/.test(args.data.message)) { events.push([args.data.message, tts]); own = `${pid} ${tid}`; }
+    else if (name === 'TimerFire' && tdur) timers.push([`${pid} ${tid}`, tdur / 1000]);
   } };
   await page.evaluate(() => window.game.pause());
   await page.waitForTimeout(300);
@@ -146,7 +148,7 @@ async function watch({ page, client }, count) {
   const garbage = isWeighed ? (await client.send('HeapProfiler.stopSampling')).profile : null, profile = !isWeighed && profiled ? (await client.send('Profiler.stop')).profile : null;
   if (profile && process.env.KEEP) writeFileSync(process.env.KEEP, JSON.stringify(profile));
   await page.evaluate(() => window.game.pause());
-  return { events: events.sort((a, b) => a[1] - b[1]), timers: timers.filter(([pid]) => pid === own).map(([, ms]) => ms), garbage, profile };
+  return { events: events.sort((a, b) => a[1] - b[1]), timers: timers.filter(([thread]) => thread === own).map(([, ms]) => ms), garbage, profile };
 }
 
 function read(into, events, garbage, profile) {

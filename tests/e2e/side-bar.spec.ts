@@ -33,6 +33,8 @@ test('the tabs stay where they are when a starport comes and goes', async ({ pag
 
 test('on a phone no line covers the weapon of the palace, a tab opens its list while a building is placed, and a cross closes one hint', async ({ page }) => {
   await page.setViewportSize({ width: 844, height: 390 });
+  // The line to press stays for four seconds, and a processor draws the rich look more slowly than that allows
+  await page.addInitScript(() => localStorage.setItem('ebfd_look', 'original'));
   await page.goto('/?ui=2d&skirmish=AT,M25,HK:easy&seed=7');
   await page.waitForFunction(() => (window as any).game?.getTickCount() > 5, null, { timeout: 100_000 });
   await page.locator('#loading-screen').waitFor({ state: 'hidden' });

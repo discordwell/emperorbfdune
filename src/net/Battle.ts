@@ -165,6 +165,8 @@ export class Battle implements Conductor {
   private stateAskedAt = -Infinity;
   /** Why the state of who leads has to take the place of mine; null: it has not */
   private needs: 'differs' | 'behind' | 'new' | null = null;
+  /** What I still needed when nobody was left who could give it: I ask for it again as soon as somebody leads. Until then what I have counts for me. */
+  private missed: typeof this.needs = null;
   private firstState: ((saved: KeptBattle) => void) | null = null;
   /** A state is being put into the place of the running one. */
   private isPutting = false;
@@ -293,6 +295,12 @@ export class Battle implements Conductor {
     return [...this.turns.of(this.me, done), ...this.waiting.filter(({ person }) => person === this.me), ...this.asked.filter(({ number }) => number > this.turns.lastOf(this.me))].map(({ order }) => order);
   }
 
+  /** My orders that he who leads now never heard of. One of them was missing, and he took none of mine for the rest of the battle. */
+  private askOnceMore(orders: readonly { person: PersonId; number: number; order: Order }[]): void {
+    const again = orders.filter(({ person, number }) => person === this.me && !this.asked.some(one => one.number === number));
+    this.asked = [...this.asked, ...again.map(({ number, order }) => ({ number, order }))].sort((a, b) => a.number - b.number);
+  }
+
   /** What whoever leads adds himself, for the side of somebody else */
   private decree(side: number, order: Order): void { this.waiting.push({ person: 0, number: 0, side, order }); }
 
@@ -384,6 +392,9 @@ export class Battle implements Conductor {
     if (this.circle.leader === 0) return;
     this.onNews?.({ kind: 'leads', who: this.leader });
     if (!this.leads) {
+      // What I gave while I led and what had no turn yet goes to whoever leads now. The others ask him again for theirs
+      this.askOnceMore(this.waiting);
+      this.waiting = [];
       const tail = this.turns.after(Math.max(this.turns.first - 1, this.turns.known - TAIL));
       if (this.ctx && tail && !this.needs) this.circle.sure(this.leader, { battle: this.id, say: 'tail', known: this.turns.known, from: Math.max(this.turns.first, this.turns.known - TAIL + 1), orders: tail.entries } satisfies Sure);
       return;
@@ -400,8 +411,11 @@ export class Battle implements Conductor {
   /** The others have said what they know: from here on I make the turns. */
   private beginLeading(): void {
     this.gathersUntil = 0;
+    this.missed = null;
+    // Who was only silent for a while and leads again has made all turns since his first lead: one who led meanwhile, and had others, would not hear of it
+    if (this.ledBy !== this.me) this.since = this.turns.known;
     this.ledBy = this.me;
-    this.since = this.head = this.turns.known;
+    this.head = this.turns.known;
     this.passed = 0;
     const done = this.turns.lastOf(this.me), side = this.mySide;
     if (side !== null) for (const { number, order } of this.asked) if (number > done) this.waiting.push({ person: this.me, number, side, order });
@@ -462,7 +476,8 @@ export class Battle implements Conductor {
     if (side === undefined) return;
     let last = Math.max(this.turns.lastOf(from), this.heardOf.get(from) ?? 0);
     for (const { number, order } of asks) {
-      if (number !== last + 1 && !(last === 0 && number > 0) || typeof order?.type !== 'string') continue;
+      // He sends all that has no turn yet, the oldest first: what is missing before it is lost for good, and nothing to wait for
+      if (!(number > last) || typeof order?.type !== 'string') continue;
       last = number;
       this.waiting.push({ person: from, number, side, order });
     }
@@ -473,12 +488,14 @@ export class Battle implements Conductor {
     this.halt = halt;
     this.head = head;
     if (!this.hasState) return;
+    if (this.missed) this.wantState(this.missed);
     // Of one person a later beginning is a new lead. Of another one each is: he may have begun before me
     if (since !== null && (this.ledBy !== this.leader || since > this.since)) {
       this.ledBy = this.leader;
       this.since = since;
       if (since < this.turns.known) {
         // The one before had said more than the one who leads now has heard
+        this.askOnceMore(this.turns.of(this.me, since));
         this.turns.cut(since);
         // Nothing was wrong: what I have played since then never counted
         if (this.played > since) this.wantState('behind');
@@ -489,8 +506,8 @@ export class Battle implements Conductor {
     this.number = Math.max(this.number, got);
     // He knows nothing of what comes next for me
     if (to === 0 && from === this.turns.known + 1 && head > this.turns.known && !this.needs) this.wantState('behind');
-    // While another state takes the place of mine, my numbers are still those of before
-    if (!check || !this.ctx || this.needs || this.isPutting) return;
+    // While another state takes the place of mine, my numbers are still those of before. And as long as he has not said where his lead begins, I may have turns that he never heard of
+    if (!check || since === null || !this.ctx || this.needs || this.isPutting) return;
     if (check[0] <= this.ctx.game.over) this.compare(check);
     else if (this.checks[this.checks.length - 1]?.[0] !== check[0]) this.checks.push(check);
   }
@@ -527,6 +544,7 @@ export class Battle implements Conductor {
     // Without any state nobody leads, whoever takes me for the leader just now
     if (this.leads && this.hasState) return;
     this.needs = why;
+    this.missed = null;
     this.checks = [];
     this.circle.canLead = false;
     this.askAgain();
@@ -568,10 +586,10 @@ export class Battle implements Conductor {
     const file = new Uint8Array(bytes);
     let at = 0;
     for (const piece of pieces) { file.set(piece, at); at += piece.length; }
-    const saved = await openBattleFile(file), why = this.needs;
+    const saved = await openBattleFile(file), why = this.needs ?? this.missed;
     // Meanwhile nobody else was there to lead, and my own battle has gone on; or I have got one already
     if (this.leads || !why) return;
-    this.needs = null;
+    this.needs = this.missed = null;
     this.turns.begin(step, taken);
     this.ledBy = from;
     this.since = since;
@@ -611,7 +629,7 @@ export class Battle implements Conductor {
     if (!this.leads) {
       if (now - this.followedAt > FOLLOW_EVERY) this.follow();
       // Who leads is gone as well: what I have is the best that is left
-      if (this.needs && this.ctx && this.circle.leaderlessFor > NOBODY_ELSE) { this.needs = null; this.circle.canLead = true; }
+      if (this.needs && this.ctx && this.circle.leaderlessFor > NOBODY_ELSE) { this.missed = this.needs; this.needs = null; this.circle.canLead = true; }
       this.askAgain();
       return;
     }

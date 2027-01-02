@@ -38,9 +38,13 @@ export function meetOthers(ctx: GameContext, battle: Battle): void {
   };
 
   const say = (text: string, color: string): void => ctx.selectionPanel.addMessage(text, color);
+  let followedAt = -Infinity;
   battle.onNews = ({ kind, who }) => {
     if (kind === 'left') say(`${nameOf(who)} has left`, 'var(--warn)');
-    if (kind === 'differed') say(who === battle.me ? battle.leads ? 'Your battle was set right' : `Your battle differed from ${nameOf(battle.leader)}'s and was set right` : `${nameOf(who)}'s battle was set right`, who === battle.me ? 'var(--warn)' : 'var(--sand)');
+    // Once a minute is enough: two friends read "set right x55" and thought that something was badly broken
+    if (kind !== 'differed' || who !== battle.me || battle.leads || performance.now() - followedAt < 60_000) return;
+    followedAt = performance.now();
+    say(`Your battle follows ${nameOf(battle.leader)}'s again`, 'var(--sand)');
   };
   // A friend was perhaps still in a film when the owner of the campaign had read the briefing and accepted
   const mission = battle.start.setup.battle, [task] = mission && !ctx.campaign?.isOwn ? taskOf(ctx, mission) : [];

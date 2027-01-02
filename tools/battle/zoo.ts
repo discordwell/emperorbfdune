@@ -43,7 +43,7 @@ export function zoo(ctx: GameContext, living: number, seed = 1): () => void {
   const act = (units: number[], buildings: number[]): void => {
     const eid = dice.pick(units), other = dice.pick(dice.chance(0.3) && buildings.length ? buildings : units), house = buildings.length ? dice.pick(buildings) : eid, { x, z } = place();
     const armed = fighters.of(eid).guns.length > 0;
-    switch (dice.int(0, 39)) {
+    switch (dice.int(0, 40)) {
       case 0: case 1: case 2: { const own = units.filter(one => Owner.playerId[one] === Owner.playerId[eid] && dice.chance(0.2)); movement.orderMove(own, x, z); combat.setAttackMove(own); break; }
       case 3: movement.orderMove([eid], x, z); break;
       case 4: case 5: for (const one of units.filter(one => fighters.of(one).guns.length > 0 && combat.canTarget(one, other)).slice(0, 12)) combat.attack(one, other); break;
@@ -104,6 +104,11 @@ export function zoo(ctx: GameContext, living: number, seed = 1): () => void {
         for (const one of own) combat.attack(one, other);
         break;
       }
+      // Men and big guns of a person, sent at one thing: some of them have a long way round
+      case 40: for (const one of units.filter(one => Owner.playerId[one] === 0 && fighters.of(one).guns.length > 0 && combat.canTarget(one, house) && dice.chance(0.6))) {
+        if (bigGuns.has(fighters.loadout[one])) combat.setDeployed(one, dice.chance(0.3));
+        combat.attack(one, house);
+      } break;
     }
   };
 

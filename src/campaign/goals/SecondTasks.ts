@@ -268,8 +268,9 @@ const PLANS: Record<string, Plan> = {
   HKP2M14IX: { text: 'Kill the Tleilaxu scientist', steps: [destroy('Scientist', things(12))] },
   HKP2M16IX: transports([8, 9, 10], [2, 3, 4], 11, 24, 23),
   HKP2M17TL: hidden({ army: 1, start: 42, turn: 43, second: 47 }, [2, 3], 8, 46),
-  HKP2M20TL: { text: 'Protect the Tleilaxu flesh vat', steps: [guard('Flesh vat', things(3))] },
-  HKP2M21TL: { text: 'Protect the Tleilaxu flesh vat', steps: [guard('Flesh vat', things(2))] },
+  // Four waves, and then the mentat says that nobody needs to guard it any more
+  HKP2M20TL: { text: 'Protect the Tleilaxu flesh vat', met: flag(17), steps: [guard('Flesh vat', things(3))] },
+  HKP2M21TL: { text: 'Protect the Tleilaxu flesh vat', met: flag(12), steps: [guard('Flesh vat', things(2))] },
   HKP2D9IX: { text: 'Help to destroy the Tleilaxu base', lost: flag(6), steps: [kill('Tleilaxu', houses(3))] },
   HKP2D17TL: { text: 'Kill the Ixian agent', steps: [destroy('Ixian agent', things(0))] },
   HKP2D21TL: { text: 'Wipe out the Fremen camp', steps: [kill('Fremen', both(everything(15), units(16)))] },

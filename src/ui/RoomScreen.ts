@@ -1,5 +1,6 @@
 /** The room in which friends meet before a battle that they fight together. */
 import { loadMapManifest } from '../config/MapLoader';
+import { ownMaps } from '../config/ownMaps';
 import { MONEY_WITHOUT_SPICE, skirmishMaps, type SkirmishMap } from '../config/skirmish';
 import { expectSoon } from '../core/Ahead';
 import { EventBus } from '../core/EventBus';
@@ -62,7 +63,7 @@ export async function showRoom(stage: MenuStage, room: RoomView): Promise<'begin
     const ground = mapPanel(chooseMap, place => {
       const mine = room.state.sides.find(side => side.person === room.me);
       if (mine) ask({ do: 'side', side: mine.id, to: { place: shownState().sides.find(side => side.id === mine.id)?.place === place ? 0 : place } });
-    });
+    }, ownMaps().length > 0 ? 'Your own maps are only in Skirmish: your friends do not have them' : '');
     const title = el('h1', 'title', 'Play together'), invite = roomInvite(room.link), talk = roomTalk(room);
     seats.element.append(talk.element);
     const begin = menuButton('btn go start', '', () => ask({ do: 'begin' })), stop = menuButton('btn danger stop', 'Stop', () => ask({ do: 'hold' }));

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { grain, Grain } from './ground/Grain';
 import { openPicture } from './original/OriginalFiles';
-import { LayeredPictures, resize } from './original/Shelf';
+import { resize } from './original/resize';
+import { LayeredPictures } from './original/Shelf';
 import { SLACK } from './Stage';
 import type { Sight } from './Sight';
 import { solids, SURROUNDINGS_GLSL, surroundings } from './Surroundings';
@@ -13,8 +15,11 @@ const LAYER_SIZE = 64;
 const LAYERS = 160;
 /** An even number of them can be moved in pairs */
 const FLOATS = 20, PAIRS = FLOATS / 2;
-/** What is said of a picture in one number: it adds its light, the sun or the sand's light falls on it, it lies flat, the shroud does not fall on it; and from there on the last picture of its row. */
-const GLOWS = 1, IN_SUN = 2, IS_SAND = 4, LIES_FLAT = 8, ABOVE_SHROUD = 16, ROW = 32;
+/**
+ * What is said of a picture in one number: it adds its light, the sun or the sand's light falls on it, it lies flat, the shroud does not fall on it, it is a cloud (Picture.isCloud), it is cut off at its border;
+ * and from there on the last picture of its row.
+ */
+const GLOWS = 1, IN_SUN = 2, IS_SAND = 4, LIES_FLAT = 8, ABOVE_SHROUD = 16, IS_CLOUD = 32, IS_CUT = 64, ROW = 128;
 /** For what is not cut by the ground that it stands on. */
 export const NO_GROUND = -1e4;
 const MOST = 6000;
@@ -31,7 +36,16 @@ export interface Picture {
   isHouse: boolean;
   /** It is the ground that flies there, and has the ground's light. */
   isSand: boolean;
+  /** Smoke, fire or dust, and no lamp, flash or sign: the better look gives it more body. */
+  isCloud: boolean;
+  /** It hangs in the air and goes with the wind. */
+  isSmoke: boolean;
+  /** It runs on over the border of its picture. */
+  isCut: boolean;
 }
+
+/** Pictures in a row that are more than the few of a flash */
+const MOVES = 10;
 
 /** Rings and signs of the chosen. They run up to the border of their picture, and are seen whole. */
 const SIGN = /^@?!(health|shield|harv|empty|halo|guard|veteran)/i;
@@ -116,29 +130,33 @@ export class Sprites {
     ['place', 'tint', 'way', 'look', 'more'].forEach((name, index) => this.geometry.setAttribute(name, new THREE.InterleavedBufferAttribute(this.buffer, 4, index * 4)));
     this.geometry.instanceCount = 0;
     this.mesh = new THREE.Mesh(this.geometry, new THREE.ShaderMaterial({
-      uniforms: { ...surroundings, ...solids, pictures: this.pictures.uniform, time },
+      uniforms: { ...surroundings, ...solids, pictures: this.pictures.uniform, grain, time },
       vertexShader: /* glsl */ `
         attribute vec4 place, tint;
         attribute vec4 way; // until the next step, and the height of the ground under the middle
         attribute vec4 look; // picture, turn, share of the circle, height against the width
-        attribute vec4 more; // the code, its age, how many pictures of the row go by in a step, steps until it has its full strength
+        attribute vec4 more; // the code, its age, how many pictures of the row go by in a step (below 0: so many, but the next one comes only with a step), steps until it has its full strength
         uniform float time;
         ${SURROUNDINGS_GLSL}
         varying vec4 vTint;
         varying vec3 vPicture, vWorld, vLight;
         varying vec2 vCorner;
         varying float vRises, vSoft;
-        flat varying vec4 vMore; // glow, sand, share of the circle, above the shroud
+        varying vec3 vBody; // the place in the plane of the picture, and how far it looks to the sun
+        flat varying float vNext, vWhole; // the share of the next picture, or -1 if it is no cloud, and how far from its middle a cloud is as thick as it was painted
+        flat varying vec4 vMore; // glow, lit by the sun (1) or as sand (2), share of the circle, above the shroud
         void main() {
           int code = int(more.x);
           float age = max(more.y + time, 0.0), ground = way.w;
           vec3 middle = place.xyz + way.xyz * time;
           float c = cos(look.y), s = sin(look.y);
-          vec2 corner = mat2(c, s, -s, c) * position.xy * place.w * vec2(1.0, look.w);
+          bool isCloud = (code & ${IS_CLOUD}) != 0, isCut = isCloud && (code & ${IS_CUT}) != 0, isDust = better > 0.5 && isCloud && (code & ${IS_SAND}) != 0;
+          vec2 corner = mat2(c, s, -s, c) * position.xy * place.w * vec2(1.0, look.w) * (isDust ? 1.4 : better > 0.5 && isCut ? 1.15 : 1.0);
           vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
           bool isFlat = (code & ${LIES_FLAT}) != 0;
           vWorld = middle + (isFlat ? vec3(corner.x, 0.0, -corner.y) : right * corner.x + up * corner.y);
-          vPicture = vec3(position.x * 0.5 + 0.5, 0.5 - position.y * 0.5, look.x + min(floor(age * more.z), float(code / ${ROW})));
+          float last = float(code / ${ROW}), passed = min(floor(age * max(more.z, 0.0)), last);
+          vPicture = vec3(position.x * 0.5 + 0.5, 0.5 - position.y * 0.5, look.x + passed);
           vCorner = position.xy;
           vTint = vec4(tint.rgb, tint.a * (more.w > 0.0 ? min(age / more.w, 1.0) : 1.0));
           vLight = vec3(1.0);
@@ -147,11 +165,14 @@ export class Sprites {
             if ((code & ${IS_SAND}) != 0) {
               // Flying sand is paler than the sand that lies, or nobody would see it against the ground.
               light = groundAmbient + groundSun * 0.85;
-              light = mix(light, vec3(dot(light, vec3(0.35, 0.45, 0.2))), 0.45) * 1.12;
+              light = mix(light, vec3(dot(light, vec3(0.35, 0.45, 0.2))), isDust ? 0.36 : 0.45) * (isDust ? 1.16 : 1.12);
             }
-            vLight = lightUp(light, middle, vec3(0.0, 1.0, 0.0));
+            vLight = lookAir > 0.0 ? light + lookAir * shoneOn(middle, place.w) : lightUp(light, middle, vec3(0.0, 1.0, 0.0));
           }
-          vMore = vec4((code & ${GLOWS}) != 0 ? 1.0 : 0.0, (code & ${IS_SAND}) != 0 ? 1.0 : 0.0, look.z, (code & ${ABOVE_SHROUD}) != 0 ? 1.0 : 0.0);
+          vMore = vec4((code & ${GLOWS}) != 0 ? 1.0 : 0.0, (code & ${IS_SAND}) != 0 ? 2.0 : (code & ${IN_SUN}) != 0 ? 1.0 : 0.0, look.z, (code & ${ABOVE_SHROUD}) != 0 ? 1.0 : 0.0);
+          vNext = !isCloud ? -1.0 : passed >= last ? 0.0 : more.z >= 0.0 ? fract(age * more.z) : clamp(fract(max(more.y - 1.0, 0.0) * -more.z + 0.001) - time * more.z, 0.0, 0.999);
+          vWhole = !isCut ? 0.6 : vMore.x > 0.5 ? 0.3 : 0.5;
+          vBody = vec3(dot(vWorld, right), dot(vWorld, up), dot(normalize(mat2(c, s, -s, c) * position.xy), vec2(dot(sunDirection, right), dot(sunDirection, up))));
           gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
           // What a model sets off stands at its own depth, as in the original: walls and loose pieces before the middle of a flame or a
           // blast are seen before it, and only where it dips into the ground it fades, or one would see a straight cut.
@@ -178,11 +199,37 @@ export class Sprites {
         varying vec3 vPicture, vWorld, vLight;
         varying vec2 vCorner;
         varying float vRises, vSoft;
+        varying vec3 vBody;
+        flat varying float vNext, vWhole;
         flat varying vec4 vMore;
+        uniform sampler2DArray grain;
+
+        /**
+         * A cloud with more body: one of its pictures runs over into the next, and rough noise that stands still in the air makes it denser here
+         * and thinner there. Clouds over each other have the same noise and so become one mass in place of a heap of discs. The side to the sun is brighter.
+         */
+        vec4 bodied(vec4 color) {
+          if (vNext > 0.5) color = mix(color, texture(pictures, vPicture + vec3(0.0, 0.0, 1.0)), vNext * 2.0 - 1.0);
+          vec2 rough = texture(grain, vec3(vBody.xy / 9.0, ${Grain.Noise}.0), 1.5).ba - 0.5;
+          float rim = length(vCorner), left = smoothstep(1.0, vWhole, rim + rough.x * 0.6);
+          // In the rich look it is hottest inside
+          if (vMore.x > 0.5) return vec4(color.rgb * (1.0 + rough.y * 0.9) * left * (1.0 + lookAir * 0.5 * smoothstep(0.85, 0.1, rim)), color.a);
+          // What is nearly grey has specks of all colours, for its makers had few to choose from
+          float most = max(color.r, max(color.g, color.b)), least = min(color.r, min(color.g, color.b));
+          if (vMore.y < 1.5) color.rgb = mix(color.rgb, dot(color.rgb, vec3(0.3, 0.59, 0.11)) * vec3(1.12, 0.97, 0.9), 0.5 * smoothstep(0.45, 0.15, most - least));
+          // Sand in the air is a wide thin haze, a little paler than what it comes from
+          if (vMore.y > 1.5) { color.rgb = mix(vec3(dot(color.rgb, vec3(0.333))), color.rgb, 1.2); color.a *= 1.35; }
+          float lit = vMore.y > 0.5 ? vBody.z * min(1.0, rim * 1.4) * 0.28 : 0.0;
+          return vec4(color.rgb * (1.0 + lit + rough.y * 0.35), min(1.0, color.a * (1.0 + rough.x * 1.3)) * left);
+        }
+
         void main() {
-          vec4 color = texture(pictures, vPicture) * vTint;
+          vec4 color = texture(pictures, vPicture);
+          bool isBodied = better > 0.5 && vNext >= 0.0 && textureSize(grain, 0).x > 1;
+          if (isBodied) color = bodied(color);
+          color *= vTint;
           // On other worlds than Arrakis what flies up is no sand
-          if (vMore.y > 0.5) color.rgb = mix(color.rgb, soil.rgb * max(color.r, max(color.g, color.b)), soil.a);
+          if (vMore.y > 1.5) color.rgb = mix(color.rgb, soil.rgb * max(color.r, max(color.g, color.b)), soil.a);
           color.rgb *= vLight;
           if (vMore.z < 1.0 && atan(-vCorner.x, -vCorner.y) / 6.2831853 + 0.5 > vMore.z) discard;
           float shown = clamp(vRises, 0.0, 1.0);
@@ -190,10 +237,13 @@ export class Sprites {
           if (vSoft > 0.0 && lens.x > 0.0) shown *= clamp((far(texture2D(solids, gl_FragCoord.xy * pixel).r) - far(gl_FragCoord.z)) / vSoft, 0.0, 1.0);
           float visible = (vMore.w > 0.5 ? 1.0 : seen(vWorld)) * shown;
           gl_FragColor = vMore.x > 0.5 ? vec4(color.rgb * visible, softness * visible * max(color.r, max(color.g, color.b))) : vec4(color.rgb * color.a * visible, color.a * shown);
+          // Thin smoke has fewer shades than it takes to run out without steps
+          if (isBodied) gl_FragColor += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0 * smoothstep(0.0, 0.02, gl_FragColor.a);
         }`,
       transparent: true, depthWrite: false, side: THREE.DoubleSide,
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     }));
+    this.mesh.name = 'air';
     this.mesh.frustumCulled = false;
     this.mesh.matrixAutoUpdate = false;
     this.mesh.renderOrder = 5;
@@ -217,7 +267,7 @@ export class Sprites {
   digit(number: number): Picture {
     const key = `digit${number}*1`, known = this.known.get(key);
     if (known) return known;
-    const picture: Picture = { layer: this.used++, count: 1, isGlow: false, isSelfLit: true, isHouse: false, isSand: false };
+    const picture: Picture = { layer: this.used++, count: 1, isGlow: false, isSelfLit: true, isHouse: false, isSand: false, isCloud: false, isSmoke: false, isCut: false };
     this.known.set(key, picture);
     this.writeDigit(number, picture.layer);
     return picture;
@@ -256,7 +306,8 @@ export class Sprites {
       last = pictures[index] ?? last;
       this.pictures.put(layer + index, paint(last, { isGlow, isClear, isCover, isHouse, isSand, isSign }));
     }
-    this.known.set(`${name}*${count}`, { layer, count, isGlow, isSelfLit: isGlow || marks.includes('%') && !isSand, isHouse, isSand });
+    const isCut = pictures.some(each => each !== null && cutSides(each.pixels, each.width, each.height, isClear) !== null);
+    this.known.set(`${name}*${count}`, { layer, count, isGlow, isSelfLit: isGlow || marks.includes('%') && !isSand, isHouse, isSand, isCloud: count >= MOVES, isSmoke: count >= MOVES && /sm$/i.test(name), isCut });
   }
 
   /** After the browser has lost the graphics card and got it back. */
@@ -321,7 +372,7 @@ export class Sprites {
   private finish(at: number, picture: Picture, first: number, shines: boolean, age: number, pace: number, rise: number): void {
     const d = this.data, { eye } = this;
     d[at + 12] = picture.layer + first; d[at + 13] = 0; d[at + 14] = 1; d[at + 15] = 1;
-    d[at + 16] = (picture.isGlow ? GLOWS : 0) + (shines || picture.isSelfLit ? 0 : picture.isSand ? IS_SAND : IN_SUN) + (picture.count - 1 - first) * ROW;
+    d[at + 16] = (picture.isGlow ? GLOWS : 0) + (shines || picture.isSelfLit ? 0 : picture.isSand ? IS_SAND : IN_SUN) + (picture.isCloud ? IS_CLOUD : 0) + (picture.isCut ? IS_CUT : 0) + (picture.count - 1 - first) * ROW;
     d[at + 17] = age; d[at + 18] = pace; d[at + 19] = rise;
     if (d[at + 11] > NO_GROUND) this.standing++;
     const dx = d[at] + d[at + 8] / 2 - eye.x, dy = d[at + 1] + d[at + 9] / 2 - eye.y, dz = d[at + 2] + d[at + 10] / 2 - eye.z;

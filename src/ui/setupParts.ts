@@ -33,8 +33,8 @@ export interface MapShown {
   whenRead?: (hasSpice: boolean) => void;
 }
 
-/** The list of the maps, and the chosen one from above with its starting places. */
-export function mapPanel(onMap: (map: SkirmishMap) => void, onPlace: (place: number) => void): { element: HTMLElement; draw(shown: MapShown): void; findChosen(): void } {
+/** The list of the maps, and the chosen one from above with its starting places. `note` stands above the list. */
+export function mapPanel(onMap: (map: SkirmishMap) => void, onPlace: (place: number) => void, note = ''): { element: HTMLElement; draw(shown: MapShown): void; findChosen(): void } {
   const canvas = el('canvas'), places = el('div', 'places'), about = el('div', 'map-about');
   const noSpice = el('b', 'no-spice', 'No spice on this map: start with more money');
   const words = el('span');
@@ -82,7 +82,7 @@ export function mapPanel(onMap: (map: SkirmishMap) => void, onPlace: (place: num
           row.dataset.map = one.id;
           return row;
         });
-        list.replaceChildren(...rows);
+        list.replaceChildren(...note ? [el('p', 'label', note)] : [], ...rows);
       }
       list.inert = isFixed;
       if (map !== drawn) { change(map); void read(map, whenRead); }

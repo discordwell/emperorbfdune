@@ -251,8 +251,10 @@ export class TokInterpreter {
     ctx.report.setClock(what ? `${what} in ${clock(seconds)}` : clock(seconds));
     this.shown = { slot, seconds };
     if (!what || seconds < SOON || (last?.slot === slot && seconds <= last.seconds && seconds >= last.seconds - 2)) return;
+    // Eighteen minutes were gone at a blow, and nobody said why
+    const why = last?.slot === slot && seconds < last.seconds ? clockMeaning(this.scriptId, slot)?.sooner : undefined;
     // The first number that is shown is one second less than what was meant
-    ctx.report.say({ key: '', silent: true, text: `Mentat : ${what} in ${clock(Math.ceil(seconds / 10) * 10)}.${isFatal && what !== 'Defeat' ? ' Then the battle is lost.' : ''}` });
+    ctx.report.say({ key: '', silent: true, text: `Mentat : ${why ? `${why}. ` : ''}${what} in ${clock(Math.ceil(seconds / 10) * 10)}.${isFatal && what !== 'Defeat' ? ' Then the battle is lost.' : ''}` });
   }
 
   private endClock(ctx: GameContext): void {

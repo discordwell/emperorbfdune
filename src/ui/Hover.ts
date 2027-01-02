@@ -92,7 +92,7 @@ export class Hover {
     return line(getShortName(def.name), [
       // A wreck is nobody's, whichever side the mission gave it to
       owner === PLAYER || SCENERY.test(def.name) ? '' : this.side(owner), share < 0.995 ? `${percent(share)} health` : '', rank,
-      owner === PLAYER && unit ? inside(statusOf(this.ctx, eid)) : '', this.missionNote(eid), this.click(eid, intent), this.attacksAnyway(eid),
+      owner === PLAYER && unit ? inside(statusOf(this.ctx, eid)) : '', /^INBarrel/.test(def.name) ? 'blows up when it is shot' : '', this.missionNote(eid), this.click(eid, intent), this.attacksAnyway(eid),
     ]);
   }
 

@@ -291,6 +291,7 @@ describe('losing', () => {
   it('a mission of the story brings the film of failure and the same mission again, until the player gives up', () => {
     const game = CampaignGame.start('HK', 'normal', 9);
     playUntil(game, ['choose-baron']);
+    expect(game.view().chapter).toBe('Choice of a side'); // the start page named the battle after it
     game.chooseBaron('copec');
     const mission = game.step();
     if (mission.kind !== 'mission') throw new Error(mission.kind);

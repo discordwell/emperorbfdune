@@ -2,6 +2,7 @@ import type { GameContext } from '../core/GameContext';
 import type { BuildingDef } from '../config/BuildingDefs';
 import type { UnitDef } from '../config/UnitDefs';
 import { BuildingType, UnitType, hasComponent } from '../core/ECS';
+import { footprintOf } from '../simulation/BuildingGrid';
 import { TILE_SIZE } from '../utils/MathUtils';
 import { MEASURED_ODDS, MEASURED_TYPES } from './Odds';
 
@@ -31,6 +32,8 @@ export interface Kind {
   hitsGround: boolean;
   flies: boolean;
   infantry: boolean;
+  /** Half the shorter side of a building without what lies before its door, in world units: so far it reaches whichever way it is turned. 0 for units */
+  half: number;
 }
 
 export interface Combatant {
@@ -67,6 +70,7 @@ export class Book {
 
   private read(name: string, unit: UnitDef | null, building: BuildingDef | null): Kind {
     const { typeRegistry: types, combatSystem: { arsenal } } = this.ctx;
+    const fp = building && footprintOf(building);
     const def = (unit ?? building)!, loadout = arsenal.loadouts[arsenal.indexOf(name)];
     // A gun that has to be set up first counts half; everybody else has the same guns either way
     const bigGun = loadout.reach[1] > loadout.reach[0];
@@ -81,6 +85,7 @@ export class Book {
       pace: loadout.pace, ground, air, edge: edgeOf(bigGun ? (loadout.reach[0] + loadout.reach[1]) / 2 : loadout.reach[0], Math.max(0, ...loadout.guns.map(gun => gun.blast)), unit?.speed ?? 6), armed: hitsGround || hitsAir, hitsAir, hitsGround,
       flies: unit?.canFly ?? false,
       infantry: unit?.infantry ?? false,
+      half: fp ? Math.min(fp.body.w, fp.body.h) * TILE_SIZE / 2 : 0,
     };
     this.kinds.set(name, kind);
     return kind;
@@ -113,6 +118,13 @@ export class Book {
     let sum = 0;
     for (const [other, much] of parts) sum += much * this.advantage(kind, other);
     return worth > 0 ? sum / worth : 0;
+  }
+
+  /** Logarithm of the odds of this type against such a mix of fighters, each with its worth, for the same money. */
+  against(kind: Kind, mix: ReadonlyMap<Kind, number>): number {
+    let sum = 0, total = 0;
+    for (const [other, worth] of mix) { sum += worth * this.advantage(kind, other); total += worth; }
+    return total > 0 ? sum / total : 0;
   }
 
   /** Logarithm of the odds of one type against another for the same money: measured where both have fought, else reckoned from the rules. */
@@ -164,7 +176,7 @@ export class Force {
  */
 function edgeOf(reach: number, blast: number, speed: number): number {
   const tiles = Math.max(1, reach / TILE_SIZE);
-  return tiles ** 1.25 * (1 + 0.35 * Math.min(3, blast / TILE_SIZE)) * Math.max(1, speed) ** 0.25 / 12;
+  return Math.pow(tiles, 1.25) * (1 + 0.35 * Math.min(3, blast / TILE_SIZE)) * Math.pow(Math.max(1, speed), 0.25) / 12;
 }
 
 const books = new WeakMap<GameContext, Book>();

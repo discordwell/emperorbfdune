@@ -30,8 +30,8 @@ export async function meleeCode() {
   return text;
 }
 
-/** `address`: where the game is served, e.g. http://localhost:8120 ; `query`: the battle and what else stands behind the question mark. */
-export async function hold(browser, { address, query, width = 1600, height = 900, dpr = 1, before }) {
+/** `address`: where the game is served, e.g. http://localhost:8120 ; `query`: the battle and what else stands behind the question mark; `look`: original, sharp or rich. */
+export async function hold(browser, { address, query, width = 1600, height = 900, dpr = 1, before, look }) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: dpr });
   const page = await context.newPage(), errors = [];
   page.setDefaultTimeout(300_000);
@@ -39,6 +39,7 @@ export async function hold(browser, { address, query, width = 1600, height = 900
   page.on('console', message => { if (message.type() === 'error' && !/404/.test(message.text())) errors.push(message.text().slice(0, 600)); });
   await page.addInitScript(inTheHand);
   if (before) await page.addInitScript(before);
+  if (look) await page.addInitScript(look => localStorage.setItem('ebfd_look', look), look);
   await page.goto(`${address}/?${query}`);
   await page.waitForFunction(() => window.held && !document.getElementById('loading-screen')?.checkVisibility(), undefined, { timeout: 180_000 });
   await page.evaluate(await meleeCode());
@@ -94,13 +95,28 @@ function inTheHand() {
     isWatched: false,
     glance() {
       const { renderer } = window.ctx.scene, { render } = renderer;
-      renderer.render = () => {};
+      // What fills a picture in memory once, as the form of the ground and its colours for the dust, is drawn: it would be empty for good. It is no scene
+      renderer.render = (what, camera) => { if (!what.isScene) render.call(renderer, what, camera); };
       this.picture(0.9);
       renderer.render = render;
     },
     /** What waits only for its turn has it, as it would before the next picture: blasts whose model is there already. */
     async rest() { for (let i = 0; i < 60; i++) await null; },
     picture(alpha) { again(-1 - window.game.getTickCount()); for (const part of window.game.renderSystems) part.render(alpha, 1 / 60, 1 / 60, 0); },
+    /** Until the better looks have all that is made for them beside the game: the finer forms of the models, and the grain and form of the ground. Each picture takes a piece of it. */
+    async finer() {
+      const { stage, scene } = window.ctx.scene, { known, isFormed, lookRelief, better } = scene.getObjectByName('ground').material.uniforms;
+      if (!known || !better.value) return;
+      const isReady = () => known.value === 1 && (!lookRelief.value || isFormed.value === 1) && [...stage.troupes.values()].every(troupe => troupe.isFine);
+      const was = clock;
+      for (let i = 0; i < 2000 && !isReady(); i++) {
+        if (was !== null) clock += 40;
+        this.glance();
+        await new Promise(done => setTimeout(done, 10));
+      }
+      clock = was;
+      if (!isReady()) console.error('The better look was not ready');
+    },
     /** Until everybody has his model and nothing is loaded any more. */
     async models() {
       const { ctx, later } = window, pause = ms => new Promise(done => setTimeout(done, ms));

@@ -25,6 +25,8 @@ test.describe.configure({ mode: 'serial' });
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(300_000);
   page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  // Messages go after four seconds, and a processor draws the rich look more slowly than that allows
+  await page.addInitScript(() => localStorage.setItem('ebfd_look', 'original'));
   await page.goto('/?ui=2d&skirmish=AT,M25,HK:easy&seed=7');
   await page.waitForFunction(() => (window as any).game?.getTickCount() > 5, null, { timeout: 250_000 });
   await page.locator('#loading-screen').waitFor({ state: 'hidden' });

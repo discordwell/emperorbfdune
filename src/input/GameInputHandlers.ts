@@ -9,6 +9,7 @@ import { Hover } from '../ui/Hover';
 import { goBack, topPage } from '../ui/menuScreen';
 import { byFinger } from '../ui/hand';
 import { readSettings } from '../ui/Options';
+import { MenuPause } from '../ui/MenuPause';
 import { leaveBattle, PauseMenu } from '../ui/PauseMenu';
 import { EventList } from './EventList';
 import { helpText, listenToKeys, toBase } from './Keys';
@@ -54,14 +55,18 @@ export function connectInput(ctx: GameContext, withMenu: (openMenu: () => void) 
   });
 
   const help = document.getElementById('help-overlay')!;
-  help.addEventListener('click', () => { help.hidden = true; });
+  // It covers the field: alone the battle stands still behind it, as behind the menu
+  const pause = new MenuPause(ctx);
+  const showHelp = (isOpen: boolean): void => {
+    help.hidden = !isOpen;
+    if (isOpen) help.innerHTML = `<div class="help">${helpText(readSettings().leftClickOrders)}</div>`;
+    if (!isOpen) pause.end(); else if (!ctx.together) pause.begin();
+  };
+  help.addEventListener('click', () => showHelp(false));
   listenToKeys({
     ctx, events, openMenu,
     isHelpOpen: () => !help.hidden,
-    toggleHelp: () => {
-      help.hidden = !help.hidden;
-      help.innerHTML = `<div class="help">${helpText(readSettings().leftClickOrders)}</div>`;
-    },
+    toggleHelp: () => showHelp(help.hidden),
     quickSave: () => { if (!maySave(ctx)) tellNoSaves(ctx); else void quickSave(ctx); },
     quickLoad: () => { if (ctx.together) ctx.selectionPanel.addMessage(maySave(ctx) ? 'A saved game is for you alone: load it from the menu' : 'A battle with others cannot be loaded'); else void quickLoad(ctx); },
   });

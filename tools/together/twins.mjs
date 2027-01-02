@@ -4,7 +4,7 @@
  * The same battle with the orders of scripted people runs in a process of its own for the seat of each of them, and in one more
  * that comes later: it takes its seat with a saved game of the first. They give units and base every kind of order, send each other
  * money, leave their side to the computer, come back and give up. Compared are the check number of every second (ctx.checks) and
- * the whole state every ten seconds.
+ * the whole state every ten seconds. All but the first also look around between the steps, as a screen does: that may change nothing either.
  */
 import { loadBattleCode, root } from '../battle/bundle.mjs';
 import { fork } from 'node:child_process';
@@ -55,17 +55,20 @@ process.exit(bad ? 1 : 0);
 
 async function part(i, steps, dir, how, seat) {
   const code = await loadBattleCode(resolve(root, 'tools/battle/person.ts'));
-  const { openBattle, startBattle, step, restlessPerson, captureBattle, captureState, packBattle, unpackBattle, hashState, sitAt } = code;
+  const { openBattle, startBattle, step, restlessPerson, captureBattle, captureState, packBattle, unpackBattle, hashState, sitAt, curiousPerson } = code;
   const { people, ...setup } = BATTLES[i], half = Math.floor(+steps / 2 / LOOK) * LOOK, save = resolve(dir, `${i}.save`);
   sitAt(+seat);
   const savedGame = how === 'late' ? await unpackBattle(new Uint8Array(readFileSync(save))) : null;
   const ctx = savedGame ? await startBattle(root, { ...savedGame.setup, savedGame }) : await openBattle(root, setup);
   if (savedGame) ctx.orders.play(JSON.parse(readFileSync(resolve(dir, `${i}-orders.json`))).filter(({ tick }) => tick > half));
   const acts = savedGame ? [] : Array.from({ length: people }, (_, side) => restlessPerson(ctx, setup.seed * 100 + side, side)), looks = {}, from = ctx.game.getTickCount();
+  // The first one never looks at anything, all others look at everything
+  const look = seat === '0' ? () => {} : curiousPerson(ctx, setup.seed * 7 + Number(seat), Number(seat));
   for (let tick = from; tick < +steps; tick++) {
     acts.forEach((act, side) => { if (ctx.leaders.isPerson(side) && !ctx.victorySystem.isBeaten(side)) act(); });
     if (!savedGame) together(ctx, tick, people);
     step(ctx);
+    look();
     if ((tick + 1) % LOOK === 0) looks[tick + 1] = hashState(captureState(ctx));
     if (tick + 1 === half && how === 'seat' && seat === '0') writeFileSync(save, await packBattle(captureBattle(ctx, '')));
   }

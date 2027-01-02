@@ -260,7 +260,8 @@ export class CampaignGame implements CampaignRules {
     const heldBack = stage.kind === 'defence' ? stage.heldBack : [];
     return {
       house: s.house, difficulty: s.difficulty, baron: s.baron, phase: s.phase,
-      chapter: chapterName(s.phase),
+      // Between two chapters the brother is chosen, and the start page named the one after that
+      chapter: stage.kind === 'choose-baron' ? 'Choice of a side' : chapterName(s.phase),
       turn: turnOrder(s.house)[s.turn],
       tech: battleTech(s, 'player'),
       techAfterCapture: this.techAfterCapture(),

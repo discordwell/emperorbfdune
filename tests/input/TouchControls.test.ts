@@ -20,21 +20,42 @@ it('turns the map with the fingers', async () => {
   expect(turns.every(angle => angle > 0)).toBe(true);
 });
 
-// Three armies stayed out on the sand: the tap that called them home hit a building, which was chosen, and they were let go without a word
-it('sends the army to a building of one\'s own, and a second tap chooses it', async () => {
+/** Fingers on a screen where always the same thing of one's own stands under them */
+async function tapper(under: number, hand: number[], building = false) {
   const { TouchControls } = await import('../../src/input/TouchControls');
-  const on = new Map<string, (e: unknown) => void>(), did: string[] = [], yard = 7, tank = 3;
-  let chosen = [tank];
+  const on = new Map<string, (e: unknown) => void>(), did: string[] = [], seen = { chosen: hand, did };
   const canvas = { addEventListener: (name: string, run: (e: unknown) => void) => { on.set(name, run); } };
-  const selection = { isEnabled: () => true, canSelect: () => true, getSelectedEntities: () => chosen, select: (eids: number[]) => { chosen = eids; } };
-  const commands = { unitDef: (eid: number) => eid === tank ? {} : undefined, buildingDef: (eid: number) => eid === yard ? { name: 'ATConYard' } : undefined, isArmed: (eid: number) => eid === tank, canAttack: () => false };
+  const selection = { isEnabled: () => true, canSelect: () => true, getSelectedEntities: () => seen.chosen, select: (eids: number[]) => { seen.chosen = eids; } };
+  const isHouse = (eid: number) => building && eid === under;
+  const commands = { unitDef: (eid: number) => isHouse(eid) ? undefined : {}, buildingDef: (eid: number) => isHouse(eid) ? { name: 'ATConYard' } : undefined, isArmed: (eid: number) => !isHouse(eid), canAttack: () => false };
   const command = { commands, pointOver: () => false, getMode: () => null, intentAt: () => ({ cursor: 'move', orders: [] }), carryOut: () => did.push('go'), tellOfSecondTap: () => did.push('told') };
   vi.stubGlobal('document', { getElementById: () => ({ addEventListener() {} }) });
-  new TouchControls(...[canvas, selection, command, { at: () => yard }, {}, { isActive: () => false, letGo() {} }, {}] as unknown as ConstructorParameters<typeof TouchControls>);
+  new TouchControls(...[canvas, selection, command, { at: () => under }, {}, { isActive: () => false, letGo() {} }, {}] as unknown as ConstructorParameters<typeof TouchControls>);
   const tap = (timeStamp: number) => { for (const name of ['pointerdown', 'pointerup']) on.get(name)!({ type: name, pointerType: 'touch', pointerId: 1, clientX: 50, clientY: 50, timeStamp }); };
+  return { seen, tap };
+}
+
+// Three armies stayed out on the sand: the tap that called them home hit a building, which was chosen, and they were let go without a word
+it('sends the army to a building of one\'s own, and a second tap chooses it', async () => {
+  const { seen, tap } = await tapper(7, [3], true);
   tap(1000);
   tap(9000);
-  expect([did, chosen]).toEqual([['go', 'told', 'go'], [tank]]);
+  expect(seen).toEqual({ chosen: [3], did: ['go', 'told', 'go'] });
   tap(9200);
-  expect(chosen).toEqual([yard]);
+  expect(seen.chosen).toEqual([7]);
+});
+
+// Seventy-nine were on the march, the tap ahead of them met one of them, and seventy-eight were let go
+it('sends the army to where a man of one\'s own stands, and a second tap chooses him', async () => {
+  const army = [1, 2, 3, 4, 5, 6], { seen, tap } = await tapper(3, army);
+  tap(1000);
+  expect(seen).toEqual({ chosen: army, did: ['go', 'told'] });
+  tap(2000);
+  expect(seen.chosen).toEqual([3]);
+});
+
+it('goes from one man to the next with a tap', async () => {
+  const { seen, tap } = await tapper(3, [1, 2]);
+  tap(1000);
+  expect(seen).toEqual({ chosen: [3], did: [] });
 });

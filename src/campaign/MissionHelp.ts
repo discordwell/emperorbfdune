@@ -14,6 +14,8 @@ export interface ClockMeaning {
   counts: string;
   /** Said when the time is up and the battle goes on */
   after?: string;
+  /** Why the script makes the time shorter all at once */
+  sooner?: string;
 }
 
 const WORM: ClockMeaning = { counts: 'The Emperor Worm wakes' };
@@ -22,7 +24,7 @@ const CARRYALLS: ClockMeaning = { counts: 'The Carryalls are out of reach' }, LA
 /** By script, in small letters, and the variable of it that is shown */
 const CLOCKS: Record<string, Record<number, ClockMeaning>> = {
   'ordos homeworld defense': {
-    104: { counts: 'Explosives set out for the Great Hall', after: 'Transports full of explosives drive at the Great Hall now, one after the other. Shoot them on the way: they blow up beside whoever they reach.' },
+    104: { counts: 'Explosives set out for the Great Hall', sooner: 'The Tleilaxu have seen your men at the Great Hall', after: 'Transports full of explosives drive at the Great Hall now, one after the other. Shoot them on the way: they blow up beside whoever they reach.' },
   },
   'hhk heighliner mission': { 29: { counts: 'The ship leaves' } },
   atendmission: { 72: WORM }, hkendmission: { 68: WORM }, orendmission: { 68: WORM },

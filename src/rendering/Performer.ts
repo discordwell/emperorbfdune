@@ -125,7 +125,7 @@ export class Performer {
       const soft = this.particles.ofModel(emitter);
       if (!this.particles.takes(soft)) continue;
       // A lamp goes out when it stops: the next movement lights it again
-      this.particles.set(soft, this.nodePlace(run.node, place), out => !(isOnlyOne && run.isGone) && this.nodePoint(run.node, out), this.figure.house);
+      this.particles.set(soft, this.nodePlace(run.node, place), out => !(isOnlyOne && run.isGone) && this.nodePoint(run.node, out), this.figure.house, emitter);
     }
     let kept = 0;
     for (const run of this.running) if (!(run.isGone = run.isStopping)) this.running[kept++] = run;

@@ -62,6 +62,8 @@ Measured again on 2027-01-02, against the branch whose units still went at 0.64,
 | HKENDMission, 20 battles | won 20, after 21 min | won 17, after 29 min | won 20, after 26 min |
 | ORENDMission, 12 battles | won 1 of 10 | won 7 | won 11 |
 
+Newer terms of the computer players on Normal, measured on the same day: he puts up two turrets first, trains less from minute 10 on, grows from minute 20 on, and gives up when he has had no army for five minutes. Against easy the newcomer won 54 of 54, against normal 46 with 8 open after 30 minutes and none lost. Given 45 minutes he won 98 of 108 and lost 10, all of them after minute 30. The middle one of his victories comes after 21 minutes, before these terms after 13; 42 of the 98 come in minute 21, when a computer that is worn down gives up. Of the 227 missions the robot won 223.
+
 Leeches have to come near like Contaminators, so in missions they too fall sooner, by as much as they come farther. The final battle of House Harkonnen takes longer than it did, for its Devastators arrive minutes after the tanks.
 
 ## What changes the speed, in the original

@@ -1,7 +1,7 @@
 import { EventBus } from '../core/EventBus';
 import { Health } from '../core/ECS';
 import { TILE_SIZE } from '../utils/MathUtils';
-import { Army, place, valueOf, type Squad } from './Army';
+import { Army, NONE, place, valueOf, type Squad } from './Army';
 import { Force } from './Book';
 import type { Point } from './Ground';
 import type { Sighting } from './Sight';
@@ -27,7 +27,7 @@ const ROOM = 2.6;
 /** Who fights goes to the middle of a square of this side: those who go to one place find their way together */
 const SQUARE = 8 * T;
 
-type Part = 'guardYards' | 'strikeBack' | 'defend' | 'scout' | 'raid' | 'attack' | 'assemble';
+type Part = 'guardYards' | 'defend' | 'strikeBack' | 'scout' | 'raid' | 'attack' | 'assemble';
 interface Goal extends Point { eid: number; name: string }
 interface Target extends Goal { value: number; cost: number; defence: Force }
 /** Who shall set out in the next step, and where to */
@@ -48,7 +48,7 @@ export class GreatArmy extends Army {
   override think(step: number): void {
     if (this.agenda.length > 0) return;
     this.keepUp(step);
-    this.agenda = ['guardYards', 'strikeBack', 'defend', 'scout', 'raid', 'attack', ...this.squads, 'assemble'];
+    this.agenda = ['guardYards', 'defend', 'strikeBack', 'scout', 'raid', 'attack', ...this.squads, 'assemble'];
   }
 
   override goOn(step: number): void {
@@ -132,7 +132,7 @@ export class GreatArmy extends Army {
     for (const target of targets) for (const known of armed) if (Math.hypot(known.x - target.x, known.z - target.z) < 18 * T) target.defence.add(known);
     if (targets.length > 0) return targets;
     const guess = this.enemyPlace();
-    return [{ ...guess, eid: 0, name: 'the place where it expects the enemy', value: 1, cost: this.ways.costTo(guess), defence: new Force() }];
+    return [{ ...guess, eid: NONE, name: 'the place where it expects the enemy', value: 1, cost: this.ways.costTo(guess), defence: new Force() }];
   }
 
   /** Dear, near and badly guarded, and where not too many are on their way already. Without good odds nobody goes, unless more will not come. */
@@ -185,8 +185,8 @@ export class GreatArmy extends Army {
     return camps;
   }
 
-  protected override hold(units: number[]): void {
-    const { x, z } = this.front, near = this.sizeOf(units.length);
+  protected override hold(units: number[], { x, z }: Point): void {
+    const near = this.sizeOf(units.length);
     this.hands.attackMove(units.filter(eid => this.hands.distance(eid, x, z) > near && !this.hands.isGoingTo(eid, x, z, near)), x, z);
   }
 

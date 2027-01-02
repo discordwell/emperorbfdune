@@ -8,6 +8,8 @@
 .cg .panels { position: absolute; inset: 0; z-index: 5; pointer-events: none; }
 .cg .panels > * { animation: cg-in .35s ease-out both; }
 .cg .panels button, .cg .panels .touch { pointer-events: auto; }
+/* The box lies over other territories: the mouse on it told of them, beside "Give up" and "Defend" */
+.cg .war.attacked .order { pointer-events: auto; }
 .cg .fe-btn { width: auto; min-width: 180px; min-height: 48px; }
 .cg .btn.go { min-width: 180px; min-height: 48px; font-size: 19px; }
 .cg .scroll { overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; user-select: text; -webkit-user-select: text; scrollbar-width: thin; scrollbar-color: #ffa63288 transparent; }
@@ -59,6 +61,7 @@
 .cg .war .order, .cg .war .commander { --pane: linear-gradient(#0a3560, #051a33); }
 .cg .war .order { grid-area: 3 / 1 / 4 / 3; min-height: 124px; margin-left: 214px; display: flex; gap: 24px; align-items: center; justify-content: space-between; }
 .cg .war .menu { grid-area: 3 / 1; align-self: end; justify-self: start; }
+.cg .war .menu small { font-size: 12px; line-height: 1.1; color: #cfe4ff; white-space: nowrap; }
 .cg .commander { display: flex; gap: 18px; align-items: center; }
 .cg .commander .seal { position: relative; flex: none; width: 88px; height: 88px; display: grid; place-items: center; }
 .cg .commander .seal .runes { position: absolute; inset: -8px; width: 104px; height: 104px; animation: cg-spin 60s linear infinite; }
@@ -94,6 +97,9 @@
 .cg .talk .results { overflow: hidden; }
 .cg .talk .words > .told { flex: 0 1 auto; min-height: 3.2em; display: flex; flex-direction: column; gap: 14px; }
 .cg .talk .told > * { flex: none; }
+/* Faded words alone looked as if the page had been cut */
+.cg .talk .numbers { position: relative; }
+.cg .talk .told.more-below + .numbers::before { content: ''; position: absolute; left: 50%; top: -15px; width: 13px; height: 13px; rotate: 45deg; border: solid var(--amber); border-width: 0 3px 3px 0; animation: cg-pulse 1.7s ease-in-out infinite; }
 .cg .talk .head { display: flex; gap: 20px; align-items: center; }
 .cg .talk .head .face { flex: none; width: 104px; height: 104px; }
 .cg .talk .story { font-size: 20px; max-width: 64ch; }
@@ -197,7 +203,7 @@
   .cg .war .order .actions button { flex: 1; }
   .cg .versus { gap: 7px; font-size: 17px; }
   .cg .versus img { width: 36px; height: 36px; }
-  .cg .war .menu { grid-area: 1 / 1; align-self: start; justify-self: end; margin-top: 24px; width: 96px; font-size: 16px; z-index: 1; }
+  .cg .war .menu { grid-area: 1 / 1; align-self: start; justify-self: end; margin-top: 24px; width: 96px; padding: 0 4px; font-size: 16px; z-index: 1; }
   .cg .talk { grid-template: 34vh minmax(0, 1fr) auto / minmax(0, 1fr); }
   .cg .talk .lens { grid-area: 1 / 1; margin: 26px 0 12px; }
   .cg .talk .lens .eye { width: auto; height: 100%; max-height: calc(34vh - 44px); }
@@ -245,7 +251,7 @@
   .cg .war .order .actions button { flex: 1; min-width: 0; }
   .cg .versus { gap: 8px; font-size: 17px; }
   .cg .versus img { width: 40px; height: 40px; }
-  .cg .war .menu { grid-area: 1 / 1; align-self: start; justify-self: end; margin-top: 12px; min-width: 84px; width: 84px; font-size: 15px; padding: 0 12px; z-index: 1; }
+  .cg .war .menu { grid-area: 1 / 1; align-self: start; justify-self: end; margin-top: 12px; min-width: 84px; width: 88px; font-size: 15px; padding: 0 4px; z-index: 1; }
   .cg .talk { grid-template: minmax(0, 1fr) auto / minmax(0, 37%) minmax(0, 1fr); }
   .cg .talk .lens { margin: 34px 26px 34px 40px; }
   .cg .talk .lens .eye { width: min(100%, 100vh - 80px); }

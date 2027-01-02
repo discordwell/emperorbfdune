@@ -27,7 +27,11 @@ export function roomTalk(room: RoomView, extra = ''): { element: HTMLElement; dr
         said.append(line);
         if (who !== me) EventBus.emit('ui:sound', { cue: 'slider' });
       }
-      if (shown !== words.length) said.scrollTop = said.scrollHeight;
+      if (shown !== words.length) {
+        said.scrollTop = said.scrollHeight;
+        // On a phone the words stood below the edge, and the friend waited for an answer
+        if (words[words.length - 1].who !== me) element.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
       shown = words.length;
     },
   };

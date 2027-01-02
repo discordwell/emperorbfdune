@@ -31,8 +31,8 @@ const ELBOW_ROOM = 4;
 const DANGER_STEPS = 2250;
 /** Extra seconds a field may cost before a harvester goes elsewhere */
 const DANGER_COST = 60, CROWD_COST = 4;
-/** And so many seconds for each second until enemy soldiers may have left it: they may also stay. With 1.5 a harvester crosses the map because three men pass by. */
-const WAIT_COST = 1.25;
+/** And so many seconds for each second until enemy soldiers may have left it: they may also stay */
+const WAIT_COST = 2;
 /** How near a sandworm or a whirlwind may come, in world units */
 const WORM_REACH = 44, GREAT_WORM_REACH = 14, STORM_REACH = 24;
 /** So near to an enemy's buildings the spice is his, in world units; unless one's own are nearer */
@@ -56,7 +56,7 @@ const TICKS = 25;
  */
 const GUARDS = 3, GUARDED = 15 * TILE_SIZE, BEYOND_REACH = 5 * TILE_SIZE, CLEAR = PATCH * 0.75 * TILE_SIZE;
 /** So long after they were seen last, or as long again as they have been there; less where one sees that they have gone. */
-const HELD_FOR = 30 * TICKS, HELD_MOST = 120 * TICKS, SEEN_FREE = 8 * TICKS;
+const HELD_FOR = 20 * TICKS, HELD_MOST = 80 * TICKS, SEEN_FREE = 5 * TICKS;
 /** With more than this share of its hold full it takes that home from there, with less it goes to another field. */
 const WORTH_THE_WAY = 0.3;
 /** A carryall that is so near to the field sets down there whatever happens. */
@@ -193,7 +193,9 @@ export class HarvestSystem implements GameSystem {
     this.replaceLost(world);
     this.spice.update(world, this.playerCount, amount => {
       // On a ship where nothing can be bought nobody needs it, and the result praised him for having earned it
-      for (let i = 0; i < this.playerCount; i++) if (this.canBuy(world, i)) this.addSolaris(i, amount);
+      const sides = Array.from({ length: this.playerCount }, (_, i) => i).filter(side => this.canBuy(world, side));
+      for (const side of sides) this.addSolaris(side, amount);
+      EventBus.emit('spice:cashFallback', { amount, sides });
     });
   }
 

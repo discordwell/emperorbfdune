@@ -265,11 +265,11 @@ body:has(.houses.plain) .sky-planet { display: none; }
 .result table { width: 100%; border-collapse: collapse; font-size: 17px; }
 .result thead th { font-size: 14px; color: #a9c4e2; padding: 0 10px 6px; text-align: right; }
 .result tbody tr { border-top: 1px solid #ffffff1f; }
-.result tbody th { text-align: left; color: color-mix(in srgb, var(--house) 80%, #fff); white-space: nowrap; }
+.result tbody th { text-align: left; color: color-mix(in srgb, var(--house) 66%, #fff); white-space: nowrap; }
 .result td { text-align: right; padding: 9px 10px; font-variant-numeric: tabular-nums; }
 .result td.most { color: var(--warn); }
 .armies svg { display: block; width: 100%; height: clamp(70px, 16vh, 130px); background: #03122699; }
-.armies polyline { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.armies polyline { fill: none; stroke: color-mix(in srgb, var(--house) 66%, #fff); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .armies polyline.own { stroke-width: 3.5; }
 .armies figcaption { display: flex; justify-content: space-between; color: #a9c4e2; margin-bottom: 4px; }
 
@@ -378,8 +378,10 @@ body:has(.houses.plain) .sky-planet { display: none; }
   .setup footer { position: sticky; bottom: 0; padding: 4px 0 calc(4px + var(--safe-b)); background: linear-gradient(transparent, #000 30%); }
   .setup .start, .setup footer .fe-btn { min-height: 42px; }
   /* All that is to be chosen stands on one screen */
-  .setup { gap: 6px; padding-top: calc(4px + var(--safe-t)); }
-  .setup .glass { padding: 6px 12px; }
+  .setup { gap: 4px; padding-top: calc(4px + var(--safe-t)); }
+  .setup .glass { padding: 4px 12px; }
+  .you { padding-bottom: 4px; margin-bottom: 0; }
+  .setup footer { padding-top: 2px; }
   .side-text { display: none; }
   .party-who small { display: block; font-size: 13px; color: var(--bone); }
   .party-row { min-height: 43px; }
@@ -402,6 +404,7 @@ body:has(.houses.plain) .sky-planet { display: none; }
 /* A small one: the map gives way to the list of all maps */
 @media (max-height: 519px) and (min-aspect-ratio: 1/1) and (max-width: 779px) {
   .dial { --side: min(100cqw, 38vh); }
+  .touch .place { width: 28px; height: 28px; font-size: 14px; }
   .map-about > :nth-child(n+2):not(.no-spice) { display: none; }
 }
 @media (max-height: 519px) and (min-width: 780px) {

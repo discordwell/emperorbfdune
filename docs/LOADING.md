@@ -8,6 +8,7 @@ What a battle needs comes as early as somebody knows which battle it will be, an
 | the battle is known (`src/core/Ahead.ts`) | the ground of its map is made, the models of the first base are made, the worker reads the map, the shaders are translated |
 | "Start" | the battle is set up on both sides. What was expected lies ready; the rest is loaded now |
 | the first picture | everybody who is to be seen stands there. Then come sound and music, the other models of all houses in the battle, blasts and worms (`src/utils/Later.ts`) |
+| after it, and not in the original look | larger pictures, finer models and the form of the ground ([LOOKS.md](LOOKS.md)) |
 
 Who knows the battle early calls `expectBattle`, or `expectSoon` in a list that somebody goes through: the address (`src/index.ts`), the title for whoever has fought a skirmish here before, the page of the skirmish, the room of friends, and the briefing of the campaign. To expect the wrong one costs some work and nothing else: only the last map is kept.
 

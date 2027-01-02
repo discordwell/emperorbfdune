@@ -62,7 +62,7 @@ export const OPENINGS: Opening[] = [
 /** `style` of a battle of the campaign: who attacks likes what comes early, who defends what comes late. */
 export function chooseOpening(house: string, mapTiles: number, style: 0 | 1 | 2 = 1): Opening {
   const size = Math.max(0, Math.min(1, (mapTiles - 128) / 80));
-  const weights = OPENINGS.map(o => (o.odds[house] ?? 1) * (o.small + (o.large - o.small) * size) * o.attack ** (2 * style - 2));
+  const weights = OPENINGS.map(o => (o.odds[house] ?? 1) * (o.small + (o.large - o.small) * size) * Math.pow(o.attack, 2 * style - 2));
   let roll = simRng.random() * weights.reduce((a, b) => a + b, 0);
   return OPENINGS[Math.max(0, weights.findIndex(w => (roll -= w) < 0))];
 }

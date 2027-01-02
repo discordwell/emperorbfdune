@@ -44,7 +44,7 @@ function startAtPlateau(turn: number, x: number) {
   let time = 1000;
   vi.spyOn(performance, 'now').mockImplementation(() => time);
   const nothing = () => {};
-  const renderer = { setSize: nothing, setPixelRatio: nothing, getDrawingBufferSize: (size: THREE.Vector2) => size.set(1, 1), setRenderTarget: nothing, clear: nothing, render: nothing, shadowMap: {}, debug: {} };
+  const renderer = { setSize: nothing, setPixelRatio: nothing, getDrawingBufferSize: (size: THREE.Vector2) => size.set(1, 1), setRenderTarget: nothing, clear: nothing, render: nothing, shadowMap: {}, debug: {}, extensions: { has: () => false } };
   const scene = new SceneManager(renderer as never);
   scene.setGround(at => THREE.MathUtils.clamp((116 - at) * 0.5, 0, 8));
   scene.rotateCamera(turn);

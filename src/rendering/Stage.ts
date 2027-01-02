@@ -1,12 +1,15 @@
 import * as THREE from 'three';
 import {
-  DATA_WIDTH, FLAG_COVERS, FLAG_GLOWS, FLAG_HOUSE, FLAG_LARVA, FLAG_PAD, FLAG_PAD_2, FLAG_SELF_LIT, MODEL_SCALE, PADS_IN, PADS_OUT, Turn, type OriginalModel, type Range,
+  DATA_WIDTH, FLAG_COVERS, FLAG_GLOWS, FLAG_HOUSE, FLAG_LARVA, FLAG_PAD, FLAG_PAD_2, FLAG_SELF_LIT, MODEL_SCALE, PADS_IN, PADS_OUT, rangeIn, Turn, type Form, type OriginalModel, type Range,
 } from './original/OriginalModel';
 import { later } from '../utils/Later';
+import { isOriginal, lookNow, type Look } from './Look';
 import { COARSE, COARSER, coarsen } from './original/Coarse';
+import { FLAG_SLANT, type CornerLists } from './original/Finer';
+import { LARGER_GLSL, LARGER_VERTEX_GLSL, noLarger } from './original/Larger';
 import type { Performer } from './Performer';
 import { Seen, Sight } from './Sight';
-import { SURROUNDINGS_GLSL, surroundings } from './Surroundings';
+import { DEEPEST, SURROUNDINGS_GLSL, surroundings, TALLEST } from './Surroundings';
 
 /**
  * Draws every model on the battlefield. All figures of one model are one draw call for the solid parts, one for the
@@ -223,6 +226,13 @@ const attributes = /* glsl */ `
   ivec4 shaped(int index) { return texelFetch(shapes, ivec2(index % ${DATA_WIDTH}, index / ${DATA_WIDTH}), 0); }
 
   vec3 unpack(int bits) {
+    // The round places have finer directions (packDirection in original/RoundBody.ts)
+    if (bits < 0) {
+      vec2 fold = vec2(float(bits & 127) / 63.5, float((bits >> 7) & 255) / 127.5) - 1.0;
+      vec3 way = vec3(fold, 1.0 - abs(fold.x) - abs(fold.y));
+      if (way.z < 0.0) way.xy = (1.0 - abs(way.yx)) * vec2(way.x < 0.0 ? -1.0 : 1.0, way.y < 0.0 ? -1.0 : 1.0);
+      return normalize(way);
+    }
     ivec3 five = (ivec3(bits) >> ivec3(0, 5, 10)) & 31;
     return vec3(five & 15) * (1.0 - 2.0 * vec3(greaterThan(five, ivec3(15))));
   }
@@ -253,19 +263,24 @@ const attributes = /* glsl */ `
 
 const vertexShader = /* glsl */ `
   ${attributes}
-  uniform float paintGlow;
+  uniform float paintGlow, better, alpha;
   varying vec3 vWorld, vNormal, vPicture;
   flat varying vec4 vHouse, vPaint;
-  varying float vEdge;
+  varying float vEdge, vHigh;
   flat varying int vFlags;
+  ${LARGER_VERTEX_GLSL}
 
   void main() {
     vec3 picture;
     if (!stand(vWorld, vNormal, picture)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
     vPicture = vec3(uv + picture.xy, picture.z);
+    findLarger(picture.z);
     vHouse = told(5);
     vPaint = told(6);
-    vEdge = max(paintGlow, told(7).x * smoothstep(${AFAR[0]}.0, ${AFAR[1]}.0, distance(cameraPosition, vWorld)));
+    vec4 more = told(7);
+    vEdge = max(paintGlow, more.x * smoothstep(${AFAR[0]}.0, ${AFAR[1]}.0, distance(cameraPosition, vWorld)));
+    // Over the place where it stands
+    vHigh = better < 0.5 ? 0.0 : vWorld.y - (more.z < 0.5 ? told(1).w : mix(told(0).y, told(1).y, alpha));
     vFlags = int(part.w);
     gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
   }
@@ -275,52 +290,112 @@ const fragmentShader = /* glsl */ `
   precision highp sampler2DArray;
   ${SURROUNDINGS_GLSL}
   uniform sampler2DArray pictures;
+  ${LARGER_GLSL}
   #ifdef GHOST
   uniform sampler2DArray cloak;
   uniform float shimmer;
   #endif
   varying vec3 vWorld, vNormal, vPicture;
   flat varying vec4 vHouse, vPaint;
-  varying float vEdge;
+  varying float vEdge, vHigh;
   flat varying int vFlags;
-  uniform float outline, paintGlow;
+  // Of this model: how much its metal and its paint shine, how much of the shade at the feet of walls falls on it, and the light of its lamps by night
+  uniform float outline, paintGlow, polish, nooks, lampWarmth;
+  uniform vec3 lampTint;
+
+  /** How much of the point is not a hole: an edge as wide as a point of the screen, for its samples. The small copies of a fence are thinner than the fence. */
+  float covered(float solid) {
+    vec2 across = dFdx(vPicture.xy), down = dFdy(vPicture.xy);
+    float smaller = log2(max(sqrt(min(dot(across, across), dot(down, down))) * float(textureSize(pictures, 0).x), 1.0));
+    return clamp((solid * (1.0 + 0.25 * smaller) - 0.5) / max(fwidth(solid), 0.002) + 0.5, 0.0, 1.0);
+  }
+
+  /**
+   * What a place is made of: how much bare metal (x), and how much paint with a gloss on it (y). No file says so, but its makers painted
+   * it: grey and not dark is metal, a colour is paint, and the browns and yellows of stone, cloth and rust are neither. It is asked of
+   * the picture eight points wide, so that the strokes of the brush do not count, and never of its brightness alone.
+   */
+  vec2 stuff() {
+    vec4 around = texture(pictures, vPicture, 3.0);
+    float house = (vFlags & ${FLAG_HOUSE}) != 0 ? clamp(around.a * 2.0 - 1.004, 0.0, 1.0) : 0.0;
+    vec3 tone = around.rgb / max(1.0 - house, 0.1);
+    float most = max(tone.r, max(tone.g, tone.b)), strength = (most - min(tone.r, min(tone.g, tone.b))) / max(most, 0.02);
+    float warmth = (tone.r - tone.b) / max(most, 0.02);
+    float metal = (1.0 - smoothstep(0.15, 0.3, strength)) * (1.0 - smoothstep(0.06, 0.2, warmth)) * smoothstep(0.1, 0.3, most);
+    float cool = smoothstep(-0.02, 0.08, (max(tone.g, tone.b) - tone.r) / max(most, 0.02));
+    return polish * (vec2(metal, smoothstep(0.15, 0.4, strength) * cool) * (1.0 - house) + vec2(0.0, house));
+  }
+
+  /** What a smooth surface shows of the sky: paler above the horizon, and the ground below it. */
+  vec3 mirrored(vec3 way) {
+    vec3 high = ambient * 1.25, low = ambient * 0.9 + sun * 0.55, ground = groundAmbient * 0.35 + groundSun * vec3(0.3, 0.22, 0.17);
+    // A flat wall seen from above shows nothing but ground. In the rich look half of that is the pale sky above the horizon, or steel and the green of the Ordos turn brown
+    ground = mix(ground, low * 0.8, 0.55 * lookGlow);
+    return mix(ground, mix(low, high, smoothstep(0.1, 0.9, way.y)), smoothstep(-0.15, 0.12, way.y));
+  }
 
   void main() {
-    vec4 color = texture(pictures, vPicture);
+    vec4 color = pictureAt(pictures, vPicture);
     vec3 housePaint = vec3(0.0);
     if ((vFlags & ${FLAG_HOUSE}) != 0) { housePaint = vHouse.rgb * max(color.a * 2.0 - 1.004, 0.0); color.a = min(color.a * 2.0, 1.0); }
+    float cover = 1.0;
     #ifdef HOLES
-      if (color.a < 0.5) discard;
+      if (better < 0.5) { if (color.a < 0.5) discard; }
+      else if ((cover = covered(color.a)) < 0.05) discard;
     #endif
     float visible = vPaint.w < 0.0 ? 1.0 : seen(vWorld);
     vec3 normal = normalize(vNormal);
     #if BLEND == 2
       // All that glows shines by itself
-      color.rgb += housePaint;
+      color.rgb = color.rgb * mix(vec3(1.0), lampTint, lampWarmth) + housePaint;
     #else
+    if ((vFlags & ${FLAG_SLANT}) != 0) color.rgb += lookEdge * (color.rgb * 0.45 + 0.13);
     if ((vFlags & ${FLAG_SELF_LIT}) == 0) {
       float angle = max(dot(normal, sunDirection), 0.0);
       float lit = angle > 0.0 ? angle * sunlit(vWorld, normal) : 0.0;
       // The original has ambient and sun only. Two quiet additions give the flat walls some shape: what the sunny
       // ground throws back from below, and a dull shine of the sun.
       vec3 shade = ambient * (0.87 + 0.3 * normal.y) + groundSun * vec3(0.17, 0.12, 0.09) * clamp(0.5 - 0.6 * normal.y, 0.0, 1.0);
+      float upright = 1.0 - abs(normal.y), near = exp(-max(vHigh, 0.0) * 0.22);
+      // Sunny rock and sand throw their own colour back onto walls, most of it low down; and where a wall meets the ground it is dark
+      shade += lookBounce * groundSun * mix(groundTone, vec3(dot(groundTone, vec3(1.0 / 3.0))), 0.4) * (0.55 - 0.45 * normal.y) * near * 0.75;
+      shade *= 1.0 - lookNooks * 0.5 * upright * exp(-max(vHigh, 0.0) * 1.1) * nooks;
       vec3 toViewer = normalize(cameraPosition - vWorld);
       vec3 halfway = normalize(sunDirection + toViewer);
       float gloss = lit > 0.0 ? 0.4 * pow(max(dot(normal, halfway), 0.0), 24.0) * lit / max(angle, 0.05) : 0.0;
       // No card of 2001 lit a picture brighter than it was painted, in any of the three colours. On moonlit maps shade and sun
       // together hold 1.4 times the full blue: without this limit grey steel and the mint of the Ordos turn blue.
-      vec3 day = min(shade + sun * lit, vec3(1.0)) + sun * gloss;
-      vec3 light = lightUp(abs(vPaint.w) * day, vWorld, normal);
+      vec3 day = min(shade + sun * lit, vec3(1.0 + 0.22 * lookSun)) + sun * gloss, coat = vec3(0.0);
+      if (better > 0.5) {
+        // Metal throws back the sky in its own colour instead of some of the light, paint a little of it in the sky's, the rest is duller
+        vec2 made = stuff();
+        vec3 sky = mirrored(reflect(-toViewer, normal));
+        float open = lit / max(angle, 0.05), shine = max(dot(normal, halfway), 0.0), grazing = pow(1.0 - max(dot(normal, toViewer), 0.0), 4.0);
+        day += made.x * (sky * 0.9 - day * 0.55 + sun * open * pow(shine, 40.0) * 0.85) - sun * gloss * (1.0 - made.x) * (1.0 - made.y) * 0.5;
+        coat = made.y * (sky * (0.09 + 0.54 * grazing) + sun * open * pow(shine, 70.0) * 0.7);
+      }
+      vec3 light = lightUp(abs(vPaint.w) * day, vWorld, normal, nooks);
+      coat *= abs(vPaint.w) * min(light.g / max(day.g, 0.01), 1.0);
       // Whose it is must be seen under a blue moon and a red sun too: the paint of the house takes the strength of the light and
-      // hardly its tint, and on dark maps it shines a little by itself.
+      // hardly its tint, and on dark maps it shines a little by itself. The moon of the rich look is bluer, so by night it takes none.
       float even = dot(light, vec3(1.0 / 3.0));
-      color.rgb = color.rgb * light + housePaint * mix(light, vec3(even + (1.0 - even) * paintGlow), ${TRUE_PAINT});
+      color.rgb = color.rgb * light + housePaint * mix(light, vec3(even + (1.0 - even) * paintGlow), ${TRUE_PAINT} + 0.2 * lampWarmth);
+      color.rgb += coat;
       float turned = 1.0 - abs(dot(normal, toViewer)), rim = turned * turned;
+      float small = lookRelief * smoothstep(0.7, 1.0, polish < 0.9 && nooks > 0.9 ? 0.0 : 1.0);
+      // Towards the sun an edge catches it, so that one finds a unit on ground of its own brightness
+      color.rgb += lookEdge * sun * (lit / max(angle, 0.05)) * smoothstep(0.35, 0.95, turned) * (0.35 + 0.65 * angle) * mix(0.42, 0.75, small);
+      // Soldiers and small machines are a little brighter than the day, and the paint of their house is clearer
+      // Small machines more than men: pale as sand, and lower than their own long shadow
+      color.rgb *= 1.0 + (nooks > 0.9 ? 0.3 : 0.24) * small;
+      // Dark coats on dark rock: a fine edge in the colour of their house all around them
+      if (nooks < 0.9) color.rgb += small * turned * turned * mix(vec3(0.75), vHouse.rgb, 0.65) * 0.42 * max(even, 0.45);
+      color.rgb += housePaint * small * 0.22 * max(even, 0.5);
       color.rgb += (outline * (0.06 + 0.5 * rim) + vEdge * (0.1 + 0.6 * rim)) * mix(vec3(1.0), vHouse.rgb, min(${RIM_PAINT} + paintGlow, 1.0));
-    } else color.rgb += housePaint;
+    } else color.rgb = color.rgb * mix(vec3(1.0), lampTint, lampWarmth) + housePaint;
     #endif
     #if BLEND == 0
-      color.rgb += vPaint.rgb;
+      color.rgb = aired(color.rgb, vWorld, 0.5) + vPaint.rgb;
     #endif
     #ifdef GHOST
       // The original lays wandering bright cells over what is cloaked
@@ -335,11 +410,11 @@ const fragmentShader = /* glsl */ `
     #elif BLEND == 2
       gl_FragColor = vec4(color.rgb, (vFlags & ${FLAG_COVERS}) != 0 ? color.a : 0.0) * vHouse.a * visible;
     #elif BLEND == 1
-      float cover = color.a * vHouse.a;
+      float solid = color.a * vHouse.a;
       bool glows = (vFlags & ${FLAG_GLOWS}) != 0;
-      gl_FragColor = glows ? vec4(color.rgb, (vFlags & ${FLAG_COVERS}) != 0 ? color.a : 0.0) * vHouse.a * visible : vec4(color.rgb * visible * cover, cover);
+      gl_FragColor = glows ? vec4(color.rgb, (vFlags & ${FLAG_COVERS}) != 0 ? color.a : 0.0) * vHouse.a * visible : vec4(color.rgb * visible * solid, solid);
     #else
-      gl_FragColor = vec4(color.rgb * visible, 1.0);
+      gl_FragColor = vec4(color.rgb * visible, cover);
     #endif
   }
 `;
@@ -376,6 +451,43 @@ const shadowFragmentShader = /* glsl */ `
   }
 `;
 
+/** The same seen from straight above, for Overhead.ts: the highest and the lowest of each spot, whatever comes first. */
+const overheadVertexShader = /* glsl */ `
+  ${attributes}
+  uniform vec4 overhead;
+  varying float vHeight;
+  #ifdef HOLES
+  varying vec3 vPicture;
+  flat varying int vFlags;
+  #endif
+  void main() {
+    vec3 world, n, picture;
+    if (!stand(world, n, picture)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+    #ifdef HOLES
+    vPicture = vec3(uv, picture.z);
+    vFlags = int(part.w);
+    #endif
+    vHeight = world.y - overhead.w;
+    gl_Position = vec4((world.xz - overhead.xy) * overhead.z * 2.0 - 1.0, 0.0, 1.0);
+  }
+`;
+
+const overheadFragmentShader = /* glsl */ `
+  varying float vHeight;
+  #ifdef HOLES
+  precision highp sampler2DArray;
+  uniform sampler2DArray pictures;
+  varying vec3 vPicture;
+  flat varying int vFlags;
+  #endif
+  void main() {
+    #ifdef HOLES
+    if (texture(pictures, vPicture).a < ((vFlags & ${FLAG_HOUSE}) != 0 ? 0.25 : 0.5)) discard;
+    #endif
+    gl_FragColor = vec4(max(vec2(${DEEPEST}.0 + vHeight, ${TALLEST}.0 - vHeight), 0.01), 0.0, 1.0);
+  }
+`;
+
 const noShapes = new THREE.DataTexture(new Int16Array(4), 1, 1, THREE.RGBAIntegerFormat, THREE.ShortType);
 noShapes.internalFormat = 'RGBA16I';
 noShapes.needsUpdate = true;
@@ -404,44 +516,54 @@ class Corners {
     if (index && corners <= geometry.getAttribute('position').count && indices <= index.count) return;
     // A new buffer needs new vertex array objects
     geometry.dispose();
+    // Mostly only one of the two has become too small, and the other stays as large as it is
+    const roomFor = (needed: number, now = 0): number => needed > now ? Math.ceil(needed * 1.5) : now, room = roomFor(corners, index ? geometry.getAttribute('position').count : 0);
     for (const [name, size] of Object.entries(this.sizes)) {
-      const array = new Float32Array(Math.ceil(corners * 1.5) * size), old = geometry.getAttribute(name);
+      const array = new Float32Array(room * size), old = geometry.getAttribute(name);
       if (old) array.set(old.array as Float32Array);
       geometry.setAttribute(name, new THREE.BufferAttribute(array, size));
     }
-    const array = new Uint32Array(Math.ceil(indices * 1.5));
+    const array = new Uint32Array(roomFor(indices, index?.count));
     if (index) array.set(index.array as Uint32Array);
     geometry.setIndex(new THREE.BufferAttribute(array, 1));
   }
 
-  /** More triangles between corners that are here already, those of a model from `first` on. */
-  addTriangles(corners: readonly number[], first: number): Range {
+  /** More triangles between corners that are here already: `first` is where the first corner of their model lies. Those from number `more` on lie elsewhere, from `beyond` on. */
+  addTriangles(corners: ArrayLike<number>, first: number, more = Infinity, beyond = 0): Range {
     this.reserve(this.count, this.indices + corners.length);
-    const to = this.geometry.getIndex()!, start = this.indices;
-    corners.forEach((corner, i) => { (to.array as Uint32Array)[start + i] = corner + first; });
+    const to = this.geometry.getIndex()!, array = to.array as Uint32Array, start = this.indices;
+    for (let i = 0; i < corners.length; i++) { const corner = corners[i]; array[start + i] = corner < more ? corner + first : corner - more + beyond; }
     to.addUpdateRange(start, corners.length);
     to.needsUpdate = true;
     this.indices += corners.length;
     return { start, count: corners.length };
   }
 
-  /** Returns its first triangle in the common index and its first corner. */
-  add(model: OriginalModel): { start: number; corner: number } {
-    const from = model.geometry, index = from.getIndex()!, corners = from.getAttribute('position').count, { geometry } = this;
-    this.reserve(this.count + corners, this.indices + index.count);
+  /** Returns where the first of them lies. */
+  private addCorners(lists: CornerLists): number {
+    const { geometry } = this, first = this.count, corners = lists.part.length / this.sizes.part;
+    this.reserve(first + corners, this.indices);
     for (const [name, size] of Object.entries(this.sizes)) {
       const to = geometry.getAttribute(name) as THREE.BufferAttribute;
-      (to.array as Float32Array).set(from.getAttribute(name).array as Float32Array, this.count * size);
-      to.addUpdateRange(this.count * size, corners * size);
+      (to.array as Float32Array).set(lists[name as keyof CornerLists], first * size);
+      to.addUpdateRange(first * size, corners * size);
       to.needsUpdate = true;
     }
-    const to = geometry.getIndex()!, start = this.indices;
-    for (let i = 0; i < index.count; i++) (to.array as Uint32Array)[start + i] = index.getX(i) + this.count;
-    to.addUpdateRange(start, index.count);
-    to.needsUpdate = true;
     this.count += corners;
-    this.indices += index.count;
-    return { start, corner: this.count - corners };
+    return first;
+  }
+
+  /** Returns its first triangle in the common index and its first corner. */
+  add({ geometry: { attributes: { position, normal, uv, part } }, plain }: OriginalModel): { start: number; corner: number } {
+    const corner = this.addCorners({ position: position.array as Float32Array, normal: normal.array as Float32Array, uv: uv.array as Float32Array, part: part.array as Float32Array });
+    return { start: this.addTriangles(plain.index, corner).start, corner };
+  }
+
+  /** The same for its finer forms, behind it. */
+  addFiner({ geometry, finer, plain }: OriginalModel, corner: number): { round: number; rich: number } {
+    const { corners, round, rich } = finer!, more = geometry.getAttribute('part').count, beyond = this.addCorners(corners);
+    const startOf = (form: Form): number => this.addTriangles(form.index, corner, more, beyond).start, first = startOf(round === plain ? plain : round);
+    return { round: first, rich: rich === round ? first : startOf(rich) };
   }
 }
 
@@ -468,11 +590,27 @@ class Roll {
 }
 const enum Class { FlashingNear, Near, Farther, Far, FlashingFar, Farthest, Shadow, Ghost }
 
+/** Shine of machines, of what moves like a body and so wears cloth or has a skin, and of what is so large, in world units, that it was built of stone. */
+const POLISH = { machine: 1, body: 0.25, house: 0.25, large: 7 };
+/** A soldier is so narrow that he would stand in his own shade. */
+const NOOKS = { body: 0.4, other: 1 };
+
+function polishOf({ shapes, box: { min, max } }: OriginalModel): number {
+  return shapes ? POLISH.body : Math.max(max.x - min.x, max.z - min.z) * MODEL_SCALE > POLISH.large ? POLISH.house : POLISH.machine;
+}
+
+/** By night lamps are warm, but for those of the Ordos, a cold and green house: the owner's wish, 2027-01-02. */
+const WARM_LAMPS = [1.34, 1.04, 0.62] as const, COLD_LAMPS = [0.8, 1.14, 0.98] as const;
+const lampTintOf = ({ name }: OriginalModel): readonly [number, number, number] => /^or_/i.test(name) ? COLD_LAMPS : WARM_LAMPS;
+
 /** So many points on the screen one is at most from end to end who gets the coarse shape, or the coarser one: for himself the points of the card, for his shadow those of the page. */
 const SMALL = 44, SMALLEST = 16, SMALL_FOR_SHADOW = 90;
 /** For fewer than this it is not worth the work. */
 const MANY_ALIKE = 12;
 const NONE: Range = { start: 0, count: 0 };
+
+/** Pieces of the common index for one look. Who throws a shadow has the round form for it also in the rich look. */
+type Pieces = Record<'solid' | 'quiet' | 'whole' | 'shadow' | 'holed' | 'holedShadow' | 'all' | 'clear' | 'glow' | 'flash' | 'larva', Range>;
 
 class Troupe {
   /** Read for each picture, and after each step. */
@@ -482,9 +620,15 @@ class Troupe {
   /** World units from its place to the middle of a model, and round that. */
   readonly high: number;
   readonly reach: number;
-  /** Pieces of the common index */
-  readonly ranges: Record<'solid' | 'quiet' | 'whole' | 'holed' | 'holedShadow' | 'all' | 'clear' | 'glow' | 'flash' | 'larva', Range>;
-  /** In the place of `whole`, as soon as they are made */
+  readonly polish: number;
+  readonly nooks: number;
+  readonly lampTint: readonly [number, number, number];
+  /** In the look that is on */
+  ranges: Pieces;
+  private readonly plain: Pieces;
+  /** Until the finer forms have come all looks have the plain one. */
+  private finer: Record<'sharp' | 'rich', Pieces> | null = null;
+  /** In the place of the plain `whole` where it is small, in all looks, as soon as they are made */
   coarse: Range;
   coarser: Range;
   isCoarse = false;
@@ -493,17 +637,34 @@ class Troupe {
     const { box } = model, middle = box.getCenter(new THREE.Vector3());
     this.high = middle.y * MODEL_SCALE;
     this.reach = (Math.hypot(middle.x, middle.z) + box.min.distanceTo(box.max) / 2) * MODEL_SCALE;
-    const range = (...kinds: Parameters<OriginalModel['range']>): Range => { const own = model.range(...kinds); return { start: start + own.start, count: own.count }; };
-    this.ranges = {
-      solid: range('quiet', 'whole'), quiet: range('quiet'), whole: range('whole'), holed: range('holed', 'holedQuiet'), holedShadow: range('holed'), all: range('quiet', 'holedQuiet'),
-      clear: range('clear'), glow: range('glow'), flash: range('flash'), larva: range('larva'),
-    };
-    this.coarse = this.coarser = this.ranges.whole;
+    this.polish = polishOf(model);
+    this.nooks = model.shapes ? NOOKS.body : NOOKS.other;
+    this.lampTint = lampTintOf(model);
+    this.ranges = this.plain = piecesOf(model.plain, start);
+    this.coarse = this.coarser = this.plain.whole;
   }
+
+  get isFine(): boolean { return this.finer !== null; }
+
+  /** The finer forms lie in the common index now, from these places on. */
+  takeFiner(round: number, rich: number): void {
+    const { finer } = this.model, sharp = piecesOf(finer!.round, round), { shadow, holedShadow } = sharp;
+    this.finer = { sharp, rich: { ...piecesOf(finer!.rich, rich), shadow, holedShadow } };
+  }
+
+  dress(look: Look): void { this.ranges = look === 'original' ? this.plain : this.finer?.[look] ?? this.plain; }
 
   listOf(figure: Figure): Figure[] { return figure.isLive ? this.live : this.stepped; }
 
   get isMixed(): boolean { return this.ranges.clear.count > 0; }
+}
+
+function piecesOf(form: Form, start: number): Pieces {
+  const range = (from: keyof Form['ranges'], to = from): Range => { const own = rangeIn(form, from, to); return { start: start + own.start, count: own.count }; };
+  return {
+    solid: range('quiet', 'whole'), quiet: range('quiet'), whole: range('whole'), shadow: range('whole'), holed: range('holed', 'holedQuiet'), holedShadow: range('holed'), all: range('quiet', 'holedQuiet'),
+    clear: range('clear'), glow: range('glow'), flash: range('flash'), larva: range('larva'),
+  };
 }
 
 /** Models whose pictures lie together. */
@@ -511,7 +672,7 @@ interface Company { troupes: Troupe[]; /** Of whom somebody is in the picture, o
 /** Which triangles of a model are drawn, and for which figures of a roll: those from the first up to, but without, the last. */
 interface Piece { range: (troupe: Troupe, roll: Roll) => Range; from?: (roll: Roll) => number; to: (roll: Roll) => number }
 
-const OWN = ['firstRow', 'firstPart', 'partCount', 'texels', 'frameCount', 'movement', 'shapes'] as const;
+const OWN = ['firstRow', 'firstPart', 'partCount', 'texels', 'frameCount', 'movement', 'shapes', 'polish', 'nooks', 'lampTint'] as const;
 type Places = Record<typeof OWN[number], WebGLUniformLocation | null>;
 const places = new WeakMap<WebGLProgram, Places>();
 
@@ -522,7 +683,7 @@ const OWN_UNIT = 15;
  * One way to draw, for all models of a company. three.js sets up program, state and the common corners once, and then draws nothing.
  * The draws themselves, one for each model, are told to the card directly: for thirty models that is a tenth of the work.
  */
-function drawing(mesh: THREE.Mesh | THREE.Points, company: Company, draw: (gl: WebGL2RenderingContext, troupe: Troupe, roll: Roll, at: Places) => void): void {
+function drawing(mesh: THREE.Mesh | THREE.Points, company: Company, draw: (gl: WebGL2RenderingContext, troupe: Troupe, roll: Roll, at: Places) => void, hasHoles = false): void {
   mesh.frustumCulled = false;
   mesh.matrixAutoUpdate = false;
   mesh.raycast = () => {};
@@ -532,13 +693,21 @@ function drawing(mesh: THREE.Mesh | THREE.Points, company: Company, draw: (gl: W
     let at = places.get(program);
     if (!at) places.set(program, at = Object.fromEntries(OWN.map(name => [name, gl.getUniformLocation(program, name)])) as Places);
     gl.uniform1i(at.movement ?? at.shapes, OWN_UNIT);
+    // In the better looks alpha says how many samples of a point are covered. It must not get into the picture, or the page would shine through there.
+    // Past three.js, for which a material with another number here would be another program
+    const isSoft = hasHoles && !isOriginal();
+    if (isSoft) { gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE); gl.colorMask(true, true, true, false); }
     for (const troupe of company.active) {
       const { model, rolls } = troupe;
       gl.uniform1i(at.partCount, model.partCount);
       if (at.movement) { gl.uniform1i(at.texels, model.texels); gl.uniform1i(at.frameCount, model.frameCount); }
+      if (at.polish) { gl.uniform1f(at.polish, troupe.polish); gl.uniform1f(at.nooks, troupe.nooks); }
+      // What only glows has no use for the two above, but its light has a colour too
+      if (at.lampTint) gl.uniform3f(at.lampTint, ...troupe.lampTint);
       bind(renderer, at.movement ? model.movement : model.shapes ?? noShapes);
       for (const roll of rolls) if (roll.count) draw(gl, troupe, roll, at);
     }
+    if (isSoft) { gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE); gl.colorMask(true, true, true, true); }
   };
 }
 
@@ -566,7 +735,7 @@ function isNeeded(pieces: readonly Piece[], active: readonly Troupe[]): boolean 
 }
 
 const WHOLE_SHADOW: readonly Piece[] = [
-  { range: ({ ranges }) => ranges.whole, to: roll => roll.farther },
+  { range: ({ ranges }) => ranges.shadow, to: roll => roll.farther },
   { range: ({ coarse }) => coarse, from: roll => roll.farther, to: roll => roll.far },
   { range: ({ coarser }) => coarser, from: roll => roll.far, to: roll => roll.seen },
   { range: ({ coarse }) => coarse, from: roll => roll.seen, to: roll => roll.shadows },
@@ -574,6 +743,8 @@ const WHOLE_SHADOW: readonly Piece[] = [
 const HOLED_SHADOW: readonly Piece[] = [{ range: ({ ranges }) => ranges.holedShadow, to: roll => roll.shadows }];
 /** The same of those alone who are in the picture themselves */
 const WHOLE_DEPTH = WHOLE_SHADOW.slice(0, 3), HOLED_DEPTH: readonly Piece[] = [{ range: ({ ranges }) => ranges.holedShadow, to: roll => roll.seen }];
+/** From above, for a map that is made soft: the coarsest there is */
+const WHOLE_ABOVE: readonly Piece[] = [{ range: ({ coarser }) => coarser, to: roll => roll.shadows }];
 const glowing = (isWanted: (troupe: Troupe) => boolean): Piece[] => [
   { range: troupe => isWanted(troupe) ? troupe.ranges.glow : NONE, to: roll => roll.seen },
   { range: troupe => isWanted(troupe) ? troupe.ranges.flash : NONE, to: roll => roll.flashing },
@@ -619,8 +790,8 @@ function handOver(renderer: THREE.WebGLRenderer, texture: THREE.Texture): void {
 
 const light = { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor } as const;
 
-/** How models are drawn whose pictures lie together: the solid parts without holes and those with, what glows, what is see-through with what glows in the same model, the whole when it is cloaked, and the shadow of parts with holes. */
-function materialsOf(own: Record<string, THREE.IUniform>): Record<'whole' | 'holed' | 'glow' | 'mixed' | 'ghost' | 'holedShadow', THREE.ShaderMaterial> {
+/** How models are drawn whose pictures lie together: the solid parts without holes and those with, what glows, what is see-through with what glows in the same model, the whole when it is cloaked, and the shadow of parts with holes, also from above. */
+function materialsOf(own: Record<string, THREE.IUniform>): Record<'whole' | 'holed' | 'glow' | 'mixed' | 'ghost' | 'holedShadow' | 'holedAbove', THREE.ShaderMaterial> {
   const shown = (defines: Record<string, unknown>, more: THREE.ShaderMaterialParameters = {}): THREE.ShaderMaterial =>
     new THREE.ShaderMaterial({ uniforms: { ...surroundings, ...own }, vertexShader, fragmentShader, defines, ...more });
   return {
@@ -630,10 +801,16 @@ function materialsOf(own: Record<string, THREE.IUniform>): Record<'whole' | 'hol
     mixed: shown({ BLEND: 1 }, { transparent: true, depthWrite: false, ...light }),
     ghost: shown({ BLEND: 0, HOLES: 1, GHOST: 1 }, { uniforms: { ...surroundings, ...own, ...cloak }, transparent: true, ...light }),
     holedShadow: shadowMaterial(own, { HOLES: 1 }),
+    holedAbove: aboveMaterial(own, { HOLES: 1 }),
   };
 }
 const shadowMaterial = (uniforms: Record<string, THREE.IUniform>, defines: Record<string, unknown> = {}): THREE.ShaderMaterial =>
   new THREE.ShaderMaterial({ uniforms, vertexShader: shadowVertexShader, fragmentShader: shadowFragmentShader, defines: { SHADOW: 1, ...defines }, side: THREE.DoubleSide, colorWrite: false });
+
+const aboveMaterial = (uniforms: Record<string, THREE.IUniform>, defines: Record<string, unknown> = {}): THREE.ShaderMaterial => new THREE.ShaderMaterial({
+  uniforms: { ...uniforms, overhead: surroundings.overhead }, vertexShader: overheadVertexShader, fragmentShader: overheadFragmentShader, defines: { SHADOW: 1, ...defines }, side: THREE.DoubleSide,
+  depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+});
 
 /** World units that the view may move between two steps before everything is written anew. */
 export const SLACK = 5;
@@ -647,6 +824,8 @@ export class Stage {
   readonly shadows = new THREE.Scene();
   /** What hides flames and smoke, drawn from the eye: how far away it is. */
   readonly depths = new THREE.Scene();
+  /** What keeps the sky away from what stands beside it, seen from above: for Overhead.ts. */
+  readonly overhead = new THREE.Scene();
   /** Of each figure on its way WAY numbers: where it was one step ago (x, y, z, turn), where it is (the turn without a leap from one side of the circle to the other), which way is up, one free, and its two turrets, each then and now. */
   ways = new Float32Array(WAY * 512);
   private readonly freeWays: number[] = [];
@@ -657,6 +836,9 @@ export class Stage {
   private readonly companies = new Map<THREE.IUniform, Company>();
   private readonly everybody: Company = { troupes: [], active: [], meshes: [] };
   private readonly corners = new Corners();
+  private look = lookNow();
+  /** Their finer forms have come and go to the graphics card, one before each picture. */
+  private readonly refined: Troupe[] = [];
 
   /** How far the time is between the last two steps, for all shaders that ask. A little below 0 where a step was taken over before its time: then everything is so much before the first of them. */
   readonly time = { value: 0 };
@@ -665,7 +847,7 @@ export class Stage {
   private poseTarget: THREE.WebGLRenderTarget | null = null;
   private readonly poseUniforms = { rows: this.rows, alpha: this.time, lines: { value: 1 } };
   readonly posing = new THREE.Scene();
-  private readonly shared = { rows: this.rows, poses: this.poses };
+  private readonly shared = { rows: this.rows, poses: this.poses, alpha: this.time };
 
   /** What the camera sees in this picture. */
   private readonly now = new Sight();
@@ -691,7 +873,7 @@ export class Stage {
     this.root.matrixAutoUpdate = false;
     // Every place is in the numbers of the figures; three.js need not look through the meshes for each picture.
     this.root.updateMatrixWorld = () => {};
-    this.shadows.matrixWorldAutoUpdate = this.depths.matrixWorldAutoUpdate = this.posing.matrixWorldAutoUpdate = false;
+    this.shadows.matrixWorldAutoUpdate = this.depths.matrixWorldAutoUpdate = this.overhead.matrixWorldAutoUpdate = this.posing.matrixWorldAutoUpdate = false;
     this.rows.value.needsUpdate = true;
 
     const points = new THREE.InstancedBufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(3), 3)) as THREE.InstancedBufferGeometry;
@@ -701,8 +883,8 @@ export class Stage {
     pose.userData.pass = 'poses';
     this.posing.add(pose);
 
-    const material = shadowMaterial(this.shared);
-    for (const [scene, pieces] of [[this.shadows, WHOLE_SHADOW], [this.depths, WHOLE_DEPTH]] as const) {
+    const shadow = shadowMaterial(this.shared);
+    for (const [scene, pieces, material] of [[this.shadows, WHOLE_SHADOW, shadow], [this.depths, WHOLE_DEPTH, shadow], [this.overhead, WHOLE_ABOVE, aboveMaterial(this.shared)]] as const) {
       const mesh = new THREE.Mesh(this.corners.geometry, material);
       drawing(mesh, this.everybody, drawPieces(pieces));
       this.everybody.meshes.push({ mesh, pieces });
@@ -775,18 +957,43 @@ export class Stage {
       const { start, corner } = this.corners.add(model);
       troupe = new Troupe(model, start, corner);
       this.troupes.set(model, troupe);
+      if (this.look !== 'original') this.refine(troupe);
       this.everybody.troupes.push(troupe);
-      (this.companies.get(model.pictures) ?? this.found(model.pictures)).troupes.push(troupe);
+      (this.companies.get(model.pictures) ?? this.found(model)).troupes.push(troupe);
     }
     return troupe;
   }
 
+  /** It is drawn as it is until its finer forms are there: the first picture does not wait for them. */
+  private refine(troupe: Troupe): void {
+    if (troupe.isFine) return;
+    later(() => void troupe.model.refine().then(() => { if (troupe.model.finer && !troupe.isFine && !this.refined.includes(troupe)) this.refined.push(troupe); }));
+  }
+
+  /** Another look is on, or somebody has his finer forms now. */
+  private dress(): void {
+    const look = lookNow(), next = this.refined.shift();
+    if (next) {
+      const { round, rich } = this.corners.addFiner(next.model, next.corner);
+      next.takeFiner(round, rich);
+      next.dress(look);
+    }
+    if (look === this.look) return;
+    this.look = look;
+    // The sun stands elsewhere, so others throw their shadow into the picture
+    this.isWritten = false;
+    for (const troupe of this.everybody.troupes) {
+      troupe.dress(look);
+      if (look !== 'original') this.refine(troupe);
+    }
+  }
+
   /** The meshes that draw all models with pictures in this array. */
-  private found(pictures: THREE.IUniform): Company {
-    const { holedShadow, ...materials } = materialsOf({ ...this.shared, pictures }), company: Company = { troupes: [], active: [], meshes: [] };
+  private found({ pictures, larger }: OriginalModel): Company {
+    const { holedShadow, holedAbove, ...materials } = materialsOf({ ...this.shared, pictures, ...larger }), company: Company = { troupes: [], active: [], meshes: [] };
     const make = (material: THREE.ShaderMaterial, pieces: readonly Piece[]): THREE.Mesh => {
       const mesh = new THREE.Mesh(this.corners.geometry, material);
-      drawing(mesh, company, drawPieces(pieces));
+      drawing(mesh, company, drawPieces(pieces), material === materials.holed);
       company.meshes.push({ mesh, pieces });
       return mesh;
     };
@@ -797,6 +1004,7 @@ export class Stage {
     }
     this.shadows.add(make(holedShadow, HOLED_SHADOW));
     this.depths.add(make(holedShadow, HOLED_DEPTH));
+    this.overhead.add(make(holedAbove, HOLED_SHADOW));
     this.companies.set(pictures, company);
     return company;
   }
@@ -838,6 +1046,7 @@ export class Stage {
 
   /** Writes what the camera sees, and has the card put every part in its place. */
   prepare(renderer: THREE.WebGLRenderer, camera: THREE.Camera | null): void {
+    this.dress();
     cloak.shimmer.value = performance.now() / 1000 % 1000;
     this.writeStepped(renderer, camera);
     this.now.look(camera);
@@ -922,7 +1131,7 @@ export class Stage {
 
   /** Coarser shapes for a model of which there are many: made behind the battle, and until then the whole one stands for them. */
   private makeCoarse(troupe: Troupe): void {
-    const { model: { geometry, box }, corner } = troupe, { start, count } = troupe.model.range('whole');
+    const { model: { geometry, box }, corner } = troupe, { start, count } = troupe.model.plain.ranges.whole;
     troupe.isCoarse = true;
     if (!count) return;
     const { position, uv, part } = geometry.attributes, triangles = (geometry.getIndex()!.array as Uint16Array | Uint32Array).subarray(start, start + count);
@@ -962,17 +1171,18 @@ export class Stage {
   }
 
   /** Something of every kind that a model can be, drawn no times: so that all shaders are ready when such a model comes. */
-  addSamples(): { samples: THREE.Group; shadowSamples: THREE.Group } {
-    const samples = new THREE.Group(), shadowSamples = new THREE.Group();
-    const materials = materialsOf({ ...this.shared, pictures: { value: null } });
+  addSamples(): { samples: THREE.Group; shadowSamples: THREE.Group; aboveSamples: THREE.Group } {
+    const samples = new THREE.Group(), shadowSamples = new THREE.Group(), aboveSamples = new THREE.Group();
+    const materials = materialsOf({ ...this.shared, pictures: { value: null }, ...noLarger });
     for (const material of Object.values(materials)) {
       const mesh = new THREE.Mesh(this.corners.geometry, material);
       mesh.frustumCulled = false;
-      (material === materials.holedShadow ? shadowSamples : samples).add(mesh);
+      (material === materials.holedShadow ? shadowSamples : material === materials.holedAbove ? aboveSamples : samples).add(mesh);
     }
     this.root.add(samples);
     this.shadows.add(shadowSamples);
-    return { samples, shadowSamples };
+    this.overhead.add(aboveSamples);
+    return { samples, shadowSamples, aboveSamples };
   }
 }
 

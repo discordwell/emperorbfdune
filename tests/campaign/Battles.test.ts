@@ -40,6 +40,21 @@ withFiles('the computer', () => {
     expect(['HKConYard', 'ORConYard'].flatMap(yard => named(battle, 1, yard)).map(at)).toContainEqual(battle.ctx.aiPlayers[0].getBasePosition());
   }, 60_000);
 
+  // At Chin Rock twenty men stood halfway to the landing after ten seconds, and shot twelve before their owner had given an order
+  it('keeps its first troops in its base for a minute, and then on its own side of the map', async () => {
+    const side = { money: 2500, tech: 4, buildings: [] };
+    const battle = await code.startBattle(code.setupOf({
+      mapId: 'T17', territory: 17, script: null, special: false, phase: 2, playerAttacks: true, from: 16, attackerGetsMcv: false, untouched: true,
+      player: { ...side, house: 'HK', adjacent: [16], armies: 1, sideHouses: [], canRetreat: true }, enemy: { ...side, house: 'OR', adjacent: [18], temper: { style: 0, strength: 2 } },
+    }));
+    const { ctx } = battle, { ecs } = code, [landing, base] = ctx.startPositions, way = far(landing, base);
+    const men = () => [...ecs.unitQuery(ctx.game.getWorld())].filter(eid => ecs.Owner.playerId[eid] === 1 && ecs.Health.current[eid] > 0 && ctx.commands.isArmed(eid) && !ctx.commands.unitDef(eid)!.name.endsWith('Scout'));
+    const nearest = () => Math.min(...men().map(eid => far(at(eid), landing)));
+    for (let second = 0; second < 55; second += 5) { battle.step(125); expect(nearest()).toBeGreaterThan(way * 0.7); }
+    battle.step(35 * 25);
+    expect(nearest()).toBeGreaterThan(way * 0.4);
+  }, 60_000);
+
   // With nothing but a yard it asked for no windtrap, because nothing wanted power yet, and built nothing for the whole battle
   // The maps count turns clockwise and were read the other way: starports and factories opened onto a cliff
   it('has the gates of its great buildings on open ground', async () => {
@@ -173,6 +188,19 @@ withFiles('the computer', () => {
     expect(far(at(man), from)).toBeLessThan(8);
   }, 60_000);
 
+  // Troopers who were sent at a barrel on the other deck walked all the way round the ship, though it was in reach from their own
+  it('and men who are sent at something across a gap shoot at it from their own side', async () => {
+    const { ctx, step } = await start('HHK Heighliner Mission'), { ecs } = code;
+    step(50);
+    const spot = { x: 234, z: 191 }, barrel = [...ecs.buildingQuery(ctx.game.getWorld())].filter(eid => /^INBarrel/.test(ctx.commands.buildingDef(eid)?.name ?? '')).sort((a, b) => far(at(a), { x: 282, z: 186 }) - far(at(b), { x: 282, z: 186 }))[0];
+    const men = [0, 1, 2].map(i => code.place(ctx, 0, 'HKTrooper', { x: spot.x + i * 2, z: spot.z }));
+    ctx.orders.give({ type: 'attack', eids: men, target: barrel, force: true }, 0);
+    let west = Infinity;
+    for (let i = 0; i < 750 && ecs.Health.current[barrel] > 0; i++) { step(1); west = Math.min(west, ...men.map(eid => at(eid).x)); }
+    expect(ecs.Health.current[barrel]).toBeLessThanOrEqual(0);
+    expect(west).toBeGreaterThan(spot.x - 12);
+  }, 60_000);
+
   // An army had arrived beside the Hangar that the first mission wants destroyed, and thirty-nine men looked at it: its middle lies farther off than a soldier sees
   it('and men shoot at a large building as soon as they see its wall', async () => {
     const { ctx, step } = await start('ATStart'), { ecs } = code;
@@ -287,15 +315,16 @@ withFiles('a mission of the story', () => {
 
 withFiles('the weather', () => {
   // A sandstorm inside a heighliner killed the last engineers, and with them the mission
-  it('brings storms to Arrakis and none to a spaceship', async () => {
+  // The result praised him for 56,867 solaris there, where nothing can be earned
+  it('brings storms to Arrakis, and to a spaceship neither storms nor money', async () => {
     const storms = async (mission: string) => {
       const { ctx, step } = await start(mission);
       let seen = false;
       for (let i = 0; i < 200 && !seen; i++) { step(100); seen = ctx.sandstorm.at !== null; }
-      return seen;
+      return { seen, earned: ctx.gameStats.creditsEarned[0] };
     };
-    expect(await storms('ATStart')).toBe(true);
-    expect(await storms('Ordos Heighliner Mission')).toBe(false);
+    expect((await storms('ATStart')).seen).toBe(true);
+    expect(await storms('Ordos Heighliner Mission')).toEqual({ seen: false, earned: 0 });
   }, 90_000);
 });
 
@@ -534,9 +563,26 @@ withFiles('a turret', () => {
       for (let i = 0; i < 3; i++) report.watchTurrets();
       return said;
     };
-    expect(await near('ATInfantry', ['ATMongoose'])).toEqual(['Flame-Turret ahead: Mongooses reach farther']);
+    expect(await near('ATInfantry', ['ATMongoose'])).toEqual(['Flame-Turret ahead: send Mongooses first, they reach farther']);
     expect(await near('ATMongoose', [])).toEqual([]);
     expect(await near('ATInfantry', [])).toEqual([]);
+  }, 60_000);
+});
+
+withFiles('a loss', () => {
+  // Thirty men fell among the splats of the player's own catapults, and he read of poisoned ground and looked for an enemy
+  it('in Inkvine that burns is the fault of whoever threw it, and the men of his own side fear it only then', async () => {
+    const { ctx, step } = await start('ATTutorial'), said: string[] = [];
+    step(3);
+    const fall = (type: 'inkvine' | 'burning', ownerPlayerId: number): string => {
+      const groundSplats = [{ x: 100, z: 100, type, ticksLeft: 500, ownerPlayerId }];
+      new code.LossReport({ ...ctx, groundSplats, selectionPanel: { feed: { tell: ({ text }: { text: string }) => said.push(text) } } } as never).fell('ATInfantry', -1, { x: 101, z: 100 });
+      return said.at(-1)!.split(',')[0];
+    };
+    expect(fall('burning', 0)).toBe('Infantry lost in your own burning Inkvine');
+    expect(fall('burning', 1)).toBe('Infantry lost on poisoned ground');
+    expect(fall('inkvine', 1)).toBe('Infantry lost on poisoned ground');
+    expect(fall('inkvine', 0)).toBe('Infantry lost in an explosion'); // it does nothing to his own men: something else blew up, and nobody fired it
   }, 60_000);
 });
 

@@ -7,6 +7,7 @@
  * --disc EMPEROR1.iso: the files come from the player's own disc, as on a server that has none of the game (it must not have extracted/ and assets/models).
  * The browser keeps them from run to run then, so only `again` and `menuAgain` mean anything.
  * Nothing is drawn: without a graphics card the drawing takes nearly all of the time, and hides the rest. --draws draws all the same.
+ * --look original,rich: the look on the first server and on the second, or on all.
  * --after: also the longest piece of work that the page did in one go in the three seconds after the picture, in ms of the processor.
  * --line: so many Mbit/s and ms there and back between the browser and the server, for page, workers and service worker together.
  * Each row, middle value and the lowest and highest: ms from the press (or from opening the address) to the first picture; `page` and `rules`, the time of
@@ -22,7 +23,7 @@ import { drawNothing } from '../together/meet.mjs';
 const args = process.argv.slice(2), given = (name, usual) => { const at = args.indexOf(`--${name}`); return at < 0 ? usual : args.splice(at, 2)[1]; };
 const has = name => { const at = args.indexOf(`--${name}`); return at >= 0 && !!args.splice(at, 1); };
 const line = given('line', '').split(',').map(Number), ways = given('ways', 'first,again,menu').split(','), think = +given('think', 3000), ask = given('ask', 'skirmish=AT,M29,HK:hard,OR:hard&seed=1'), disc = given('disc', null);
-const hasTimeline = has('timeline'), hasProfile = has('profile'), isDrawn = has('draws'), isJson = has('json'), isVerbose = has('verbose'), isAfter = has('after'), runs = +(args[0] ?? 5), ports = String(process.env.PORT ?? 8080).split(',');
+const hasTimeline = has('timeline'), hasProfile = has('profile'), isDrawn = has('draws'), isJson = has('json'), isVerbose = has('verbose'), isAfter = has('after'), looks = given('look', 'rich').split(','), runs = +(args[0] ?? 5), ports = String(process.env.PORT ?? 8080).split(',');
 const ARGS = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader'];
 const CATEGORIES = ['toplevel', 'blink.user_timing', '__metadata', ...(hasProfile ? ['disabled-by-default-v8.cpu_profiler'] : [])];
 
@@ -194,7 +195,8 @@ function timelineOf({ from, to, seen, loads, tasks }) {
   for (const [at, text] of rows.sort((a, b) => a[0] - b[0])) if (at >= from - 1000 && at < to + 3000) console.log(`${(at - from).toFixed(0).padStart(6)} ${text}`);
 }
 
-async function prepare(context) {
+async function prepare(context, look = looks[0]) {
+  await context.addInitScript(look => { localStorage.setItem('ebfd_look', look); }, look);
   if (!isDrawn) await context.addInitScript(drawNothing);
   await context.addInitScript(watch);
   await context.addInitScript(last => { localStorage.setItem('ebfd_skirmish', last); localStorage.setItem('ebfd_muted', '1'); sessionStorage.setItem('ebfd_greeted', '1'); }, menuBattle());
@@ -223,7 +225,7 @@ const got = new Map();
 try {
   for (let run = 0; run < runs; run++) for (const [i, port] of ports.entries()) for (const group of [ways.filter(way => !way.startsWith('menu')), ways.filter(way => way.startsWith('menu'))]) {
     if (group.length === 0) continue;
-    const context = lasting?.[i].context ?? await prepare(await browser.newContext({ viewport: VIEW }));
+    const context = lasting?.[i].context ?? await prepare(await browser.newContext({ viewport: VIEW }), looks[i]);
     for (const [turn, way] of group.entries()) {
       const one = await go(lasting?.[i].browser ?? browser, context, lines[i], way, turn === group.length - 1);
       if (one.errors.length) console.log(`${port} ${way} ERRORS`, one.errors.slice(0, 3));

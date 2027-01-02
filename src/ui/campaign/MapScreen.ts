@@ -28,7 +28,7 @@ class WarPanels {
       [el('div', 'planet-slot'), el('div', 'map-slot'),
       el('header', 'commander glass', [el('div', 'seal', [picture(texture('logoring'), 'runes'), this.seal]), el('div', '', [this.heading, this.line, this.state])]),
       el('div', 'order glass', [this.text, this.actions]),
-      guest ? menuButton('fe-btn menu', 'Leave', guest.leave) : menuButton('fe-btn menu', 'Menu', leave)]);
+      guest ? menuButton('fe-btn menu', 'Leave', guest.leave) : menuButton('fe-btn menu', [el('span', '', 'Menu'), el('small', '', 'Saved by itself')], leave)]);
     tellMore(this.element);
     this.showState(view);
   }
@@ -290,6 +290,7 @@ export function askDefence(stage: CampaignStage, rules: CampaignRules, first: Ba
       resolve(answer);
     };
     const panels = new WarPanels(view, () => finish(null), guest);
+    panels.element.classList.add('attacked');
     const tell = () => {
       const enemies = neighbours(target).filter(t => view.territories[t - 1].owner === plan.attacker).length;
       const helpers = neighbours(target).filter(t => view.territories[t - 1].owner === view.house).length;

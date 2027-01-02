@@ -84,11 +84,13 @@ export async function setUpSkirmish(stage: MenuStage): Promise<Skirmish | null> 
       );
     };
 
-    const prices = el('p');
+    const prices = el('p'), foes = el('p');
     const tellPrices = (): void => { prices.textContent = battle.watch ? '' : pricesAgainst(enemiesNow().map(enemy => enemy.strength)); };
     const drawEnemies = (): void => {
       const now = enemiesNow(), who = battle.watch ? 'Player' : 'Enemy', missing = whatIsMissingFor({ ...battle, enemies: now }, map);
       tellPrices();
+      // Somebody took two enemies for a team against him
+      foes.textContent = now.length > 1 && !battle.watch ? 'Each fights against all the others' : '';
       const isFull = now.length >= mostComputers(battle, map.players);
       add.textContent = isFull ? roomText() : `+ ${who}`;
       start.textContent = missing || 'Start';
@@ -167,7 +169,7 @@ export async function setUpSkirmish(stage: MenuStage): Promise<Skirmish | null> 
     const start = menuButton('btn go start', 'Start', () => finish(true));
     const page = openPage(el('div', 'screen setup', [
       el('h1', 'title', 'Skirmish'),
-      el('div', 'glass parties', [you, enemies, el('div', 'adding', [add, prices])]),
+      el('div', 'glass parties', [you, enemies, el('div', 'adding', [add, el('div', '', [foes, prices])])]),
       ground.element,
       rules.element,
       el('footer', '', [menuButton('fe-btn', 'Back', () => finish(false)), start]),

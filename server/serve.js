@@ -13,7 +13,7 @@ import { introduce } from './introduce.js';
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json',
-  '.svg': 'image/svg+xml', '.txt': 'text/plain', '.ini': 'text/plain', '.png': 'image/png', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg',
+  '.svg': 'image/svg+xml', '.txt': 'text/plain', '.ini': 'text/plain', '.png': 'image/png', '.avif': 'image/avif', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg',
   '.glb': 'model/gltf-binary', '.webm': 'video/webm',
 };
 /** As the page is served online: programs come from its own address alone, none stands inside the page or in an attribute. With STRICT=1, as in the browser tests; the tools in tools/ put programs into the page. */
@@ -60,6 +60,8 @@ export function serve(root, port, program) {
     if (request.method === 'POST' && address === '/files') return sendPack(request, response);
     if (request.method !== 'GET' && request.method !== 'HEAD') return response.writeHead(405).end();
     if (program && address.startsWith('/dist/')) return sendProgram(pathname, request, response);
+    // OWN=FOLDER: what a server keeps behind a password (src/import/ownServer.ts), for whoever works at this computer
+    if (address.startsWith('/own/')) return process.env.OWN ? address === '/own/' ? response.writeHead(204).end() : sendFile(address.slice(4), request, response, process.env.OWN) : response.writeHead(404).end();
     return sendFile(address === '/' ? '/index.html' : address, request, response);
   }
 
@@ -107,8 +109,8 @@ export function serve(root, port, program) {
     return packed.get(key);
   }
 
-  async function sendFile(address, request, response) {
-    const file = fileOf(root, address), found = file && await stat(file).catch(() => null);
+  async function sendFile(address, request, response, folder = root) {
+    const file = fileOf(folder, address), found = file && await stat(file).catch(() => null);
     if (!found?.isFile()) return response.writeHead(404, { 'Content-Type': 'text/plain' }).end('Not found');
     const { size, mtimeMs } = found, type = TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream';
     const headers = { 'Content-Type': type, ETag: `"${size.toString(36)}-${Math.round(mtimeMs).toString(36)}"`, 'Cache-Control': IS_OF_THE_GAME.test(address) && !IS_LIST.test(address) ? A_DAY : ASK_AGAIN };

@@ -93,7 +93,7 @@ export function statusOf(ctx: GameContext, eid: number): string {
 /** '5 of 8 guns set up', or nothing when there are none among them. */
 export function gunsOf(ctx: GameContext, eids: readonly number[]): string {
   const guns = eids.flatMap(eid => Health.current[eid] > 0 ? gunOf(ctx, eid) ?? [] : []), standing = guns.filter(({ state }) => state === 'setUp').length;
-  return guns.length === 0 ? '' : standing === guns.length ? `all ${standing} guns set up` : `${standing} of ${guns.length} guns set up`;
+  return guns.length === 0 ? '' : guns.length === 1 ? (standing ? 'gun set up' : 'gun not set up') : standing === guns.length ? `all ${standing} guns set up` : `${standing} of ${guns.length} guns set up`;
 }
 
 /** Why the quick ones of a group that was sent to fight go slowly. */

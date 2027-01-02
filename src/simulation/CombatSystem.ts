@@ -1035,8 +1035,8 @@ export class CombatSystem implements GameSystem {
   intercept(intruder: number, building: number): void {
     const f = this.fighters, me = Owner.playerId[building], x = Position.x[building], z = Position.z[building];
     this.atTheDoor.set(intruder * PLAYERS + me, this.step + AID_AGAIN);
-    const units = Array.from(this.found.subarray(0, this.nearby.units(x, z, AID_FROM, this.found)));
-    const near = [...units, ...this.nearby.buildings.filter(eid => this.away(eid, x, z) < AID_FROM)]
+    const units = Array.from(this.found.subarray(0, this.nearby.units(x, z, ANSWER_FROM, this.found)));
+    const near = [...units, ...this.nearby.buildings.filter(eid => this.away(eid, x, z) < ANSWER_FROM)]
       .filter(eid => f.lives(eid) && Owner.playerId[eid] === me && f.of(eid).guns.length > 0) // a building may have fallen in this very step
       .map(eid => ({ eid, gap: f.gapTo(Position.x[eid], Position.z[eid], intruder) })).sort((a, b) => a.gap - b.gap || a.eid - b.eid);
     for (const { eid } of near) {
@@ -1095,7 +1095,7 @@ export class CombatSystem implements GameSystem {
       const its = f.of(target), said = this.threats.get(f.loadout[target]);
       if (said === undefined && this.isPassedBy(target, way, gap > reach)) return;
       if (this.spared.has(target) && !grudge) return;
-      if (its.guns.length === 0 && (onlyArmed || (its.building !== null && gap > stop()))) return;
+      if (its.guns.length === 0 && (onlyArmed || (its.building !== null && gap > LEAD && gap > stop()))) return;
       const intrudes = isIntruder(its.unit);
       let danger = intrudes && this.atTheDoor.get(target * PLAYERS + me)! >= this.step ? AT_THE_DOOR : said !== undefined ? 10 + said : intrudes ? INTRUDER : its.unit ? 10 + its.unit.aiThreat : its.guns.length > 0 ? 80 : worthOfBuilding(its.building!);
       if (grudge) danger += 50;
@@ -1347,21 +1347,28 @@ export class CombatSystem implements GameSystem {
   }
 
   private closeIn(eid: number, lo: Loadout, target: number): void {
-    if (this.step < this.repathAt[eid]) return;
-    const setsUp = hasBigGun(lo) && (AttackTarget.active[eid] === 1 || this.attackMoves.has(eid)) && this.places.isAsked(eid);
-    const { x, z } = (setsUp && this.firingPlace(eid, lo, target)) || { x: Position.x[target], z: Position.z[target] };
+    const at = { x: Position.x[target], z: Position.z[target] }, isSent = AttackTarget.active[eid] === 1, setsUp = hasBigGun(lo) && (isSent || this.attackMoves.has(eid));
+    // The search is dear: now and then is enough
+    if (setsUp ? this.step < this.repathAt[eid] : isSent && this.pursues[eid] === 1 && (eid + this.step) % REPATH !== 0) return;
+    const looks = (setsUp || isSent) && this.places.isAsked(eid), isAcross = looks && isSent && this.isLed(eid)
+      && this.isFartherThan?.(eid, target, DETOUR * Math.max(TILE_SIZE, this.fighters.gapTo(Position.x[eid], Position.z[eid], target))) === true;
+    const { x, z } = (looks && (setsUp || isAcross) ? this.firingPlace(eid, lo, target, setsUp, isAcross) : null) ?? at;
     this.pursue(eid, x, z);
-    this.repathAt[eid] = this.step + REPATH;
+    if (setsUp) this.repathAt[eid] = this.step + REPATH;
   }
 
-  /** A spot near by from which a gun that is to be set up reaches something, and where no other one stands or goes to; null far from there. */
-  private firingPlace(eid: number, lo: Loadout, target: number): Place | null {
-    const f = this.fighters, x = Position.x[target], z = Position.z[target], reach = this.rangeTo(eid, lo, target, true) - SPARE - Body.radius[eid];
+  /**
+   * A spot from which somebody reaches something, and where no other one stands or goes to. For a gun that is to be set up, near by: null far
+   * from there. `isAcross`: the road to it is long, across a gap or round a cliff, and he shoots from his own side if he can.
+   */
+  private firingPlace(eid: number, lo: Loadout, target: number, setsUp: boolean, isAcross: boolean): Place | null {
+    const f = this.fighters, x = Position.x[target], z = Position.z[target], reach = this.rangeTo(eid, lo, target, setsUp) - SPARE - Body.radius[eid];
     const chosen = { x: this.wayX[eid], z: this.wayZ[eid] }, isOnTheWay = this.pursues[eid] === 1 && Math.abs(f.gapTo(chosen.x, chosen.z, target) - reach) < SPARE;
-    if (reach <= 0 || (!isOnTheWay && f.gapTo(Position.x[eid], Position.z[eid], target) > reach + CLOSE_BY)) return null;
+    if (reach <= 0 || (!isOnTheWay && !isAcross && f.gapTo(Position.x[eid], Position.z[eid], target) > reach + CLOSE_BY)) return null;
+    const isBeside = (other: number) => hasBigGun(f.of(other)) ? this.isRooted(other) || this.pursues[other] === 1 : isAcross && AttackTarget.active[other] === 1 && AttackTarget.entityId[other] === target;
     const others = Array.from(this.found.subarray(0, this.nearby.units(Position.x[eid], Position.z[eid], COMPANY, this.found)))
-      .filter(other => other !== eid && Owner.playerId[other] === Owner.playerId[eid] && f.lives(other) && hasBigGun(f.of(other)) && (this.isRooted(other) || this.pursues[other] === 1))
-      .map(other => this.isRooted(other) ? { eid: other, x: Position.x[other], z: Position.z[other] } : { eid: other, x: this.wayX[other], z: this.wayZ[other] });
+      .filter(other => other !== eid && Owner.playerId[other] === Owner.playerId[eid] && f.lives(other) && isBeside(other))
+      .map(other => this.pursues[other] === 0 || this.isRooted(other) ? { eid: other, x: Position.x[other], z: Position.z[other] } : { eid: other, x: this.wayX[other], z: this.wayZ[other] });
     const isFree = (place: Place, room: number) => others.every(other => Math.hypot(other.x - place.x, other.z - place.z) >= Body.radius[other.eid] + Body.radius[eid] + room);
     const wayTo = ({ x, z }: Place) => { const way = this.places.wayTo(eid, x, z); return way < Infinity && this.places.isClean(eid, x, z) ? way : Infinity; };
     // Who changed his mind on the way might go to and fro between two of them

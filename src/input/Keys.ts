@@ -1,4 +1,5 @@
 import type { GameContext } from '../core/GameContext';
+import { LOOKS, lookNow, setLook } from '../rendering/Look';
 import { byFinger } from '../ui/hand';
 import { aimPalaceWeapon } from '../ui/PalaceWeapon';
 import { baseOf } from './BaseControls';
@@ -71,6 +72,7 @@ const KEYS: Key[] = [
   { group: 'View', on: ' ', help: ['Space', 'To the last event; again: the one before'], run: ({ ctx, events }) => { if (!events.goToNext()) toBase(ctx); } },
   { group: 'View', on: 'h', help: ['H', 'To your base'], run: ({ ctx }) => toBase(ctx) },
   { group: 'View', on: 'home', help: ['Home', 'The view as at the beginning'], run: ({ ctx }) => ctx.scene.straighten(ctx.scene.firstDistance) },
+  { group: 'View', on: 'o', help: ['O', 'Look: original, sharp, rich'], run: ({ ctx }) => { const next = LOOKS[(LOOKS.findIndex(({ value }) => value === lookNow()) + 1) % LOOKS.length]; setLook(next.value); ctx.selectionPanel.addMessage(`Look: ${next.label.toLowerCase()}`); } },
   { group: 'View', on: 'f3 f4', help: ['F3 F4', 'To a place (Ctrl: remember it)'], run: ({ ctx }, key) => { const at = ctx.scene.bookmarks.get(key); if (at) ctx.scene.panTo(at.x, at.z); } },
   { group: 'View', on: 'ctrl+f3 ctrl+f4', run: ({ ctx }, key) => { const { x, z } = ctx.scene.getCameraTarget(); ctx.scene.bookmarks.set(key, { x, z }); ctx.selectionPanel.addMessage('Place remembered'); } },
 
@@ -95,10 +97,11 @@ const KEYS: Key[] = [
 const namesOf = (keys: Key[]): (readonly [string, Key])[] => keys.flatMap(key => key.on.split(/ (?=.)/).map(name => [name, key] as const));
 const BY_NAME = new Map(namesOf(KEYS));
 
-/** What only some battles have. `fingers`: the same for the help on a phone. */
+/** What only some battles have; a key that had another meaning loses that, also in the help. `fingers`: the same for the help on a phone. */
 export function addKeys(keys: Key[], fingers: [string, string][]): void {
-  KEYS.push(...keys);
-  for (const [name, key] of namesOf(keys)) BY_NAME.set(name, key);
+  const names = namesOf(keys), before = new Set(names.map(([name]) => BY_NAME.get(name)));
+  KEYS.splice(0, KEYS.length, ...KEYS.filter(key => !before.has(key)), ...keys);
+  for (const [name, key] of names) BY_NAME.set(name, key);
   TOUCH_ROWS.push(...fingers.map(([press, text]): Row => [keys[0].group, press, text]));
 }
 

@@ -124,7 +124,7 @@ interface EventMap {
   'bloom:warning': { x: number; z: number };
   'bloom:tremor': { x: number; z: number; intensity: number };
   'bloom:eruption': { x: number; z: number; radius?: number };
-  'spice:cashFallback': { amount: number };
+  'spice:cashFallback': { amount: number; sides: number[] };
   'combat:blast': { x: number; z: number; radius: number };
   'superweapon:ready': { owner: number; type: string };
   'superweapon:fired': { owner: number; type: string; x: number; z: number; fromX: number; fromZ: number; ticks: number };

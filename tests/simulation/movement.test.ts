@@ -55,6 +55,23 @@ function setUp(rows: string[] = []) {
 const wall = (gap: string) => [...Array(20).fill('.'.repeat(24) + '#'), ...[...gap].map(tile => '.'.repeat(24) + tile), ...Array(28 - gap.length).fill('.'.repeat(24) + '#')];
 
 describe('movement', () => {
+  // The pointer of a person asks for ways between the steps, and the screens of others do not: their battles went apart
+  it('knows the same way to a building whoever has asked for another one before', () => {
+    const [one, other] = [setUp(), setUp()].map(({ movement, build }) => { build(20, 20, 28, 26); return movement; });
+    expect(other.canReach(4, 4, 57, 53)).toBe(true);
+    expect(other.travelDistance(4, 4, 41, 41)).toBe(one.travelDistance(4, 4, 41, 41));
+  });
+
+  it('forgets the ways of the battle whose place a state takes', () => {
+    const { movement, build } = setUp(), { nav } = movement, open = movement.travelDistance(8, 8, 88, 8);
+    const before = [...(nav as any).solid];
+    build(24, 0, 24, 40);
+    expect(movement.travelDistance(8, 8, 88, 8)).toBeGreaterThan(open + 60);
+    (nav as any).solid.set(before); // as a state does that was written before the wall stood
+    nav.mapOut();
+    expect(nav.travelDistance(VEHICLE, 8, 8, 88, 8)).toBe(open);
+  });
+
   it('goes to the side of a building nearest by road when sent onto it', () => {
     const { movement, spawn, build, run } = setUp();
     build(20, 20, 28, 26);

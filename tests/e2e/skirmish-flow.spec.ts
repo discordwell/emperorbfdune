@@ -54,6 +54,8 @@ test('a battle is saved under a name and goes on from there', async ({ page }) =
 
 // The picture was not waited for, and each save showed the place of the one before it
 test('each save has the picture of its own moment', async ({ page }) => {
+  // In the better looks the ground gets its form some seconds after the beginning, and the same place is another picture then
+  await page.addInitScript(() => localStorage.setItem('ebfd_look', 'original'));
   await startSkirmish(page, { strength: 'easy' });
   await page.evaluate(() => { const { game, ctx } = window as any; game.paused = true; ctx.fogOfWar.setEnabled(false); ctx.scene.straighten(); });
   const pictureAt = async (x: number, z: number, name: string) => {

@@ -6,7 +6,7 @@ import { isShared, teamsOf } from '../config/sides';
 import { sideColor } from '../rendering/SideColors';
 import { PLAYER, WATCHES } from '../core/Me';
 import type { GameStats } from '../simulation/Victory';
-import { el, HOUSE_TINT } from './dom';
+import { el } from './dom';
 import { emblem } from './emblem';
 import { menuButton, openPage } from './menuScreen';
 import { playedTime } from './playedTime';
@@ -23,8 +23,9 @@ export function showResult(ctx: GameContext, won: boolean): void {
   document.body.classList.add('menu-open');
   const { gameStats: stats, game } = ctx, together = isShared(ctx.sides), teams = teamsOf(ctx.sides);
   const own = ownSide(ctx).prefix as HouseId, shared = [...new Set(teams.filter((team, i) => teams.indexOf(team) !== i))].sort((a, b) => teams.indexOf(a) - teams.indexOf(b));
-  const sides: Side[] = ctx.sides.map(({ prefix }, i) => ({
-    name: i === PLAYER && !WATCHES ? 'You' : together ? sideName(ctx, i) : HOUSES[prefix as HouseId]?.name ?? prefix, colour: together ? sideColor(i) : HOUSE_TINT[prefix as HouseId],
+  // As in the battle: of two of one house each had his own colour and number there
+  const sides: Side[] = ctx.sides.map((_, i) => ({
+    name: sideName(ctx, i), colour: sideColor(i),
     // Who has won or lost together stands together
     team: together ? shared.indexOf(teams[i]) + 1 : 0,
   }));
@@ -106,7 +107,7 @@ function armies(sides: Side[], stats: GameStats): HTMLElement {
   const lines = sides.map((side, i) => {
     const counts = stats.unitCountHistory[i] ?? [];
     const points = counts.map((count, t) => `${(t / last * WIDE).toFixed(1)},${(HIGH - count / most * (HIGH - 6)).toFixed(1)}`).join(' ');
-    return `<polyline points="${points}" style="stroke:${side.colour}" ${i === PLAYER ? 'class="own"' : ''}/>`;
+    return `<polyline points="${points}" style="--house:${side.colour}" ${i === PLAYER ? 'class="own"' : ''}/>`;
   });
   return el('figure', 'armies', `<figcaption><span>Units</span><span>most: ${most}</span></figcaption><svg viewBox="0 0 ${WIDE} ${HIGH}" preserveAspectRatio="none" aria-hidden="true">${lines.join('')}</svg>`);
 }

@@ -24,8 +24,8 @@ interface Lamp {
   node: number;
 }
 
-/** A light that swells to its range and goes out again, in so many steps */
-export interface Glow { range: number; swells: number; shrinks: number }
+/** A light that swells to its range and goes out again, in so many steps. `dims`: keeps it from being many times too bright near by. */
+export interface Glow { range: number; swells: number; shrinks: number; dims?: number }
 const rangeAt = ({ range, swells, shrinks }: Glow, age: number): number => range * (age < swells ? age / swells : 1 - (age - swells) / shrinks);
 
 /** In a large battle there are hundreds of lights, and the shaders take a few. Which ones is settled once after each step; for a picture only those are looked up. */
@@ -112,7 +112,7 @@ export class Lamps {
       if (!light) {
         glow.position.set(lamp.x, lamp.y, lamp.z);
         glow.color.setRGB(lamp.color.r, lamp.color.g, lamp.color.b);
-        glow.fade.set(0, 0.001 / MODEL_SCALE, 1 / LAST / (glow.range * glow.range));
+        glow.fade.set(lamp.glow?.dims ?? 0, 0.001 / MODEL_SCALE, 1 / LAST / (glow.range * glow.range));
       } else {
         if (!performer!.nodePoint(lamp.node, glow.position)) continue;
         const [still, far, farther] = light.attenuation;

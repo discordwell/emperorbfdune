@@ -700,6 +700,8 @@ impl Ways {
                 else if id_at(j) == id && !body.contains(&j) { body.push(j); }
             }
         }
+        // In an order that does not tell from which side somebody asked first
+        around.sort_unstable();
         let found = Beside { id, goal: *body.iter().min().unwrap(), body, around };
         match known {
             Some(known) => { beside[mover][known] = found; known }
@@ -1191,10 +1193,8 @@ impl Ways {
         for number in [self.width, self.height, self.version, self.seen_buildings, self.has_dunes as i32, self.serial] { out.number(number); }
         out.bytes(&w.ground[..n]);
         out.bytes(&self.solid[..n]);
-        for known in &self.beside {
-            out.number(known.len() as i32);
-            for Beside { id, body, goal, around } in known { out.number(*id); out.list(body); out.number(*goal); out.list(around); }
-        }
+        // What lies beside each building is worked out again when somebody asks, and who asks differs from screen to screen. Saves of version 12 have it here
+        for _ in 0..MOVERS { out.number(0); }
         // Each road that somebody knows, and then who knows which
         out.number(self.road_count);
         let mut roads: Vec<&Rc<Road>> = self.roads.iter().chain(self.group_roads.iter().flatten()).chain(self.fields.iter().filter_map(|&slot| self.slots[slot].road.as_ref())).collect();

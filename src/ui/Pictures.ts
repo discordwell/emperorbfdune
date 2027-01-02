@@ -1,4 +1,7 @@
 import type { ArtEntry } from '../config/ArtIniParser';
+import { isOriginal, onLook } from '../rendering/Look';
+import { later } from '../utils/Later';
+import { largerUrl } from './largerIcon';
 
 /** Files whose name on the disc is spelled with other capitals than in ArtIni; web servers care. */
 const SPELLED = new Map([
@@ -15,8 +18,12 @@ const SPELLED = new Map([
 export class Pictures {
   private urls = new Map<string, string | null>();
   private waiting = new Map<string, Array<(url: string | null) => void>>();
+  /** The same pictures twice as large, as far as they are there. */
+  private readonly larger = new Map<string, string>();
+  /** What wears a picture now, for the day when a larger one comes or the look changes. */
+  private worn: { node: WeakRef<HTMLElement>; type: string }[] = [];
 
-  constructor(private artMap: Map<string, ArtEntry>) {}
+  constructor(private artMap: Map<string, ArtEntry>) { onLook(() => { this.dress(); for (const [type, picture] of [...this.small]) later(() => void this.enlarge(type, picture)); }); }
 
   /** The tab the original shows a type in. */
   tabOf(type: string): string {
@@ -26,9 +33,33 @@ export class Pictures {
   /** Put the picture of a type on an element, now or as soon as it is known; `no-picture` if there is none. */
   apply(type: string, node: HTMLElement): void {
     this.find(type, (url) => {
-      node.style.backgroundImage = url ? `url("${url}")` : '';
+      node.style.backgroundImage = url ? `url("${this.shown(type, url)}")` : '';
       node.classList.toggle('no-picture', !url);
+      this.worn = this.worn.filter(({ node: each }) => { const at = each.deref(); return at?.isConnected && at !== node; });
+      if (url) this.worn.push({ node: new WeakRef(node), type });
     });
+  }
+
+  /** Only for the better looks: who changes to one gets them then. */
+  private async enlarge(type: string, picture: HTMLImageElement): Promise<void> {
+    if (isOriginal()) { this.small.set(type, picture); return; }
+    this.small.delete(type);
+    const larger = await largerUrl(picture);
+    if (!larger) return;
+    this.larger.set(type, larger);
+    this.dress(type);
+  }
+  /** Of which nobody has asked for a larger one yet */
+  private readonly small = new Map<string, HTMLImageElement>();
+
+  private shown(type: string, url: string): string { return isOriginal() ? url : this.larger.get(type) ?? url; }
+
+  /** Everything that wears one of these types, or any, takes the picture that is right now. */
+  private dress(only?: string): void {
+    for (const { node, type } of this.worn) {
+      const at = node.deref(), url = this.urls.get(type);
+      if (at && url && (!only || only === type)) at.style.backgroundImage = `url("${this.shown(type, url)}")`;
+    }
   }
 
   private find(type: string, done: (url: string | null) => void): void {
@@ -50,7 +81,11 @@ export class Pictures {
     if (!file) { settle(null); return; }
     const url = `/assets/textures/${encodeURIComponent(SPELLED.get(file.toLowerCase()) ?? file)}.png`;
     const probe = new Image();
-    probe.onload = () => settle(url);
+    probe.onload = () => {
+      settle(url);
+      // Not to be waited for: it may take long, and the list has few places
+      later(() => void this.enlarge(type, probe));
+    };
     probe.onerror = () => settle(null);
     probe.src = url;
   }

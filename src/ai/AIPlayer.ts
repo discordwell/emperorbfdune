@@ -18,7 +18,7 @@ import { Roster } from './Roster';
 import { Settlers } from './Settlers';
 import { Sight } from './Sight';
 import { Specials } from './Specials';
-import { MINUTE, SKILLS, campaignSkill, enlarged, tempered, type Skill, type Strength } from './Skill';
+import { MINUTE, SKILLS, campaignSkill, enlarged, skirmishSkill, tempered, type Skill, type Strength } from './Skill';
 import { Surrender } from './Surrender';
 
 export interface AISetup {
@@ -36,6 +36,8 @@ export interface AISetup {
 
 /** The steps between two looks at the ways through the map. */
 const NEW_WAYS = 250;
+/** Of the way to the enemy so much is before its own base. */
+const OWN_SIDE = 0.4;
 /** Where somebody is hit one looks so many times sooner. */
 const PRESSING = 4;
 
@@ -55,9 +57,16 @@ export class AIPlayer implements GameSystem {
 
   constructor(private ctx: GameContext, private setup: AISetup) {
     this.playerId = setup.player;
-    const skill = ctx.setup.battle ? campaignSkill(setup.strength) : SKILLS[setup.strength];
-    const usual = setup.temper ? tempered(skill, setup.temper, setup.tech ?? 1, setup.attacks === true) : skill;
-    this.skill = isLarge(ctx.house) ? enlarged(usual, setup.strength, ctx.house.skirmishOptions!.unitCap) : usual;
+    this.skill = this.skillOfBattle();
+  }
+
+  private skillOfBattle(): Skill {
+    const { ctx, setup } = this, { strength } = setup, foes = ctx.sides.filter((_, side) => ctx.diplomacy.isEnemy(setup.player, side)).length;
+    const usual = ctx.setup.battle ? campaignSkill(strength)
+      : isLarge(ctx.house) ? enlarged(SKILLS[strength], strength, ctx.house.skirmishOptions!.unitCap) : skirmishSkill(strength, foes, ctx.house.gameMode === 'observer');
+    const skill = setup.temper ? tempered(usual, setup.temper, setup.tech ?? 1, setup.attacks === true) : usual;
+    // Who stands in for a person lives on what that one has
+    return ctx.sides[setup.player].person === undefined ? skill : { ...skill, bonus: 0 };
   }
 
   init(_world: World): void {
@@ -94,6 +103,12 @@ export class AIPlayer implements GameSystem {
 
   /** A person leads from now on. What it knew and planned is gone: when it takes over again it begins with what it finds. */
   letGo(): void { this.mind = null; }
+
+  /** In a save of an older version: it begins with what it finds, and with the skill that it has today. */
+  beginAnew(): void {
+    this.skill = this.skillOfBattle();
+    this.mind = null;
+  }
 
   private wakeUp(): Mind {
     const { ctx, setup } = this;
@@ -136,7 +151,7 @@ export class Mind {
     this.roster = new Roster(ctx, setup.player, this.book);
     this.ways = new Ways(this.ground);
     const hands = this.hands = new Hands(ctx);
-    this.settlers = new Settlers(ctx, setup.player, setup.house, this.book, this.roster, this.sight, this.ways, hands, note);
+    this.settlers = new Settlers(ctx, setup.player, setup.house, this.book, this.roster, this.sight, this.ground, this.ways, hands, note);
     this.army = new (isLarge(ctx.house) ? GreatArmy : Army)(ctx, setup.player, skill, opening, this.book, this.roster, this.sight, this.ways, hands, note);
     this.specials = new Specials(ctx, setup.player, setup.house, setup.subhouse, skill, this.book, this.roster, this.sight, this.ways, this.army, hands, note);
     this.economy = new Economy(ctx, setup.player, setup.house, setup.subhouse, skill, opening, this.book, this.roster, this.sight, this.settlers, this.specials);
@@ -152,10 +167,9 @@ export class Mind {
     if (this.surrender.think(step)) return;
     this.findWays(step);
     if (this.skill.orders < Infinity) { this.oneByOne(step); return; }
-    if (step % this.skill.economyEvery === 1) { this.roster.read(); this.economy.think(step, this.army.inDanger); }
+    if (step % this.skill.economyEvery === 1) { this.roster.read(); this.economy.think(step, this.army.inDanger, this.army.isThreatened(step)); }
     if (step % 25 === 9) this.specials.think(step);
-    // In two seconds an MCV drives six tiles towards enemies
-    if (step % 25 === 21) this.settlers.think(step, this.army.home);
+    if (step % 50 === 21) this.settlers.think(step, this.army.home);
     if (step % this.skill.armyEvery === 3) { this.roster.read(); this.army.think(step); }
     this.army.goOn(step);
   }
@@ -171,14 +185,14 @@ export class Mind {
   /** As a person plays: he looks after one thing at a time, and every order takes him a moment. What he does not look at goes on by itself. */
   private oneByOne(step: number): void {
     const { army, economy, specials, hands } = this;
-    if (step % 25 === 3) { this.roster.read(); army.keepUp(step); }
+    if (step % 25 === 3) { this.roster.read(); army.keepUp(step); this.settlers.drive(); }
     if (step < this.busyUntil || step % 3 !== 0) return;
     this.roster.read();
     const matters: Matter[] = [
       ...army.matters(step),
-      { key: 'shop', pressing: army.inDanger, see: () => economy.think(step, army.inDanger) },
+      { key: 'shop', pressing: army.inDanger, see: () => economy.think(step, army.inDanger, army.isThreatened(step)) },
       { key: 'specials', pressing: false, see: () => specials.think(step) },
-      { key: 'settlers', pressing: false, see: () => this.settlers.think(step, army.home) },
+      { key: 'settlers', pressing: this.settlers.isPressing(), see: () => this.settlers.think(step, army.home) },
     ];
     const waited = (matter: Matter) => (step - (this.seen.get(matter.key) ?? 0)) * (matter.pressing ? PRESSING : 1);
     const next = matters.reduce((a, b) => waited(b) > waited(a) ? b : a), before = hands.given + economy.bought;
@@ -213,7 +227,7 @@ export class Mind {
       if (!this.ways.work(500)) return;
       this.waysBusy = false;
       const way = this.ways.to(this.army.enemyPlace());
-      if (way.length > 0) this.army.front = way[Math.min(2, way.length - 1)];
+      if (way.length > 0) this.army.front = this.frontOn(way, step);
     } else if (step - this.waysStep > NEW_WAYS) {
       this.waysStep = step;
       this.waysBusy = true;
@@ -221,6 +235,14 @@ export class Mind {
       this.ground.update();
       this.ways.begin(this.army.home, danger => this.paintDanger(danger));
     }
+  }
+
+  /** Where the reserve stands: some way out, but on its own side. Halfway to somebody who lands near by, twenty men shot him before he had given an order. */
+  private frontOn(way: Point[], step: number): Point {
+    const { home } = this.army;
+    if (this.ctx.setup.battle && step < this.skill.campaign.stayHome * MINUTE) return home;
+    const to = way[way.length - 1], far = (p: Point) => Math.hypot(p.x - home.x, p.z - home.z);
+    return way.slice(0, 3).reverse().find(p => far(p) < far(to) * OWN_SIDE) ?? way[0];
   }
 
   private paintDanger(danger: Float32Array): void {

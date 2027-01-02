@@ -26,7 +26,7 @@ handle /together* {
 
 ## How it works
 
-- **Every machine plays the whole game.** Only orders go over the line. That works because the rules give the same result everywhere: one source of chance (`simRng`), mathematics that is equal in all browsers (`src/utils/SimMath.ts`), and no rule that asks who sits at the screen (`src/core/Me.ts`). `tools/together/twins.mjs` proves the last one.
+- **Every machine plays the whole game.** Only orders go over the line. That works because the rules give the same result everywhere: one source of chance (`simRng`), mathematics that is equal in all browsers (`src/utils/SimMath.ts`), no rule that asks who sits at the screen (`src/core/Me.ts`), and no question of a screen that changes anything: what the rules remember must not depend on who asked first. `tools/together/twins.mjs` proves the last two.
 - **One leads** (`src/net/Circle.ts`). He puts all orders in their row: each gets the step in which it takes effect (`Turns.ts`), and he goes on by his own clock. A slow line makes only its own end late. The others run a few steps behind, as many as their line needs (`Pace.ts`). An order of theirs takes effect after one way there and back.
 - **When nothing is heard of him** for five seconds, or he says goodbye, the one who came first of the others leads, after all have told him what they know. Who hears nobody at all, and not the server either, has lost his own line: he waits for it.
 - **Lost packets do not matter:** each message repeats what has not arrived yet (`Line.ts`, `packets.ts`). A line begins over the server, goes directly from browser to browser as soon as that works, and back again when it breaks.
@@ -34,6 +34,7 @@ handle /together* {
 - **Who is missing holds the others up for a minute at most,** and for three minutes in the whole battle. Anybody may end the wait. Then a computer leads his side until he is back (`computerLeads`, `personLeads` in `src/simulation/Leaders.ts`).
 - **The menu pauses for all** where everybody fights the computer, as it does for one alone: all read who it was, and anybody goes on (`src/ui/MenuPause.ts`). Against each other it stops nothing, and 'Pause for all' is in it.
 - **When all have loaded their pages anew,** the battle goes on from what a browser has kept (`ownCopy.ts`). So it does when both have closed their tabs: the main menu of each has "Back to the battle" for twelve hours, and the one who comes first goes on without waiting for those who had gone.
+- **Maps drawn in the editor** are not in the list of a room: only the browser of whoever drew one has it.
 - The room itself is plain data and pure rules (`RoomState.ts`, `roomRules.ts`); `Room.ts` keeps it on the line, and the server keeps what the one who leads has written down last, for whoever comes when nobody is there.
 
 The rules run in their worker (`docs/WORKER.md`), and the line on the page. Between them go only these: take one step with a given list of orders, the number for the state of each 25th step, a state out and a state in.

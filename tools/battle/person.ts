@@ -3,6 +3,9 @@ import { BuildingType, Health, Owner, Position, buildingQuery, unitQuery } from 
 import { DeterministicRNG } from '../../src/utils/DeterministicRNG';
 import type { GameContext } from '../../src/core/GameContext';
 import type { Order } from '../../src/simulation/Commands';
+import { intentOf } from '../../src/input/Intent';
+import { actsOf, statusOf, whoActs } from '../../src/ui/acts';
+import { sideName } from '../../src/ui/Sides';
 import { missionSetup } from '../../src/campaign/CampaignSetup';
 import { battleOf } from '../../src/campaign/SingleMission';
 import { dataOf } from '../../src/core/save/GameState';
@@ -88,5 +91,37 @@ export function restlessPerson(ctx: GameContext, seed: number, player = 0): () =
     if (!dice.chance(0.04)) return;
     const order = think();
     if (order) ctx.orders.give(order, player);
+  };
+}
+
+/**
+ * The eyes of a person, between the steps: everything that panels, hints and the pointer ask the rules, about anybody and at any moment.
+ * None of it may change how the battle goes on, for at every screen something else is looked at.
+ */
+export function curiousPerson(ctx: GameContext, seed: number, player = 0): () => void {
+  const dice = new DeterministicRNG(seed), world = ctx.game.getWorld();
+  const { commands, combatSystem, movement, buildingGrid, productionSystem, harvestSystem, superweaponSystem, sandwormSystem, victorySystem, terrain } = ctx;
+  const field = { world, commands, player, canGo: (eids: number[], at: { x: number; z: number }) => commands.canReach(eids, at), hasSpice: () => false };
+  return () => {
+    if (!dice.chance(0.3)) return;
+    const living = [...unitQuery(world), ...buildingQuery(world)].filter(eid => Health.current[eid] > 0);
+    if (living.length === 0) return;
+    const own = living.filter(eid => Owner.playerId[eid] === player), chosen = own.filter(() => dice.chance(0.3)), under = dice.chance(0.5) ? dice.pick(living) : null;
+    const ground = under !== null ? { x: Position.x[under], z: Position.z[under] } : { x: dice.random() * terrain.getMapWidth() * 2, z: dice.random() * terrain.getMapHeight() * 2 };
+    intentOf(field, chosen, { under, ground, queue: false, force: dice.chance(0.2) } as Parameters<typeof intentOf>[2], null);
+    for (const eid of chosen) statusOf(ctx, eid);
+    actsOf(ctx, chosen);
+    whoActs(ctx, chosen);
+    for (const eid of living.filter(() => dice.chance(0.1))) { combatSystem.targetOf(eid); combatSystem.mayStepAside(eid); sideName(ctx, Owner.playerId[eid]); movement.isBlocked(Position.x[eid], Position.z[eid], movement.moverOf(eid)); }
+    const makers = own.filter(eid => commands.makesUnits(eid));
+    if (makers.length > 0) { commands.gatheringPlace(makers, ground); commands.rallyOf(makers[0]); commands.canReach(makers, ground); }
+    const def = dice.pick([...ctx.gameRules.buildings.values()]), home = own[0];
+    productionSystem.getBuildBlockReason(player, def.name, true);
+    if (home !== undefined) buildingGrid.findSite(def, Position.x[home], Position.z[home], player);
+    for (const offer of productionSystem.getStarportOffers(player)) productionSystem.getAdjustedCost(player, offer.name, false);
+    harvestSystem.nextReplacement(player);
+    superweaponSystem.within('DeathHand', player, ground.x, ground.z);
+    sandwormSystem.isDeepSand(ctx, Math.floor(ground.x / 2), Math.floor(ground.z / 2));
+    victorySystem.remainsOf(world, player);
   };
 }

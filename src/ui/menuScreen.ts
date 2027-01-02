@@ -29,7 +29,7 @@ const ROLLS = '.scroll, .saves, .mission-notes, .mentat-list, .mentat-sheet, .ma
 /** What is longer than its room fades at its lower edge, as long as there is more below. A phone shows no bars. A page that is built later calls this itself. */
 export function tellMore(page: HTMLElement): void {
   for (const node of [page, ...page.querySelectorAll<HTMLElement>(ROLLS)]) {
-    const look = (): void => { node.classList.toggle('more-below', node.scrollHeight - node.clientHeight - node.scrollTop > 12 && getComputedStyle(node).overflowY !== 'visible'); };
+    const look = (): void => { node.classList.toggle('more-below', node.scrollHeight - node.clientHeight - node.scrollTop > 12 && /auto|scroll/.test(getComputedStyle(node).overflowY)); };
     const sizes = new ResizeObserver(look);
     const watch = (): void => { for (const part of [node, ...node.children]) sizes.observe(part); look(); };
     node.addEventListener('scroll', look, { passive: true });

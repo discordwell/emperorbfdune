@@ -6,17 +6,21 @@ import { Body, Position } from '../core/ECS';
 import type { Superweapon } from '../simulation/SuperweaponSystem';
 import { later } from '../utils/Later';
 import { TILE_SIZE } from '../utils/MathUtils';
+import { Blasts } from './battle/Blasts';
 import { Dust } from './battle/Dust';
 import { Finds } from './battle/Finds';
 import { GuildShips } from './battle/GuildShips';
 import { Marks } from './battle/Marks';
 import { Orders } from './battle/Orders';
 import { Palace } from './battle/Palace';
+import { Puffs } from './battle/Puffs';
 import { Ribbons } from './battle/Ribbons';
 import { Storm } from './battle/Storm';
+import { Tones } from './battle/Tones';
 import { Weapons } from './battle/Weapons';
 import { Worms } from './battle/Worms';
 import { SCRAPS, Wounds } from './battle/Wounds';
+import { forgetLand, hasAir, layLand, setAir } from './Air';
 import type { Effects } from './Effects';
 import type { FogOfWar } from './FogOfWar';
 import { expectModels, loadModel } from './original/OriginalModel';
@@ -41,6 +45,9 @@ export class EffectsManager {
   /** What a step leaves as it is until the next, and what is another one in each picture. */
   private readonly ribbons: Ribbons;
   private readonly lively: Ribbons;
+  private readonly tones: Tones;
+  private readonly puffs: Puffs;
+  private readonly blasts: Blasts;
   private readonly marks: Marks;
   /** Tracks come so fast that they would push the craters out of a common ring. */
   private readonly tracks: Marks;
@@ -52,6 +59,7 @@ export class EffectsManager {
   private readonly ground: (x: number, z: number) => number;
   private seconds = 0;
   private ticks = 0;
+  private hasLand = false;
 
   constructor(private readonly ctx: Rules & Ground, private readonly effects: Effects, private readonly units: UnitRenderer, fog: FogOfWar) {
     const { scene, terrain } = ctx;
@@ -62,18 +70,23 @@ export class EffectsManager {
     effects.particles.groundAt = ground;
     this.ribbons = new Ribbons(scene.stage.time);
     this.lively = new Ribbons(scene.stage.time);
+    this.tones = new Tones(scene.renderer, scene.scene);
+    this.puffs = new Puffs(this.tones.uniform);
+    this.blasts = new Blasts(this.puffs, effects, ground, isSand, world, () => scene.getCameraTarget());
+    effects.particles.onTurn = (emitter, x, y, z) => { if (this.blasts.isOn) this.blasts.feed(emitter, x, y, z); };
     this.marks = new Marks(ground, 1500);
     this.tracks = new Marks(ground, 2500);
-    this.wounds = new Wounds(effects, this.ribbons, this.marks, units, ground, isSand, world);
-    this.weapons = new Weapons(ctx, effects, this.ribbons, units, this.wounds, fog, ground);
-    this.dust = new Dust(effects, this.tracks, units, ground, isSand, world, () => ({ ...scene.getCameraTarget(), distance: scene.getZoom() }));
+    this.wounds = new Wounds(this.blasts, effects, this.ribbons, this.marks, units, ground, isSand, world);
+    this.weapons = new Weapons(ctx, this.blasts, effects, this.ribbons, units, this.wounds, fog, ground);
+    this.dust = new Dust(this.puffs, this.blasts, effects, this.tracks, units, ground, isSand, world, () => ({ ...scene.getCameraTarget(), distance: scene.getZoom() }));
     this.worms = new Worms(ctx, scene, effects, this.marks, units, fog, ground);
     this.storm = new Storm(ctx, scene, effects, units, ground);
     this.palace = new Palace(scene, effects, this.marks, this.wounds, ground);
     this.finds = new Finds(scene, effects, this.marks, this.dust, ground);
     this.ships = new GuildShips(ctx, effects, this.dust, fog);
     this.orders = new Orders(this.lively, ground, ctx.commands);
-    scene.scene.add(this.marks.mesh, this.tracks.mesh, this.ribbons.mesh, this.lively.mesh);
+    scene.scene.add(this.marks.mesh, this.tracks.mesh, this.ribbons.mesh, this.lively.mesh, this.puffs.shade, this.puffs.mesh);
+    forgetLand();
     scene.onFrame(alpha => this.frame(alpha));
   }
 
@@ -101,6 +114,7 @@ export class EffectsManager {
     const { combatSystem: { fighters }, repairingBuildings } = this.ctx, units = this.units.nearby;
     this.seconds += 0.04;
     this.ticks++;
+    this.blasts.tick();
     this.weapons.tick();
     this.wounds.tick();
     if (this.ticks % 5 === 0) {
@@ -118,9 +132,18 @@ export class EffectsManager {
     this.scene.stage.touch();
   }
 
+  /** After the browser has lost the graphics card and got it back. */
+  refill(): void { this.tones.forget(); }
+
   private frame(alpha: number): void {
-    this.marks.frame(this.seconds + alpha * 0.04);
-    this.tracks.frame(this.seconds + alpha * 0.04);
+    const { terrain, activeMapId } = this.ctx, now = this.seconds + alpha * 0.04;
+    // What the map is like is known only when it is loaded, and the first picture does not wait for the air
+    if (!this.hasLand) { this.hasLand = true; later(() => layLand(terrain.getMapWidth(), terrain.getMapHeight(), this.ground, (tx, tz) => terrain.isSand(tx, tz))); }
+    setAir(worldOf(activeMapId), now);
+    if (hasAir()) this.tones.keep(now);
+    this.puffs.frame(now);
+    this.marks.frame(now);
+    this.tracks.frame(now);
     this.worms.frame(alpha);
     this.storm.frame(alpha);
     this.ships.frame(alpha);

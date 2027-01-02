@@ -5,6 +5,7 @@
  * `step` of the rules (25 a second), `script` of the page for a picture, `card` from the last word to it until it is done, `picture` from one to the next.
  * With the rules in their worker, as it is played, the page's work after a step is in `script`. `picture` is then taken without waiting for the card in between.
  * --engine page or old: the rules on the page, in Rust or in TypeScript; `after it` is the page's work after a step.
+ * --look original, sharp or rich; rich is what a new player has.
  * --software: without a card, only to see that it runs.
  */
 import { createRequire } from 'node:module';
@@ -13,7 +14,7 @@ const { chromium } = createRequire(import.meta.url)('@playwright/test');
 
 const args = process.argv.slice(2), given = (name, usual) => { const at = args.indexOf(`--${name}`); return at < 0 ? usual : args.splice(at, 2)[1]; };
 const isSoftware = args.includes('--software') && !!args.splice(args.indexOf('--software'), 1);
-const port = given('port', process.env.PORT ?? 8080), [width, height] = given('size', '1600x900').split('x').map(Number), dpr = +given('dpr', 2), seconds = +given('seconds', 8), engine = given('engine', 'worker'), map = given('map', 'M29');
+const port = given('port', process.env.PORT ?? 8080), [width, height] = given('size', '1600x900').split('x').map(Number), dpr = +given('dpr', 2), seconds = +given('seconds', 8), engine = given('engine', 'worker'), map = given('map', 'M29'), look = given('look', 'rich');
 const counts = (args[0] ?? '200,500,1000,2000,5000').split(',').map(Number);
 
 const browser = await chromium.launch(isSoftware
@@ -44,6 +45,7 @@ async function play(address, query) {
     const draw = window.requestAnimationFrame.bind(window);
     window.requestAnimationFrame = callback => draw(time => { const began = performance.now(); callback(time); window.onPicture?.(time, began, performance.now()); });
   });
+  await page.addInitScript(look => localStorage.setItem('ebfd_look', look), look);
   await page.goto(`${address}/?${query}`);
   await page.waitForFunction(() => window.game?.getTickCount() > 0 && !document.getElementById('loading-screen')?.checkVisibility(), undefined, { timeout: 180_000 });
   return { page, errors, close: () => context.close() };

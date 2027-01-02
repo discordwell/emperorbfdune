@@ -91,7 +91,12 @@ Without a browser, for `extracted/` from your own copy. Each tool says at its to
 | `tools/missions/*.ts` | missions and whole campaigns, played by a robot: `npx tsx tools/missions/play.ts ATP1M6FR --verbose` |
 | `tools/play/*.mjs` | the page itself with mouse, keys and fingers: `PORT=8080 node tools/play/commanding.mjs` |
 | `tools/play/measure.mjs` | what a melee of 200 to 5,000 units costs on this machine and its graphics card |
+| `tools/sharp/*` | the game's pictures made larger: with large nets for the owner of the discs (`enlarge.py`), and with the small one that runs in the player's browser (`browser.mjs`), which `learn.py` teaches |
 
 More to read: [playing together](docs/TOGETHER.md), [where the rules run](docs/WORKER.md), [the campaign](docs/CAMPAIGN.md), [its original files](docs/ORIGINAL_CAMPAIGN_FORMAT.md), [how the numbers are checked against rules.txt](PARITY_WORKFLOW.md), and `claudepad.md` with the formats and the rules of the game (`Key Findings`).
 
 The films are played as they are on the discs, in Bink. `src/import/formats/bink.ts` and `binkdata.ts` decode them; they are a translation of the decoder of [FFmpeg](https://ffmpeg.org) and stand under its licence, the LGPL 2.1 or later.
+
+A battle has three looks, in the options and on the key O: `Original` as in 2001, `Sharp`, the same picture cleaner, and `Rich`, with a low sun, form in the ground and dust in the air. How they are made: [docs/LOOKS.md](docs/LOOKS.md).
+
+For the sharper look the browser enlarges the player's own pictures itself and keeps them (`src/rendering/enlarge/`); none is sent anywhere. Its net has learned from realesr-general-wdn-x4v3 of [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN), whose licence, BSD 3-Clause, lies beside it.

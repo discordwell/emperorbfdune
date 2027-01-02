@@ -8,6 +8,8 @@ export const wait = ms => new Promise(done => setTimeout(done, ms));
 /** Runs in the page before anything else. */
 export function drawNothing() {
   window.draws = false;
+  // The better looks paint some pictures once, such as the form of the ground. They would be empty here, and the ground black in a later picture
+  if (!localStorage.getItem('ebfd_look')) localStorage.setItem('ebfd_look', 'original');
   for (const name of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced', 'drawRangeElements', 'clear']) {
     const draw = WebGL2RenderingContext.prototype[name];
     WebGL2RenderingContext.prototype[name] = function (...args) { if (window.draws) draw.apply(this, args); };

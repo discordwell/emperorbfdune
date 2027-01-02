@@ -63,6 +63,15 @@ describe('A computer player whose base is attacked', () => {
     expect(ctx.harvestSystem.getSolaris(1)).toBeLessThan(3500);
   }, 120_000);
 
+  it('spends it already when the enemy army stands before the base', async () => {
+    const { ctx, mind, enemies, play } = await attacked(4000, 6, 92, 48), { home } = mind.army;
+    for (const eid of mind.roster.fighters.slice(8)) code.ecs.Health.current[eid] = 0; // it has use for more
+    enemies.push(ctx.spawnUnit(ctx.game.getWorld(), 'ATScout', 1, home.x + 80, home.z + 44)); // who sees them, and lives
+    play(750);
+    expect(mind.army.inDanger).toBe(false);
+    expect(ctx.harvestSystem.getSolaris(1)).toBeLessThan(4000); // on Normal he trains for 2,000 a minute at most
+  }, 120_000);
+
   it('puts no new building among the enemies', async () => {
     const { ctx, enemies, play } = await attacked(0, 6), { Position } = code.ecs;
     play(50);
@@ -91,9 +100,9 @@ describe('A computer player whose base is attacked', () => {
     const around = Array.from({ length: 24 }, (_, i) => ({ x: home.x + Math.cos(i * Math.PI / 12) * 32 * T, z: home.z + Math.sin(i * Math.PI / 12) * 32 * T }))
       .filter(p => p.x > 0 && p.z > 0 && mind.ways.costTo(p) < 80 && !ctx.movement.isBlocked(p.x, p.z) && Math.hypot(p.x - home.x - 46, p.z - home.z - 31) > 30 * T);
     const men = [0, 1, 2, 3].map(i => around[Math.floor(i * around.length / 4)]).map(p => ctx.spawnUnit(world, 'ATInfantry', 1, p.x, p.z));
-    play(800);
+    play(320); // the way home
     const places = men.filter(eid => mind.roster.owns(eid)).map(eid => Math.hypot(Position.x[eid] - home.x, Position.z[eid] - home.z) / T);
-    // One of them may still be on his way: that is so in two battles of 24
+    // One of them may meet the enemy on his way
     expect(places.filter(far => far < 17).length).toBeGreaterThan(2);
   }, 120_000);
 });

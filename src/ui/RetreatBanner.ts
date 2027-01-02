@@ -2,8 +2,7 @@
 import * as THREE from 'three';
 import type { GameContext } from '../core/GameContext';
 import { EventBus } from '../core/EventBus';
-import { Health, Owner, UnitType, unitQuery } from '../core/ECS';
-import { RETREAT_UNITS } from '../campaign/Retreat';
+import { RETREAT_UNITS, whoCanFlee } from '../campaign/Retreat';
 import { PLAYER } from '../core/Me';
 import { button, el } from './dom';
 
@@ -11,8 +10,7 @@ export function watchRetreat(ctx: GameContext): void {
   const time = el('b'), away = el('span');
   const place = () => ctx.mission!.retreat.state(PLAYER)!.at;
   const banner = el('div', 'retreat-banner', [el('span', '', ['Retreat']), time, away,
-    button('btn', 'Show place', () => ctx.scene.panTo(place().x, place().z)),
-    button('btn', 'Send all units', () => sendAll(ctx, place()))]);
+    el('div', 'row', [button('btn', 'Show place', () => ctx.scene.panTo(place().x, place().z)), button('btn', 'Send all', () => sendAll(ctx, place()))])]);
   let flare: THREE.Object3D | null = null;
 
   EventBus.on('game:tick', () => {
@@ -28,20 +26,18 @@ export function watchRetreat(ctx: GameContext): void {
     if (!flare) {
       flare = light(retreat.at.x, ctx.terrain.getHeightAt(retreat.at.x, retreat.at.z), retreat.at.z);
       ctx.scene.scene.add(flare);
-      document.getElementById('ui-overlay')!.append(banner);
+      document.getElementById('alerts')!.after(banner);
     }
     const seconds = Math.ceil(retreat.ticksLeft / 25);
     time.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-    away.textContent = `${retreat.away} of ${RETREAT_UNITS} units away`;
+    away.textContent = `${retreat.away} of ${RETREAT_UNITS} away`;
     if (retreat.ticksLeft % 50 === 0) ctx.minimapRenderer.flashPing(retreat.at.x, retreat.at.z, '#ffc050');
   });
 }
 
 function sendAll(ctx: GameContext, { x, z }: { x: number; z: number }): void {
-  const units = [...unitQuery(ctx.game.getWorld())].filter(eid => Owner.playerId[eid] === PLAYER && Health.current[eid] > 0
-    && !/Harvester|Carryall/.test(ctx.typeRegistry.unitTypeNames[UnitType.id[eid]] ?? ''));
   // One by one: in formation the last ones would stop outside the place
-  for (const unit of units) ctx.orders.give({ type: 'move', eids: [unit], x, z });
+  for (const unit of whoCanFlee(ctx, PLAYER)) ctx.orders.give({ type: 'move', eids: [unit], x, z });
 }
 
 /** A ring of light around the place, and a beam that is seen from far away. */

@@ -58,9 +58,12 @@ test('an order that waits for its place goes to the ground also where an arrow s
   expect((await seen()).view).toEqual(view);
   // Nothing waits any more: now it leads there
   await page.waitForFunction(() => !document.body.classList.contains('aiming'));
-  const now = (await arrow.boundingBox())!;
-  await page.mouse.click(now.x + now.width / 2, now.y + now.height / 2);
-  await expect.poll(async () => (await seen()).view).not.toEqual(view);
+  // It makes room when somebody begins to speak: then one presses once more
+  await expect(async () => {
+    const now = (await arrow.boundingBox())!;
+    await page.mouse.click(now.x + now.width / 2, now.y + now.height / 2);
+    await expect.poll(async () => (await seen()).view, { timeout: 4000 }).not.toEqual(view);
+  }).toPass({ timeout: 40_000 });
 });
 
 /** Whole campaigns through all screens between the battles. The battles themselves are only asked for (?fakebattle=1). */

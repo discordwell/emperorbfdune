@@ -11,7 +11,7 @@ describe('tracks in the sand', () => {
   // In a large battle they ended where the picture ended, and one saw that as soon as the view moved or went farther out
   it('are there too from who drives outside the picture, and no dust', () => {
     let tracks = 0, clouds = 0;
-    const dust = new Dust(
+    const dust = new Dust({} as never, { isOn: false } as never, 
       { particles: { burst: () => { clouds++; } } } as unknown as Effects, { lay: () => { tracks++; } } as unknown as Marks, { isShown: () => true } as unknown as UnitRenderer,
       () => 0, () => true, () => ({ dust: 1, track: [1, 1, 1] }) as unknown as World, () => ({ x: 0, z: 0, distance: 80 }),
     );

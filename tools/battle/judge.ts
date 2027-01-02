@@ -70,7 +70,6 @@ const way = (name: string, numbers: Numbers): Look => ({ name: `ways.${name}`, b
 
 interface Inside {
   version: number; seenBuildings: number; hasDunes: boolean; serial: number; solid: Uint8Array; ground: Uint8Array;
-  beside: Map<number, { body: Set<number>; goal: number; around: number[] }>[];
   fields: Field[]; roads: Road[]; queue: Field[]; job: Field | null; jobCost: Uint16Array; bucketAt: number; offered: { tile: number; cost: number }[];
   bucketHead: Int32Array; entryNext: Int32Array; entryTile: Int32Array; entryCost: Int32Array;
 }
@@ -83,7 +82,6 @@ function looksOfObject(nav: Navigation, groupRoad: readonly (Road | null | undef
     return entries;
   });
   return list([nav.width, nav.height, own.version, own.seenBuildings, +own.hasDunes, own.serial], own.ground, own.solid,
-    own.beside.map(known => [...known].map(([id, { body, goal, around }]) => ({ id, body: [...body], goal, around }))),
     rowsOfRoads(own.roads, Array.from(groupRoad, road => road ?? null), fields.map(({ road }) => road)),
     fields.map(f => ({ about: [f.mover, f.goal, f.land, +f.outdated, +f.queued, f.lastUse, f.serial], sources: f.sources, asked: f.asked, band: f.band, cost: f.cost })),
     queue.map(place), job ? [place(job), +isAnew, own.bucketAt] : [-1], isAnew ? own.jobCost : [],
@@ -105,7 +103,7 @@ function looksOfImage(image: Uint8Array): Look[] {
     }
     return all;
   };
-  const beside = some(3, () => some(number(), () => ({ id: number(), body: numbers(), goal: number(), around: numbers() })));
+  for (let mover = 0; mover < 3; mover++) number(); // what lies beside the buildings: not written any more
   number();
   const all = new Map(some(number(), () => [number(), { mover: number() as Road['mover'], goal: number(), tiles: numbers() }])), known = numbers().map(at => all.get(at)!), groups = numbers().map(at => all.get(at) ?? null);
   number();
@@ -116,11 +114,11 @@ function looksOfImage(image: Uint8Array): Look[] {
     return { about, sources, asked: Uint8Array.from({ length: chunksX * Math.ceil(h / 8) * 16 }, (_, node) => asked[node >> 5] >> (node & 31) & 1), band: bytes(), cost: costs() };
   });
   const place = (slot: number) => slots.indexOf(slot), queue = numbers().map(place), job = number(), roads = rowsOfRoads(known, groups, taken);
-  if (job < 0) return list(head, ground, solid, beside, roads, fields, queue, [-1], [], [], []);
+  if (job < 0) return list(head, ground, solid, roads, fields, queue, [-1], [], [], []);
   const isAnew = number(), strays = numbers(), cost = costs();
   for (const goal of strays) cost[goal] = 0;
   const bucketAt = number(), offered = numbers();
-  return list(head, ground, solid, beside, roads, fields, queue, [place(job), isAnew, bucketAt], isAnew ? cost : [], offered, some(64, numbers));
+  return list(head, ground, solid, roads, fields, queue, [place(job), isAnew, bucketAt], isAnew ? cost : [], offered, some(64, numbers));
 }
 
 /** Each road once, in the order in which they are met, and which one everybody takes */
@@ -131,12 +129,11 @@ function rowsOfRoads(known: readonly Road[], groups: readonly (Road | null)[], o
 }
 
 function list(
-  head: number[], ground: Numbers, solid: Numbers, beside: { id: number; body: number[]; goal: number; around: number[] }[][], roads: number[][],
+  head: number[], ground: Numbers, solid: Numbers, roads: number[][],
   fields: { about: number[]; sources: number[]; asked: Numbers; band: Numbers; cost: Numbers }[], queue: number[], job: number[], jobCost: Numbers, offered: number[], buckets: number[][],
 ): Look[] {
   return [
     way('head', head), way('ground', ground), way('solid', solid),
-    ...beside.map((known, mover) => way(`beside[${mover}]`, known.flatMap(({ id, body, goal, around }) => [id, body.length, ...body, goal, around.length, ...around]))),
     ...['roads', 'roads known', 'roads of groups', 'roads of fields'].map((name, i) => way(name, roads[i])),
     way('fields (7 each)', fields.flatMap(f => f.about)), way('sources', fields.flatMap(f => [f.sources.length, ...f.sources])),
     ...Array.from({ length: 200 }, (_, i) => fields[i]).flatMap((f, i) => (['asked', 'band', 'cost'] as const).map(name => way(`fields[${i}].${name}`, f?.[name] ?? []))),

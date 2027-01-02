@@ -13,8 +13,10 @@ const STEADY = 12;
 /** ms until a resting finger draws a box */
 const HOLD = 330;
 const TWICE = 330;
-/** ms in which a second tap on one's own building, to which the army was sent, chooses it after all */
+/** ms in which a second tap on what is one's own, to which the army was sent, chooses it after all */
 const AGAIN = 1800;
+/** So many fighters in hand are an army, and a tap on one of one's own units sends them there. Fewer are one's choice of whom to lead, and the tap chooses. */
+const ARMY = 5;
 /** Lines of text over the map */
 const LINES = '#feed, .report-now';
 /** Pixels around a unit that still hit it */
@@ -45,8 +47,9 @@ export class TouchControls {
   private turned = 0;
   private spread = 0;
   private isTurning = false;
-  private lastTap = { eid: -1, time: 0 };
-  private hasSentHome = false;
+  private lastTap = { eid: -1, time: 0, x: 0, y: 0 };
+  /** What the player was told of the second tap: for a building, for a unit */
+  private readonly told = new Set<'building' | 'unit'>();
   private readonly box = new SelectionBox();
 
   constructor(
@@ -197,12 +200,17 @@ export class TouchControls {
 
   /**
    * Whoever has an army in hand and taps into his base calls it home, also where a building stands under the finger: it was let go
-   * without a word, and stayed out on the sand.
+   * without a word, and stayed out on the sand. Nor does it end at a man who walks where it shall go.
    */
   private isSentTo(own: number, { cursor }: Intent): boolean {
-    const { commands } = this.command;
-    if (!commands.buildingDef(own)) return false;
-    return cursor === 'repair' || this.selection.getSelectedEntities().some(eid => commands.unitDef(eid) && commands.isArmed(eid));
+    const { commands } = this.command, fighters = this.selection.getSelectedEntities().filter(eid => commands.unitDef(eid) && commands.isArmed(eid)).length;
+    return commands.buildingDef(own) ? cursor === 'repair' || fighters > 0 : fighters >= ARMY;
+  }
+
+  /** ms since the last tap on this. In a crowd on the march somebody else stands under the finger by then: the place counts. */
+  private sinceTapOn(own: number, x: number, y: number, time: number): number {
+    const { lastTap: last, command: { commands } } = this, isThere = !commands.buildingDef(own) && Math.hypot(x - last.x, y - last.y) < SLACK;
+    return last.eid === own || (last.eid >= 0 && isThere) ? time - last.time : Infinity;
   }
 
   private tap(x: number, y: number, time: number): void {
@@ -218,12 +226,12 @@ export class TouchControls {
       return;
     }
     if (this.selection.canSelect(under) && intent.cursor !== 'enter') {
-      const since = this.lastTap.eid === under ? time - this.lastTap.time : Infinity, twice = since < TWICE && !this.command.commands.buildingDef(under);
-      this.lastTap = { eid: twice ? -1 : under, time };
+      const since = this.sinceTapOn(under, x, y, time), kind = this.command.commands.buildingDef(under) ? 'building' : 'unit', twice = since < TWICE && kind === 'unit' && this.lastTap.eid === under;
+      this.lastTap = { eid: twice ? -1 : under, time, x, y };
       if (since > AGAIN && this.isSentTo(under, intent)) {
         this.command.carryOut(intent);
-        if (!this.hasSentHome) this.command.tellOfSecondTap(under);
-        this.hasSentHome = true;
+        if (!this.told.has(kind)) this.command.tellOfSecondTap(under);
+        this.told.add(kind);
         return;
       }
       if (twice) this.selection.selectKind([under], false);

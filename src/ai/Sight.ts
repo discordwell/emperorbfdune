@@ -53,7 +53,7 @@ export class Sight {
     for (const eid of buildingQuery(world)) this.lookAt(eid);
     for (const [eid, known] of this.enemies) {
       if (known.step === step) continue;
-      const away = step - known.step, looking = this.sees(known.x, known.z);
+      const away = step - known.step, looking = this.seesAnyOf(known.kind, known.x, known.z);
       const fell = looking && Health.current[eid] <= 0;
       if (fell || (known.kind.unit ? away > FORGET_UNIT || (looking && away > STILL_NEAR) : looking)) this.enemies.delete(eid);
     }
@@ -62,9 +62,9 @@ export class Sight {
   private lookAt(eid: number): void {
     const x = Position.x[eid], z = Position.z[eid], owner = Owner.playerId[eid], { sight, fighters } = this.ctx.combatSystem;
     if (Health.current[eid] <= 0 || !fighters.isFoe(this.player, eid)) return;
-    if (x < 0 || !sight.sees(this.player, x, z, fighters.onRock[eid] === 1) || !fighters.shownTo(eid, this.player)) return;
     const kind = this.book.of(eid);
     if (kind.building?.house === 'Incidental') return; // barrels and wrecks
+    if (x < 0 || !(sight.sees(this.player, x, z, fighters.onRock[eid] === 1) || (kind.building && this.seesAnyOf(kind, x, z))) || !fighters.shownTo(eid, this.player)) return;
     const known = this.enemies.get(eid);
     if (known && known.kind === kind) {
       known.owner = owner; known.x = x; known.z = z; known.health = Health.current[eid]; known.step = this.step;
@@ -76,6 +76,11 @@ export class Sight {
   /** Does somebody look at this place now? */
   sees(x: number, z: number): boolean {
     return this.ctx.combatSystem.sight.sees(this.player, x, z);
+  }
+
+  /** A refinery is eleven tiles wide: whoever stands at its edge sees it, and not its middle. */
+  private seesAnyOf({ half }: Kind, x: number, z: number): boolean {
+    return this.sees(x, z) || (half > 0 && (this.sees(x - half, z) || this.sees(x + half, z) || this.sees(x, z - half) || this.sees(x, z + half)));
   }
 
   /** Steps since somebody looked at this place; Infinity for never. */

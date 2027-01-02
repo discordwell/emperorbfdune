@@ -133,7 +133,7 @@ class Visit {
     const says = (text: string): string => isOver ? '' : !owner ? `${host} plays on alone` : !owner.isHere ? `${host} is away` : begins === 0 ? `${host} is in the battle` : text;
     if (lost) return { key: `again\n${rules}`, says: says(`${host} decides`), show: () => askReplay(stage, lost.plan, lost.retreated) };
     const consult = (battle: BattlePlan, defeats = 0): Scene => ({
-      key: `briefing ${battle.title}\n${rules}`, says: says(`The battle begins when ${host} accepts`), show: () => brief(stage, view, battle, { back: true, defeats, knownTech }),
+      key: `briefing ${battle.title}\n${rules}`, says: says(`You both lead the same army. The battle begins when ${host} accepts`), show: () => brief(stage, view, battle, { back: true, defeats, knownTech }),
     });
     switch (step.kind) {
       case 'films': return waiting(says(`${host} watches a film`));

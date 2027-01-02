@@ -116,8 +116,8 @@ export function tellBattle(ctx: GameContext): void {
       if (isSeen(x, z)) minimapRenderer.flashPing(x, z, '#ff2222');
       return;
     }
-    // When a side is out all it had blows up at once: no news any more
-    if (consumed || ctx.victorySystem.isBeaten(PLAYER)) return;
+    // When a side is out, or a mission is lost or given up, all it had blows up at once: no news any more
+    if (consumed || ctx.victorySystem.isBeaten(PLAYER) || ctx.mission?.end.decided) return;
     ctx.pushGameEvent(x, z, 'death');
     minimapRenderer.flashPing(x, z, '#ff6600');
     const unit = commands.unitDef(entityId), what = `${nameOf(entityId)} destroyed`;
@@ -132,9 +132,9 @@ export function tellBattle(ctx: GameContext): void {
     return own.some(eid => Math.hypot(Position.x[eid] - x, Position.z[eid] - z) < NEAR_BASE) ? own.find(eid => commands.isYard(eid)) ?? own[0] : undefined;
   };
   EventBus.on('unit:damaged', ({ entityId, attackerEntity, attackerOwner, x, z, isBuilding }) => {
-    const owner = Owner.playerId[entityId];
-    if (isBuilding && owner !== PLAYER && ctx.sides[owner] && ctx.diplomacy.isFriend(PLAYER, owner) && ctx.diplomacy.isEnemy(attackerOwner, owner) && alarms.ally.isNews(game.getTickCount())) {
-      sayWhere(`${sideName(ctx, owner)} is under attack`, { x, z }, { weight: 'warning', key: 'ally attacked' });
+    const hurt = Owner.playerId[entityId];
+    if (isBuilding && hurt !== PLAYER && ctx.sides[hurt] && ctx.diplomacy.isFriend(PLAYER, hurt) && ctx.diplomacy.isEnemy(attackerOwner, hurt) && alarms.ally.isNews(game.getTickCount())) {
+      sayWhere(`${sideName(ctx, hurt)} is under attack`, { x, z }, { weight: 'warning', key: 'ally attacked' });
       minimapRenderer.flashPing(x, z, '#ff9a3c');
     }
     if (!isMine(entityId) || attackerOwner === PLAYER || attackerOwner === DESERT) return; // the worm is told of by itself

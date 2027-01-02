@@ -8,14 +8,7 @@ const right = async (x, y, o = {}) => { await p.mouse.move(x, y); await wait(120
 
 // A field of our own: men beside tanks, a harvester, an enemy
 const army = await T(() => {
-  // Nobody else comes to this field: no worm, no computer player, and none of its men to defend the building there
-  ctx.sandwormSystem.update = () => {};
-  ctx.aiPlayers.length = 0;
-  for (const e of [..._ecsRefs.unitQuery(ctx.game.getWorld())]) {
-    if (_ecsRefs.Owner.playerId[e] === 0) continue;
-    _ecsRefs.Health.current[e] = 0;
-    _eventBus.emit('unit:died', { entityId: e, killerEntity: -1, silent: true });
-  }
+  T.alone();
   const c = ctx.scene.getCameraTarget(), u = {};
   u.tanks = [0, 1, 2].map(i => spawnUnit('ATMongoose', 0, c.x - 12 + i * 8, c.z + 14));
   u.trikes = [0, 1].map(i => spawnUnit('ATTrike', 0, c.x + 14, c.z + 10 + i * 7));

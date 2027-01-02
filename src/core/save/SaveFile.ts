@@ -13,8 +13,11 @@ import { engineHere, type EngineChoice } from '../../engine/Engine';
 import { captureState, restoreState, type Reader } from './GameState';
 import { SaveMismatch, type StateImage } from './StateImage';
 
-/** Raise this when the state of the game changes its meaning. Other versions are refused. */
-export const SAVE_VERSION = 12;
+/** Raise this when the state of the game changes its meaning. Other versions are refused, but for those that `restoreBattle` can still read. */
+export const SAVE_VERSION = 13;
+/** Before 13 the computer players had other plans and measures in mind. */
+const OLDEST = 12;
+const isReadable = (version: number): boolean => version >= OLDEST && version <= SAVE_VERSION;
 
 /** What a list of saves shows. */
 export interface SaveInfo {
@@ -36,7 +39,7 @@ export interface SaveInfo {
 }
 
 /** Whether this page can go on with it */
-export const canOpen = ({ version, engine }: SaveInfo): boolean => version === SAVE_VERSION && (engine ?? 'rust') === engineHere();
+export const canOpen = ({ version, engine }: SaveInfo): boolean => isReadable(version) && (engine ?? 'rust') === engineHere();
 
 const campaignNow = (): string | null => localStorage.getItem(CAMPAIGN_KEY);
 const checkOf = (text: string): number => { let sum = 7; for (let i = 0; i < text.length; i++) sum = Math.imul(sum ^ text.charCodeAt(i), 0x5bd1e995) >>> 0; return sum; };
@@ -110,6 +113,7 @@ export function captureForOther(ctx: GameContext, reader: Reader): SavedBattle {
 /** Puts a saved battle into one that was just started with its setup and has no entities yet. */
 export function restoreBattle(ctx: GameContext, saved: SavedBattle): void {
   restoreState(ctx, saved.state, saved.page ? 'rules' : 'all', saved.reader);
+  if (saved.info.version < SAVE_VERSION) for (const computer of ctx.aiPlayers) computer.beginAnew();
   if (saved.page) restorePage(ctx, saved.page, saved.reader);
   ctx.orders.record.splice(0, Infinity, ...saved.orders);
   putChecks(ctx, saved.checks);
@@ -226,7 +230,7 @@ export async function openBattleFile(file: Uint8Array<ArrayBuffer>): Promise<Kep
   const isInTwo = IN_TWO.every((byte, i) => file[i] === byte);
   if (!isInTwo && MAGIC.some((byte, i) => file[i] !== byte)) throw new SaveMismatch('This is not a saved game');
   const view = new DataView(file.buffer, file.byteOffset);
-  if (view.getUint16(MAGIC.length) !== SAVE_VERSION) throw new SaveMismatch('This game was saved by another version of the game');
+  if (!isReadable(view.getUint16(MAGIC.length))) throw new SaveMismatch('This game was saved by another version of the game');
   const first = isInTwo ? view.getUint32(HEAD) : 0, start = isInTwo ? HEAD + 4 : HEAD;
   const { rest, state } = await open(file.slice(start + first));
   if (!canOpen(rest.info as SaveInfo)) throw new SaveMismatch('This game was saved by another version of the game');

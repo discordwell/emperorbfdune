@@ -47,7 +47,7 @@ const lookAtFiles = async (): Promise<Files> => ({
 /** True as long as campaign/CampaignDifficulty.ts and ai/Skill.ts say so */
 const CAMPAIGN_RULES: Record<Difficulty, string> = {
   easy: 'Double reinforcements, second chances',
-  normal: 'As in the original. Five defeats in chapter 3 end it',
+  normal: 'As in the original: too many defeats end it',
   hard: 'A fast, rich enemy, no new armies',
 };
 

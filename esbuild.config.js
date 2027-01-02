@@ -32,9 +32,13 @@ const pageOptions = {
 const workerOptions = {
   ...shared,
   format: 'iife',
+  loader: { '.wasm': 'binary', '.net': 'binary' },
   entryPoints: {
     'import.worker': 'src/import/import.worker.ts',
     'film.worker': 'src/import/film.worker.ts',
+    'larger.worker': 'src/rendering/original/larger.worker.ts',
+    'enlarge.worker': 'src/rendering/enlarge/enlarge.worker.ts',
+    'finer.worker': 'src/rendering/finer.worker.ts',
     sw: 'src/import/sw.ts',
   },
 };

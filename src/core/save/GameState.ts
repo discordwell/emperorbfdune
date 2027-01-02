@@ -94,8 +94,8 @@ const OF_THE_PAGE: readonly string[] = ['scene', 'fogOfWar', 'remembered', 'pipR
 
 /** What belongs to the one who sits at this screen: where he looks, whom he has chosen. */
 const OWN_LOOK: readonly (keyof GameContext)[] = ['scene', 'selectionManager'];
-/** And what he has seen so far: the same for everybody who leads the same side */
-const OWN_SIGHT: readonly (keyof GameContext)[] = ['fogOfWar', 'remembered', 'pipRenderer'];
+/** And what he has seen and heard so far: the same for everybody who leads the same side */
+const OWN_SIGHT: readonly (keyof GameContext)[] = ['fogOfWar', 'remembered', 'pipRenderer', 'report'];
 
 /** For whom a state is meant: for this page, or for somebody else who fights the same battle, at the same side or another. */
 export type Reader = 'self' | 'same side' | 'other side';

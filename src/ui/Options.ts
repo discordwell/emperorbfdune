@@ -2,6 +2,7 @@ import type { AudioManager } from '../audio/AudioManager';
 import { FIRST_VOLUMES } from '../audio/Loudness';
 import type { PlaceOfMusic } from '../audio/MusicPlaces';
 import { EventBus } from '../core/EventBus';
+import { LOOKS, readLook, setLook, type Look } from '../rendering/Look';
 import { keepGraphics, readGraphics, type Graphics } from '../rendering/Quality';
 import { helpText } from '../input/Keys';
 import { el, setText } from './dom';
@@ -110,6 +111,8 @@ export function showOptions(audio: AudioManager, battle?: BattleSettings): Promi
         el('div', '', [
           battle?.mayLiftFog === false ? null : toggle('Fog of war', settings.fogEnabled, on => { settings.fogEnabled = on; battle?.setFogEnabled(on); }),
           el('div', 'setting', [el('span', '', 'Graphics'), choice<Graphics>([{ value: 'auto', label: 'Automatic' }, { value: 'best', label: 'Fine' }, { value: 'fast', label: 'Fast' }], readGraphics(), mode => { keepGraphics(mode); battle?.setGraphics(mode); })]),
+          // The owner's words, 2027-01-01: "Look: sharp / original"; 2027-01-02: three strengths, "Original", "Sharp", "Rich"
+          el('div', 'setting', [el('span', '', 'Look'), choice<Look>([...LOOKS], readLook(), setLook)]),
           toggle('Range circles', settings.rangeCircles, on => { settings.rangeCircles = on; battle?.setRangeCircles(on); }),
           toggle('Hints for beginners', hasHints(), setHints),
           fullscreen,

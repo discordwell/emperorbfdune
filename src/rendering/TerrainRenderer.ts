@@ -69,7 +69,10 @@ export class TerrainRenderer {
 
   constructor(sceneManager: SceneManager) {
     this.ground = new Ground(sceneManager.scene);
-    sceneManager.onFrame(() => this.ground.setTime(performance.now() / 1000));
+    sceneManager.onFrame((_alpha, seconds) => {
+      this.ground.setTime(performance.now() / 1000);
+      if (seconds > 0) this.ground.prepare(sceneManager.renderer, seconds);
+    });
     this.terrainData = new Uint8Array(this.mapWidth * this.mapHeight);
     this.baseTerrain = new Uint8Array(this.mapWidth * this.mapHeight);
     this.spiceAmount = new Float32Array(this.mapWidth * this.mapHeight);

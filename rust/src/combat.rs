@@ -762,8 +762,8 @@ pub fn intercept(w: &mut World, intruder: i32, building: i32) {
     let mut look = |w: &World, eid: i32| if lives(w, eid) && owner(w, eid) == me && gun_count(w, of(w, eid)) > 0 {
         near.push((gap_to(w, w.Position_x[at(eid)] as f64, w.Position_z[at(eid)] as f64, intruder), eid));
     };
-    nearby::each(w, x, z, AID_FROM, MOST_AROUND, |w, eid| look(w, eid));
-    for n in 0..w.nb_buildings_count[0] as usize { let eid = w.nb_buildings[n]; if away(w, eid, x, z) < AID_FROM { look(w, eid); } }
+    nearby::each(w, x, z, ANSWER_FROM, MOST_AROUND, |w, eid| look(w, eid));
+    for n in 0..w.nb_buildings_count[0] as usize { let eid = w.nb_buildings[n]; if away(w, eid, x, z) < ANSWER_FROM { look(w, eid); } }
     near.sort_unstable_by(nearest_first);
     for (_, eid) in near {
         let e = at(eid);
@@ -851,7 +851,7 @@ impl Search {
         let score = danger * (0.05 + effect) * worth * (1.0 + 0.5 * wounded) * (if target == self.current { 1.3 } else { 1.0 })
             / ((1.0 + max(0.0, gap - reach) / 6.0) * (1.0 + gap / 40.0));
         if score <= self.top || (gap > reach && !grudge && self.leads_away(w, target)) { return; }
-        if !is_armed && w.lo_is[its] == 2 && gap > self.stop(w) { return; }
+        if !is_armed && w.lo_is[its] == 2 && gap > LEAD && gap > self.stop(w) { return; }
         if gap <= reach && !self.is_wild && toll::is_too_high(w, self.main, self.eid, target) { return; }
         self.top = score;
         self.chosen = target;
@@ -1221,29 +1221,40 @@ fn pursue(w: &mut World, eid: i32, x: f64, z: f64) {
 
 fn close_in(w: &mut World, eid: i32, lo: usize, target: i32) {
     let (e, t, step) = (at(eid), at(target), w.cb_step[0]);
-    if step < w.cb_repathAt[e] { return; }
-    let sets_up = has_big_gun(w, lo) && (w.AttackTarget_active[e] == 1 || attack_moves::has(w, eid)) && calls::looks_for_place(w, eid) != 0;
-    let place = if sets_up { firing_place(w, eid, lo, target) } else { None };
+    let is_sent = w.AttackTarget_active[e] == 1;
+    let sets_up = has_big_gun(w, lo) && (is_sent || attack_moves::has(w, eid));
+    // The search is dear: now and then is enough
+    if if sets_up { step < w.cb_repathAt[e] } else { is_sent && w.cb_pursues[e] == 1 && (eid + step) % REPATH != 0 } { return; }
+    let looks = (sets_up || is_sent) && calls::looks_for_place(w, eid) != 0;
+    let is_across = looks && is_sent && is_led(w, eid) && {
+        let gap = gap_to(w, w.Position_x[e] as f64, w.Position_z[e] as f64, target);
+        calls::is_farther_than(w, eid, target, DETOUR * max(TILE, gap))
+    };
+    let place = if looks && (sets_up || is_across) { firing_place(w, eid, lo, target, sets_up, is_across) } else { None };
     let (x, z) = place.unwrap_or((w.Position_x[t] as f64, w.Position_z[t] as f64));
     pursue(w, eid, x, z);
-    w.cb_repathAt[e] = step + REPATH;
+    if sets_up { w.cb_repathAt[e] = step + REPATH; }
 }
 
-/// A spot near by from which a gun that is to be set up reaches something, and where no other one stands or goes to; none far from there
-fn firing_place(w: &mut World, eid: i32, lo: usize, target: i32) -> Option<(f64, f64)> {
+/// A spot from which somebody reaches something, and where no other one stands or goes to. For a gun that is to be set up, near by: none far from there.
+/// `is_across`: the road to it is long, across a gap or round a cliff, and he shoots from his own side if he can
+fn firing_place(w: &mut World, eid: i32, lo: usize, target: i32, sets_up: bool, is_across: bool) -> Option<(f64, f64)> {
     let (e, t, me) = (at(eid), at(target), owner(w, eid));
     let (px, pz, x, z) = (w.Position_x[e] as f64, w.Position_z[e] as f64, w.Position_x[t] as f64, w.Position_z[t] as f64);
     let own = w.Body_radius[e] as f64;
-    let reach = range_to(w, eid, lo, target, true) - SPARE - own;
+    let reach = range_to(w, eid, lo, target, sets_up) - SPARE - own;
     let chosen = (w.cb_wayX[e] as f64, w.cb_wayZ[e] as f64);
     let is_on_the_way = w.cb_pursues[e] == 1 && (gap_to(w, chosen.0, chosen.1, target) - reach).abs() < SPARE;
-    if reach <= 0.0 || (!is_on_the_way && gap_to(w, px, pz, target) > reach + CLOSE_BY) { return None; }
+    if reach <= 0.0 || (!is_on_the_way && !is_across && gap_to(w, px, pz, target) > reach + CLOSE_BY) { return None; }
     let mut others: Vec<(f64, f64, f64)> = Vec::new();
     nearby::each_within(w, px, pz, COMPANY, MOST_AROUND, Around::own(me, px, pz, f64::INFINITY), |w, other| {
         let o = at(other);
-        if other == eid || owner(w, other) != me || !lives(w, other) || !has_big_gun(w, of(w, other)) { return; }
-        if is_rooted(w, other) { others.push((w.Position_x[o] as f64, w.Position_z[o] as f64, w.Body_radius[o] as f64)); }
-        else if w.cb_pursues[o] == 1 { others.push((w.cb_wayX[o] as f64, w.cb_wayZ[o] as f64, w.Body_radius[o] as f64)); }
+        if other == eid || owner(w, other) != me || !lives(w, other) { return; }
+        let (is_going, is_standing) = (w.cb_pursues[o] == 1, is_rooted(w, other));
+        let is_beside = if has_big_gun(w, of(w, other)) { is_standing || is_going } else { is_across && w.AttackTarget_active[o] == 1 && w.AttackTarget_entityId[o] as i32 == target };
+        if !is_beside { return; }
+        let (ox, oz) = if !is_going || is_standing { (w.Position_x[o], w.Position_z[o]) } else { (w.cb_wayX[o], w.cb_wayZ[o]) };
+        others.push((ox as f64, oz as f64, w.Body_radius[o] as f64));
     });
     let is_free = |place: (f64, f64), room: f64| others.iter().all(|&(ox, oz, radius)| hypot(ox - place.0, oz - place.1) >= radius + own + room);
     // Who changed his mind on the way might go to and fro between two of them

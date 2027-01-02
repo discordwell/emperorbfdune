@@ -18,6 +18,7 @@ import { MissionReport } from './MissionReport';
 import { watchMissionFilms } from './MissionFilm';
 import { watchPlaces } from './PlaceMarks';
 import { watchRetreat } from './RetreatBanner';
+import { showSides } from './SideList';
 import { ownSide } from './Sides';
 
 /** What a battle of the campaign offers beside fighting it out */
@@ -78,5 +79,6 @@ export function createControls(ctx: GameContext): Controls {
     watchLesson(ctx);
   }
   watchPlaces(ctx);
+  if (ctx.house.gameMode === 'observer') showSides(ctx);
   return controls;
 }

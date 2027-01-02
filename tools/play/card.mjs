@@ -1,9 +1,9 @@
 /**
  * What a picture costs the graphics card and the script: one large melee of five sides (tools/battle/melee.ts) in the middle of
  * the picture, with the rules on the page and without the shroud, so that everybody is seen. There need be no graphics card: it counts what one would be told to do.
- *   PORT=8120 node tools/play/card.mjs [200,1000,2000,5000] [usual,near,far,out] [--map M29] [--points] [--profile] [--kept] [--worker] [--shroud] [--steps 120] [--size 1600x900] [--dpr 1] [--query draw=old]
+ *   PORT=8120 node tools/play/card.mjs [200,1000,2000,5000] [usual,near,far,out,base] [--map M29] [--points] [--profile] [--kept] [--worker] [--shroud] [--steps 120] [--size 1600x900] [--dpr 1] [--query draw=old] [--look rich] [--fine 0]
  * It prints for one picture: calls, triangles, corners (runs of the vertex shader at the least) and, with --points, runs of the
- * fragment shader for each part of the picture and how often a point is painted over; the bytes sent to the card, for the first
+ * fragment shader for each part of the picture, how often it reads a texture, and how often a point is painted over; the bytes sent to the card, for the first
  * picture after a step and for those between; and milliseconds of script (the lowest middle of eight rounds, nothing drawn, and less by as much as other programs held it up) for
  * `update` (after each step) and `render` (each picture). --profile: which functions need them. --kept: what the card holds.
  * --worker: nothing is counted, and the rules run in their worker as they are played: what the page does for a step then, with the packet.
@@ -12,7 +12,7 @@ import { writeFileSync } from 'node:fs';
 import { hold, launch, meleeCode } from './hold.mjs';
 
 const args = process.argv.slice(2), given = name => { const at = args.indexOf(`--${name}`); return at < 0 ? null : args.splice(at, 2)[1]; }, has = name => { const at = args.indexOf(`--${name}`); return at >= 0 && !!args.splice(at, 1); };
-const map = given('map') ?? 'M29', steps = +(given('steps') ?? 120), [width, height] = (given('size') ?? '1600x900').split('x').map(Number), dpr = +(given('dpr') ?? 1), query = given('query'), shots = given('shots');
+const map = given('map') ?? 'M29', steps = +(given('steps') ?? 120), [width, height] = (given('size') ?? '1600x900').split('x').map(Number), dpr = +(given('dpr') ?? 1), query = given('query'), shots = given('shots'), look = given('look') ?? undefined, fine = given('fine');
 const isProfiled = has('profile'), isPainted = has('points'), isKept = has('kept'), isShrouded = has('shroud'), isPlayed = has('worker');
 const counts = (args[0] ?? '200,1000,2000,5000').split(',').map(Number), views = (args[1] ?? 'usual').split(',');
 const address = process.env.ADDRESS ?? `http://localhost:${process.env.PORT ?? 8080}`;
@@ -21,9 +21,10 @@ const browser = await launch();
 try {
   if (isPlayed) for (const living of counts) for (const view of views) await played(living, view);
   else for (const living of counts) {
-    const { page, errors, close } = await hold(browser, { address, query: `skirmish=AT,${map},HK:hard,OR:hard,AT:hard,HK:hard&seed=1&engine=page${query ? `&${query}` : ''}`, width, height, dpr, before: watchCard });
+    const { page, errors, close } = await hold(browser, { address, query: `skirmish=AT,${map},HK:hard,OR:hard,AT:hard,HK:hard&seed=1&engine=page${query ? `&${query}` : ''}`, width, height, dpr, before: watchCard, look });
     await page.evaluate(async ([n, isShrouded]) => {
       window.hand.seed(1);
+      window.home = window.ctx.scene.getCameraTarget();
       if (!isShrouded) window.ctx.fogOfWar.setEnabled(false);
       window.goOn = window.melee(window.ctx, n);
       await window.hand.steps(1, window.goOn);
@@ -34,6 +35,7 @@ try {
     for (const view of views) {
       const client = isProfiled ? await page.context().newCDPSession(page) : null;
       const seen = await page.evaluate(lookAt, view);
+      await page.evaluate(async fine => { await window.hand.finer(); if (fine !== null) window.ctx.scene.scene.getObjectByName('ground').material.uniforms.fine.value = Number(fine); }, fine);
       const count = await page.evaluate(countPicture, isPainted);
       console.log(`\n== ${living} units, ${view} (${seen.zoom} from the ground), ${map}, ${width}x${height}x${dpr}: ${seen.units} living, ${seen.shown} of them in the picture, ${count.particles} clouds, ${count.lights} lights`);
       table(count);
@@ -118,13 +120,15 @@ function k(number) { return number === undefined ? '' : number >= 1e6 ? `${(numb
 
 function table({ passes, sent, points, calls }) {
   const line = cells => console.log('  ' + cells.map((cell, i) => i ? String(cell).padStart(10) : String(cell).padEnd(16)).join(''));
-  line(['', 'calls', 'triangles', 'corners', ...(points ? ['points', 'per point'] : [])]);
+  line(['', 'calls', 'triangles', 'corners', ...(points ? ['points', 'per point', 'reads', 'per run'] : [])]);
   const all = { calls: 0, triangles: 0, corners: 0 };
   for (const [name, pass] of Object.entries(passes)) {
-    for (const key in all) all[key] += pass[key];
-    line([name, pass.calls, k(pass.triangles), k(pass.corners), ...(points ? [k(points.passes[name]?.sum), points.passes[name] ? (points.passes[name].sum / points.passes[name].size).toFixed(2) : ''] : [])]);
+    for (const key of ['calls', 'triangles', 'corners']) all[key] += pass[key];
+    const painted = points?.passes[name] ?? (pass.filled ? { sum: pass.filled, size: pass.filled, reads: pass.reads } : null);
+    if (painted) for (const key of ['sum', 'reads']) all[key] = (all[key] ?? 0) + painted[key];
+    line([name, pass.calls, k(pass.triangles), k(pass.corners), ...(points && painted ? [k(painted.sum), (painted.sum / painted.size).toFixed(2), k(painted.reads), (painted.reads / painted.sum).toFixed(1)] : [])]);
   }
-  line(['all', all.calls, k(all.triangles), k(all.corners)]);
+  line(['all', all.calls, k(all.triangles), k(all.corners), ...(points ? [k(all.sum), '', k(all.reads), ''] : [])]);
   if (points) console.log(`  a point of the picture is painted ${points.mean.toFixed(2)} times, 95 of 100 at most ${points.most95}, 99 of 100 ${points.most99}, one ${points.most}; by clouds alone ${points.clouds.mean.toFixed(2)}, ${points.clouds.most95}, ${points.clouds.most99}, ${points.clouds.most}`);
   console.log(`  words to the card: ${calls.step} in the first picture after a step, ${calls.between} in one between`);
   for (const [when, list] of Object.entries(sent)) console.log(`  sent ${when}: ${k(list.reduce((sum, [, bytes]) => sum + bytes, 0))} bytes (${list.slice(0, 8).map(([name, bytes, times]) => `${name}${times > 1 ? ` x${times}` : ''} ${k(bytes)}`).join(', ')})`);
@@ -166,7 +170,9 @@ async function lookAt(view) {
   ctx.scene.snapTo(Position.x[thick], Position.z[thick]);
   // As a large battle has it: twice as far out
   if (view === 'out') ctx.scene.setRoom(2);
-  if (view !== 'usual') ctx.scene.setZoom(view === 'near' ? 30 : 1e6);
+  // As a battle begins
+  if (view === 'base') { const { x, z } = window.home; ctx.scene.snapTo(x, z); }
+  else if (view !== 'usual') ctx.scene.setZoom(view === 'near' ? 30 : 1e6);
   window.hand.isWatched = true;
   await window.hand.steps(50, window.goOn);
   // Pictures of smoke come when they are needed first
@@ -261,7 +267,7 @@ async function clock({ steps, rounds }) {
 function watchCard() {
   const gl = WebGL2RenderingContext.prototype, card = window.card = { idle: false };
   const sizes = new Map(), bound = new Map();
-  let label = 'other', passes = null, sent = null, words = 0, geometry = null;
+  let label = 'other', fills = null, passes = null, sent = null, words = 0, geometry = null;
   const note = (name, bytes) => { if (!sent || !bytes) return; const known = sent.get(name) ?? [0, 0]; known[0] += bytes; known[1]++; sent.set(name, known); };
   const around = (name, before) => { const real = gl[name]; gl[name] = function (...given) { if (before.call(this, ...given) === false) return undefined; return real.apply(this, given); }; };
   for (const name of Object.getOwnPropertyNames(gl)) {
@@ -273,6 +279,7 @@ function watchCard() {
       const corners = first === null || !geometry ? count : cornersOf(geometry, first, first + count);
       const pass = passes[label] ??= { calls: 0, triangles: 0, corners: 0 };
       pass.calls++;
+      if (fills) { const points = fills.size(), { uniforms } = fills.material; pass.filled = (pass.filled ?? 0) + points; pass.reads = (pass.reads ?? 0) + points * (uniforms.stride ? 5 : uniforms.wide ? 2 : 4); }
       pass.triangles += mode === 4 ? count / 3 * copies : 0;
       pass.corners += corners * copies;
     }
@@ -314,6 +321,10 @@ function watchCard() {
     if (camera === pip?.camera) return 'small picture';
     if (object.userData.pass) return object.userData.pass;
     if (object.parent === stage.shadows) return 'shadow';
+    if (object.parent === stage.overhead) return 'from above';
+    if (object.parent === stage.depths) return 'depths';
+    // What fills a whole picture in memory (Pass.ts), by what it is for
+    if (!object.parent && !material.depthTest) return material.uniforms.stride ? 'made soft' : 'other passes';
     if (object.parent === stage.root) return material.defines?.GHOST ? 'units cloaked' : ['units solid', 'units clear', 'units glow'][material.defines?.BLEND] ?? 'units';
     if (object === ctx.effects.sprites.mesh) return 'clouds';
     if (object === ctx.effectsManager.tracks?.mesh || object === ctx.effectsManager.marks?.mesh) return 'marks';
@@ -337,7 +348,10 @@ function watchCard() {
       label = nameOfMesh(ctx, object, material, camera);
       // What the object draws by itself afterwards belongs to it too
       geometry = shape;
+      const size = () => { const target = renderer.getRenderTarget(), { width, height } = target ?? renderer.domElement; return width * height; };
+      fills = !object.parent && !material.depthTest ? { material, size } : null;
       real(camera, scene, shape, material, object, group);
+      fills = null;
     };
   };
   card.begin = () => { passes = {}; sent = new Map(); words = 0; };
@@ -361,24 +375,41 @@ function watchCard() {
     const Target = scene.shadowTarget.constructor, size = renderer.getDrawingBufferSize({ set(x, y) { this.x = x; this.y = y; return this; }, multiplyScalar(s) { this.x *= s; this.y *= s; return this; }, floor() { this.x = Math.floor(this.x); this.y = Math.floor(this.y); return this; }, x: 0, y: 0 });
     const out = { passes: {} }, FLOAT = 1015, RGBA = 1023, ADD = 100, CUSTOM = 5, ONE = 201;
     const made = new Map();
-    const counting = (material, channel) => {
-      const key = `${material.uuid} ${channel}`;
+    /** The source of a shader with every look at a texture counted */
+    const withReads = source => {
+      let out = '';
+      for (let at = 0; ;) {
+        const found = /\b(texture(2D|Lod|Grad|LodOffset)?|texelFetch)\s*\(/g;
+        found.lastIndex = at;
+        const next = found.exec(source);
+        if (!next) return 'float reads_ = 0.0;\n' + out + source.slice(at);
+        let end = found.lastIndex;
+        for (let deep = 1; deep > 0; end++) deep += source[end] === '(' ? 1 : source[end] === ')' ? -1 : 0;
+        // What stands between the brackets may look at a texture too
+        const inside = withReads(source.slice(found.lastIndex, end - 1)).slice('float reads_ = 0.0;\n'.length);
+        out += `${source.slice(at, next.index)}(reads_ += 1.0, ${next[0]}${inside}))`;
+        at = end;
+      }
+    };
+    const counting = (material, channel, isReads) => {
+      const key = `${material.uuid} ${channel} ${isReads}`;
       if (made.has(key)) return made.get(key);
       const weight = [0, 0, 0, 0];
       if (channel !== null) weight[channel] = 1;
+      const fragmentShader = isReads && material.isShaderMaterial ? withReads(material.fragmentShader) : material.fragmentShader, times = isReads ? ' * reads_' : '';
       const common = { side: material.side, depthTest: material.depthTest, depthWrite: material.depthWrite, transparent: material.transparent, blending: CUSTOM, blendEquation: ADD, blendSrc: ONE, blendDst: ONE, blendSrcAlpha: ONE, blendDstAlpha: ONE, polygonOffset: material.polygonOffset, polygonOffsetFactor: material.polygonOffsetFactor, polygonOffsetUnits: material.polygonOffsetUnits };
-      const copy = material.isShaderMaterial ? new material.constructor({ uniforms: material.uniforms, defines: material.defines, vertexShader: material.vertexShader, fragmentShader: material.fragmentShader.replace(/void\s+main\s*\(\s*\)/, 'void main_()') + `\nvoid main() { main_(); gl_FragColor = vec4(${weight.map(n => n.toFixed(1)).join(', ')}); }`, ...common }) : material;
+      const copy = material.isShaderMaterial ? new material.constructor({ uniforms: material.uniforms, defines: material.defines, vertexShader: material.vertexShader, fragmentShader: fragmentShader.replace(/void\s+main\s*\(\s*\)/, 'void main_()') + `\nvoid main() { main_(); gl_FragColor = vec4(${weight.map(n => n.toFixed(1)).join(', ')})${times}; }`, ...common }) : material;
       // three.js writes the last colour after main: no change for what it does not know
       made.set(key, copy);
       return copy;
     };
-    const run = (root, camera, target, channelOf) => {
+    const run = (root, camera, target, channelOf, isReads = false) => {
       const changed = [];
       root.traverse(thing => {
         if (!thing.material) return;
         const was = thing.material;
         changed.push([thing, was]);
-        thing.material = Array.isArray(was) ? was.map(each => counting(each, channelOf(thing, each))) : counting(was, channelOf(thing, was));
+        thing.material = Array.isArray(was) ? was.map(each => counting(each, channelOf(thing, each), isReads)) : counting(was, channelOf(thing, was), isReads);
       });
       const background = root.background, before = renderer.getClearAlpha();
       root.background = null;
@@ -395,23 +426,25 @@ function watchCard() {
       return numbers;
     };
     const target = new Target(size.x, size.y, { type: FLOAT, format: RGBA }), points = size.x * size.y;
-    const groups = [['ground', 'units solid', 'units clear', 'units glow'], ['clouds', 'marks', 'ribbons', 'units cloaked']];
+    const groups = [['ground', 'units solid', 'units clear', 'units glow'], ['clouds', 'marks', 'ribbons', 'air']];
     const all = new Float32Array(points), clouds = new Float32Array(points);
     for (const names of groups) {
-      const numbers = run(scene.scene, scene.camera, target, (thing, material) => { const at = names.indexOf(nameOfMesh(ctx, thing, material, scene.camera)); return at < 0 ? null : at; });
+      const channelOf = (thing, material) => { const at = names.indexOf(nameOfMesh(ctx, thing, material, scene.camera)); return at < 0 ? null : at; };
+      const numbers = run(scene.scene, scene.camera, target, channelOf), read = run(scene.scene, scene.camera, target, channelOf, true);
       names.forEach((name, channel) => {
-        let sum = 0;
-        for (let i = 0; i < points; i++) { const n = numbers[i * 4 + channel]; sum += n; all[i] += n; if (name === 'clouds') clouds[i] = n; }
-        if (sum) out.passes[name] = { sum, size: points };
+        let sum = 0, reads = 0;
+        for (let i = 0; i < points; i++) { const n = numbers[i * 4 + channel]; sum += n; reads += read[i * 4 + channel]; all[i] += n; if (name === 'clouds' || name === 'air') clouds[i] += n; }
+        if (sum) out.passes[name] = { sum, size: points, reads };
       });
     }
     const shape = list => { let sum = 0; for (const n of list) sum += n; const sorted = list.slice().sort(); return { mean: sum / points, most95: sorted[Math.floor(points * 0.95)], most99: sorted[Math.floor(points * 0.99)], most: sorted[points - 1] }; };
     Object.assign(out, shape(all), { clouds: shape(clouds) });
     const { width, height } = scene.shadowTarget, shadow = new Target(width, height, { type: FLOAT, format: RGBA });
-    const numbers = run(stage.shadows, scene.shadowCamera, shadow, () => 0);
-    let sum = 0;
-    for (let i = 0; i < numbers.length; i += 4) sum += numbers[i];
-    out.passes.shadow = { sum, size: width * height };
+    for (const [name, root, camera, isOn] of [['shadow', stage.shadows, scene.shadowCamera, true], ['from above', stage.overhead, scene.shadowCamera, stage.overhead && ctx.scene.scene.getObjectByName('ground').material.uniforms.overhead?.value.z > 0]]) {
+      if (!isOn) continue;
+      const of = name === 'shadow' ? shadow : new Target(1024, 1024, { type: FLOAT, format: RGBA }), [sum, reads] = [false, true].map(isReads => { const numbers = run(root, camera, of, () => 0, isReads); let sum = 0; for (let i = 0; i < numbers.length; i += 4) sum += numbers[i]; return sum; });
+      if (sum) out.passes[name] = { sum, size: of.width * of.height, reads };
+    }
     target.dispose(); shadow.dispose();
     for (const copy of made.values()) if (copy.isShaderMaterial) copy.dispose();
     return out;

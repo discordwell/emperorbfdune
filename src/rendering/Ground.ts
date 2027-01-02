@@ -6,10 +6,17 @@ import { fillHoles, openMapFile, openPicture } from './original/OriginalFiles';
 import { handOver, pictureArray, takesDxt } from './original/Shelf';
 import type { MapLighting } from '../config/MapLoader';
 import { worldOf } from '../config/Worlds';
+import { later, pause } from '../utils/Later';
+import { askFiner } from './finerAsked';
+import type { FinerGround, PlainGround } from './ground/FinerGround';
+import { form, GroundForm } from './ground/Form';
+import { fragmentShader, PICTURE_SIZE, vertexShader } from './ground/GroundShader';
+import { grain, loadGrain } from './ground/Grain';
+import { isOriginal, look } from './Look';
 import { Sight } from './Sight';
 import { drawnMesh, shadeOf, SHADE, type Cover } from './drawnMesh';
 import type { DrawnGround } from './drawnShape';
-import { SURROUNDINGS_GLSL, setGroundColor, setMapLight, setSoil, surroundings } from './Surroundings';
+import { setGroundColor, setMapLight, setSoil, surroundings, toSun, usualSun } from './Surroundings';
 
 /**
  * The ground of a map in one draw call: the original mesh with its small pictures, over them the large one that the makers
@@ -19,118 +26,12 @@ import { SURROUNDINGS_GLSL, setGroundColor, setMapLight, setSoil, surroundings }
 /** Points of the painted picture and of the baked light on a tile */
 const PER_TILE = 8;
 const LIGHT_WIDTH = 2048;
-const PICTURE_SIZE = 256;
 /** So much spice covers the sand altogether. At the start of a battle 1.2 lie on a tile. */
 const THICKEST = 1.5;
 /** What a drawn map is made of: sand, rock, the wall of a cliff, stones and the dust bowl, in the order in which the shader takes them */
 const DRAWN_PICTURES = ['systembigsand', 'systembigrock', 'smooth', 'infrock2', 'dustbowl'];
 /** Every drawn map lies in the light of an afternoon. */
 const DAY: MapLighting = { sunDirection: [1, 1.5, 0.9], ambientColor: [76, 68, 62], sunColor: [240, 180, 130], groundColor: [60, 48, 38], skyColor: [226, 154, 98] };
-
-const vertexShader = /* glsl */ `
-  attribute float layer;
-  attribute vec3 cell;
-  attribute vec3 cliff;
-  attribute vec4 cover;
-  varying vec4 vCover;
-  varying vec3 vWorld, vNormal, vPicture, vCliff;
-  flat varying vec3 vCell;
-  void main() {
-    vWorld = position;
-    vNormal = normal;
-    vPicture = vec3(uv, layer);
-    vCell = cell;
-    vCliff = cliff;
-    vCover = cover;
-    gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const fragmentShader = /* glsl */ `
-  precision highp sampler2DArray;
-  ${SURROUNDINGS_GLSL}
-  uniform sampler2DArray pictures;
-  uniform sampler2D painted, bakedShade, spice, spicePicture;
-  uniform bool isOriginal, isDrawn;
-  uniform float glint;
-  // dustbowl.ini and sea.ini: seconds of the two swings, and how far they go
-  const vec4 DUST_BOWL = vec4(3.0, 4.0, 0.06, 0.06), SEA = vec4(2.0, 4.0, 0.03, 0.06);
-  varying vec3 vWorld, vNormal, vPicture;
-  flat varying vec3 vCell; // the repetition of the picture that the triangle lies in, and whether it lies in one only
-  varying vec3 vCliff; // how much of it is cliff, how much of that its upper part, and how far it leans
-  varying vec4 vCover; // on a drawn map: rock, cliff, stones, dust bowl
-
-  float dice(vec2 at) { return fract(sin(dot(at, vec2(12.9898, 78.233))) * 43758.5453); }
-  float cloud(vec2 at) {
-    vec2 i = floor(at), f = smoothstep(0.0, 1.0, fract(at));
-    return mix(mix(dice(i), dice(i + vec2(1.0, 0.0)), f.x), mix(dice(i + vec2(0.0, 1.0)), dice(i + 1.0), f.x), f.y);
-  }
-
-  /** The pictures of DRAWN_PICTURES pass into each other with a ragged edge; the walls of a cliff have theirs upright. */
-  vec3 drawn(vec3 normal) {
-    vec2 at = vWorld.xz, flatly = at / 8.0;
-    vec2 side = vec2(abs(normal.x) > abs(normal.z) ? at.y : at.x, -vWorld.y) / 8.0;
-    float ragged = (cloud(at * 0.6) + cloud(at * 2.1) * 0.5 + cloud(at * 6.3) * 0.3) / 1.8 - 0.5;
-    vec4 cover = smoothstep(0.4, 0.6, vCover + ragged * 0.6);
-    vec3 rock = texture(pictures, vec3(flatly, 1.0)).rgb;
-    vec2 swing = DUST_BOWL.zw * sin(6.2831853 * (glint / (DUST_BOWL.xy * 2.0) + vWorld.zx * 0.03));
-    vec3 color = texture(pictures, vec3(flatly, 0.0)).rgb;
-    color = mix(color, texture(pictures, vec3(flatly + swing, 4.0)).rgb, cover.w);
-    color = mix(color, rock, cover.x);
-    color = mix(color, texture(pictures, vec3(flatly, 3.0)).rgb, cover.z);
-    color = mix(color, mix(texture(pictures, vec3(side, 2.0)).rgb, rock, smoothstep(0.75, 0.9, normal.y)), cover.y);
-    // The makers painted over their maps by hand; this is so much less than that
-    return color * (0.84 + 0.3 * cloud(at * 0.045) * cloud(at * 0.11 + 7.0) + 0.1 * ragged);
-  }
-
-  void main() {
-    vec2 dx = dFdx(vPicture.xy), dy = dFdy(vPicture.xy);
-    vec2 spot = vPicture.xy;
-    if (vCell.z > 0.5) {
-      // Not across the edge of the picture: the opposite edge would shine through as a line between two pieces
-      float rim = clamp(max(length(dx), length(dy)) * 0.5, 0.5 / ${PICTURE_SIZE}.0, 0.4);
-      spot = vCell.xy + clamp(spot - vCell.xy, rim, 1.0 - rim);
-    } else if (vCell.z < -0.5) {
-      vec4 swing = vCell.z < -1.5 ? SEA : DUST_BOWL;
-      spot += swing.zw * sin(6.2831853 * (glint / (swing.xy * 2.0) + vWorld.zx * 0.03));
-    }
-    vec3 normal = normalize(vNormal);
-    vec4 color = isDrawn ? vec4(drawn(normal), 1.0) : textureGrad(pictures, vec3(spot, vPicture.z), dx, dy);
-    if (color.a < 0.5) discard;
-    vec2 map = vWorld.xz / mapSize;
-    if (isOriginal) {
-      vec4 wash = texture2D(painted, map);
-      color.rgb = mix(color.rgb, wash.rgb, wash.a);
-    }
-    float lit = isOriginal || isDrawn ? 1.0 - texture2D(bakedShade, map).r : 1.0;
-    if (!isOriginal) lit *= max(dot(normal, sunDirection), 0.0);
-
-    if (vCliff.x > 0.0) {
-      // More than the original does: a cliff stands out from ground that one can drive on. Its upper edge is brighter, above all
-      // on the side without sun, and its wall darker.
-      float tilt = vCliff.z;
-      float edge = vCliff.y * smoothstep(0.01, 0.1, tilt) * (1.0 - smoothstep(0.2, 0.45, tilt));
-      color.rgb *= 1.0 + vCliff.x * (0.5 * edge * (1.15 - lit) - 0.3 * smoothstep(0.3, 0.7, tilt));
-    }
-    float open = lit > 0.02 ? sunlit(vWorld, normal) : 0.0;
-    color.rgb *= lightUp(groundAmbient + groundSun * lit * open, vWorld, normal);
-
-    // The original strews thin pictures over each other, which no light touches: a stain in streaks that one finds at night too
-    float amount = texture2D(spice, map).r;
-    if (amount > 0.01) {
-      vec2 at = vWorld.xz;
-      vec4 thick = texture2D(spicePicture, at * 0.31) + texture2D(spicePicture, at.yx * 0.23 + 0.37) + texture2D(spicePicture, vec2(at.x + at.y, at.x - at.y) * 0.13 + 0.71);
-      // In its pictures about 0.4 of the sand is hidden in the middle of a field, and streaks of sand are left
-      float cover = 1.0 - exp(-amount * (0.12 + thick.a * 4.5));
-      float grain = dice(floor(at * 7.0));
-      float shine = step(0.985, grain) * max(0.0, sin(glint * 2.0 + grain * 900.0));
-      color.rgb = mix(color.rgb, thick.rgb / 3.0 * (0.6 + 0.4 * open) + shine * 0.3, cover);
-    }
-
-    vec2 edge = smoothstep(vec2(0.0), vec2(5.0), min(vWorld.xz, mapSize - vWorld.xz));
-    gl_FragColor = vec4(color.rgb * seen(vWorld) * edge.x * edge.y, 1.0);
-  }
-`;
 
 type Corners = Pick<THREE.BufferAttribute, 'array' | 'count'>;
 
@@ -303,6 +204,19 @@ function overTheMap(data: Uint8Array<ArrayBuffer>, width: number, height: number
   return texture;
 }
 
+/** One picture for each layer, that tile */
+function layered(data: Uint8Array<ArrayBuffer>, size: number, anisotropy: number): THREE.DataArrayTexture {
+  const texture = new THREE.DataArrayTexture(data, size, size, data.length / (size * size * 4));
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = anisotropy;
+  texture.needsUpdate = true;
+  handOver(texture);
+  return texture;
+}
+
 /** The painted picture as it is on the disc. It has eight points on a tile and never lies so far away that it would need smaller copies. */
 function compressed(blocks: Uint8Array<ArrayBuffer>, width: number, height: number): THREE.CompressedTexture {
   const texture = new THREE.CompressedTexture([{ data: blocks, width, height }], width, height, THREE.RGBA_S3TC_DXT3_Format);
@@ -315,7 +229,7 @@ function compressed(blocks: Uint8Array<ArrayBuffer>, width: number, height: numb
 /** What the makers painted over the whole map: in DXT3, the light that they baked, and the mean colours that models take from the ground */
 interface Paint { wash: Uint8Array<ArrayBuffer>; light: Uint8Array<ArrayBuffer>; colors: [THREE.Color, THREE.Color] }
 /** The ground of a map, ready for the graphics card */
-interface MadeGround { geometry: THREE.BufferGeometry; plots: Plot[]; pictures: THREE.DataArrayTexture; paint: Paint | null }
+interface MadeGround { geometry: THREE.BufferGeometry; plots: Plot[]; pictures: THREE.DataArrayTexture; paint: Paint | null; /** What the better looks have to know of it: no picture waits for that, and in the original look nobody asks */ finer: Promise<FinerGround | null> | null }
 
 /** Of the battle that is likely to come next */
 let ahead: { mapId: string; ground: Promise<MadeGround> } | null = null;
@@ -330,7 +244,7 @@ export function expectGround(mapId: string, width: number, depth: number, breath
   return ahead!.ground.then(() => {}, () => {});
 }
 
-async function makeGround(mapId: string, width: number, depth: number, breathe = async (): Promise<void> => {}): Promise<MadeGround> {
+async function makeGround(mapId: string, width: number, depth: number, breathe = async (): Promise<void> => {}, isFiner = !isOriginal()): Promise<MadeGround> {
   const [gltf, wash, shade] = await Promise.all([
     openFile(`/assets/maps/terrain/${mapId}.terrain.glb`).then(file => {
       if (!file) throw new Error(`No ground for map ${mapId}`);
@@ -339,7 +253,7 @@ async function makeGround(mapId: string, width: number, depth: number, breathe =
     openMapFile(mapId, 'test.CPT', washParts(width * PER_TILE, depth * PER_TILE)),
     openMapFile(mapId, 'texture.dat', [[0, LIGHT_WIDTH * depth * PER_TILE]]),
   ]);
-  const pieces: Piece[] = [], images: CanvasImageSource[] = [], cliffs: boolean[] = [];
+  const pieces: Piece[] = [], images: CanvasImageSource[] = [], cliffs: boolean[] = [], names: string[] = [];
   gltf.scene.traverse(node => {
     if (!(node instanceof THREE.Mesh)) return;
     const { name, map } = node.material as THREE.MeshStandardMaterial, image = map?.image as (CanvasImageSource & { width: number; height: number }) | undefined;
@@ -351,6 +265,7 @@ async function makeGround(mapId: string, width: number, depth: number, breathe =
     });
     cliffs.push(/cliff/i.test(name) && !/ramp/i.test(name));
     images.push(image);
+    names.push(name);
   });
   const { geometry, plots } = inPlots(pieces), { position, normal, layer } = geometry.attributes as Record<string, THREE.BufferAttribute>;
   await breathe();
@@ -366,23 +281,20 @@ async function makeGround(mapId: string, width: number, depth: number, breathe =
     fillHoles(pixels, PICTURE_SIZE, PICTURE_SIZE);
     data.set(pixels, layer * pixels.length);
   });
-  const pictures = new THREE.DataArrayTexture(data, PICTURE_SIZE, PICTURE_SIZE, images.length);
-  pictures.wrapS = pictures.wrapT = THREE.RepeatWrapping;
-  pictures.magFilter = THREE.LinearFilter;
-  pictures.minFilter = THREE.LinearMipmapLinearFilter;
-  pictures.generateMipmaps = true;
-  pictures.anisotropy = 8;
-  pictures.needsUpdate = true;
-  handOver(pictures);
+  const pictures = layered(data, PICTURE_SIZE, 8);
 
   await breathe();
   geometry.setAttribute('cliff', new THREE.BufferAttribute(cliffsOf(position, normal, at => cliffs[layer.array[at]]), 3));
+  await breathe();
+  // The geometry forgets these lists when the graphics card has them, so they are held here. The worker begins after the first picture: until then it would take a processor from the rules
+  const plain: PlainGround = { names, pixels: data, size: PICTURE_SIZE, corners: { position: position.array as Float32Array, layer: layer.array as Float32Array } };
+  const finer = !isFiner ? null : new Promise<FinerGround | null>(done => later(() => void askFiner('ground', plain).then(done)));
   await breathe();
   const paint = wash && shade && paintOf(wash, shade, width * PER_TILE, depth * PER_TILE, geometry, data);
   // three.js sets everything up and draws nothing; `drawPlots` does
   geometry.setDrawRange(0, 0);
   for (const attribute of Object.values(geometry.attributes)) (attribute as THREE.BufferAttribute).onUpload(forget);
-  return { geometry, plots, pictures, paint };
+  return { geometry, plots, pictures, paint, finer };
 }
 
 function paintOf(file: Uint8Array, shade: Uint8Array, width: number, height: number, geometry: THREE.BufferGeometry, pictures: Uint8Array): Paint {
@@ -390,6 +302,9 @@ function paintOf(file: Uint8Array, shade: Uint8Array, width: number, height: num
   for (let row = 0; row < height; row++) light.set(shade.subarray(row * LIGHT_WIDTH, row * LIGHT_WIDTH + width), row * width);
   return { wash, light, colors: colorsOf(geometry, pictures, wash, light, width, height) };
 }
+
+/** Seconds in which the finer grain of the better looks comes, when it is ready */
+const COMES = 0.5;
 
 export class Ground {
   /** There from the beginning, so that the graphics card can translate its program while the map is still coming */
@@ -403,6 +318,17 @@ export class Ground {
   private readonly uniforms = {
     ...surroundings,
     pictures: { value: null as THREE.Texture | null },
+    /** What each picture shows at each of its points, and the detail that the better looks give to it */
+    natures: { value: null as THREE.Texture | null },
+    sandOverRock: { value: new THREE.Vector3() },
+    grain,
+    ...form,
+    /** Snow lies in drifts, and grass in cushions. */
+    isSnowy: { value: false },
+    detailed: look.fine,
+    /** 0 until the natures of this ground and the grain are there, and then up to 1 */
+    known: { value: 0 },
+    usualSun,
     painted: { value: null as THREE.Texture | null },
     bakedShade: { value: null as THREE.Texture | null },
     /** It has a painted picture and baked light. */
@@ -413,6 +339,12 @@ export class Ground {
     spicePicture: { value: null as THREE.Texture | null },
     glint: { value: 0 },
   };
+
+  private readonly form = new GroundForm(this.uniforms.natures, this.uniforms.isDrawn, (renderer, { attributes: { position }, drawRange }) => {
+    // See drawPlots; a drawn map is drawn whole anyhow
+    if (drawRange.count === 0) { const gl = renderer.getContext(); gl.drawArrays(gl.TRIANGLES, 0, position.count); }
+  });
+  private hasNatures = false;
 
   /** How it was loaded. What the graphics card has is not kept here. */
   private again: (() => Promise<void>) | null = null;
@@ -432,6 +364,7 @@ export class Ground {
   async refill(): Promise<void> {
     if (!this.again) return;
     this.mesh.visible = false;
+    this.form.forget();
     await this.again();
     this.mesh.visible = true;
   }
@@ -440,14 +373,55 @@ export class Ground {
     this.again = () => this.load(mapId, width, depth);
     surroundings.mapSize.value.set(width * 2, depth * 2);
     setSoil(worldOf(mapId).soil);
+    this.uniforms.isSnowy.value = worldOf(mapId).name === 'Draconis';
     const coming = ahead?.mapId === mapId ? ahead.ground : makeGround(mapId, width, depth);
     ahead = null;
-    const [{ geometry, plots, pictures, paint }] = await Promise.all([coming, this.loadSpicePicture()]);
+    const [{ geometry, plots, pictures, paint, finer }] = await Promise.all([coming, this.loadSpicePicture()]);
     if (paint) this.paint(paint, width * PER_TILE, depth * PER_TILE);
     this.plots = plots;
     this.shroud = null;
     this.show(geometry, pictures);
+    // Who changes to a better look in the middle of a battle: the corners are on the card alone by then
+    this.find = async () => finer ?? (await makeGround(mapId, width, depth, pause, true)).finer;
   }
+
+  /** Finds out what the better looks have to know of the ground that lies there; null when that is under way or done. */
+  private find: (() => Promise<FinerGround | null>) | null = null;
+
+  /** The worker has found what the better looks have to know of the ground with these pictures. */
+  private refine(pictures: THREE.Texture | null, found: FinerGround | null): void {
+    const { uniforms, mesh: { geometry } } = this;
+    // Another one may lie there by now
+    if (!found || uniforms.pictures.value !== pictures) return;
+    const { natures, size, kind, means } = found;
+    if (kind) { const kinds = new THREE.BufferAttribute(kind, 2); kinds.onUpload(forget); geometry.setAttribute('kind', kinds); }
+    uniforms.natures.value?.dispose();
+    uniforms.natures.value = layered(natures, size, 2);
+    // None where there is no sand: the map before may have had some
+    uniforms.sandOverRock.value.fromArray(means ? means.sand.map((value, k) => (value - means.rock[k]) / 255) : [0, 0, 0]);
+    form.sandTone.value.set(...(means?.sand ?? [0, 0, 0] as const), means ? 255 : 0).divideScalar(255);
+    form.rockTone.value.set(...(means?.rock ?? [0, 0, 0] as const), means ? 255 : 0).divideScalar(255);
+    this.hasNatures = true;
+  }
+
+  /** Before a picture: a little of what the better looks still lack. */
+  prepare(renderer: THREE.WebGLRenderer, seconds: number): void {
+    if (!this.isTranslating) { this.isTranslating = true; later(() => void this.form.translate(renderer)); }
+    if (isOriginal()) return;
+    void loadGrain();
+    const { known } = this.uniforms;
+    if (this.find) {
+      const { find, uniforms: { pictures: { value: pictures } } } = this;
+      this.find = null;
+      void find().then(found => this.refine(pictures, found));
+    }
+    if (!this.hasNatures || !grain.value) return;
+    known.value = Math.min(1, known.value + seconds / COMES);
+    if (look.relief.value > 0) this.form.step(renderer, this.mesh.geometry, seconds);
+  }
+
+  /** The shaders that paint its form are under way: ready when somebody changes to the look that has one. */
+  private isTranslating = false;
 
   /** Those that this camera sees. */
   private drawPlots(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
@@ -513,19 +487,26 @@ export class Ground {
       return this.lay(ground, shape, coverOf);
     };
     await this.loadSpicePicture();
-    const drawn = isDrawn.value && pictures.value ? pictures.value : pictureArray(DRAWN_PICTURES, await Promise.all(DRAWN_PICTURES.map(openPicture)));
+    const isLike = isDrawn.value && pictures.value !== null, drawn = isLike ? pictures.value! : pictureArray(DRAWN_PICTURES, await Promise.all(DRAWN_PICTURES.map(openPicture)));
     surroundings.mapSize.value.set(width * 2, height * 2);
     setMapLight(DAY);
     this.plots = [];
     setGroundColor(null);
     bakedShade.value?.dispose();
-    bakedShade.value = overTheMap(shadeOf(ground, shape, surroundings.sunDirection.value), width * SHADE, height * SHADE, THREE.RedFormat);
+    bakedShade.value = overTheMap(shadeOf(ground, shape, toSun(DAY)), width * SHADE, height * SHADE, THREE.RedFormat);
     isOriginal.value = false;
     isDrawn.value = true;
-    this.show(drawnMesh(ground, shape, coverOf), drawn);
+    const geometry = drawnMesh(ground, shape, coverOf);
+    this.show(geometry, drawn, isLike);
+    if (isLike) return;
+    const { data, width: size } = (drawn as THREE.DataArrayTexture).image;
+    this.find = () => askFiner('ground', { names: DRAWN_PICTURES, pixels: data as Uint8Array, size, corners: null });
   }
 
-  private show(geometry: THREE.BufferGeometry, pictures: THREE.Texture): void {
+  /** `isLike`: the ground before with a stroke more */
+  private show(geometry: THREE.BufferGeometry, pictures: THREE.Texture, isLike = false): void {
+    this.form.forgetLand(isLike);
+    if (!isLike) { this.hasNatures = false; this.uniforms.known.value = 0; }
     if (this.uniforms.pictures.value !== pictures) this.uniforms.pictures.value?.dispose();
     this.uniforms.pictures.value = pictures;
     this.mesh.geometry.dispose();
@@ -563,10 +544,11 @@ export class Ground {
     this.scene.remove(this.mesh);
     this.mesh.geometry.dispose();
     (this.mesh.material as THREE.Material).dispose();
-    for (const uniform of [this.uniforms.pictures, this.uniforms.painted, this.uniforms.bakedShade, this.uniforms.spice, this.uniforms.spicePicture]) {
+    for (const uniform of [this.uniforms.pictures, this.uniforms.natures, this.uniforms.painted, this.uniforms.bakedShade, this.uniforms.spice, this.uniforms.spicePicture]) {
       uniform.value?.dispose();
       uniform.value = null;
     }
     this.spice = null;
+    this.form.dispose();
   }
 }

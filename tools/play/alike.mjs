@@ -1,8 +1,8 @@
 /**
  * Is it still the same picture? Holds the same battle at the same step in two versions of the game and compares them point by point.
- *   OLD=http://localhost:8121 NEW=http://localhost:8120 node tools/play/alike.mjs [scene,scene] [usual,near,far] [--bare] [--out FOLDER] [--query draw=old]
+ *   OLD=http://localhost:8121 NEW=http://localhost:8120 node tools/play/alike.mjs [scene,scene] [usual,near,far] [--bare] [--out FOLDER] [--query draw=old] [--look original]
  * Scenes: base, fight, crowd (the same with 900), chosen, cloaked, dying, rising, falling, and the same with `night-` before it. --bare leaves out smoke, tracers and stains, which
- * fall by chance. `--query`: what stands behind the address of OLD. Chance and the clock are the same in both pages.
+ * fall by chance. `--query`: what stands behind the address of OLD. `--look sharp`: both pages in this look; `--look original,rich`: OLD in the one and NEW in the other. Chance and the clock are the same in both pages.
  * It prints the mean difference (of 255), how many of 1,000 points differ by more than 8 and by more than 40, and with --out writes
  * for each scene one picture: old, new, and the difference made eight times brighter.
  */
@@ -12,7 +12,7 @@ import { hold, launch } from './hold.mjs';
 const { PNG } = createRequire(import.meta.url)('pngjs');
 
 const args = process.argv.slice(2), given = name => { const at = args.indexOf(`--${name}`); return at < 0 ? null : args.splice(at, 2)[1]; };
-const isBare = args.includes('--bare') && !!args.splice(args.indexOf('--bare'), 1), out = given('out'), query = given('query');
+const isBare = args.includes('--bare') && !!args.splice(args.indexOf('--bare'), 1), out = given('out'), query = given('query'), looks = (given('look') ?? 'original').split(',');
 const KINDS = ['base', 'fight', 'crowd', 'chosen', 'cloaked', 'dying', 'rising', 'falling'];
 const scenes = (args[0] && args[0] !== 'all' ? args[0].split(',') : [...KINDS, ...KINDS.map(kind => `night-${kind}`)]), views = (args[1] ?? 'usual').split(',');
 const OLD = process.env.OLD ?? 'http://localhost:8121', NEW = process.env.NEW ?? 'http://localhost:8120';
@@ -24,11 +24,12 @@ try {
   for (const night of [false, true]) {
     const wanted = scenes.filter(scene => scene.startsWith('night-') === night).map(scene => scene.replace('night-', ''));
     for (const scene of wanted) {
-      const shots = await Promise.all([[OLD, query], [NEW, null]].map(async ([address, more]) => {
-        const { page, errors, close } = await hold(browser, { address, query: `skirmish=AT,${night ? NIGHT : DAY},HK,OR&seed=3&engine=page${more ? `&${more}` : ''}`, width: 1280, height: 720 });
+      const shots = await Promise.all([[OLD, query, looks[0]], [NEW, null, looks.at(-1)]].map(async ([address, more, inLook]) => {
+        const { page, errors, close } = await hold(browser, { address, query: `skirmish=AT,${night ? NIGHT : DAY},HK,OR&seed=3&engine=page${more ? `&${more}` : ''}`, width: 1280, height: 720, look: inLook });
         await page.evaluate(play, scene);
         const pictures = [];
         for (const view of views) {
+          await page.evaluate(() => window.hand.finer());
           const text = await page.evaluate(look, { view, isBare });
           pictures.push({ view, text, picture: PNG.sync.read(await page.screenshot()) });
         }

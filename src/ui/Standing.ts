@@ -1,4 +1,4 @@
-import type { GameContext } from '../core/GameContext';
+import type { GameContext, GroundSplat } from '../core/GameContext';
 import { PLAYER } from '../core/Me';
 import { Harvester, Health, MoveTarget, Owner, Position, UnitType, buildingQuery, hasComponent, unitQuery } from '../core/ECS';
 import { EventBus } from '../core/EventBus';
@@ -36,10 +36,13 @@ export function isSpiceKnown(terrain: Pick<GameContext['terrain'], 'getMapWidth'
   return false;
 }
 
+/** Ink vine does nothing to the men of whoever threw it, until it burns. */
+export const hurtsOwn = ({ type, ownerPlayerId }: GroundSplat): boolean => type !== 'inkvine' || ownerPlayerId !== PLAYER;
+
 /** Whom of the player's units the ground hurts where they are now: as far as the rules reach, from the edge of the body on. */
 export function inPoison(ctx: GameContext, units: number[]): number[] {
   const { commands, combatSystem: { damage } } = ctx;
-  const pools = ctx.groundSplats.filter(({ type, ownerPlayerId }) => type === 'fallout' || ownerPlayerId !== PLAYER).map(({ x, z, type }) => ({ x, z, isFallout: type === 'fallout', radius: poolRadius(ctx, type) }));
+  const pools = ctx.groundSplats.filter(hurtsOwn).map(({ x, z, type }) => ({ x, z, isFallout: type === 'fallout', radius: poolRadius(ctx, type) }));
   if (pools.length === 0) return [];
   // A thousand units and hundreds of pools: each looks only at those in the cells round it
   const wide = Math.max(...pools.map(({ radius }) => radius)) + LARGEST, cells = new Map<number, typeof pools>();
@@ -192,7 +195,7 @@ export function showStanding(ctx: GameContext): void {
   /** Nobody should march round the whole map for the last building: a press goes from one to the next. */
   let looked = 0;
   const end = (): Message | null => {
-    const rest = [...minimapRenderer.alwaysShown], isBuildings = rest.some(eid => !hasComponent(game.getWorld(), UnitType, eid));
+    const rest = [...minimapRenderer.alwaysShown].filter(eid => Health.current[eid] > 0), isBuildings = rest.some(eid => !hasComponent(game.getWorld(), UnitType, eid));
     if (rest.length === 0) return null;
     const sides = new Set(rest.map(eid => Owner.playerId[eid])), thing = `${isBuildings ? buildingToFall(ctx) : 'unit'}${rest.length > 1 ? 's' : ''} left`;
     // Another enemy may still have his whole base
@@ -209,6 +212,8 @@ export function showStanding(ctx: GameContext): void {
     };
   };
 
+  // The steps end with the battle, and "1 unit left" stood there beside "is beaten"
+  EventBus.on('game:decided', () => feed.hold('left', null));
   EventBus.on('game:tick', ({ tick, steps }) => {
     if (tick % SECOND >= steps) return;
     // Who is out has nothing to do any more

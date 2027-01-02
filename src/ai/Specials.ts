@@ -115,11 +115,11 @@ export class Specials {
     }
   }
 
-  /** Repair vehicles stay with the group that fights, a little behind it. */
+  /** Repair vehicles stay with the tanks, and drive home when these have fallen or come home. */
   private mendTheTanks(): void {
-    const at = this.army.fighting() ?? this.army.front;
+    const at = this.army.tanksOut() ?? this.army.front;
     for (const eid of this.unitsWith(this.roster.helpers, def => def.repair)) {
-      if (this.hands.isIdle(eid) && this.hands.distance(eid, at.x, at.z) > 6 * T) this.hands.move([eid], at.x, at.z);
+      if (this.hands.distance(eid, at.x, at.z) > 6 * T && !this.hands.isGoingTo(eid, at.x, at.z, 12 * T)) this.hands.move([eid], at.x, at.z);
     }
   }
 

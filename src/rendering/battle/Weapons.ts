@@ -11,6 +11,7 @@ import type { Emitter } from '../original/FxData';
 import { loadModel, MODEL_SCALE } from '../original/OriginalModel';
 import type { UnitRenderer } from '../UnitRenderer';
 import type { Band, BandLook, Ribbons } from './Ribbons';
+import type { Blasts } from './Blasts';
 import { aimed, own } from './Shapes';
 import type { Wounds } from './Wounds';
 
@@ -82,7 +83,7 @@ export class Weapons {
   private now = 0;
 
   constructor(
-    private readonly ctx: Rules & Ground, private readonly effects: Effects, private readonly ribbons: Ribbons, private readonly units: UnitRenderer,
+    private readonly ctx: Rules & Ground, private readonly blasts: Blasts, private readonly effects: Effects, private readonly ribbons: Ribbons, private readonly units: UnitRenderer,
     private readonly wounds: Wounds, private readonly fog: FogOfWar, private readonly ground: (x: number, z: number) => number,
   ) {}
 
@@ -145,6 +146,7 @@ export class Weapons {
     if (instant && target >= 0 && f.building[target]) to.addScaledVector(way, -1);
     const isShown = this.units.isShown(eid), flash = artMap.get(gun.turret.muzzleFlash)?.xaf;
     if (isShown && flash) this.effects.playAt(flash, aimed(from, way, new THREE.Matrix4()));
+    if (isShown && !f.infantry[eid] && this.blasts.isOn && from.y < this.ground(from.x, from.z) + 4) this.blasts.kick(from.x, from.z, way.x, way.z, look === 'tracer' ? 0.6 : 2);
     const key = eid * 2 + Math.max(0, n);
     if (look === 'flame') this.streams.set(key, { weapon, eid, mark: barrel, target, x, z, until: this.now + FLAME_TICKS, range: gun.range, isDistant: false });
     else if (look === 'gas') this.streams.set(key, { weapon, eid, mark: barrel, target, x, z, until: this.now + GAS_TICKS, range: gun.range, isDistant: false });

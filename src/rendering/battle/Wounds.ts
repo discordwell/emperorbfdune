@@ -8,6 +8,7 @@ import { MODEL_SCALE } from '../original/OriginalModel';
 import { throwScrap } from '../original/Pieces';
 import { sidePaint } from '../SideColors';
 import type { DeathKind, UnitRenderer } from '../UnitRenderer';
+import type { Blasts } from './Blasts';
 import { Stain, type Marks } from './Marks';
 import type { BandLook, Ribbons } from './Ribbons';
 import { aimed, own } from './Shapes';
@@ -26,7 +27,7 @@ const SMOKE: Emitter = own({ mode: 'cone', cone: 7, life: 52, lifeMore: 26, spee
 /** Against the way that it takes */
 const DOWN = new THREE.Vector3(-0.3, -1, -0.15).normalize();
 /** Ticks from one cloud of it to the next */
-const SMOKES = 2;
+const SMOKES = 2, RICH_SMOKES = 9;
 /** So many scraps fly off a machine or a building, in the original too. */
 export const SCRAPS = 10;
 /** Seconds. What a fight leaves on the ground stays, as in the original: one sees where the front was. */
@@ -55,7 +56,7 @@ export class Wounds {
   private seconds = 0;
 
   constructor(
-    private readonly effects: Effects, private readonly ribbons: Ribbons, private readonly marks: Marks, private readonly units: UnitRenderer,
+    private readonly blasts: Blasts, private readonly effects: Effects, private readonly ribbons: Ribbons, private readonly marks: Marks, private readonly units: UnitRenderer,
     private readonly ground: (x: number, z: number) => number, private readonly isSand: (x: number, z: number) => boolean, private readonly world: () => World,
   ) {}
 
@@ -84,6 +85,7 @@ export class Wounds {
 
   /** What a hit throws up: dust on sand or snow, grit on rock. */
   puff(at: THREE.Vector3, strength: number): void {
+    if (this.blasts.isOn) { this.blasts.hit(at.x, at.z, strength); return; }
     const { dust, soil } = this.world(), isSand = dust > 0 && this.isSand(at.x, at.z), emitter = isSand ? DUST : GRIT;
     matrix.makeRotationX(Math.PI / 2).setPosition(at.x, at.y, at.z);
     this.effects.particles.burst({ ...emitter, count: Math.max(1, Math.round(emitter.count * strength)), size: emitter.size * (0.7 + strength * 0.4), ...(soil && !isSand ? { color: [soil[0] * 150, soil[1] * 150, soil[2] * 150] as Emitter['color'] } : {}) }, matrix);
@@ -183,9 +185,10 @@ export class Wounds {
     let burning = 0;
     for (const smoulder of this.smoulders) {
       const { x, y, z, smoke, life } = smoulder, age = smoulder.age++;
+      if (age + 1 < life) this.smoulders[burning++] = smoulder;
+      if (this.blasts.isOn) { if (age % RICH_SMOKES === 0) this.blasts.smoulder(x, y, z, smoke.size / SMOKE.size, 1 - age / life); continue; }
       // At the end it comes in puffs
       if (age % SMOKES === 0 && Math.random() < 2 * (1 - age / life) && this.effects.particles.hasRoomAt(x, y, z)) this.effects.particles.burst(smoke, aimed(here.set(x, y, z), DOWN, matrix));
-      if (age + 1 < life) this.smoulders[burning++] = smoulder;
     }
     this.smoulders.length = burning;
     for (const piece of this.pieces) if (piece.isOver) piece.points.splice(0, 3);

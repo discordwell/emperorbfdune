@@ -1,4 +1,5 @@
 /** The picture of a battle: it reads the rules and never changes them. */
+import { later } from '../utils/Later';
 import { worldToTile } from '../utils/MathUtils';
 import type { GameContext } from '../core/GameContext';
 import { PLAYER, WATCHES } from '../core/Me';
@@ -12,6 +13,8 @@ import { Remembered } from './Remembered';
 import { setSideColors } from './SideColors';
 import { UnitRenderer } from './UnitRenderer';
 import { refillModels } from './original/OriginalModel';
+import { setLargeSource } from './original/Larger';
+import { findLargerPictures } from './original/largerSources';
 import { refillShelves } from './original/Shelf';
 
 export interface View {
@@ -32,10 +35,13 @@ export function createView(ctx: GameContext): View {
   scene.setGround((x, z) => terrain.getHeightAt(x, z));
   setSideColors(sides.map(({ prefix }) => prefix), ctx.sideColours, sides.map(({ colour }) => colour));
 
+  // Nobody waits for them, least of all the first picture
+  later(() => void findLargerPictures().then(setLargeSource));
+
   const effects = new Effects(scene, artMap);
   effects.onSound = (name, x, z) => audioManager.playSoundAt(name, x, z);
   // What the page has handed over to the graphics card is read again when that has lost it
-  scene.canvas.addEventListener('webglcontextrestored', () => void Promise.all([terrain.refill(), refillModels(), refillShelves(), effects.sprites.refill()]));
+  scene.canvas.addEventListener('webglcontextrestored', () => void Promise.all([terrain.refill(), refillModels(), refillShelves(), effects.sprites.refill(), effectsManager.refill()]));
 
   const fogOfWar = new FogOfWar(terrain, combatSystem.sight, PLAYER);
   fogOfWar.keepsSight = ctx.setup.battle !== null;

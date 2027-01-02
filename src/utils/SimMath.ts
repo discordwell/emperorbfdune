@@ -1,7 +1,7 @@
 /**
  * Sine, arc tangent and the like differ in the last digit from browser to browser, and two computers that play the same
  * game would drift apart by it. The functions here use nothing but + - * / and the square root, which are the same
- * everywhere, and take the place of the built-in ones for the whole program. After fdlibm (Sun Microsystems, 1993).
+ * everywhere, and take the place of the built-in ones for the whole program. Write Math.pow for a broken power: `**` is the browser's own. After fdlibm (Sun Microsystems, 1993).
  */
 
 const PI = 3.141592653589793, HALF_PI = 1.5707963267948966, PI_LOW = 1.2246467991473532e-16;

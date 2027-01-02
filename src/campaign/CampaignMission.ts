@@ -62,7 +62,8 @@ export class CampaignMission {
     if (this.end.decided && !this.result) {
       this.result = this.take(ctx);
       this.goals.finish(this.result.won, this.result.objectiveMet);
-      ctx.report.setClock(null);
+      // Some seconds pass before the page comes, and whoever plays without sound saw nothing but a tick in the list
+      ctx.report.setClock(isLesson(this.battle) ? null : this.result.won ? 'Victory' : this.result.retreated ? null : 'Defeat');
     }
     return show ? this.result : null;
   }

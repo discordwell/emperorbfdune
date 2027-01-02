@@ -13,6 +13,11 @@ export const RETREAT_TICKS = 4500;
 export const RETREAT_UNITS = 10;
 const REACH = 3 * TILE_SIZE;
 
+/** Whom of a side a retreat can save. */
+export function whoCanFlee({ game, typeRegistry }: GameContext, side: number): number[] {
+  return [...unitQuery(game.getWorld())].filter(eid => Owner.playerId[eid] === side && Health.current[eid] > 0 && !typeRegistry.unitTypeNames[UnitType.id[eid]]?.includes('Carryall'));
+}
+
 export interface RetreatState {
   at: { x: number; z: number };
   ticksLeft: number;
@@ -44,12 +49,9 @@ export class Retreat {
 
   /** Returns how a retreat ended in this tick, if one did. */
   update(ctx: GameContext): { side: number; success: boolean } | null {
-    const world = ctx.game.getWorld();
     for (const [side, retreat] of this.running) {
-      for (const eid of unitQuery(world)) {
-        if (Owner.playerId[eid] !== side || Health.current[eid] <= 0) continue;
+      for (const eid of whoCanFlee(ctx, side)) {
         if (Math.abs(Position.x[eid] - retreat.at.x) > REACH || Math.abs(Position.z[eid] - retreat.at.z) > REACH) continue;
-        if (ctx.typeRegistry.unitTypeNames[UnitType.id[eid]]?.includes('Carryall')) continue;
         Health.current[eid] = 0;
         EventBus.emit('unit:died', { entityId: eid, killerEntity: -1, silent: true });
         retreat.away++;
@@ -67,10 +69,9 @@ export class Retreat {
   }
 
   private somebodyLeft(ctx: GameContext, side: number): boolean {
-    const world = ctx.game.getWorld();
-    const { unitTypeNames, buildingTypeNames } = ctx.typeRegistry;
-    return [...unitQuery(world)].some(e => Owner.playerId[e] === side && Health.current[e] > 0 && !unitTypeNames[UnitType.id[e]]?.includes('Carryall'))
-      || [...buildingQuery(world)].some(e => Owner.playerId[e] === side && Health.current[e] > 0
+    const { buildingTypeNames } = ctx.typeRegistry;
+    return whoCanFlee(ctx, side).length > 0
+      || [...buildingQuery(ctx.game.getWorld())].some(e => Owner.playerId[e] === side && Health.current[e] > 0
         && /(ConYard|Barracks|Factory|Hanger|Starport)$/.test(buildingTypeNames[BuildingType.id[e]] ?? ''));
   }
 }

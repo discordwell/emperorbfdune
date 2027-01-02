@@ -3,7 +3,7 @@ import { PLAYER } from '../core/Me';
 import { isShared } from '../config/sides';
 import { HOUSES, type HouseId } from '../config/skirmish';
 import { exitGame, load, restart, toEditor, toMainMenu } from '../core/KeepBattle';
-import { RETREAT_UNITS } from '../campaign/Retreat';
+import { RETREAT_UNITS, whoCanFlee } from '../campaign/Retreat';
 import { Health, Owner, buildingQuery } from '../core/ECS';
 import { maySave } from '../core/save/SaveGames';
 import { NEUTRAL } from '../simulation/Diplomacy';
@@ -80,8 +80,9 @@ export class PauseMenu {
       if (isShared(sides)) ctx.orders.give({ type: 'giveUp' }); else victorySystem.giveUp();
     });
     // A friend who fights along has no say in what becomes of the campaign
+    const fleeing = whoCanFlee(ctx, PLAYER).length, tooFew = fleeing < RETREAT_UNITS ? `, you have ${fleeing}` : '';
     const ofCampaign = campaign?.isOwn ? [
-      retreat ? sureButton('btn', 'Retreat', `The battle is lost then. Saves ${RETREAT_UNITS} units`, () => { this.close(); retreat(); }) : null,
+      retreat ? sureButton('btn', 'Retreat', `The battle is lost then. ${RETREAT_UNITS} units must get away${tooFew}`, () => { this.close(); retreat(); }) : null,
       sureButton('btn', 'Give up', 'Really? It counts as lost', () => { this.close(); campaign.giveUp(); }),
       sureButton('btn', 'Back to the map', together ? 'For all of you. The battle begins anew there' : 'The battle begins anew there', () => campaign.backToMap()),
     ] : [];

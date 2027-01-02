@@ -250,7 +250,6 @@ export class Spice {
     const amount = this.worth * (GameConstants.CASH_NO_SPICE_AMOUNT_MIN
       + Math.floor(simRng.random() * (GameConstants.CASH_NO_SPICE_AMOUNT_MAX - GameConstants.CASH_NO_SPICE_AMOUNT_MIN)));
     deliver(amount);
-    EventBus.emit('spice:cashFallback', { amount });
     this.noSpiceTimer = 0;
     this.noSpiceDelivery = 0;
   }

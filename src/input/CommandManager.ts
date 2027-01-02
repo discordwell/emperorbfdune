@@ -1,6 +1,7 @@
 import { Body, Harvester, Health, Owner, Position, UnitType, buildingQuery, hasComponent, unitQuery, type World } from '../core/ECS';
 import { EventBus } from '../core/EventBus';
 import type { GameContext } from '../core/GameContext';
+import { spotOf } from '../campaign/goals/Look';
 import { PLAYER } from '../core/Me';
 import { getShortName } from '../config/DisplayNames';
 import type { Commands, Point, UnitOrder } from '../simulation/Commands';
@@ -16,6 +17,8 @@ export interface Held { shift?: boolean; ctrl?: boolean; alt?: boolean }
 const SNAP = 3;
 /** So many tiles from a place without a way they still go towards it */
 const FAR_OFF = 60;
+/** So many world units from its walls lies the place before a ship that counts for a mission. */
+const DOORSTEP = 24;
 /** World units from which soldiers come when a transport calls them */
 const CALL = 40;
 
@@ -104,9 +107,9 @@ export class CommandManager implements Field {
     this.ctx.selectionPanel.addMessage('Right click sends them there. Left click: see Options', 'var(--warn)');
   }
 
-  /** The army went to one's own building, and did not let it be chosen. */
-  tellOfSecondTap(building: number): void {
-    this.ctx.selectionPanel.addMessage(`They go there. Tap again to choose the ${getShortName(this.commands.buildingDef(building)!.name)}`);
+  /** The army went to one's own building or unit, and did not let it be chosen. */
+  tellOfSecondTap(own: number): void {
+    this.ctx.selectionPanel.addMessage(`They go there. Tap again to choose the ${getShortName((this.commands.buildingDef(own) ?? this.commands.unitDef(own))!.name)}`);
   }
 
   /** The unit under or next to a place. */
@@ -129,10 +132,23 @@ export class CommandManager implements Field {
   private intentOver(over: Pick<Look, 'under' | 'ground' | 'remembered'>, held: Held): Intent {
     const mode: Mode | null = this.getMode()
       ?? (held.ctrl && held.alt ? { kind: 'escort', label: '' } : held.ctrl && held.shift ? { kind: 'attackMove', label: '' } : null);
-    const ground = over.ground && { x: over.ground.x, z: over.ground.z };
+    const door = over.under === null || held.ctrl || held.alt ? null : this.doorOf(over.under), at = door ?? over.ground;
+    const ground = at && { x: at.x, z: at.z };
     return intentOf(this, this.selection.getSelectedEntities(), {
       under: over.under, remembered: over.remembered, ground, queue: held.shift && !held.ctrl, goThere: held.alt && !held.ctrl, force: held.ctrl && !held.alt && !held.shift,
     }, mode);
+  }
+
+  /**
+   * The place before a ship or building where a mission wants somebody to go: that one counts, and not its hull. Five men stood at the
+   * hull of their frigate while the clock ran out.
+   */
+  private doorOf(building: number): Point | null {
+    if (!this.commands.buildingDef(building) || this.commands.relationOf(this.player, building) === 'enemy' || !this.selection.getSelectedEntities().some(eid => this.commands.unitDef(eid))) return null;
+    const { combatSystem: { fighters }, mission } = this.ctx;
+    const gap = (at: Point): number => fighters.gapTo(at.x, at.z, building);
+    const places = (mission?.goals.marks ?? []).filter(({ deed, target, rough }) => deed === 'reach' && typeof target !== 'number' && !rough).map(({ target }) => spotOf(target));
+    return places.filter(at => gap(at) < DOORSTEP).sort((a, b) => gap(a) - gap(b))[0] ?? null;
   }
 
   /** Do it. False if there was nothing to do. */

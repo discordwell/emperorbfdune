@@ -6,6 +6,7 @@ import { bookOf, type Combatant } from '../ai/Book';
 import { getShortName } from '../config/DisplayNames';
 import { otherRock } from '../input/OtherRock';
 import { opens, purposeOfBuilding } from '../config/Purpose';
+import { count as countOf } from '../config/Words';
 import type { UnitDef } from '../config/UnitDefs';
 import { isLesson } from '../campaign/Lesson';
 import { hasBase } from '../input/BaseControls';
@@ -24,8 +25,10 @@ const KEY = 'ebfd_hints';
 /** They ended by themselves, and the next battle says so */
 const WON = 'won';
 /** Whether the line for beginners is shown; the options have a switch for it. */
-export const hasHints = (): boolean => localStorage.getItem(KEY) === null;
-export function setHints(on: boolean): void { if (on) localStorage.removeItem(KEY); else localStorage.setItem(KEY, 'off'); }
+/** Somebody has asked for them: then they stay after a victory too. */
+const WANTED = 'on';
+export const hasHints = (): boolean => [null, WANTED].includes(localStorage.getItem(KEY));
+export function setHints(on: boolean): void { localStorage.setItem(KEY, on ? WANTED : 'off'); }
 
 /** Units that one press on the line orders at most, and so many times as many in a large battle */
 const MOST_AT_ONCE = 5;
@@ -47,8 +50,6 @@ const TROOP = 3;
 const MANY = 12;
 /** Steps for which a line in the middle of a fight stays as it is */
 const STANDS = 6 * 25;
-/** So many fighters are enough for the goal of a mission */
-const ENOUGH = 40;
 /** So many new fighters at home are worth sending after the others. */
 const RESERVE = 5;
 /** World units round an army in which a building counts as reached. */
@@ -63,6 +64,8 @@ const BESIDE = 28;
 const AT_HOME = 26, RAID = 300;
 /** So many fighters, so many times stronger than the enemy, have won: they need no more tanks, and need not wait for each other. */
 const PLENTY = 25, MORE_THAN_ENOUGH = 4;
+/** In a mission nobody knows how strong the enemy of its script will be. With so many one goes for its goal and makes no more: the line asked for a twenty-fifth Sand Bike. */
+const ENOUGH = 40;
 /** Men who are so much worse for their money than vehicles are not advised (Book.matchUp): Buzzsaws and Minotaurus had them for breakfast. */
 const LAME = 0.7;
 /** After so many lost scouts the army looks for the enemy itself. */
@@ -134,7 +137,7 @@ export function guideFirstBattle(ctx: GameContext): () => void {
   let looks = 0, isOver = false;
   EventBus.on('game:decided', ({ winners }) => {
     isOver = true;
-    if (winners.includes(PLAYER) && !isMission && hasHints() && ctx.opponents.some(({ difficulty }) => difficulty !== 'easy')) localStorage.setItem(KEY, WON);
+    if (winners.includes(PLAYER) && !isMission && localStorage.getItem(KEY) === null && ctx.opponents.some(({ difficulty }) => difficulty !== 'easy')) localStorage.setItem(KEY, WON);
   });
   return () => {
     if (game.getTickCount() < 30 || ++looks % 3 !== 0) return;
@@ -143,7 +146,8 @@ export function guideFirstBattle(ctx: GameContext): () => void {
       say('You have won: the hints are off now. Press here to have them back', () => setHints(true));
     }
     if (!hasHints()) closed.clear(); // Whoever calls them back wants them all
-    if (isOver || ctx.mission?.end.decided || ctx.victorySystem.isBeaten(PLAYER) || !hasHints() || (isMission && !hasBase(ctx))) { if (!line.hidden) show(null); return; }
+    // Who takes his troops away needs no base any more
+    if (isOver || ctx.mission?.end.decided || ctx.mission?.retreat.isRetreating(PLAYER) || ctx.victorySystem.isBeaten(PLAYER) || !hasHints() || (isMission && !hasBase(ctx))) { if (!line.hidden) show(null); return; }
     show(advise());
   };
 }
@@ -269,7 +273,7 @@ export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean =
     const atHome = army.filter(isHome), sent = strength(atHome) >= 1 ? atHome : army;
     const isOnIt = ({ eid }: Fighter): boolean => foes.some(foe => ctx.combatSystem.targetOf(eid) === foe.eid || MoveTarget.active[eid] === 1 && Math.hypot(MoveTarget.x[eid] - foe.x, MoveTarget.z[eid] - foe.z) < AT_HOME);
     if (sent.filter(isOnIt).length < sent.length / 2) {
-      const who = sent.length < army.length ? `${sent.length} fighters` : 'everybody';
+      const who = sent.length < army.length ? countOf(sent.length, 'fighter') : 'everybody';
       return { text: `Enemies in your base! Press here: ${who} against them`, go: () => { scene.panTo(at.x, at.z); ctx.orders.give({ type: 'attackMove', eids: sent.map(({ eid }) => eid), x: at.x, z: at.z }); }, isUrgent: true };
     }
     const type = strength(army) < 1 ? best([true, false].flatMap(armedKinds), against) : undefined, more = type ? order(type, `build ${getShortName(type)} against the enemies in your base`, TROOP) : null;
@@ -346,6 +350,7 @@ export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean =
   ];
 
   const hasWon = (army: Fighter[]): boolean => army.length >= PLENTY && odds(combatants(army.map(({ eid }) => eid))) > MORE_THAN_ENOUGH;
+  const needsNoMore = (army: Fighter[]): boolean => hasWon(army) || (isMission && army.length >= ENOUGH);
   const armyReadiness = (army: Fighter[]): number => productionSystem.roomForUnits(PLAYER) <= 0 ? 1 : readiness(army.length, odds(combatants(army.map(({ eid }) => eid))));
 
   const upgradeStep = (suffix: string): Step => () => {
@@ -363,7 +368,7 @@ export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean =
   /** The lines are never empty while there is money, also during an attack. */
   const arm = (isInfantry: boolean): Step => () => {
     const line = productionSystem.getQueue(PLAYER, false, isInfantry ? 'infantry' : 'vehicle'), ready = Math.floor(armyReadiness(fighters()) * 100);
-    if (hasWon(fighters())) return null;
+    if (needsNoMore(fighters())) return null;
     const type = line[0]?.typeName ?? best(armedKinds(isInfantry));
     // In a mission nobody is measured against a whole side of the script: "48% ready" stood there while the worm was dying
     const name = rivalName(), state = ready < 100 && isMission ? '' : ready < 100 ? `. Army ${ready}% ready to attack${name ? ` the ${name}` : ''}` : line.length > 0 ? '' : `. The ${getShortName(own(isInfantry ? 'Barracks' : 'Factory'))} stands idle`;
@@ -381,7 +386,7 @@ export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean =
       const type = own('Factory'), now = count('Factory'), isIdle = now > 1 && productionSystem.getQueue(PLAYER, false, 'vehicle').length === 0;
       // In the first missions it makes no tanks
       if (now > 0 && armedKinds(false).every(({ name }) => productionSystem.getBuildBlockReason(PLAYER, name, false))) return null;
-      return now >= FACTORIES || isIdle || money() < RICH || hasWon(fighters()) || productionSystem.roomForUnits(PLAYER) <= 0 ? null : order(type, `build another Factory. Vehicles come ${now === 1 ? 'twice' : 'three times'} as fast`);
+      return now >= FACTORIES || isIdle || money() < RICH || needsNoMore(fighters()) || productionSystem.roomForUnits(PLAYER) <= 0 ? null : order(type, `build another Factory. Vehicles come ${now === 1 ? 'twice' : 'three times'} as fast`);
     },
     arm(false),
     arm(true),
@@ -531,8 +536,8 @@ export function firstSteps(ctx: GameContext, isClosed: (hint: Hint) => boolean =
       const name = rivalName();
       if (isSelected(army)) return { text: attack(`the ${name ?? 'enemy'} on the radar`) };
       // To wait here for a better army turned won battles into endless ones: of 54 the newcomer won 11 and not 25
-      const isFull = productionSystem.roomForUnits(PLAYER) <= 0 && readiness(army.length, odds(combatants(army.map(({ eid }) => eid)))) < 1;
-      return { text: isFull ? 'No more units are allowed: attack with these. Press here for all' : `Next: attack${name ? ` the ${name}` : ''}. Press here for all your fighters`, go: () => take(army) };
+      const ready = Math.floor(readiness(army.length, odds(combatants(army.map(({ eid }) => eid)))) * 100);
+      return { text: productionSystem.roomForUnits(PLAYER) <= 0 && ready < 100 ? `No more units are allowed, the army is ${ready}% ready. Press here to attack with all` : `Next: attack${name ? ` the ${name}` : ''}. Press here for all your fighters`, go: () => take(army) };
     },
   ];
   /** In a mission nothing said that the army is large enough: newcomers built men for a quarter of an hour. The nearest thing to destroy or to take is the goal. */

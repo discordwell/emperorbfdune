@@ -63,7 +63,9 @@ button.chip:disabled { cursor: default; }
 @keyframes awaited { 50% { background: #ffb07199; box-shadow: inset 0 0 0 1px var(--amber); } }
 
 /* --- What people say --------------------------------------------------------------------- */
-.room-talk { position: sticky; bottom: 0; display: grid; gap: 4px; margin-top: auto; padding-top: 6px; background: #07284a; }
+/* Its field stays at the lower edge, where the fading of a long list made it look switched off */
+.more-below:has(> .room-talk:not([hidden])) { -webkit-mask-image: none; mask-image: none; }
+.room-talk { scroll-margin-bottom: 70px; position: sticky; bottom: 0; display: grid; gap: 4px; margin-top: auto; padding-top: 6px; background: #07284a; }
 .said { max-height: 84px; overflow: auto; }
 .said p { margin: 0; font-size: 16px; line-height: 21px; overflow-wrap: anywhere; }
 .said b { margin-right: 7px; color: var(--c, var(--amber)); }

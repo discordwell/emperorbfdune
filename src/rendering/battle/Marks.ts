@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { later, pause } from '../../utils/Later';
+import { grain, Grain } from '../ground/Grain';
+import { form } from '../ground/Form';
 import { openPicture } from '../original/OriginalFiles';
 import { SURROUNDINGS_GLSL, surroundings } from '../Surroundings';
 
@@ -44,17 +46,90 @@ const fragmentShader = /* glsl */ `
   precision highp sampler2DArray;
   ${SURROUNDINGS_GLSL}
   uniform sampler2DArray pictures;
+  uniform sampler2DArray grain;
+  uniform sampler2D land;
+  uniform vec4 sandTone, rockTone;
   varying vec3 vWorld, vPicture;
   varying vec4 vTint;
+
+  /** Pressed or blown into the ground, and not laid on it as a sheet: torn by noise, with the grain of the ground, and brighter where its hollow looks to the sun. */
+  vec4 pressed(vec4 color, vec3 wx, vec3 wy, vec2 slope) {
+    vec2 rough = textureGrad(grain, vec3(vWorld.xz / 13.0, ${Grain.Noise}.0), wx.xz / 13.0, wy.xz / 13.0).ba - 0.5;
+    vec4 fine = textureGrad(grain, vec3(vWorld.zx / 5.0, ${Grain.Sand}.0), wx.zx / 5.0, wy.zx / 5.0) - 0.5;
+    vec2 sunward = normalize(sunDirection.xz + vec2(1e-4, 0.0));
+    float turned = wx.x * wy.z - wx.z * wy.x, falls = dot(slope, vec2(sunward.x * wy.z - sunward.y * wy.x, wx.x * sunward.y - wx.z * sunward.x)) / (abs(turned) > 1e-9 ? turned : 1.0);
+    color.a = clamp(color.a * (1.0 + rough.x * 1.5 + fine.g * 0.5), 0.0, 1.0);
+    color.rgb *= 1.0 + fine.b * 0.5 + rough.y * 0.4 + clamp(falls * 0.25, -0.3, 0.6);
+    return color;
+  }
+
+  /** The hollows of the four pictures of craters, three at most in each: where the middle is, and how far it is to the rim. */
+  const vec3 BOWLS[12] = vec3[12](
+    vec3(0.43, 0.37, 0.27), vec3(0.0), vec3(0.0),
+    vec3(0.42, 0.34, 0.25), vec3(0.79, 0.42, 0.18), vec3(0.0),
+    vec3(0.5, 0.36, 0.25), vec3(0.2, 0.77, 0.17), vec3(0.78, 0.4, 0.15),
+    vec3(0.28, 0.74, 0.22), vec3(0.6, 0.55, 0.23), vec3(0.38, 0.28, 0.2));
+
+  /** How far the ground stands out of its place, in world units: pressed or blown away in the middle, and pushed up at the rim. size: world units across the mark. */
+  float heightOf(vec2 at, vec2 size) {
+    if (vPicture.z > ${Stain.Tracks}.0 - 0.5) {
+      float side = abs(abs(at.x - 0.5) * 2.0 - 0.7) * size.x * 0.5, wide = 0.13 * size.x;
+      return 0.07 * exp(-pow((side - wide * 1.25) / (wide * 0.45), 2.0)) - 0.09 * smoothstep(wide * 1.1, wide * 0.6, side) * (0.85 + 0.15 * sin(at.y * 37.7));
+    }
+    float height = 0.0;
+    int first = int(vPicture.z + 0.5) * 3;
+    for (int i = first; i < first + 3; i++) {
+      if (BOWLS[i].z == 0.0) break;
+      float reach = BOWLS[i].z * size.x, away = length(at - BOWLS[i].xy) / BOWLS[i].z;
+      height += reach * (0.24 * exp(-pow((away - 1.0) / 0.26, 2.0)) - 0.42 * max(0.0, 1.0 - away * away));
+    }
+    return height;
+  }
+
+  /** How much of the low sun its form gets, 1 where it is level: the side of the hollow that looks away from it lies in the dark, the other and the rim shine. */
+  float sunOnForm(vec3 wx, vec3 wy) {
+    float turned = wx.x * wy.z - wx.z * wy.x;
+    if (abs(turned) < 1e-9) return 1.0;
+    vec2 px = dFdx(vPicture.xy), py = dFdy(vPicture.xy), sunward = normalize(sunDirection.xz + vec2(1e-4, 0.0));
+    vec2 across = vec2(px.x * wy.z - py.x * wx.z, py.x * wx.x - px.x * wy.x) / turned, along = vec2(px.y * wy.z - py.y * wx.z, py.y * wx.x - px.y * wy.x) / turned;
+    vec2 size = 1.0 / max(vec2(length(across), length(along)), vec2(1e-4)), rough = (texture(grain, vec3(vWorld.xz / 7.0, ${Grain.Noise}.0)).ba - 0.5) * (vPicture.z > ${Stain.Tracks}.0 - 0.5 ? 0.12 : 0.7) / size;
+    vec2 at = vPicture.xy + rough, toSun = vec2(dot(across, sunward), dot(along, sunward));
+    float high = sunDirection.y, flatly = length(sunDirection.xz), step = 0.08, here = heightOf(at, size), dark = 0.0;
+    float slope = (heightOf(at + toSun * step, size) - heightOf(at - toSun * step, size)) / (2.0 * step);
+    for (int i = 1; i < 5; i++) {
+      float far = float(i) * float(i) * 0.09;
+      dark = max(dark, (heightOf(at + toSun * far, size) - here - far * high / flatly) / (0.05 + 0.2 * far));
+    }
+    return clamp((high - slope * flatly) / (high * sqrt(1.0 + slope * slope)), 0.0, 2.0) * (1.0 - clamp(dark, 0.0, 1.0));
+  }
+
+  vec4 inRelief(vec4 color, float gets, float fade) {
+    vec3 tone = (sandTone.a > 0.5 ? mix(rockTone.rgb, sandTone.rgb, texture2D(land, vWorld.xz / mapSize).a) : groundTone) * (groundAmbient * (gets > 1.0 ? 1.0 : 0.6) + groundSun * (gets > 1.0 ? 1.35 : 0.0));
+    float much = clamp(abs(gets - 1.0) * (gets > 1.0 ? 0.75 : 0.85), 0.0, 0.8) * fade * lookRelief, all = 1.0 - (1.0 - color.a) * (1.0 - much);
+    return vec4((color.rgb * color.a * (1.0 - much) + tone * much) / max(all, 0.001), all);
+  }
+
   void main() {
     vec4 color = texture(pictures, vPicture) * vTint;
-    if (color.a < 0.01) discard;
-    vec3 light = lightUp(groundAmbient + groundSun * 0.8 * sunlit(vWorld, vec3(0.0, 1.0, 0.0)), vWorld, vec3(0.0, 1.0, 0.0));
+    vec3 wx = dFdx(vWorld), wy = dFdy(vWorld);
+    vec2 slope = vec2(dFdx(color.a), dFdy(color.a));
+    bool isCrater = vPicture.z < ${Stain.Crater4}.5, hasForm = better > 0.5 && lookRelief > 0.0 && textureSize(grain, 0).x > 1 && (isCrater || abs(vPicture.z - ${Stain.Tracks}.0) < 0.5);
+    float form = hasForm ? sunOnForm(wx, wy) : 1.0;
+    // Round a crater most of its square is level ground
+    if (color.a < 0.01 && abs(form - 1.0) < 0.02) discard;
+    bool isPlant = vPicture.z > ${Stain.Inkvine}.0 - 0.5 && vPicture.z < ${Stain.Fallout}.5;
+    if (better > 0.5 && !isPlant && textureSize(grain, 0).x > 1) color = pressed(color, wx, wy, slope);
+    float open = isCrater && !hasForm ? 1.0 : sunlit(vWorld, vec3(0.0, 1.0, 0.0));
     // As in the original no light falls on craters: their brown rims are all that one sees of them on the dark rock of a night
-    if (vPicture.z < ${Stain.Crater4}.5) light = vec3(1.0);
+    vec3 light = isCrater ? vec3(1.0) : lightUp(groundAmbient + groundSun * 0.8 * open, vWorld, vec3(0.0, 1.0, 0.0));
     // Fallout shines by itself: on the dark worlds too one sees where it lies
     if (abs(vPicture.z - ${Stain.Fallout}.0) < 0.5) light = max(light, vec3(1.0)) * 1.35;
-    gl_FragColor = vec4(color.rgb * light * seen(vWorld), color.a);
+    color.rgb *= light;
+    if (hasForm) {
+      vec2 rim = smoothstep(0.0, 0.12, 0.5 - abs(vPicture.xy - 0.5));
+      color = inRelief(color, mix(1.0, form, open * 0.85 + 0.15), vTint.a * (isCrater ? rim.x * rim.y : rim.x * 1.5));
+    }
+    gl_FragColor = vec4(aired(color.rgb, vWorld, 1.0) * seen(vWorld), color.a);
   }
 `;
 
@@ -129,7 +204,7 @@ export class Marks {
   private readonly geometry = new THREE.BufferGeometry();
   private readonly arrays = { position: new Float32Array(0), picture: new Float32Array(0), tint: new Float32Array(0), span: new Float32Array(0) };
   private readonly attributes: THREE.BufferAttribute[] = [];
-  private readonly uniforms = { ...surroundings, pictures: { value: null as THREE.Texture | null }, now: { value: 0 } };
+  private readonly uniforms = { ...surroundings, grain, land: form.land, sandTone: form.sandTone, rockTone: form.rockTone, pictures: { value: null as THREE.Texture | null }, now: { value: 0 } };
   private next = 0;
   private used = 0;
   private now = 0;

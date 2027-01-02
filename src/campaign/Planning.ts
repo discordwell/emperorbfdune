@@ -106,10 +106,14 @@ const ATTACK_WITHOUT_MISSION: Record<House, string> = { AT: 'ATDestroyBrief', OR
 /** The original takes these from the debriefings */
 const DEFENCE_WITHOUT_MISSION: Record<House, string> = { AT: 'ATGenDebrief4', OR: 'ORGenDebrief2', HK: 'HKGenDebrief1' };
 
+/** The table of the original names the general text here ("capture the territory"), and the one written for it lies unused beside it */
+const FITTING: Record<string, string> = { 'Ordos Heighliner Mission': 'ORHLBrief' };
+
 function orders(house: House, script: string | null, attacks: boolean): StoryText {
   // "You will be briefed on the battlefield" was all that 60 missions said, and then nobody did
-  const own = script ? missionScript(script).briefing : undefined;
-  if (own && !own.endsWith('GenericBrief')) return storyText('Briefing', own);
+  const own = script ? FITTING[script] ?? missionScript(script).briefing : undefined;
+  // Ten defences have the words of an attack there, and the territory to be captured was the player's own
+  if (own && !own.endsWith('GenericBrief') && (attacks || !own.endsWith('DestroyBrief'))) return storyText('Briefing', own);
   return attacks ? storyText('Briefing', ATTACK_WITHOUT_MISSION[house]) : storyText('Debriefing', DEFENCE_WITHOUT_MISSION[house]);
 }
 

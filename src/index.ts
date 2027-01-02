@@ -60,7 +60,7 @@ function chosenEngine(): Place {
 async function main(): Promise<void> {
   watchHand();
   const query = new URLSearchParams(window.location.search);
-  if (query.get('mode') === 'editor') { await openEditor(query.get('map')); return; }
+  if (query.get('mode') === 'editor') { await openEditor(query.get('map')); openLater(); return; }
 
   const room = roomOfAddress(), skirmish = askedSkirmish(window.location.search);
   const wanted = room ? null : battleAgain() ?? (skirmish ? skirmishSetup(skirmish) : askedMission(window.location.search));
