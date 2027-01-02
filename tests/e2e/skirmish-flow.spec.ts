@@ -1,6 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { startSkirmish, waitForGameReady } from './helpers/game-navigation.js';
 
+// Some of these tests put work into the worker of the rules, which the page's rules for programs forbid
+test.use({ bypassCSP: true });
+
 test('two clicks from the title to the battle, set up as the last time', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Skirmish' }).click();

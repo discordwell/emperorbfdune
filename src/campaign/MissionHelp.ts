@@ -6,6 +6,7 @@
 import type { GameContext } from '../core/GameContext';
 import { Health, Position, UnitType, unitQuery } from '../core/ECS';
 import type { SideHouse } from './Battle';
+import type { MissionMessage } from './CampaignData';
 import { pointAt } from './PointedPlaces';
 
 export interface ClockMeaning {
@@ -47,6 +48,11 @@ export function isOldNews(ctx: GameContext, key: string): boolean {
   const number = /^(?:AT|HK|OR)allygain(\d)$/i.exec(key)?.[1];
   return number !== undefined && (ctx.mission?.battle.player.allies?.includes(ALLIES[number]) ?? false);
 }
+
+/** Lines that cannot wait until the others have been read: there is a bomb on its way to the base */
+const WARNINGS: readonly string[] = ['ATP2D11SMe', 'HKP2D12SMe'];
+
+export const inTime = (line: MissionMessage): MissionMessage => (WARNINGS.includes(line.key) ? { ...line, urgent: true } : line);
 
 /** Whom a line of the script speaks of without saying where he is */
 const MEANT: Record<string, Record<string, string>> = { hkp3m5hk: { HKP3M5HKa: 'IXScientist' } };

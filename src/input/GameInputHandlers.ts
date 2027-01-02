@@ -63,7 +63,7 @@ export function connectInput(ctx: GameContext, withMenu: (openMenu: () => void) 
       help.innerHTML = `<div class="help">${helpText(readSettings().leftClickOrders)}</div>`;
     },
     quickSave: () => { if (!maySave(ctx)) tellNoSaves(ctx); else void quickSave(ctx); },
-    quickLoad: () => { if (!maySave(ctx)) tellNoSaves(ctx); else void quickLoad(ctx); },
+    quickLoad: () => { if (ctx.together) ctx.selectionPanel.addMessage(maySave(ctx) ? 'A saved game is for you alone: load it from the menu' : 'A battle with others cannot be loaded'); else void quickLoad(ctx); },
   });
   followBackButton(ctx, openMenu);
   return (x, z, type) => events.add(x, z, type);
@@ -77,9 +77,11 @@ const tellNoSaves = ({ selectionPanel }: GameContext): void => selectionPanel.ad
  * Back has nowhere to go and needs none: with a second entry no browser would let 'Exit game' close the tab.
  */
 function followBackButton(ctx: GameContext, openMenu: () => void): void {
-  const stepIn = (): void => history.pushState({ ...history.state, inside: true }, '');
+  // The first entry may be the menu's (menuBack.ts), which knows nothing of the battle
+  let here: { state: unknown; address: string } | null = null;
+  const stepIn = (): void => history.pushState({ ...here?.state ?? history.state, inside: true }, '', here?.address);
   const canGoBack = history.length > 1 || matchMedia('(pointer: coarse)').matches;
-  EventBus.on('game:started', () => { if (canGoBack && !history.state?.inside) stepIn(); });
+  EventBus.on('game:started', () => { if (canGoBack && !history.state?.inside) stepIn(); here = { state: history.state, address: location.href }; });
   window.addEventListener('popstate', () => {
     const page = topPage();
     if (page === 'pause' || page === 'result') { void leaveBattle(ctx); return; }

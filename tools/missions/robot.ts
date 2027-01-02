@@ -295,7 +295,7 @@ export class Robot {
     const producing = this.owns('ConYard') || this.owns('Barracks') || units.some(eid => this.unitName(eid) === 'MCV');
     const centre = this.middle(army);
     const home = buildings.length ? this.middle(buildings) : centre;
-    const gift = this.heard.has('HKP2D12SMd') || this.heard.has('ATP2D11SMd') ? [...unitQuery(world)].find(eid => this.unitName(eid) === 'FakeHarvester' && Health.current[eid] > 0) : undefined;
+    const gift = this.heard.has('HKP2D12SMe') || this.heard.has('ATP2D11SMe') ? [...unitQuery(world)].find(eid => this.unitName(eid) === 'FakeHarvester' && Health.current[eid] > 0) : undefined;
     // The mentat has warned him: it must not come near the base
     if (gift !== undefined) return this.order({ type: 'attack', eids: army.filter(eid => this.ctx.combatSystem.targetOf(eid) !== gift), target: gift, force: true });
     const intruder = buildings.length ? this.nearestEnemy(home, 45) : null;

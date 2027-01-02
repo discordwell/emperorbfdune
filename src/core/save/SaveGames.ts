@@ -84,7 +84,7 @@ async function addPicture(slot: string, saved: KeptBattle, picture: string | und
 
 export async function quickSave(ctx: GameContext): Promise<void> {
   const result = await saveBattle(ctx, QUICK_SLOT);
-  ctx.selectionPanel.addMessage(result === 'saved' ? 'Game saved, F8 loads it' : SAVE_SAYS[result], result === 'saved' ? '#44ff44' : '#ff4444');
+  ctx.selectionPanel.addMessage(result === 'saved' ? ctx.together ? 'Game saved, for you alone' : 'Game saved, F8 loads it' : SAVE_SAYS[result], result === 'saved' ? '#44ff44' : '#ff4444');
 }
 
 export async function hasSave(slot: string): Promise<boolean> {

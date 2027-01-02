@@ -14,17 +14,20 @@ interface SavePageOptions {
   /** The battle that can be saved here, and what comes after that */
   ctx?: GameContext;
   onSaved?: () => void;
+  /** Stands on the page from the beginning */
+  note?: string;
 }
 
 const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 /** The list of saved games; in a battle with a line above it for a new one. */
-export function showSaves({ onLoad, ctx, onSaved, isAfterDefeat = false }: SavePageOptions): Promise<void> {
+export function showSaves({ onLoad, ctx, onSaved, isAfterDefeat = false, note = '' }: SavePageOptions): Promise<void> {
   return new Promise(resolve => {
     const grid = el('div', 'saves');
     const message = el('p', 'label');
     message.setAttribute('role', 'status');
     const say = (text: string): void => { message.textContent = text; };
+    say(note);
 
     const card = (save: StoredSave): HTMLElement => {
       const { slot, info } = save, { name, note } = describeSave(save);

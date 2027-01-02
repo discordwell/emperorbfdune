@@ -70,7 +70,7 @@ export class TokInterpreter {
 
   init(ctx: GameContext, file: ArrayBuffer, scriptId: string): void {
     this.dispose();
-    const { program: original, varDecls } = parseTokFile(file), program = repaired(original);
+    const { program: original, varDecls } = parseTokFile(file), program = repaired(original, scriptId);
     this.program = program;
     this.scriptId = scriptId;
     this.types = varDecls;

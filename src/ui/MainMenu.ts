@@ -30,6 +30,7 @@ import { showNotice } from './Notice';
 import { showWifi, type WifiChoice } from './WifiPage';
 import { el, setHouseTint, setText } from './dom';
 import { wordmark } from './emblem';
+import { followBackInMenu } from './menuBack';
 import { isOnTop, menuButton, openPage } from './menuScreen';
 
 /** This tab has shown the title before. */
@@ -61,6 +62,8 @@ export class MainMenu {
   /** The menu's last picture, for the loading screen to stand on. */
   lastPicture: HTMLCanvasElement | null = null;
 
+  private unfollowBack = (): void => {};
+
   constructor(
     private readonly audio: AudioManager,
     private readonly canvas: HTMLCanvasElement,
@@ -79,9 +82,12 @@ export class MainMenu {
     sessionStorage.setItem(GREETED, '1');
     for (let invited = room; ; invited = null) {
       this.audio.playMusic('title');
+      this.unfollowBack();
+      this.unfollowBack = followBackInMenu();
       const next = invited ? 'together' : await this.title();
       const setup = next === 'saved' ? next : await this.follow(next, invited);
       if (!setup) continue;
+      this.unfollowBack();
       this.lastPicture = this.stage.snapshot();
       this.stage.dispose();
       return setup;
@@ -224,6 +230,8 @@ export class MainMenu {
 
   /** Its own screens stand on the page's sky, not on the original's scene. */
   private campaign(): Promise<Chosen | null> {
+    // Not every page of a campaign has a way back
+    this.unfollowBack();
     this.stage.leave();
     return runCampaign(this.audio);
   }

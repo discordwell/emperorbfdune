@@ -74,6 +74,21 @@ describe.skipIf(!existsSync(resolve(root, 'extracted/MISSIONS0001')))('a second 
     expect(marks()).toMatchObject([{ target: script.objectIn(ctx, 3), label: 'Bomb' }]);
   }, 60_000);
 
+  // The warning was for whoever had men far outside: for everybody else the bomb stood in the base by then
+  it.each(['ATP2D11SM', 'HKP2D12SM'])('warns of a bomb on a gift while there is time to shoot it: %s', async mission => {
+    const { ctx, step, goals, marks, script, Position, things } = await start(mission), said: string[] = [];
+    ctx.report.say = ({ key }) => { said.push(key); };
+    for (let i = 0; i < 15; i++) code.place(ctx, 0, 'HKLightInf', ctx.startPositions[0]);
+    while (script.objectIn(ctx, 5) < 0 && ctx.game.getTickCount() < 4000) step(1);
+    step(260);
+    const gift = script.objectIn(ctx, 5), far = (eid: number): number => Math.hypot(Position.x[eid] - Position.x[gift], Position.z[eid] - Position.z[gift]);
+    expect(said).toEqual(['a', 'b', 'd', 'e'].map(letter => mission + letter));
+    expect(goals.lines.map(({ worth }) => worth)).toContain('danger');
+    expect(marks()).toMatchObject([{ target: gift, label: 'Bomb' }]);
+    // The bomb reaches twenty
+    expect(Math.min(...things('buildings', 0).map(far))).toBeGreaterThan(100);
+  }, 60_000);
+
   it('to protect somebody is open until the last moment, and the result says so', async () => {
     const { ctx, step, goals, end, task } = await start('ATP1M1FR');
     step(30);

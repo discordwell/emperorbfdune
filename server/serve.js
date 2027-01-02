@@ -16,6 +16,8 @@ const TYPES = {
   '.svg': 'image/svg+xml', '.txt': 'text/plain', '.ini': 'text/plain', '.png': 'image/png', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg',
   '.glb': 'model/gltf-binary', '.webm': 'video/webm',
 };
+/** As the page is served online: programs come from its own address alone, none stands inside the page or in an attribute. With STRICT=1, as in the browser tests; the tools in tools/ put programs into the page. */
+const PROGRAMS = "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'";
 const IS_OF_THE_GAME = /^\/(extracted|assets)\//;
 /** The lists of what there is: these are asked for anew each time, all other files of the game once a day. */
 const IS_LIST = /\.json$/;
@@ -54,6 +56,7 @@ export function serve(root, port, program) {
     const { pathname } = new URL(request.url, 'http://localhost');
     let address;
     try { address = decodeURIComponent(pathname); } catch { return response.writeHead(400).end(); }
+    if (process.env.STRICT && (address === '/' || address.endsWith('.html'))) response.setHeader('Content-Security-Policy', PROGRAMS);
     if (request.method === 'POST' && address === '/files') return sendPack(request, response);
     if (request.method !== 'GET' && request.method !== 'HEAD') return response.writeHead(405).end();
     if (program && address.startsWith('/dist/')) return sendProgram(pathname, request, response);

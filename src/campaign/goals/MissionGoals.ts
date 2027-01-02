@@ -13,7 +13,7 @@ import { getShortName } from '../../config/DisplayNames';
 import { sidePosition } from '../scripting/tok/ScriptPlaces';
 import { clock } from '../scripting/tok/ScriptFunctions';
 import { Look, spotOf, type Target } from './Look';
-import { secondTaskOf, type SecondTask } from './SecondTasks';
+import { dangersOf, secondTaskOf, type SecondTask } from './SecondTasks';
 import { STORIES, type Deed, type Goal, type Story } from './StoryGoals';
 
 const STEPS_PER_SECOND = 25;
@@ -90,6 +90,7 @@ export class MissionGoals {
     for (const goal of story?.goals ?? (this.battle.enemy ? [this.conquest(look)] : [])) this.follow(look, goal);
     const task = secondTaskOf(this.battle.script);
     if (task) this.second(look, task);
+    for (const goal of dangersOf(this.battle.script)) this.follow(look, goal);
     // A hundred men were on their way to the second task when a few others shot the last refinery, and the battle was over
     const last = this.lines.find(({ id }) => id === CONQUEST), isOpen = this.lines.some(({ worth, state, deed }) => worth === 'second' && state === 'open' && deed !== 'protect' && deed !== 'hold');
     if (last && isOpen && (this.progress.get(CONQUEST)?.left.length ?? 0) <= FEW && this.hasFound) Object.assign(last, { text: 'Bonus first: the last structure ends the battle', warns: true });

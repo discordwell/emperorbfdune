@@ -352,6 +352,15 @@ const PLANS: Record<string, Plan> = {
   ORP3D11FR: { text: 'Join the fight at the Tleilaxu base', steps: [destroy('Tleilaxu', oneOf(everything(1)))] },
 };
 
+/** What a battle for a territory warns of besides, by script in small letters. The briefing does not speak of it: nobody knows yet */
+const BOMB: Goal = {
+  id: 'bomb', deed: 'destroy', danger: true, text: 'Shoot the harvester with the bomb before it reaches your base', mark: 'Bomb',
+  targets: look => look.objects(5).filter(eid => look.isEnemy(eid)), when: look => look.objects(5).some(eid => look.isEnemy(eid)), done: never,
+};
+const DANGERS: Record<string, Goal[]> = { atp2d11sm: [BOMB], hkp2d12sm: [BOMB] };
+
+export const dangersOf = (script: string | null): Goal[] => DANGERS[script?.toLowerCase() ?? ''] ?? [];
+
 const TASKS = new Map<string, SecondTask>(Object.entries(PLANS).map(([script, { text, steps, lost, met }]) => [script.toLowerCase(), {
   text, lost, met, goals: steps.map((step, i) => ({ done: isMet, ...step, id: `second${i}`, text: step.text ?? text })),
 }]));

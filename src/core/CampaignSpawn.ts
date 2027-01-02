@@ -19,7 +19,9 @@ import { GameConstants } from '../utils/Constants';
 import { TILE_SIZE, worldToTile } from '../utils/MathUtils';
 import { simRng } from '../utils/DeterministicRNG';
 import { isForSale } from '../config/UnitDefs';
+import { isGiftOfBomb } from '../campaign/scripting/tok/Repairs';
 import { sidePosition } from '../campaign/scripting/tok/ScriptPlaces';
+import { PACE } from '../simulation/combat/Damage';
 import { ENEMY, HOSTILE, NEUTRAL, PLAYER } from '../simulation/Diplomacy';
 import { BuildingType, Health, Owner, Position, Rotation, buildingQuery } from './ECS';
 
@@ -210,6 +212,9 @@ export function sideHousePrefixes(battle: CampaignBattle): string[] {
   return battle.player.sideHouses.map(house => SIDE_HOUSE_PREFIX[house]);
 }
 
+/** At its true speed a beast that has to come near makes so much more of its way before it is shot than when the missions were tuned */
+const FARTHER = 25 / 16;
+
 /** What each side of a battle may build, and who stands beside it. */
 export function setUpSides(ctx: GameContext, battle: CampaignBattle): void {
   ctx.victorySystem.setEnabled(false); // ctx.mission says when a battle of the campaign is over
@@ -222,7 +227,11 @@ export function setUpSides(ctx: GameContext, battle: CampaignBattle): void {
   const { arsenal } = ctx.combatSystem;
   // One touch of theirs kills. If they stood more than in the original, a handful would overrun every squad of a mission.
   // More than whole since they run at their true speed: otherwise the robot saves Duke Achillus in 3 battles of 25 and not in 11
-  arsenal.takeWholeHits(({ name }) => name === 'TLContaminator', 25 / 16);
+  arsenal.takeWholeHits(({ name }) => name === 'TLContaminator', FARTHER);
+  // Leeches the same, but no more than that: two missions in which they come all the time were won in 12 battles of 40, and so in 28
+  arsenal.takeWholeHits(({ name }) => name === 'TLLeech', PACE.units * FARTHER);
+  // The harvester with the bomb has to be stopped on its way by what stands there in the second minute. Where raids come with fewer men it stands less
+  if (isGiftOfBomb(battle.script)) arsenal.takeWholeHits(({ name }) => name === 'FakeHarvester', 1 / termsOf(ctx).raids);
   // Five scouts on wheels must be able to fell a base
   if (isLesson(battle)) arsenal.takeWholeHits(({ building, guns }) => building !== null && !building.wall && guns.length === 0);
   const ally = computersAlly(battle, termsOf(ctx));

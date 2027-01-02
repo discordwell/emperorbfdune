@@ -1,7 +1,7 @@
 /** Who leads a room when nobody is heard. The lines to the others are played here by the test. */
 import { beforeEach, expect, it, vi } from 'vitest';
 import { Room } from '../../src/net/Room';
-import { shownName } from '../../src/net/roomRules';
+import { leave, shownName } from '../../src/net/roomRules';
 import type { RoomState } from '../../src/net/RoomState';
 
 interface Events { note(note: string | null, isAlone: boolean): void; leader(): void; sure(from: number, content: unknown): void }
@@ -85,6 +85,14 @@ it('whoever leaves a room and comes in again from the same page is the same pers
   taken.add(`ebfd_room_elsewheretheirs`);
   sessionStorage.setItem('ebfd_room_elsewhere', 'theirs');
   expect((await Room.join('elsewhere', [])).key).not.toBe('theirs');
+});
+
+// The friend had the room for himself then, and nobody on the Wi-Fi saw it any more
+it('when the host leaves, who came next is the host', () => {
+  const maps = [{ id: 'M1', name: 'One', players: 4, width: 9, height: 9, places: [] }] as unknown as Parameters<typeof leave>[2], people = [1, 2, 3].map(id => ({ id, isHere: id !== 2, name: '' }));
+  const room = { version: 1, people, mode: 'together', map: 'M1', sides: [], money: 5000, units: 50, win: 'annihilate', begins: null, host: 1 } as RoomState;
+  expect(leave(room, 1, maps).host).toBe(3);
+  expect(leave(room, 2, maps).host).toBe(1);
 });
 
 // In the chat of the room a friend's name stood between tags as he had sent it: a name could be a program in the other one's page

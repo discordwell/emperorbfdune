@@ -33,6 +33,7 @@ export default defineConfig({
     ? undefined
     : {
       command: 'node esbuild.config.js',
+      env: { STRICT: '1' }, // the rules for programs as online, see server/serve.js
       url: 'http://localhost:8080',
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,

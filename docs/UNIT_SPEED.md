@@ -51,6 +51,19 @@ The same seeds both times. In both columns the walkers go at their `MechSpeed`; 
 
 Two things tipped. Eight idle men with rockets stop an engineer 6 times out of 10 and no longer always; with rifles they still do. And in the mission "Save the Duke" the robot won 3 of 25 battles instead of 11: Contaminators came half as far again before they were shot. In missions they fall sooner now by as much (`CampaignSpawn.ts`), and it is 9 of 20 again, against 8 of the same 20 before.
 
+Measured again on 2027-01-02, against the branch whose units still went at 0.64, and whose walkers went at `Speed`: a Devastator 8 and not 1, a Mongoose 10 and not 3.
+
+| | there | at the true speed | since leeches fall sooner |
+|---|---|---|---|
+| Newcomer against easy, 54 battles | won 54 | won 54 | |
+| Newcomer against normal, 54 battles | won 42, lost 1, 11 open | won 46, lost 1, 7 open | |
+| Robot, 227 missions on normal, the same start | won 217 | won 222 | won 225 |
+| ATP3D5TLFail and HKP3M3TL, where leeches come all the time, 40 battles | won 20 | won 12 | won 28 |
+| HKENDMission, 20 battles | won 20, after 21 min | won 17, after 29 min | won 20, after 26 min |
+| ORENDMission, 12 battles | won 1 of 10 | won 7 | won 11 |
+
+Leeches have to come near like Contaminators, so in missions they too fall sooner, by as much as they come farther. The final battle of House Harkonnen takes longer than it did, for its Devastators arrive minutes after the tanks.
+
 ## What changes the speed, in the original
 
 - **Walkers** (`Mech`): their `Speed` counts for nothing. The timeline of the model gives a pace for each part of the step, times 1.2. Over a whole step that is 0.96 for the Devastator, 1.86 for the Minotaurus, 3.29 for the Mongoose: their `MechSpeed` of 1, 2 and 3, which the original itself uses only to keep groups together.

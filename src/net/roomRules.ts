@@ -81,7 +81,9 @@ export function lose(state: RoomState, id: PersonId): RoomState {
 export function leave(state: RoomState, id: PersonId, maps: SkirmishMap[]): RoomState {
   if (isBegun(state) && !state.campaign || !state.people.some(person => person.id === id)) return state;
   if (state.campaign) return next(state, { people: state.people.filter(person => person.id !== id) });
-  return next(state, { ...seated({ ...state, people: state.people.filter(person => person.id !== id) }, maps), host: state.host === id ? undefined : state.host });
+  const people = state.people.filter(person => person.id !== id);
+  // Who came next is the host from then on, and his Wi-Fi goes on seeing the game
+  return next(state, { ...seated({ ...state, people }, maps), host: state.host === id ? (people.find(person => person.isHere) ?? people[0])?.id : state.host });
 }
 
 /** `wanted` comes from the browsers of strangers, and late: what is impossible or outdated leaves the state as it is. */

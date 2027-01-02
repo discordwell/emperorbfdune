@@ -111,10 +111,11 @@ The button "With a friend" stands over all screens of the campaign. How it works
 - Looking at a territory uses nothing up. In the original its mission was lost by clicking on it.
 - The enemy houses never attack a capital. In the original that could hang the map.
 - Land that was explored, craters and spice are not kept from one battle to the next; buildings are.
-- In battle the rules are those of every skirmish: a hit takes less than in the original, so fights last longer. Only Contaminators fall as fast as they did, since one touch of theirs kills, and the base that ends the lesson.
+- In battle the rules are those of every skirmish: a hit takes less than in the original, so fights last longer. Only Contaminators fall faster than they did, since one touch of theirs kills, and so does the base that ends the lesson. Leeches fall a little sooner than in a skirmish.
 - The computer leads its army better than the original's, so it gets a smaller one: the original's table by tech level, times what [Skill.ts](../src/ai/Skill.ts) says for easy, normal and hard.
 - In the first mission of a house nobody attacks at the beginning, and the enemy's guard grows while the player builds.
 - Fewer nameless men come in the raids of the mission scripts on easy and normal.
+- The mentat warns of the bomb on a gift of the smugglers (ATP2D11SM, HKP2D12SM) eight seconds after it has come, and from then on everybody shoots at it. In the original he does so 20 or 32 seconds after the harvester has met somebody [exe 0x4F0CA7]. By then it has blown up in the base, unless the player has men far outside.
 - The last chapters (capitals, home worlds, civil war, final battle) are milder on easy and normal: what their scripts send has less health, the computer gets less of their money and the player more, and their clocks run half as long again on normal and twice as long on easy. The numbers stand in `lastChapter` in Skill.ts; hard has the original's.
 - A mission of the story that can no longer be won ends after a minute, and every lost battle says what lost it.
 

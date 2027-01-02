@@ -1,6 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { boxOf } from './helpers/boxOf';
 
+// Some of these tests put work into the worker of the rules, which the page's rules for programs forbid
+test.use({ bypassCSP: true });
+
 /** Mouse and keys in one battle, as a player uses them: panel, side bar, radar. */
 let page: Page;
 const inGame = <R>(f: (ctx: any) => R) => page.evaluate(`(${f})(window.ctx)`) as Promise<R>;

@@ -85,6 +85,8 @@ export class PauseMenu {
       sureButton('btn', 'Give up', 'Really? It counts as lost', () => { this.close(); campaign.giveUp(); }),
       sureButton('btn', 'Back to the map', together ? 'For all of you. The battle begins anew there' : 'The battle begins anew there', () => campaign.backToMap()),
     ] : [];
+    // A saved game is for its owner alone: the others hear that he goes
+    const onLoad = together ? (slot: string) => void together.leave().then(() => load(slot)) : load, note = together ? 'Who loads a game leaves the others and goes on alone' : '';
     const leaving = together ? [
       pauseForAll, ...ofCampaign, giveUp,
       menuButton('btn', 'Main menu', () => void leaveBattle(ctx)),
@@ -112,14 +114,14 @@ export class PauseMenu {
     draw();
     if (together) this.looking = setInterval(draw, LOOK_EVERY);
     this.page = openPage(el('div', 'screen over', [el('div', 'glass sheet pause', [
-      title, el('p', 'label', `${isWatching || mission ? '' : `${HOUSES[ownSide(ctx).prefix as HouseId]?.name ?? house.name} on `}${battleTitle(setup)}, ${playedTime(game.getTickCount())}`),
+      title, el('p', 'label', [`${isWatching || mission ? '' : `${HOUSES[ownSide(ctx).prefix as HouseId]?.name ?? house.name} on `}${battleTitle(setup)}, ${playedTime(game.getTickCount())}`]),
       isWatching || setup.battle || mission ? null : el('p', 'label', goalOf(ctx)),
       state,
       el('div', 'pause-list', [
         resume,
         setup.battle ? menuButton('btn', 'Task and messages', () => showMissionNotes(ctx, setup.battle!)) : null,
-        mayBeSaved ? menuButton('btn', 'Save', () => void showSaves({ onLoad: load, ctx, onSaved: () => { this.close(); ctx.selectionPanel.addMessage('Game saved', '#44ff44'); } })) : null,
-        together && !mayBeSaved ? null : menuButton('btn', 'Load', () => void showSaves({ onLoad: load })),
+        mayBeSaved ? menuButton('btn', 'Save', () => void showSaves({ onLoad, note, ctx, onSaved: () => { this.close(); ctx.selectionPanel.addMessage('Game saved', '#44ff44'); } })) : null,
+        together && !mayBeSaved ? null : menuButton('btn', 'Load', () => void showSaves({ onLoad, note })),
         menuButton('btn', 'Options', () => void showOptions(ctx.audioManager, this.settings)),
         controlsButton(),
         menuButton('btn', 'Mentat', () => showMentat(ctx)),
