@@ -22,7 +22,7 @@ export function roomTalk(room: RoomView, extra = ''): { element: HTMLElement; dr
       const { state, words, me } = room;
       element.hidden = state.people.length < 2 && words.length === 0;
       for (const { who, text } of words.slice(shown)) {
-        const side = state.sides.find(({ person }) => person === who), line = el('p', '', [el('b', '', who === me ? 'You' : shownName(state, who)), el('span', '', [text])]);
+        const side = state.sides.find(({ person }) => person === who), line = el('p', '', [el('b', '', [who === me ? 'You' : shownName(state, who)]), el('span', '', [text])]);
         if (side || state.campaign) line.style.setProperty('--c', side ? PALETTE[side.colour] : personColour(who));
         said.append(line);
         if (who !== me) EventBus.emit('ui:sound', { cue: 'slider' });

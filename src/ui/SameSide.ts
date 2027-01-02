@@ -7,7 +7,6 @@ import type { PersonId } from '../net/RoomState';
 import type { Order, UnitOrder } from '../simulation/Commands';
 import type { Mate, Tone } from '../rendering/battle/Orders';
 import { PALETTE, sideColor } from '../rendering/SideColors';
-import { plain } from './Sides';
 
 /** ms between two looks at my own selection: only a change is sent */
 const LOOK_EVERY = 200;
@@ -40,7 +39,7 @@ export function watchHands(ctx: GameContext, together: Battle): void {
     if (mates.length === 0) return;
     together.tell({ kind: 'chosen', eids: [...eids] });
   }, LOOK_EVERY);
-  together.onSeated.push(who => setTimeout(() => ctx.selectionPanel.addMessage(`${plain(together.nameOf(who))} is here and leads with you`, 'var(--good)'), HAS_A_NAME));
+  together.onSeated.push(who => setTimeout(() => ctx.selectionPanel.addMessage(`${together.nameOf(who)} is here and leads with you`, 'var(--good)'), HAS_A_NAME));
   together.onHand = (who, { eids }) => { if (isMate(who)) hands.set(who, eids); };
   together.onOrder = (who, order) => { if (isMate(who) && isOfUnits(order) && together.behind < LATE) picture.showMates(order, toneOf(who, sideColor(PLAYER))); };
   ctx.selectionManager.isInOtherHand = eid => [...hands].some(([who, eids]) => together.isHere(who) && eids.includes(eid));

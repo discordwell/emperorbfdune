@@ -4,7 +4,7 @@ import type { Battle } from '../net/Battle';
 import type { PersonId } from '../net/RoomState';
 import type { Relation } from '../simulation/Diplomacy';
 import { personColour } from './SameSide';
-import { plain, relationOf } from './Sides';
+import { relationOf } from './Sides';
 
 export interface Mate {
   id: PersonId;
@@ -26,7 +26,7 @@ const ORDER: Mate['relation'][] = ['me', 'friend', 'neutral', 'enemy'];
 export function mateOf(ctx: GameContext, battle: Battle, id: PersonId): Mate {
   const side = battle.seats.find(([person]) => person === id)?.[1] ?? null;
   return {
-    id, side, name: plain(battle.nameOf(id)), colour: side === null ? '#f0dc9c' : battle.isShared(id) ? personColour(id) : ctx.minimapRenderer.colourOf(side),
+    id, side, name: battle.nameOf(id), colour: side === null ? '#f0dc9c' : battle.isShared(id) ? personColour(id) : ctx.minimapRenderer.colourOf(side),
     relation: id === battle.me ? 'me' : side === null || battle.mySide === null ? 'neutral' : side === battle.mySide ? 'friend' : relationOf(ctx, side),
   };
 }

@@ -4,6 +4,7 @@ import { getFactionName } from '../config/DisplayNames';
 import type { SideSetup } from '../config/sides';
 import { BuildingType, Health, Owner, UnitType, buildingQuery, unitQuery } from '../core/ECS';
 import { PLAYER, WATCHES } from '../core/Me';
+import { plain } from '../net/roomRules';
 import { NEUTRAL, type Relation } from '../simulation/Diplomacy';
 
 /** Names in rules.txt that the player knows by another one */
@@ -15,9 +16,6 @@ export const ownSide = ({ sides }: GameContext): SideSetup => sides[PLAYER];
 /** The houses against which he fights, people and computers, also those who are beaten */
 export const enemiesOf = ({ sides, diplomacy }: GameContext): number[] => sides.flatMap((_, side) => (side !== PLAYER && diplomacy.isEnemy(PLAYER, side) ? [side] : []));
 
-/** What people call themselves comes from other computers and is put between tags here and there. */
-export const plain = (name: string): string => name.replace(/[<>&"]/g, '').trim().slice(0, 24) || 'Player';
-
 export function relationOf({ diplomacy }: GameContext, side: number): Relation {
   return diplomacy.isEnemy(PLAYER, side) || diplomacy.isEnemy(side, PLAYER) ? 'enemy' : diplomacy.get(PLAYER, side);
 }
@@ -25,7 +23,7 @@ export function relationOf({ diplomacy }: GameContext, side: number): Relation {
 /** Of a person what he calls himself, of a computer its house, with a number where two have the same. */
 export function nameIn(sides: readonly SideSetup[], side: number): string {
   const one = sides[side];
-  if (one.person !== undefined) return plain(one.person);
+  if (one.person !== undefined) return plain(one.person) || 'Player';
   const same = sides.slice(1).filter(({ prefix, person }) => prefix === one.prefix && person === undefined), name = getFactionName(one.prefix);
   return same.length > 1 ? `${name} ${same.indexOf(one) + 1}` : name;
 }

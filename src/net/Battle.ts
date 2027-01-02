@@ -22,6 +22,7 @@ import { Clock } from './Clock';
 import { keepOwnCopy, type OwnCopy } from './ownCopy';
 import { Pace } from './Pace';
 import type { PersonId, Way } from './RoomState';
+import { plain } from './roomRules';
 import { Turns, type Asked, type Entry } from './Turns';
 
 /** What everybody needs to begin the same battle. */
@@ -204,7 +205,7 @@ export class Battle implements Conductor {
   get seats(): [PersonId, number][] { return this.start.seats; }
   /** Which side I lead; null for somebody who only watches */
   get mySide(): number | null { return this.start.seats.find(([person]) => person === this.circle.me)?.[1] ?? null; }
-  nameOf(person: PersonId): string { return this.start.names.find(([id]) => id === person)?.[1] ?? this.namer?.(person) ?? `Player ${person}`; }
+  nameOf(person: PersonId): string { return plain(this.start.names.find(([id]) => id === person)?.[1] ?? this.namer?.(person) ?? '') || `Player ${person}`; }
   /** Somebody else leads the same side: no computer has to, when one of them is gone. */
   isShared(person: PersonId): boolean { const side = this.start.seats.find(([id]) => id === person)?.[1]; return this.start.seats.filter(([, other]) => other === side).length > 1; }
   /** For who came when the battle had begun */

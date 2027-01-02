@@ -1,6 +1,8 @@
 /** Who leads a room when nobody is heard. The lines to the others are played here by the test. */
 import { beforeEach, expect, it, vi } from 'vitest';
 import { Room } from '../../src/net/Room';
+import { shownName } from '../../src/net/roomRules';
+import type { RoomState } from '../../src/net/RoomState';
 
 interface Events { note(note: string | null, isAlone: boolean): void; leader(): void; sure(from: number, content: unknown): void }
 const line = vi.hoisted(() => ({ events: null as Events | null, canLead: false, leaderlessFor: 0, leader: 0, written: '' }));
@@ -83,4 +85,10 @@ it('whoever leaves a room and comes in again from the same page is the same pers
   taken.add(`ebfd_room_elsewheretheirs`);
   sessionStorage.setItem('ebfd_room_elsewhere', 'theirs');
   expect((await Room.join('elsewhere', [])).key).not.toBe('theirs');
+});
+
+// In the chat of the room a friend's name stood between tags as he had sent it: a name could be a program in the other one's page
+it('what a friend calls himself is never anything but letters on my page', () => {
+  const state = { people: [{ id: 2, isHere: true, name: '<img src=x onerror=alert(1)>' }] } as RoomState;
+  expect(shownName(state, 2)).not.toMatch(/[<>&"]/);
 });

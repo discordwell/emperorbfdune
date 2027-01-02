@@ -197,8 +197,11 @@ export const sideOf = (state: RoomState, id: PersonId): number => state.sides.fi
 /** "Player 2" as long as nobody has written a name. */
 export function shownName({ people }: RoomState, id: PersonId): string {
   const index = people.findIndex(person => person.id === id);
-  return people[index]?.name || `Player ${index + 1}`;
+  return plain(people[index]?.name ?? '') || `Player ${index + 1}`;
 }
+
+/** What people call themselves comes from other computers, and the pages put it between tags: a name must never be a program there. */
+export const plain = (name: string): string => String(name).replace(/[<>&"]/g, '').trim().slice(0, 24);
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 const isBegun = (state: RoomState): boolean => state.begins === 0;

@@ -3,7 +3,6 @@ import type { GameContext } from '../core/GameContext';
 import type { Battle } from '../net/Battle';
 import { button, el, setText } from './dom';
 import { named } from './MatesWho';
-import { plain } from './Sides';
 
 /** ms: what is shorter is a hiccup, and nobody needs to know */
 const HICCUP = 1000;
@@ -42,7 +41,7 @@ export function showHalts(ctx: GameContext, battle: Battle): void {
 
 /** What matters most to who sits here comes first: his own line, then his own machine, then the others. */
 function whyNot({ game }: GameContext, battle: Battle, catchUp: CatchUp, stillFor: number): Halting | null {
-  const { standing: { paused, waits, replaced }, me, leader } = battle, nameOf = (id: number): string => plain(battle.nameOf(id));
+  const { standing: { paused, waits, replaced }, me, leader } = battle, nameOf = (id: number): string => battle.nameOf(id);
   if (battle.isCutOff) return { why: 'my line', text: 'Your line is gone. Trying again' };
   const caughtUp = catchUp.see(battle.behind);
   const isReplaced = replaced.includes(me);

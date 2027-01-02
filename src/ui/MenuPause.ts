@@ -1,6 +1,6 @@
 /** The pause that comes and goes with the menu over a battle. */
 import type { GameContext } from '../core/GameContext';
-import { enemiesOf, plain } from './Sides';
+import { enemiesOf } from './Sides';
 
 /** Does a person lead one of the enemies? */
 export const fightsPeople = (ctx: GameContext): boolean => enemiesOf(ctx).some(side => ctx.sides[side].person !== undefined);
@@ -42,6 +42,6 @@ export class MenuPause {
     if (this.mine === 'asked' && paused === 0) return 'me';
     // Somebody else has gone on meanwhile
     if (this.mine) this.mine = paused === 0 ? null : 'stands';
-    return paused === 0 ? null : paused === together.me ? 'me' : plain(together.nameOf(paused));
+    return paused === 0 ? null : paused === together.me ? 'me' : together.nameOf(paused);
   }
 }

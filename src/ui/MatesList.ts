@@ -23,7 +23,7 @@ const LOOK_EVERY = 250;
 
 const click = (): void => EventBus.emit('ui:sound', { cue: 'click' });
 
-/** What a sign means, and that nobody has to do anything. Names are plain, see Sides.ts */
+/** What a sign means, and that nobody has to do anything. Names are plain, see net/roomRules.ts */
 function tell({ name, relation }: Mate, sign: Sign): string {
   if (sign === 'slow') return `The line between you and ${name} is slow: orders come late. It may get better by itself`;
   if (sign === 'away') return `Nothing is heard of ${name}`;
